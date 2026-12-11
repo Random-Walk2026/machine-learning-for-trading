@@ -152,6 +152,13 @@ REBASE_LEVEL = 100.0
 # df = dm.fetch("AAPL", "2024-01-01", "2024-12-31")
 # ```
 #
+# <!-- ml4t-zh-fence:113ed29c0c790f25 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：不使用 DataManager（手动操作）
+# - 第 5 行：使用 DataManager（统一接口）
+# <!-- /ml4t-zh-fence -->
+#
 # 批量操作、与存储集成和更新数据时，这个接口的优势尤其明显。
 
 # %% [markdown]
@@ -554,6 +561,13 @@ for symbol, key in stored_keys.items():
 # ml4t-data fetch SPY QQQ IWM TLT --provider yahoo --output data/etfs.parquet
 # ```
 #
+# <!-- ml4t-zh-fence:b8b5c2d44820428c -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：单个证券
+# - 第 4 行：多个证券
+# <!-- /ml4t-zh-fence -->
+#
 # <a id="update-stored-data"></a>
 #
 # ### 更新已存储的数据
@@ -565,6 +579,13 @@ for symbol, key in stored_keys.items():
 # ml4t-data update --all --storage-path ./data
 # ```
 #
+# <!-- ml4t-zh-fence:06a46c01feaf8d35 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：更新单个证券（增量，仅获取新数据）
+# - 第 4 行：更新所有已存储的证券
+# <!-- /ml4t-zh-fence -->
+#
 # <a id="validate-data-quality"></a>
 #
 # ### 验证数据质量
@@ -572,6 +593,12 @@ for symbol, key in stored_keys.items():
 # # Run OHLCV validation on stored data
 # ml4t-data validate ./data/etfs.parquet
 # ```
+#
+# <!-- ml4t-zh-fence:f9f95914d6225764 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：对已存储的数据执行 OHLCV 验证
+# <!-- /ml4t-zh-fence -->
 #
 # <a id="list-available-data"></a>
 #
@@ -584,6 +611,13 @@ for symbol, key in stored_keys.items():
 # ml4t-data info --providers
 # ```
 #
+# <!-- ml4t-zh-fence:f6c60be212eac932 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：列出已存储的证券
+# - 第 4 行：列出可用的数据提供器
+# <!-- /ml4t-zh-fence -->
+#
 # <a id="automated-daily-updates-cron"></a>
 #
 # ### 自动每日更新（cron）
@@ -591,6 +625,12 @@ for symbol, key in stored_keys.items():
 # # Daily at 6 PM EST (after US market close), Monday-Friday
 # 0 18 * * 1-5 cd ~/ml4t && ml4t-data update --all --storage-path ./data >> logs/update.log 2>&1
 # ```
+#
+# <!-- ml4t-zh-fence:ae043bce8d783b5f -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：周一至周五，美国东部标准时间每天下午 6 点（美股收盘后）
+# <!-- /ml4t-zh-fence -->
 
 # %% [markdown]
 # ---
@@ -697,6 +737,18 @@ pipeline_output.head()
 # 4. Batch load:      dm.batch_load_universe("sp500", start, end)
 # 5. Automate:        cron + ml4t-data update --all
 # ```
+#
+# <!-- ml4t-zh-fence:9ef43aac11f5a99c -->
+# **围栏内容（中文对照）**
+#
+# ```text
+# 1. 初次加载：       dm.load("AAPL", "2020-01-01", "2024-12-31")
+# 2. 每日更新：       dm.update("AAPL", lookback_days=7)
+# 3. 检查缺口：       gap_detector.detect_gaps(df, frequency="daily")
+# 4. 批量加载：       dm.batch_load_universe("sp500", start, end)
+# 5. 自动执行：       cron + ml4t-data update --all
+# ```
+# <!-- /ml4t-zh-fence -->
 #
 # <a id="key-takeaways"></a>
 #

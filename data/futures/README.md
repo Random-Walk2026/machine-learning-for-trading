@@ -1,43 +1,40 @@
-# CME Futures (Databento)
+<a id="cme-futures-databento"></a>
 
-30 CME futures products — continuous front-month contracts plus the next
-two tenors — for term-structure analysis, carry strategies, and the
-`cme_futures` case study. Daily and hourly bars available.
+# CME 期货（Databento）
 
-## Dataset
+这套数据覆盖 30 个 CME 期货品种。每个品种都有近月连续合约以及后面两个到期月份的合约序列，同时提供日线和小时线，可用于期限结构分析、持有收益策略和 `cme_futures` 案例研究。
 
-- **Source**: Databento via the `GLBX.MDP3` CME dataset.
-- **Coverage**: 2011-01-01 → present, hourly OHLCV with daily aggregation.
-- **Products**: 30 (equity index, energy, metals, grains, softs, rates,
-  currencies).
-- **Tenors**: V0 (front month), V1, V2 for each product.
-- **Size on disk**: ~400 MB total (hourly hive partitions + daily
-  aggregate).
-- **Runtime**: ~20-40 minutes for a full refresh (Databento API is fast;
-  the bottleneck is download volume, not rate limiting).
-- **API key**: `DATABENTO_API_KEY` required.
-- **Cost**: ~$0.05-0.10 per product per year. A full 30-product × 15-year
-  refresh runs ~$20-50. **Always** run `--estimate-only` first — new
-  Databento accounts receive $125 free credit which is enough for the
-  default ES + NQ + CL demo slice but not for a full fetch.
-- **License / attribution**: Databento's standard license permits
-  personal research and analytics. Redistribution of the raw time
-  series as a product is prohibited; derived analytics are fine. See
-  https://databento.com/terms.
+<a id="dataset"></a>
 
-## Products
+## 数据集
 
-| Group         | Symbols (30)                                              |
+- **来源**：通过 Databento 获取 CME 的 `GLBX.MDP3` 数据集。
+- **覆盖范围**：自 2011-01-01 至今的小时 OHLCV 行情，以及由小时数据汇总得到的日线。
+- **品种**：共 30 个，覆盖股指、能源、金属、谷物、软商品、利率和货币。
+- **到期序列**：每个品种都有 V0（近月）、V1 和 V2。
+- **磁盘占用**：合计约 400 MB，包括按 Hive 方式分区的小时数据和汇总后的日线。
+- **运行时间**：完整刷新约需 20-40 分钟。Databento API 响应较快，主要耗时在于下载的数据量，请求频率限制并非瓶颈。
+- **API 密钥**：须提供 `DATABENTO_API_KEY`。
+- **费用**：按原文估算，每个品种每年约 $0.05-0.10。完整刷新 30 个品种 × 15 年的数据约需 $20-50。**务必**先使用 `--estimate-only` 估价。原文列出的 Databento 新账户免费额度为 $125，够用于默认的 ES、NQ、CL 演示子集，不能据此假定足以获取全量数据。
+- **许可与署名**：Databento 标准许可允许个人研究和分析。禁止把原始时间序列作为产品再分发，可以发布衍生分析。详见 https://databento.com/terms.
+
+<a id="products"></a>
+
+## 品种
+
+| 类别 | 品种代码（30 个） |
 | ------------- | --------------------------------------------------------- |
-| Equity Index  | ES, NQ, RTY, YM                                           |
-| Energy        | CL, NG, RB, HO, BZ                                        |
-| Metals        | GC, SI, HG, PL                                            |
-| Grains        | ZC, ZW, ZS, ZM, ZL, ZO                                    |
-| Softs         | KC, CT, SB, CC, OJ                                        |
-| Interest Rates| ZB, ZN, ZF, ZT                                            |
-| Currencies    | 6E, 6J                                                    |
+| 股指 | ES, NQ, RTY, YM |
+| 能源 | CL, NG, RB, HO, BZ |
+| 金属 | GC, SI, HG, PL |
+| 谷物 | ZC, ZW, ZS, ZM, ZL, ZO |
+| 软商品 | KC, CT, SB, CC, OJ |
+| 利率 | ZB, ZN, ZF, ZT |
+| 货币 | 6E, 6J |
 
-## Download
+<a id="download"></a>
+
+## 下载
 
 ```bash
 # === Market (Databento — paid, always estimate cost first) ===
@@ -68,7 +65,22 @@ uv run python data/futures/positioning/cot_download.py               # all produ
 uv run python data/futures/positioning/cot_download.py --products ES,NQ,CL,GC --start-year 2010
 ```
 
-Output layout under `$ML4T_DATA_PATH/futures/`:
+<!-- ml4t-zh-fence:328ebaa2e7d74c05 -->
+**代码注释（中文对照）**
+
+- 第 1 行：=== 市场行情（Databento，收费；务必先估算费用）===
+- 第 5 行：完整下载
+- 第 9 行：以下为单个到期月份的合约（ES 和 CL），供 06_futures_continuous 用于
+- 第 10 行：重建换月过程。download.py 只获取连续合约序列，而其中的换月
+- 第 11 行：已经完成，无法通过它们演示换月步骤。
+- 第 14 行：ES 和 CL 两个品种
+- 第 17 行：相应的合约定义（代码、到期日、乘数、最小变动价位），每年取一次
+- 第 18 行：快照；06_futures_continuous 读取其中的到期日。费用为几美分。
+- 第 23 行：=== 持仓（CFTC CoT，免费，每周更新）===
+- 第 25 行：全部产品，从 2020 年至今
+<!-- /ml4t-zh-fence -->
+
+输出位于 `$ML4T_DATA_PATH/futures/`，布局如下：
 
 ```
 market/
@@ -82,10 +94,27 @@ positioning/
 └── cot/{PRODUCT}.parquet                                # CFTC Commitment of Traders
 ```
 
-## CFTC Commitment of Traders (free)
+<!-- ml4t-zh-fence:25e3538cde210c0b -->
+**围栏内容（中文对照）**
 
-Weekly positioning snapshots (Tuesday; released Friday) broken down by
-trader category. Used in Ch4 NB 10 for sentiment/positioning features.
+```text
+market/
+├── continuous/
+│   ├── hourly/product=<PROD>/year=<YYYY>/data.parquet   # 来自 Databento 的原始数据
+│   └── daily/continuous_daily.parquet                   # 按交易时段对齐的日线
+├── individual/{PRODUCT}/data.parquet                    # 使用单个到期合约进行换月的演示
+├── contract_definitions.parquet                         # 各个合约的到期日
+└── config.yaml                                          # 品种列表、到期序列和 Databento 代码
+positioning/
+└── cot/{PRODUCT}.parquet                                # CFTC 交易商持仓报告
+```
+<!-- /ml4t-zh-fence -->
+
+<a id="cftc-commitment-of-traders-free"></a>
+
+## CFTC 交易商持仓报告（免费）
+
+每周按交易商类别提供一次持仓快照。持仓日期为周二，于周五发布。第 4 章笔记本 10 用这些数据构建情绪和持仓特征。
 
 ```python
 from data.futures.loader import load_cot
@@ -94,11 +123,17 @@ df = load_cot(products=["ES"], start_date="2020-01-01", end_date="2024-12-31")
 df = load_cot()  # everything available locally
 ```
 
-Schema includes `product`, `report_type`, `report_date`, `open_interest`,
-and per-trader long/short/net columns (financial: `dealer_*`, `asset_mgr_*`,
-`lev_money_*`; commodity: `commercial_*`, `managed_money_*`, `swap_*`).
+<!-- ml4t-zh-fence:4683d89ac4607832 -->
+**代码注释（中文对照）**
 
-## Loading
+- 第 4 行：所有本地可用数据
+<!-- /ml4t-zh-fence -->
+
+字段包括 `product`、`report_type`、`report_date`、`open_interest`，以及各类交易商的多头、空头和净持仓。金融期货使用 `dealer_*`、`asset_mgr_*`、`lev_money_*`，商品期货使用 `commercial_*`、`managed_money_*`、`swap_*`。
+
+<a id="loading"></a>
+
+## 加载
 
 ```python
 from data import load_cme_futures
@@ -109,24 +144,32 @@ df = load_cme_futures(products=["ES", "NQ", "CL"])
 df = load_cme_futures(tenors=[0])                    # front month only
 ```
 
-Schema (canonical — note `product` instead of `symbol` for CME per the
-book's naming convention):
+<!-- ml4t-zh-fence:dd96c775d6cba3ce -->
+**代码注释（中文对照）**
 
-| Column      | Type     | Description                           |
+- 第 3 行：日线，全部品种，近月及其后 2 个到期月份
+- 第 4 行：小时面板
+- 第 6 行：仅近月合约
+<!-- /ml4t-zh-fence -->
+
+按本书数据命名约定，CME 品种使用 `product`，而非 `symbol`。标准字段如下：
+
+| 列名 | 类型 | 说明 |
 | ----------- | -------- | ------------------------------------- |
-| `product`   | String   | CME product code (e.g., ES)           |
-| `tenor`     | Int      | 0 = front month, 1 = next, 2 = after  |
-| `timestamp` | Datetime | Bar timestamp (daily or hourly)       |
-| `open`      | Float    | Opening price                         |
-| `high`      | Float    | High price                            |
-| `low`       | Float    | Low price                             |
-| `close`     | Float    | Closing price                         |
-| `volume`    | Int      | Trading volume                        |
+| `product` | String | CME 品种代码，例如 ES |
+| `tenor` | Int | 0 表示近月，1 表示下一个到期月份，2 表示再下一个 |
+| `timestamp` | Datetime | 行情记录的时间戳（日线或小时线） |
+| `open` | Float | 开盘价 |
+| `high` | Float | 最高价 |
+| `low` | Float | 最低价 |
+| `close` | Float | 收盘价 |
+| `volume` | Int | 成交量 |
 
-## Consumers
+<a id="consumers"></a>
 
-- **Ch2**: `05_futures_session_aggregation.py`, `06_cme_futures_eda.py`.
-- **Ch6**: `03_cme_futures_setup.py` (carry strategy definition).
-- **Ch12-17**: modelling and backtesting.
-- **`case_studies/cme_futures/`**: full pipeline from `01_feasibility_analysis.py`
-  through `17_strategy_analysis.py`.
+## 使用这些数据的示例
+
+- **第 2 章**：`05_futures_session_aggregation.py`、`06_cme_futures_eda.py`。
+- **第 6 章**：`03_cme_futures_setup.py`（定义持有收益策略）。
+- **第 12–17 章**：模型构建与回测。
+- **`case_studies/cme_futures/`**：从 `01_feasibility_analysis.py` 至 `17_strategy_analysis.py` 的完整流程。

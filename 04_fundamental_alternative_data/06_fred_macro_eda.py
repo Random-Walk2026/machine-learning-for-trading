@@ -643,3 +643,12 @@ show_plotly_with_alt(
 # provider = FREDProvider()
 # provider.fetch_ohlcv("UMCSENT", start="2020-01-01")   # consumer sentiment
 # ```
+#
+# <!-- ml4t-zh-fence:f67915521dff1bcb -->
+# **代码注释（中文对照）**
+#
+# - 第 5 行：获取收益率曲线
+# - 第 6 行：10 年期减 2 年期收益率
+# - 第 7 行：由曲线斜率得到的状态标签
+# - 第 10 行：消费者信心
+# <!-- /ml4t-zh-fence -->

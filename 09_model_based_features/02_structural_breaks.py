@@ -14,50 +14,42 @@
 # ---
 
 # %% [markdown]
-# # Structural Break Detection
+# <a id="structural-break-detection"></a>
 #
-# **Chapter 9 | Section 9.1**
+# # 结构突变检测
 #
-# **Docker image**: `ml4t`
+# **第 9 章｜第 9.1 节**
 #
-# A **structural break** is a date after which the process generating a series is not the
-# one that generated it before: the average level moves, the size of a typical move
-# changes, or the way one observation depends on the last changes. Every model fitted on
-# the earlier period is describing something that has stopped happening, which is why
-# locating breaks is worth doing before fitting anything and worth monitoring afterwards.
+# **Docker 镜像**：`ml4t`
 #
-# This notebook covers three ways of getting at them, in increasing generality: a test
-# that allows exactly one break, a segmentation that finds several, and a classifier that
-# learns what a break looks like from a set of statistics comparing the period before a
-# candidate date with the period after it.
+# **结构突变**是指从某一天起，生成序列的过程发生改变。平均水平可能迁移，典型波动幅度可能改变，相邻观测的依赖关系也可能改变。用较早样本拟合的模型仍在描述一种已不再发生的过程，因此建模前值得定位突变，建模后也应持续监测。
 #
-# **Learning objectives**
+# 本篇由具体到一般介绍三种方法：只允许一次突变的检验、能定位多次突变的分段，以及利用候选日期前后两段的比较统计量、从样例学习突变形态的分类器。
 #
-# - Test for a break in a price series with a test that estimates the break date rather
-#   than requiring you to name it in advance.
-# - Split a long series into segments whose average level is stable inside each segment,
-#   and read the dates the split produces.
-# - Turn a detected break into a column a model can read on a given date without using
-#   anything that happened after it.
-# - Monitor for a break as new observations arrive, using a statistic that accumulates
-#   evidence and one that looks only at a recent window, and say what each is good for.
-# - Build the statistics that compare two adjacent windows - their averages, their
-#   spreads, their whole distributions, and their dependence - and combine them into a
-#   single detector.
+# **学习目标**
 #
-# **Book reference**
+# - 使用能够自行估计突变日期的检验检查价格序列，无须事先指定日期。
+# - 将长序列分为若干段，使每段内部均值稳定，并解读分段产生的日期。
+# - 将检测到的突变整理成模型可在某日读取的特征列，不使用该日之后的信息。
+# - 当新观测到来时，分别用累计证据的统计量和只看近期窗口的统计量监测突变，并说明两者的适用场景。
+# - 构建比较相邻窗口均值、离散程度、整体分布与依赖关系的统计量，将它们组合成一个检测器。
 #
-# Chapter 9, Section 9.1 (Diagnostics and stationarity features).
+# **对应书中内容**
 #
-# **Prerequisites**
+# 第 9 章第 9.1 节（诊断与平稳性特征）。
 #
-# `01_visual_diagnostics` for stationarity testing and the ADF test. Familiarity with
-# hypothesis testing and with reading a p-value.
+# **先修知识**
+#
+# 平稳性与 ADF 检验见 `01_visual_diagnostics`。应熟悉假设检验以及 p 值的含义。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 准备工作
 
 # %%
+# 中文说明
+# 结构突变检测：经典检验、只用当时已知信息的特征，以及分类方法。
 """Structural Break Detection - classical tests, causal features, and classification."""
 
 import logging
@@ -89,11 +81,9 @@ from data import load_etfs
 from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, FIGSIZE, add_message_title, show_with_alt
 
-# Per-call timing notices from the feature library are about this machine, not the data.
-# Each feature logger reads this level when created, so the call precedes the first use.
+# 特征库每次调用打印的耗时反映本机性能，与数据无关。各特征日志器创建时读取该级别，所以要在首次使用前设置。
 setup_logging(level=logging.ERROR)
-# `ruptures` warns once per fit that its default jump argument will change; the fits
-# below all pass their own arguments, so the change does not reach them.
+# `ruptures` 每次拟合都会提示默认 jump 参数将改变。下方拟合均显式传参，因此不受默认值变化影响。
 warnings.filterwarnings("ignore", category=DeprecationWarning, module="ruptures")
 
 # %% tags=["parameters"]
@@ -105,20 +95,15 @@ SEED = 42
 set_global_seeds(SEED)
 
 # %% [markdown]
-# ## The series
+# <a id="the-series"></a>
 #
-# SPY, the exchange-traded fund tracking the S&P 500, is the working example: two decades
-# of daily closes containing two episodes nobody disputes were breaks, the 2008 credit
-# crisis and the March 2020 shutdown, and a great deal of ordinary market that was not.
-# A detector worth having separates those.
+# ## 示例序列
 #
-# `START_DATE` and `END_DATE` bound the sessions every method here may read. The ETF
-# panel's SPY history opens in 2006, so the requested start binds nothing and the sample
-# is what the panel holds.
+# 例子使用跟踪标普 500 指数的 ETF——SPY。约二十年的日收盘价既涵盖两个公认的突变事件——2008 年信贷危机和 2020 年 3 月停摆——也包含大量未发生突变的常规行情。好的检测器应能区分两者。
 #
-# Returns are **log returns**, the difference of the logged close, scaled to percent.
-# Logs make the return over several days the sum of the daily returns, which is the
-# property the cumulative statistics later in the notebook rely on.
+# `START_DATE` 和 `END_DATE` 限定本篇各方法可读取的交易日。ETF 面板中的 SPY 历史始于 2006 年，指定的起始日期更早，没有进一步限制样本，所以实际范围取决于面板内容。
+#
+# 收益采用**对数收益率**，即收盘价对数的一阶差分，再换算成百分数。这样多日收益等于每日收益之和，后面的累计统计量就利用这一性质。
 
 # %%
 etfs = load_etfs(symbols=["SPY"])
@@ -137,6 +122,7 @@ spy_pd.index = pd.DatetimeIndex(spy_pd.index)
 spy_pd["returns"] = np.log(spy_pd["close"]).diff() * 100
 returns = spy_pd["returns"].dropna()
 
+# 显示文字：SPY：`{len(spy_pd):,}` 个交易日（`{spy_pd.index.min().date()}` 至 `{spy_pd.index.max().date()}`），共 `{len(returns):,}` 条日收益率
 print(
     f"SPY: {len(spy_pd):,} sessions "
     f"({spy_pd.index.min().date()} to {spy_pd.index.max().date()}), "
@@ -144,33 +130,26 @@ print(
 )
 
 # %% [markdown]
-# # Part 1: finding breaks in a price series
+# <a id="part-1-finding-breaks-in-a-price-series"></a>
+#
+# # 第 1 部分：在价格序列中查找突变
 
 # %% [markdown]
-# ## One break, with its date estimated: Zivot-Andrews
+# <a id="one-break-with-its-date-estimated-zivot-andrews"></a>
 #
-# The ADF test asks whether a series has a unit root under the assumption that one
-# process generated the whole sample. If the sample contains a break, that assumption is
-# wrong in a specific direction: a stationary series whose mean jumps once looks, to a
-# test that cannot see the jump, exactly like a series that wanders. The ADF test then
-# fails to reject a unit root that is not there.
+# ## 估计一个突变日期：Zivot-Andrews 检验
 #
-# The **Zivot-Andrews** test removes the assumption. It fits the ADF regression once for
-# every candidate break date, allowing the intercept and the trend to change at that
-# date, and reports the date whose fit is most hostile to the unit root. Its null
-# hypothesis is a unit root with no break; rejecting it says the series is stationary
-# around a level and trend that shift once.
+# ADF 在整个样本由同一过程生成的假设下，检验序列是否有单位根。如果样本存在突变，假设会朝特定方向失效：均值仅跳变一次、其余时间平稳的序列，在无法识别这一跳变的检验看来，会像是水平持续游走。ADF 可能因而无法拒绝并不存在的单位根。
 #
-# Three settings decide what the test can find. `trend="ct"` allows both the level and
-# the slope to shift at the break, which is the general case for a price series.
-# `trim` refuses candidate dates in the first and last fraction of the sample it is
-# given, here fifteen percent at each end, because a break estimated from a handful of
-# observations is not estimated at all. `lags=12` is the number of lagged differences in the regression: enough to
-# absorb short-run dynamics at daily frequency without spending the sample on them.
+# **Zivot-Andrews** 放宽了这一假设。它针对每个候选突变日拟合一次 ADF 回归，允许截距和趋势在当日改变，并选取对单位根最不利的日期。原假设是含单位根且没有突变；拒绝它表示序列围绕可发生一次变动的水平和趋势平稳。
+#
+# 三个设置决定能识别什么。`trend="ct"` 允许水平与斜率同时改变，适用于价格序列的一般情况。`trim` 排除样本首尾的一定比例，本例两端各为百分之十五，因为仅凭寥寥几个观测无法可靠估计突变。`lags=12` 是回归中的滞后差分阶数，要足以吸收日频短期动态，又不能耗费过多观测。
 
 
 # %%
 def run_zivot_andrews(series: pd.Series, name: str) -> dict:
+    # 中文说明
+    # 运行 Zivot-Andrews 检验并报告选定的突变日期。
     """Run the Zivot-Andrews test and report the break date it selected."""
     series = series.dropna()
     za = ZivotAndrews(series, lags=12, trend="ct", trim=0.15)
@@ -194,32 +173,21 @@ za_results = pd.DataFrame(
 display(za_results)
 
 # %% [markdown]
-# The test carries the same caution as any single-break test. Failing to reject leaves
-# two possibilities open that it cannot distinguish: the series has a unit root, or it
-# has more than one break and no single shift describes it. The next section allows
-# several.
+# 与其他单突变检验一样，未能拒绝时有两种无法区分的可能：序列确有单位根，或者它有多次突变、一次水平变化不足以描述。下一节将允许多个突变点。
 
 # %% [markdown]
-# ## Several breaks: segmenting the series
+# <a id="several-breaks-segmenting-the-series"></a>
 #
-# **Segmentation** takes a different route. Rather than testing a hypothesis it partitions
-# the series into consecutive segments, choosing the split points that minimise the total
-# within-segment cost. With a squared-error cost the fitted value inside each segment is
-# its mean, so the algorithm is looking for the places where the average level moves.
+# ## 多次突变：为序列分段
 #
-# Two algorithms in `ruptures` implement this, and the difference between them is what
-# you have to supply:
+# **分段**采用另一种思路：将序列拆成连续的若干段，选择使所有段内总成本最小的切点。若成本为平方误差，每段的拟合值就是其均值，所以算法寻找的正是平均水平发生移动的位置。
 #
-# - **PELT** is given a penalty per additional break and returns however many breaks pay
-#   for themselves. The penalty here is the log of the sample size times the variance of
-#   the series, which is the shape of the Bayesian information criterion: the variance
-#   puts the penalty in the units of the cost being minimised, and the log makes the
-#   price of a break grow slowly with the sample.
-# - **Binary segmentation** is given the number of breaks and splits recursively, taking
-#   the split that reduces the cost most, then splitting each part the same way.
+# `ruptures` 提供两种实现，主要差别在于需要指定什么：
 #
-# `min_size=60` refuses a segment shorter than about a quarter, which stops both
-# algorithms from spending breaks on individual selloffs.
+# - **PELT** 要求设定每增加一个突变的惩罚，只要额外分段减少的成本足以补偿惩罚，就会接受。本例的惩罚为样本量的对数乘以序列方差，其形式类似贝叶斯信息准则：方差将惩罚换算到与成本相同的单位，对数则让增加一个突变的代价随样本量缓慢提高。
+# - **二元分段**需要预先给定突变数。它递归切分，每次选择使成本下降最多的切点，再用相同方法处理两侧。
+#
+# `min_size=60` 拒绝短于约一个季度的分段，避免两种算法为了单独一次抛售就耗用一个突变点。
 
 # %%
 MIN_SEGMENT = 60
@@ -227,12 +195,14 @@ REQUESTED_BREAKS = 4
 
 
 def detect_multiple_breaks(series: np.ndarray, n_breaks: int, model: str = "l2") -> dict:
+    # 中文说明
+    # 用两种方法对 *series* 分段：带惩罚的 PELT 和固定切点数量的方法。
     """Segment *series* two ways: PELT under a penalty, and a fixed number of splits."""
     penalty = np.log(len(series)) * series.var()
     pelt = rpt.Pelt(model=model, min_size=MIN_SEGMENT).fit(series).predict(pen=penalty)
     binseg = rpt.Binseg(model=model, min_size=MIN_SEGMENT).fit(series).predict(n_bkps=n_breaks)
 
-    # Both predictors return the end of the series as the final boundary; it is not a break.
+    # 两种方法返回的最后一个边界都是序列终点，不计作突变。
     return {"pelt": pelt[:-1], "binseg": binseg[:-1]}
 
 
@@ -240,7 +210,9 @@ prices = spy_pd["close"].to_numpy()
 dates = spy_pd.index
 breaks = detect_multiple_breaks(prices, n_breaks=REQUESTED_BREAKS)
 
+# 显示文字：按指定惩罚运行 PELT：发现 `{len(breaks['pelt'])}` 个突变
 print(f"PELT, under the penalty: {len(breaks['pelt'])} breaks")
+# 显示文字：按指定数量执行二元分段：`{len(breaks['binseg'])}` 个突变
 print(f"Binary segmentation, as requested: {len(breaks['binseg'])} breaks")
 
 # %%
@@ -254,10 +226,13 @@ for ax, key, title in [
     for position in breaks[key]:
         ax.axvline(dates[position], color=COLORS["negative"], linestyle="--", alpha=0.7)
     ax.set_title(title)
+    # 显示文字：美元
     ax.set_ylabel("US dollars")
 
 axes[1].set_xlabel("Session")
+# 显示文字：SPY 收盘价平均水平在哪些位置发生变化？
 fig.suptitle("Where the average level of the SPY close moves")
+# 显示文字：上下两幅图都绘出样本期内的 SPY 收盘价，以垂直虚线标出检测的突变。上图为带惩罚的 PELT，共有八条线，2012 年前没有，四条在 2020 年之后。下图为二元分段，共四条，最早在 2014 年。两幅图都没标出 2008 年谷底或 2020 年急跌。
 show_with_alt(
     fig,
     "Two stacked panels, each drawing the SPY closing price over the sample with vertical "
@@ -268,71 +243,50 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The two panels disagree, and the disagreement is the point rather than a defect. Binary
-# segmentation was told how many breaks to find and found exactly that many wherever they
-# fit best; PELT was told what a break costs and returned as many as cleared the price.
-# Neither number is the true number of breaks, because the segmentation has no notion of
-# one: it reports the lowest-cost partition under a cost function and a constraint you
-# chose.
+# 两图不一致正是这里要观察的结果。二元分段事先接收切点数量，在最合适的位置找出恰好这么多；PELT 只接收一个切点的代价，得到的是所有值得付出此代价的切点。两者都没有报告「真实突变数」，因为分段算法本身并无这个概念：它只在指定成本函数与约束下寻找成本最低的划分。
 #
-# What neither panel marks is more instructive than what they do. Neither crash gets a
-# line, and the reason is the cost being minimised: squared error around a segment mean,
-# on a price that rose several hundred percent over the sample. The two quantities printed
-# below are the scale of the two things competing for a split, and the drawdown is much
-# the smaller, so the splits land where the average price moved rather than where the
-# market broke.
+# 两图共同遗漏的事件更值得关注。两次崩盘都没有切线，因为在全样本上涨数百个百分点的价格序列上，算法最小化的是对各段均值的平方误差。下方两个数字反映争夺切点的两类变化各有多大；回撤的量级远小于年度平均价格变动，切点于是落在均价迁移处。
 #
-# That is a property of the question asked, not a shortcoming of the algorithm. A
-# mean-shift cost on a price level finds shifts in the price level. Volatility breaks live
-# in a different series and need a different cost, which is what the rest of this notebook
-# is about.
+# 这个结果反映了问题的设定。把均值迁移成本施加在价格水平上，就会找到价格水平的变化。波动率突变需要换一条序列和成本函数，这也是后文的主题。
 
 # %%
 annual_mean = spy_pd["close"].resample("YE").mean()
 deepest_fall = (spy_pd["close"].cummax() - spy_pd["close"]).max()
+# 显示文字：样本内从峰值跌到谷底的最大落差：`{deepest_fall:,.0f}` 美元
 print(f"Deepest peak-to-trough fall in the sample: {deepest_fall:,.0f} dollars")
+# 显示文字：任意两年平均收盘价间的最大差距：`{annual_mean.max() - annual_mean.min():,.0f}` 美元
 print(
     "Widest gap between two annual average closes: "
     f"{annual_mean.max() - annual_mean.min():,.0f} dollars"
 )
 
 # %% [markdown]
-# ## Turning a break into a feature the reader could have had
+# <a id="turning-a-break-into-a-feature-the-reader-could-have-had"></a>
 #
-# Everything above places its breaks using the whole sample. For describing history that
-# is what you want. For building a feature it is a look-ahead: on the session PELT marks
-# in 2012, the algorithm had not seen the twelve years that made that session look like a
-# break, and a model trained on a column built this way is reading a date it could not
-# have known.
+# ## 将突变转成当时确实可获得的特征
 #
-# The fix is to refit. At each refit date the segmentation runs on sessions available up
-# to that date and nothing later, and the columns it produces hold until the next refit.
-# Three settings decide the shape of that. `REFIT_EVERY` is how often the fit is repeated,
-# quarterly here, which is the cadence at which a feature of this cost would realistically
-# be rebuilt. `LOOKBACK` is how much history each fit reads: five years rather than
-# everything, because the question the feature answers is where the current regime began,
-# a break twenty years back does not change that answer, and the cost of a fit grows with
-# the history it is given. `LEVEL_WINDOW` bounds how much data either side of a break is
-# averaged to measure how far the level moved.
+# 以上定位都用到全样本，这对回顾历史是适宜的，却不宜直接生成特征。在 PELT 标出的 2012 年某个交易日，当时看不到随后十二年让它显得像突变的数据。如果把这样得到的切点做成训练列，模型就在读取当时无法知道的日期。
 #
-# A lookback that does not reach back forever has a consequence to state rather than hide:
-# `sessions_since_break` is censored at the lookback. A window containing no break reports
-# no break, which means "none in five years", not "none ever".
+# 解决办法是沿时间重新拟合。每到重估日，只在当时已经有的交易日数据上分段，并将本次生成的特征沿用到下一次重估。`REFIT_EVERY` 是重估频率，本例按季，符合这种有一定计算成本的特征在实践中的更新节奏。`LOOKBACK` 是每次所用历史，本例取五年，因为要回答的是当前状态从何时开始，二十年前的突变通常不改变答案，且历史越长拟合成本越高。`LEVEL_WINDOW` 限定突变前后分别取多少数据求均值，以估计水平迁移幅度。
+#
+# 应明确有限回看期的后果：`sessions_since_break` 在回看边界处被截断。窗口未找到突变，只能说明「五年内未发现」，不能推断此前从未发生。
 
 # %%
-LOOKBACK = 1260  # sessions each refit reads: about five years
-REFIT_EVERY = 63  # sessions between refits: about one quarter
-LEVEL_WINDOW = 252  # sessions either side of a break averaged for its level shift
+LOOKBACK = 1260  # 每次拟合读取的交易日数，约五年
+REFIT_EVERY = 63  # 两次拟合间隔的交易日数，约一个季度
+LEVEL_WINDOW = 252  # 衡量水平迁移时，在突变两侧分别用于求均值的交易日数
 
 
 def causal_break_features(series: np.ndarray, index: pd.DatetimeIndex) -> pd.DataFrame:
+    # 中文说明
+    # 随样本向前推进重估分段，始终仅读取过去。
     """Refit the segmentation forward through the sample, reading only the past."""
     rows = []
     for stop in range(LOOKBACK, len(series), REFIT_EVERY):
         history = series[stop - LOOKBACK : stop]
         penalty = np.log(len(history)) * history.var()
         found = rpt.Pelt(model="l2", min_size=MIN_SEGMENT).fit(history).predict(pen=penalty)
-        # Positions are offsets into the lookback; the last one is its end, not a break.
+        # 这些位置是回看窗口内的偏移量，最后一个是窗口终点，不是突变。
         found = [stop - LOOKBACK + position for position in found if position < LOOKBACK]
 
         last = max(found) if found else None
@@ -351,9 +305,7 @@ def causal_break_features(series: np.ndarray, index: pd.DatetimeIndex) -> pd.Dat
         rows.append(row)
 
     refits = pd.DataFrame(rows).set_index("timestamp")
-    # A refit answers for every session until the next one, so the quarterly rows are
-    # carried forward onto the session index. Sessions before the first refit stay empty:
-    # nothing had been fitted yet, and filling them backwards would invent a value.
+    # 每次拟合的结果适用于下一次拟合前的各个交易日，所以要把季度记录向前填充到交易日索引。首次拟合前保持缺失，因为当时尚无估计；若用未来结果倒填就会捏造特征。
     return refits.reindex(index, method="ffill")
 
 
@@ -361,65 +313,35 @@ break_features = causal_break_features(prices, dates)
 display(break_features.dropna(how="all").head(10))
 
 # %% [markdown]
-# Read the first rows against the retrospective figure above and the difference is
-# visible: a break the full-sample fit places does not appear in this table until a refit
-# whose lookback both reached it and had enough data after it to pay the penalty.
-# `sessions_since_break` counts from a break that was detectable at the time, so a model
-# reading the value stamped on a date is reading something a person could have computed
-# that morning. `level_shift_usd` is in the units of the series it was measured on, which
-# for an unadjusted price level means the same shift is a different number in 2008 and in
-# 2024; a model reading it across the whole sample wants it scaled.
+# 将最初几行与前面的回顾图对照，可看到全样本切点不会立即显示在表中。必须等某次重估的窗口既包括该日期，又累积足够多后续数据使分段收益超过惩罚，才会显示。`sessions_since_break` 从当时已经可检测到的突变起计，因此某日所标数值在当日上午便能算出。`level_shift_usd` 沿用原序列单位；对未复权价格水平，同样的相对变动在 2008 年和 2024 年会对应不同绝对数值，跨全样本建模需考虑缩放。
 #
-# `breaks_in_lookback` is comparable across refits and not comparable with the count from
-# the full-sample fit above. The penalty is the log of the sample size times the variance
-# of the series being segmented, so it is denominated in the variance of whatever window
-# it was computed on. Every refit here reads the same number of sessions, which is what
-# makes the column readable over time; the full-sample fit priced a break against nineteen
-# years of variance and therefore bought far fewer of them.
+# `breaks_in_lookback` 在各期重估之间可比，却不能直接与之前的全样本突变数比较。惩罚是样本量对数乘以被分段序列的方差，因而尺度取决于当次窗口的方差。各次重估都使用相同数量的交易日，使这列能够沿时间解读；全样本拟合则按十九年间的方差为切点定价，因此接受的突变少得多。
 #
-# Two properties of this construction are worth carrying to any other refitted feature.
-# The columns are step functions between refits, so a model reading them daily sees the
-# same value for a quarter at a time, and their variation across the sample is far
-# smaller than the daily variation of the underlying series. And a break's estimated
-# position can move at the next refit as more data arrives, so the column is a running
-# estimate rather than a record of events.
+# 这种构造有两点同样适用于其他定期重估的特征。其一，两次重估之间特征呈阶梯状，日频模型连续一个季度可能都看见同一个值，全样本中的变化远少于标的序列。其二，数据增多后，下次重估可能移动以前估出的突变位置，因此这列是持续更新的估计，并非固定不变的事件清单。
 
 # %% [markdown]
-# ## Monitoring: CUSUM and MOSUM
+# <a id="monitoring-cusum-and-mosum"></a>
 #
-# Segmentation answers "where were the breaks", offline, over a sample you already have.
-# Monitoring answers "has one just happened", online, as observations arrive. Both
-# statistics below compare what is arriving against a reference estimated once, from a
-# **burn-in** period at the start of the sample that is treated as representative and
-# never re-estimated. That is what makes them causal: at any later date the statistic uses
-# the burn-in and the observations up to that date, and nothing else.
+# ## 在线监测：CUSUM 与 MOSUM
 #
-# The **cumulative sum** (CUSUM) adds up the deviations from the reference mean. Under no
-# change it wanders around zero; after a shift it drifts steadily in the direction of the
-# shift and stays there, because every subsequent observation adds to the total.
+# 分段在手头已有的样本上离线回答「突变在哪里」，监测则随新观测到来在线回答「刚刚是否发生了突变」。下面两种统计量都对照同一基准：在样本起始的**预热期**估计一次，将该时期视为有代表性，之后不再重估。因此任一后续日期只用预热期和截至当日的观测，具有因果可用性。
 #
-# The **moving sum** (MOSUM) adds up the same deviations over a fixed-width window ending
-# at the current date, standardized by the reference scale:
+# **累计和**（CUSUM）累加每个观测偏离基准均值的差异。没有变化时围绕零上下游走，出现迁移后则沿迁移方向持续漂移并留在那里，因为每个新观测都会加入总和。
+#
+# **移动和**（MOSUM）只在截至当日的固定宽度窗口内累加相同的偏差，再按基准尺度标准化：
 #
 # $$M_t = \frac{1}{\hat{\sigma}\sqrt{h}} \sum_{i=t-h+1}^{t} (x_i - \bar{x}_{\text{burn-in}})$$
 #
-# Because the sum has a fixed number of terms, its value depends only on the last $h$
-# observations: each arrival pushes one observation out of the window. That is the whole
-# difference from CUSUM, and it is worth being precise about what it does and does not
-# buy. A **temporary** excursion leaves the statistic once the window has slid past it,
-# which is what makes MOSUM readable for the next event and useful for dating one. A
-# **permanent** shift of size $\Delta$ does not go away, but it also stops accumulating:
-# the expected value of the statistic moves to $\Delta\sqrt{h}/\hat{\sigma}$ and stays
-# there while the statistic itself keeps fluctuating around it. A mean that keeps moving
-# keeps moving the statistic, so a fixed window bounds what a *constant* shift can do to
-# it, not what any shift can.
+# 项数固定，统计量因而只由最近 $h$ 次观测决定，每来一个新值就会挤掉一个旧值。这是它与 CUSUM 的本质区别。对于**暂时**偏离，窗口移过去之后，影响就会退出统计量，所以 MOSUM 仍适合定位下一次事件。若为幅度 $\Delta$ 的**永久**迁移，影响不会消失，但也不会一直累加：统计量的期望转到 $\Delta\sqrt{h}/\hat{\sigma}$ 并停留，实际统计量则在该值附近波动。若均值持续移动，统计量也会继续变动。固定窗口限制的是*恒定*水平迁移的累计影响，并非任何变动都受同样限制。
 
 # %%
-BURN_IN = 252  # sessions used to estimate the reference mean and scale
+BURN_IN = 252  # 用于估算基准均值和尺度的交易日数
 MOSUM_BANDWIDTHS = [20, 50]
 
 
 def cusum_and_mosum(series: np.ndarray, burn_in: int, bandwidths: list[int]) -> pd.DataFrame:
+    # 中文说明
+    # 两种监测统计量都使用前 *burn_in* 个观测点确定的固定基准。
     """Both monitoring statistics against a reference fixed on the first *burn_in* points."""
     reference_mean = series[:burn_in].mean()
     reference_std = series[:burn_in].std()
@@ -431,7 +353,7 @@ def cusum_and_mosum(series: np.ndarray, burn_in: int, bandwidths: list[int]) -> 
         out[f"mosum_{bandwidth}"] = moving / (reference_std * np.sqrt(bandwidth))
 
     frame = pd.DataFrame(out)
-    frame.iloc[:burn_in] = np.nan  # the burn-in is the reference, not a monitored period
+    frame.iloc[:burn_in] = np.nan  # 预热期用于建立基准，不属于受监测期间
     return frame
 
 
@@ -443,17 +365,21 @@ fig, axes = plt.subplots(3, 1, figsize=FIGSIZE["grid_3x2"], sharex=True)
 
 ax = axes[0]
 ax.plot(returns.index, returns.to_numpy(), linewidth=0.3, alpha=0.5, color=COLORS["blue"])
+# 显示文字：SPY 日对数收益率
 ax.set_title("SPY daily log return")
 ax.set_ylabel("Percent")
 
 ax = axes[1]
 ax.plot(monitoring.index, monitoring["cusum"], linewidth=0.8, color=COLORS["blue"])
 ax.axhline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.5)
+# 显示文字：CUSUM 保留此前见到的每次偏差
 ax.set_title("CUSUM keeps every deviation it has seen")
+# 显示文字：累计百分比
 ax.set_ylabel("Cumulative percent")
 
 ax = axes[2]
 for bandwidth, color in zip(MOSUM_BANDWIDTHS, [COLORS["amber"], COLORS["blue"]]):
+    # 显示文字：`{bandwidth}` 个交易日的窗口
     ax.plot(
         monitoring.index,
         monitoring[f"mosum_{bandwidth}"],
@@ -463,12 +389,16 @@ for bandwidth, color in zip(MOSUM_BANDWIDTHS, [COLORS["amber"], COLORS["blue"]])
         label=f"{bandwidth}-session window",
     )
 ax.axhline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.5)
+# 显示文字：MOSUM 不保留窗口以外的信息
 ax.set_title("MOSUM forgets everything outside its window")
+# 显示文字：标准化后的和
 ax.set_ylabel("Standardized sum")
 ax.set_xlabel("Session")
 ax.legend(fontsize=7, loc="lower left")
 
+# 显示文字：相对 `{BURN_IN}` 个交易日基准期的两种监测量
 fig.suptitle(f"Two monitors against a {BURN_IN}-session reference")
+# 显示文字：三幅图上下排列，共用时间轴。上图绘出 SPY 日对数收益率，2008 年和 2020 年均出现成簇的大幅波动。中图为 CUSUM，2008 年急转向下，此后十五年一直远低于零。下图是二十与五十个交易日窗口的 MOSUM，均在零附近波动，危机日出现剧烈偏离，随后数月内回到零附近。
 show_with_alt(
     fig,
     "Three stacked panels sharing a time axis. Top: SPY daily log returns, with visible "
@@ -480,70 +410,42 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The two panels show the trade the choice is between. CUSUM keeps every deviation, so a
-# shift moves the statistic permanently and a second shift is then read against a baseline
-# the first one moved; the excursions in 2008 and 2020 never come back. MOSUM holds only
-# what is inside its window, so a shift it has fully absorbed stops adding to it and the
-# statistic stays readable for the next event, at the cost of being blind to a drift too
-# gradual to register across $h$ observations. It
-# comes back to zero here because the average return after each crisis is close to the
-# burn-in average again, not because the statistic forgets a permanent shift.
+# 两幅监测图显示了取舍。CUSUM 保留所有偏差，一次迁移会永久改变累计量，使第二次迁移只能在被第一次移过的基线上解读；2008 年和 2020 年的偏离始终留在其中。MOSUM 只保留窗口内的影响，一次固定迁移被整个窗口吸收后就不再继续累加，仍能读出下一事件，但可能看不见缓慢到在 $h$ 个观测里尚不明显的漂移。图中回到零，是因为各次危机后平均收益又接近预热期均值，不能由此推断它会忘掉永久性迁移。
 #
-# The bandwidth is the same trade at a smaller scale: a short window reacts sooner and
-# crosses a threshold more often on noise alone, a long one is steadier and later. Neither
-# is a default. Set it from how long a shift has to persist before you would want to act
-# on it.
+# 窗口宽度体现了同一种取舍。短窗口反应快，却也更容易仅因噪声越过阈值；长窗口更稳，反应更迟。没有统一默认值，应根据变动至少持续多久才值得行动来选。
 
 # %% [markdown]
-# # Part 2: break detection as a classification problem
+# <a id="part-2-break-detection-as-a-classification-problem"></a>
 #
-# The ADIA Lab structural break challenge poses the problem in a third form. Given a
-# series and a candidate boundary date, decide whether the process changed at that
-# boundary. The input is one series and one date; the output is a probability. That
-# framing makes the problem supervised, so the detector is learned from labelled examples
-# rather than derived from a null hypothesis, and it accepts evidence of any kind that
-# separates the two sides of the boundary.
+# # 第 2 部分：把突变检测写成分类问题
 #
-# The work is then in the features. Each one summarises a comparison between the window
-# before the boundary and the window after it, and the families below cover the four ways
-# two samples can differ: where they sit, how spread out they are, what shape they have,
-# and how each observation depends on the one before it.
+# ADIA Lab 结构突变挑战采用第三种表述。给定一条序列和一个候选边界日期，判断生成过程是否在该日改变。输入是一条序列和一个日期，输出是概率。这成为监督学习问题：检测器从带标签的样例学习，无须从某个原假设推导，且可以利用任何能够区分边界两侧的证据。
+#
+# 主要工作因此转向特征。每个特征都概括对边界前后窗口的一项比较，下列特征涵盖两样本之间的四类差异：位置、离散程度、整体分布形状，以及各观测对前一观测的依赖。
 
 # %% [markdown]
-# ## Labelled examples
+# <a id="labelled-examples"></a>
 #
-# Real breaks are scarce and their dates are arguable, so the detector is trained on
-# series whose construction is known. Each example is 500 steps with a candidate boundary
-# at the midpoint. Half have nothing at the boundary; the other half have one of four
-# changes, each of which a different family of features is built to see.
+# ## 带标签的样例
 #
-# The figure below draws three of the four. The fourth, a change in how strongly each
-# value depends on the one before it, is left out because neither panel would show it: it
-# alters no level, no spread and no distribution, only the order the same values arrive
-# in. That is exactly why one of the five families measures dependence and none of the
-# other four would catch it.
+# 真正的突变稀少，日期也常有争议，所以先在已知生成机制的序列上训练。每个样例长 500 步，候选边界位于中点。一半在那里没有变化，另一半分别经历四类变化中的一种，各有相应的特征族可识别。
 #
-# Holding the spread fixed while the dependence changes takes care in the generator, in
-# three places. A first-order autoregressive series with coefficient $\phi$ and
-# unit-variance innovations has marginal variance $1/(1-\phi^2)$, so raising $\phi$ would
-# raise the spread too: scaling the innovations by $\sqrt{1-\phi^2}$ fixes the marginal
-# variance at one on both sides. Keeping $\phi$ below one keeps both halves stationary.
-# And the recursion runs once through the whole series, starting from a draw with the
-# stationary variance rather than from zero, because a series restarted at zero has
-# variance $1 - \phi^{2i}$ at step $i$: starting each half separately would put a variance
-# transient at exactly the boundary being tested, which is the thing the example is
-# supposed not to contain.
+# 下图画出四类变化中的三类。第四类仅改变相邻值的依赖强度，不改变水平、离散程度或边际分布，只改变同一批数值出现的顺序，所以上下两幅图都看不出来。这正是五个特征族中必须专设一个衡量依赖关系的原因，另外四族无法可靠识别它。
+#
+# 生成依赖变化但尺度不变的样例，要留意三个细节。一阶自回归系数为 $\phi$、创新方差为一时，边际方差是 $1/(1-\phi^2)$。提高 $\phi$ 也会增大离散程度，所以将创新按 $\sqrt{1-\phi^2}$ 缩放，让两侧边际方差都保持为一。把 $\phi$ 控制在一以下，可使两段均平稳。最后从具有平稳方差的分布中抽取初值，一次递推通过全序列。如果在零处重新启动，第 $i$ 步的方差为 $1 - \phi^{2i}$；若两半分别初始化，就会在待检边界恰好造出一段过渡方差，与样例本意相违。
 
 # %%
 N_EXAMPLES = 200
 SERIES_LENGTH = 500
 BREAK_TYPES = ["mean_shift", "var_shift", "trend_shift", "autocorr_shift"]
-AR_PHI_BEFORE = 0.2  # the coefficient before the boundary; after it rises with magnitude
+AR_PHI_BEFORE = 0.2  # 边界前的系数，边界后随变化强度增大
 
 
 def generate_break_series(
     n: int, break_type: str, magnitude: float = 1.0, seed: int | None = None
 ) -> np.ndarray:
+    # 中文说明
+    # 生成长度为 *n* 的序列，在中点施加指定变化，或保持不变。
     """A series of length *n* with the named change at its midpoint, or none."""
     rng = np.random.RandomState(seed)
     mid = n // 2
@@ -589,6 +491,7 @@ for i in range(N_EXAMPLES):
         labels.append(1)
 
 labels = np.array(labels)
+# 显示文字：`{N_EXAMPLES}` 个样例：`{(labels == 0).sum()}` 个无突变，`{(labels == 1).sum()}` 个有突变
 print(f"{N_EXAMPLES} examples: {(labels == 0).sum()} without a break, {(labels == 1).sum()} with")
 
 # %%
@@ -603,18 +506,22 @@ for column, break_type in enumerate(["none", *BREAK_TYPES[:3]]):
     ax.axvline(mid, color=COLORS["negative"], linestyle="--", alpha=0.7)
     ax.set_title(break_type.replace("_", " "))
     if column == 0:
+        # 显示文字：数值
         ax.set_ylabel("Value")
 
     ax = axes[1, column]
     ax.hist(example[:mid], bins=30, alpha=0.55, density=True, color=COLORS["blue"], label="Before")
     ax.hist(example[mid:], bins=30, alpha=0.55, density=True, color=COLORS["amber"], label="After")
     if column == 0:
+        # 显示文字：密度
         ax.set_ylabel("Density")
         ax.legend(fontsize=7)
 
 axes[0, 0].set_xlabel("Step")
 axes[1, 0].set_xlabel("Value")
+# 显示文字：四种合成突变中的三种，以及一个无变化边界
 fig.suptitle("Three of the four constructed changes, and a boundary with none")
+# 显示文字：二行四列的图。上行每列画一个示例，以虚线标记中点，依次为无变化、水平上移、离散程度扩大、斜率增大。下行将边界前后的直方图叠画。水平突变表现为两个错开的峰，方差突变则表现为较窄的峰落在较宽的峰内。
 show_with_alt(
     fig,
     "A two by four grid. The top row draws one example series per column with a dashed "
@@ -625,26 +532,21 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## Family 1: where the two windows sit
+# <a id="family-1-where-the-two-windows-sit"></a>
 #
-# **Welch's t-test** compares two means without assuming the two samples have the same
-# variance, which matters here because a break often moves both. It is run on the raw
-# values, and again on absolute values at three window widths: taking absolute values
-# converts a change in spread into a change in level, so the same test picks up a
-# variance shift that the raw comparison would miss.
+# ## 第一类：两个窗口的位置差异
 #
-# The three widths are then combined by **Fisher's method**, which turns independent
-# p-values into a single one by summing their logs. It is the standard way to ask whether
-# a set of weak signals is jointly stronger than chance. The windows here overlap, so
-# their p-values are not independent and the combined value is not a calibrated
-# probability; it is used as a feature, where being monotone in the evidence is what is
-# required of it.
+# **Welch t 检验**比较两组均值，不要求两样本方差相同；突变常同时改变均值与方差，因此这一点很重要。先对原始值做检验，再对绝对值用三种窗口宽度检验。取绝对值会把尺度改变转换为平均水平变化，使同一方法也能探测原始值比较容易漏掉的方差变化。
+#
+# 再用 **Fisher 合并法**整合三种宽度的结果，将各个独立 p 值的对数相加后得到综合值。这是用来判断多个弱信号合在一起是否超过偶然水平的标准方法。这里窗口重叠，各 p 值并不独立，合并值不是经过校准的概率。我们只用它作为特征，此处所需的是分数随证据强弱单调变化。
 
 # %%
 FISHER_WINDOWS = [50, 100, 250]
 
 
 def location_shift_features(series: np.ndarray, boundary: int) -> dict:
+    # 中文说明
+    # 比较两窗口的水平：对原始值和绝对值分别做 Welch t 检验。
     """Compare where the two windows sit: Welch's t-test, raw and on absolute values."""
     features = {}
     before = series[:boundary]
@@ -664,7 +566,7 @@ def location_shift_features(series: np.ndarray, boundary: int) -> dict:
         )
         features[f"local_t_abs_{window}"] = p_value
 
-    # Fisher's method over the same three windows, floored so log(0) cannot arise.
+    # 对同样三个窗口运用 Fisher 合并法，给 p 值设正下限，以免计算 log(0)。
     p_values = [max(features[f"local_t_abs_{w}"], 1e-300) for w in FISHER_WINDOWS]
     fisher_stat = -2 * sum(np.log(p) for p in p_values)
     features["fisher_location"] = stats.chi2.sf(fisher_stat, df=2 * len(p_values))
@@ -677,20 +579,17 @@ def location_shift_features(series: np.ndarray, boundary: int) -> dict:
 
 
 # %% [markdown]
-# ## Family 2: how spread out they are
+# <a id="family-2-how-spread-out-they-are"></a>
 #
-# Three tests of the same question, differing in what they assume. The **F-test** on the
-# ratio of variances is exact when both samples are normal and unreliable when they are
-# not, which for financial returns they never are. **Levene's** test compares mean
-# absolute deviations from the group centre, which stays accurate on non-normal samples.
-# **Fligner-Killeen** ranks the deviations before comparing them, so the size of the
-# largest observation cannot drive the answer at all. On financial data the last two are
-# the ones to read; all three are kept because the classifier can learn where they
-# disagree.
+# ## 第二类：两个窗口的离散程度
+#
+# 三种检验回答同一个问题，假设不同。在两个样本均为正态时，对方差比的 **F 检验**是精确检验；非正态时则不可靠，而金融收益几乎不会严格正态。**Levene 检验**比较各组相对自身中心的平均绝对偏差，在非正态样本上也较可靠。**Fligner-Killeen 检验**先把偏差转成秩，因此单个最极端数值不能仅凭幅度主导结果。在金融数据中后两者较值得参考；仍保留全部三种，让分类器自行学习它们在哪些情况下有分歧。
 
 
 # %%
 def scale_shift_features(series: np.ndarray, boundary: int) -> dict:
+    # 中文说明
+    # 比较窗口的离散程度：方差比、Levene 和 Fligner 检验。
     """Compare how spread out the two windows are: variance ratio, Levene, Fligner."""
     features = {}
     before = series[:boundary]
@@ -701,9 +600,7 @@ def scale_shift_features(series: np.ndarray, boundary: int) -> dict:
     features["var_ratio"] = var_after / var_before
     features["log_var_ratio"] = abs(np.log(features["var_ratio"]))
 
-    # The F statistic puts the larger variance on top, so its degrees of freedom follow
-    # whichever sample that is; using a fixed order returns the wrong tail probability
-    # every time the second window is the quieter one.
+    # F 统计量的分子取较大方差，自由度也应跟随对应的样本。若固定两组先后次序，当第二个窗口较平静时就会计算错误的尾部概率。
     if var_after >= var_before:
         f_stat, df_numerator, df_denominator = (
             var_after / var_before,
@@ -726,21 +623,17 @@ def scale_shift_features(series: np.ndarray, boundary: int) -> dict:
 
 
 # %% [markdown]
-# ## Family 3: what shape they are
+# <a id="family-3-what-shape-they-are"></a>
 #
-# A break can leave the mean and the variance where they were and still change the
-# distribution, so this family compares the two samples whole. The
-# **Kolmogorov-Smirnov** statistic is the largest gap between their cumulative
-# distributions. The **Jensen-Shannon divergence** and the **Hellinger distance** both
-# measure how far apart two histograms are, the first through the information lost by
-# treating one as the other and the second geometrically; both are bounded, which keeps
-# them comparable across series. The **Wasserstein distance** is the cost of moving one
-# distribution onto the other, so unlike the other three it grows with how far the
-# probability has to travel and carries the units of the data.
+# ## 第三类：两个窗口的分布形状
+#
+# 突变可以保持均值和方差不变，却改变整个分布，所以这组特征比较两个样本的全貌。**Kolmogorov-Smirnov** 统计量是两个累积分布间的最大距离。**Jensen-Shannon 散度**与 **Hellinger 距离**都衡量两个直方图有多不同，前者源于用一个分布近似另一个所损失的信息，后者依据几何距离。两者有界，便于跨序列比较。**Wasserstein 距离**衡量将一个分布的概率质量搬到另一个分布的成本，会随搬运距离增大，单位也与原数据一致。
 
 
 # %%
 def distribution_shift_features(series: np.ndarray, boundary: int, n_bins: int = 50) -> dict:
+    # 中文说明
+    # 将两窗口作为分布比较：KS、Jensen-Shannon、Hellinger 和 Wasserstein。
     """Compare the two windows as distributions: KS, Jensen-Shannon, Hellinger, Wasserstein."""
     features = {}
     before = series[:boundary]
@@ -750,8 +643,7 @@ def distribution_shift_features(series: np.ndarray, boundary: int, n_bins: int =
     features["ks_stat"] = ks.statistic
     features["ks_pval"] = ks.pvalue
 
-    # The three divergences below are defined on distributions, so both windows are binned
-    # on one shared grid and each histogram is floored away from zero before normalising.
+    # 下方三个距离或散度以分布为输入，因此两个窗口使用同一分箱网格，各直方图在归一化前设正下限以避免零值。
     edges = np.linspace(series.min() - 0.1, series.max() + 0.1, n_bins + 1)
     before_hist = np.histogram(before, bins=edges)[0] + 1e-10
     after_hist = np.histogram(after, bins=edges)[0] + 1e-10
@@ -765,17 +657,17 @@ def distribution_shift_features(series: np.ndarray, boundary: int, n_bins: int =
 
 
 # %% [markdown]
-# ## Family 4: how each observation depends on the last
+# <a id="family-4-how-each-observation-depends-on-the-last"></a>
 #
-# Two windows can agree on every distributional summary above and still differ in
-# ordering, because a distribution says nothing about sequence. Lag-one autocorrelation
-# captures the ordering of the values themselves; the same statistic on squared values
-# captures whether large moves cluster, which is the dependence that changes when a
-# volatility regime does.
+# ## 第四类：每个观测怎样依赖前一个观测？
+#
+# 前述分布统计量可能全部相同，序列排序却仍有差异，因为边际分布并不描述先后次序。一阶自相关衡量数值本身的时序依赖；对平方值计算同一统计量，可以辨认大幅波动是否成簇，这正是波动率状态改变时可能变化的依赖关系。
 
 
 # %%
 def dependence_shift_features(series: np.ndarray, boundary: int) -> dict:
+    # 中文说明
+    # 比较边界两侧原始值及平方值的一阶依赖。
     """Compare lag-one dependence across the boundary, in the values and in their squares."""
 
     def lag_one(window: np.ndarray) -> float:
@@ -796,16 +688,17 @@ def dependence_shift_features(series: np.ndarray, boundary: int) -> dict:
 
 
 # %% [markdown]
-# ## Family 5: does the data agree on where the boundary is
+# <a id="family-5-does-the-data-agree-on-where-the-boundary-is"></a>
 #
-# The four families above take the boundary as given and ask what changed there. This one
-# asks the boundary itself: run a change point detector that is free to pick any date,
-# and measure how far its answer lands from the candidate. A break at the candidate date
-# should attract both detectors to it; a series with no break puts them anywhere.
+# ## 第五类：数据自己选出的边界在哪里？
+#
+# 前四组把边界当作已知，考察其前后哪些量有变化。这一组则检验边界位置本身：运行可自由选择日期的变点检测器，量度其估计与候选边界的距离。若候选日期确有突变，两个检测器都应被吸引到附近；若无突变，估计位置可能落在任意地方。
 
 
 # %%
 def alignment_features(series: np.ndarray, boundary: int) -> dict:
+    # 中文说明
+    # 量度自由估计的变点与候选边界有多接近。
     """Measure how close a free change point estimate lands to the candidate boundary."""
     features = {}
     n = len(series)
@@ -815,8 +708,7 @@ def alignment_features(series: np.ndarray, boundary: int) -> dict:
     features["cusum_dist_to_boundary"] = abs(cusum_position - boundary) / n
     features["cusum_max"] = abs(cusum[cusum_position]) / (series.std() * np.sqrt(n))
 
-    # Segmentation is an optimization and can return nothing on a short, near-constant
-    # series; a distance of one is the largest the normalisation can produce.
+    # 分段是优化问题，在短且近似恒定的序列上可能没有可用结果。距离设为一，是该归一化允许的最大值。
     try:
         found = rpt.Pelt(model="l2", min_size=20).fit(series).predict(pen=np.log(n) * series.var())
         found = [position for position in found if position < n]
@@ -829,12 +721,11 @@ def alignment_features(series: np.ndarray, boundary: int) -> dict:
 
 
 # %% [markdown]
-# ## The feature matrix
+# <a id="the-feature-matrix"></a>
 #
-# Each family is a function of the series and the boundary, so the matrix is the five of
-# them applied to every example. The map from column to family is built from the same
-# functions rather than typed out, which is what keeps the contribution chart below
-# honest when a family gains or loses a column.
+# ## 特征矩阵
+#
+# 每个特征族都是序列及候选边界的函数，将五组函数用于每个示例便得到矩阵。列与特征族的对应关系由同一批函数生成，避免手工维护。这样某一族增加或减少列时，下方的贡献图仍能反映实际构成。
 
 # %%
 FEATURE_FAMILIES = {
@@ -847,6 +738,8 @@ FEATURE_FAMILIES = {
 
 
 def compute_all_break_features(series: np.ndarray, boundary: int) -> dict:
+    # 中文说明
+    # 为一条序列的一个候选边界计算全部特征族。
     """Every family, for one series and one candidate boundary."""
     features = {}
     for family in FEATURE_FAMILIES.values():
@@ -867,6 +760,7 @@ column_family = {
     for column in family(series_list[0], SERIES_LENGTH // 2)
 }
 
+# 显示文字：特征矩阵：`{X.shape[0]}` 个样例，`{X.shape[1]}` 列
 print(f"Feature matrix: {X.shape[0]} examples, {X.shape[1]} columns")
 display(
     pd.Series(column_family)
@@ -878,14 +772,11 @@ display(
 display(X.head())
 
 # %% [markdown]
-# ## Classification
+# <a id="classification"></a>
 #
-# A gradient-boosted tree ensemble combines the columns. It is the right shape of model
-# for this: the families disagree with each other in ways that depend on the kind of
-# break, which is an interaction, and trees represent interactions without being told
-# where to look. Five-fold cross-validation gives the score, and the same folds supply
-# out-of-fold probabilities for the ROC curve, so no example is scored by a model that
-# saw it.
+# ## 分类
+#
+# 使用梯度提升树集成组合各列。不同特征族的判断分歧取决于突变类型，涉及特征交互；树模型无须预先指定位置就能表达交互，适合这个问题。以五折交叉验证评分，ROC 曲线的折外预测也来自相同的折，因此每个样例的得分都由未拿它训练的模型给出。
 
 # %%
 CV_FOLDS = 5
@@ -897,6 +788,7 @@ out_of_fold = cross_val_predict(classifier, X, y, cv=CV_FOLDS, method="predict_p
 classifier.fit(X, y)
 importances = pd.Series(classifier.feature_importances_, index=X.columns).sort_values()
 
+# 显示文字：`{CV_FOLDS}` 折交叉验证 AUC：`{cv_auc.mean():.4f}`（标准差 `{cv_auc.std():.4f}`）
 print(
     f"{CV_FOLDS}-fold cross-validated AUC: {cv_auc.mean():.4f} (standard deviation {cv_auc.std():.4f})"
 )
@@ -907,7 +799,9 @@ fig, axes = plt.subplots(1, 2, figsize=FIGSIZE["dual_h_tall"])
 ax = axes[0]
 top = importances.tail(15)
 ax.barh(top.index, top.to_numpy(), color=COLORS["blue"])
+# 显示文字：决策树在哪些特征列上分裂？
 ax.set_title("Which columns the trees split on")
+# 显示文字：分裂次数
 ax.set_xlabel("Split count")
 ax.tick_params(axis="y", labelsize=6)
 
@@ -915,11 +809,16 @@ ax = axes[1]
 false_positive, true_positive, _ = roc_curve(y, out_of_fold)
 ax.plot(false_positive, true_positive, linewidth=2, color=COLORS["blue"])
 ax.plot([0, 1], [0, 1], linestyle="--", linewidth=0.5, color=COLORS["neutral"])
+# 显示文字：假阳性率
 ax.set_xlabel("False positive rate")
+# 显示文字：真阳性率
 ax.set_ylabel("True positive rate")
+# 显示文字：折外区分能力
 ax.set_title("Out-of-fold separation")
 
+# 显示文字：合成突变易于识别，得分反映的是这种构造
 fig.suptitle("Constructed breaks are easy; the score belongs to the construction")
+# 显示文字：两幅图。左图按水平柱显示分裂次数最多的十五列，居前的是最宽窗口的绝对值 t 检验，以及边界后窗口的自相关。右图为折外 ROC 曲线，快速升至左上角后沿顶部走平，远高于代表随机判断的对角线。
 show_with_alt(
     fig,
     "Two panels. Left: a horizontal bar chart of the fifteen most-split feature columns, "
@@ -929,29 +828,30 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The score describes the examples it was measured on, and those were built to carry
-# the changes the features were built to see. It says the wiring works. It says nothing
-# about how the same detector behaves on a market series, which the last section tests.
+# 分数描述的是生成出来的测试样例，而它们恰好植入了这些特征针对的变化。它能验证整套流程能够工作，却不能说明检测器在市场数据上的实际表现。市场验证留到最后一节。
 
 # %% [markdown]
-# ## Which family carries the signal
+# <a id="which-family-carries-the-signal"></a>
 #
-# Summing the split counts within each family says where the trees found their splits.
-# Read it as a statement about these examples: the generator produces four kinds of break
-# in equal proportion, so a family that sees only one of them can carry at most a quarter
-# of the work however good it is at that quarter.
+# ## 哪类特征承载了信号？
+#
+# 按特征族汇总分裂次数，可以看到树模型从哪些族中找到分割依据。应将它理解为对本训练样例的描述：生成器等比例植入四类突变，只识别其中一类的特征族，即使该项表现极佳，最多也只负责四分之一的任务。
 
 # %%
 family_totals = importances.groupby(importances.index.map(column_family)).sum().sort_values()
 
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
 ax.barh(family_totals.index, family_totals.to_numpy(), color=COLORS["blue"])
+# 显示文字：位置类特征的分裂次数居首，各族都有使用
+# 显示文字：合成样例上 LightGBM 各特征族的总分裂次数
 add_message_title(
     ax,
     "Location leads the splits and every family gets used",
     subtitle="Total LightGBM split count per family, over the constructed examples",
 )
+# 显示文字：分裂次数
 ax.set_xlabel("Split count")
+# 显示文字：水平柱状图按五类特征的总分裂次数排序。位置类的柱远长于其余，之后是依赖和分布；尺度及边界对齐的柱较短，但均大于零。
 show_with_alt(
     fig,
     "A horizontal bar chart of five feature families ordered by total split count. "
@@ -960,12 +860,11 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## The same detector on market data
+# <a id="the-same-detector-on-market-data"></a>
 #
-# The test that matters is whether a detector trained on constructed breaks transfers.
-# Each period below takes an equal number of sessions either side of a named date and
-# scores that date as the candidate boundary. Three of the dates are episodes nobody
-# disputes; three are quiet mid-year dates chosen for having no such episode near them.
+# ## 将同一检测器应用于市场数据
+#
+# 真正的考验是从合成突变训练出的检测器能否迁移。下面每段都取某个命名日期前后相同数量的交易日，以该日为候选边界评分。三个日期对应公认的大事件，另外三个选在附近没有同类事件的平静年中时段。
 
 # %%
 PERIOD_SESSIONS = 250
@@ -981,6 +880,8 @@ PERIODS = [
 
 
 def features_around(series: pd.Series, center_date: str, label: str) -> dict[str, Any] | None:
+    # 中文说明
+    # 对 *center_date* 处的候选边界计算突变特征，窗口按交易日数计。
     """Break features for the candidate boundary at *center_date*, in session counts."""
     position = int(series.index.searchsorted(pd.Timestamp(center_date)))
     start = max(0, position - PERIOD_SESSIONS)
@@ -1017,14 +918,18 @@ ordered = period_df.sort_values("break_probability")
 
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
 ax.barh(ordered["period"], ordered["break_probability"], color=COLORS["blue"], alpha=0.85)
+# 显示文字：突变概率
 ax.set_xlabel("Break probability")
 ax.set_xlim(0, 1)
+# 显示文字：检测器将几乎每个市场窗口都判成突变
+# 显示文字：每个日期前后各取 `{PERIOD_SESSIONS}` 个 SPY 交易日，用上面已拟合的分类器打分
 add_message_title(
     ax,
     "The detector calls almost every market window a break",
     subtitle=f"{PERIOD_SESSIONS} SPY sessions either side of each date, scored by the "
     "classifier fitted above",
 )
+# 显示文字：水平柱状图按检测器给出的概率排列六个 SPY 窗口。四根柱几乎触及最右端，接近确定，其中一个竟是平静的年中日期；第五根也接近右端，最后一根则短到几乎看不见。
 show_with_alt(
     fig,
     "A horizontal bar chart of six SPY windows ordered by the probability the detector "
@@ -1036,7 +941,9 @@ show_with_alt(
 # %%
 quiet = period_df[period_df["period"].str.startswith("mid-")]
 flagged = int((quiet["break_probability"] > 0.5).sum())
+# 显示文字：平静窗口中概率超过二分之一的数量：共 `{len(quiet)}` 个，其中 `{flagged}` 个
 print(f"Quiet windows scored above one half: {flagged} of {len(quiet)}")
+# 显示文字：平静窗口的最大分布差距：`{quiet['wasserstein'].max():.3f}`，危机窗口为 `{period_df.loc[~period_df.index.isin(quiet.index), 'wasserstein'].max():.3f}`
 print(
     "Widest distributional gap among the quiet windows: "
     f"{quiet['wasserstein'].max():.3f}, against "
@@ -1045,34 +952,18 @@ print(
 )
 
 # %% [markdown]
-# The detector is not miscoded, and the features are not useless: the distributional
-# statistics in the table rank the periods sensibly, with the crisis windows separating
-# further than the quiet ones on the same measures. What has failed is calibration, and
-# the reason is in the training set. The examples were 500 constant-variance steps with a
-# single change of a stated size at the midpoint. A 500-session window of a real index
-# contains a dozen changes of comparable size before anything a person would call a
-# crisis, so almost every real window looks, to this detector, like the positive class.
+# 检测器没有写错，特征也并非无用。表中的分布统计量为各时期排出了合理次序，危机前后的差异大于平静时段。失效的是概率校准，根源在训练集。样例是 500 步的恒方差过程，中点仅有一次规定幅度的变化。真实指数的 500 个交易日内，在发生人们会称为危机的事件前，往往已有十多次类似幅度的变化。因此在这个检测器看来，几乎所有实际窗口都像正类。
 #
-# The lesson generalises past this example. A supervised detector inherits the definition
-# of its positive class from its labels, and synthetic labels define the class by
-# construction rather than by consequence. Two ways out: label real history against dated
-# events, which buys a definition someone can argue with, or drop the probability and feed
-# the feature columns to the downstream model directly, which is what the rest of this
-# chapter does with model-based features generally.
+# 这一教训也适用于其他问题。监督检测器从标签继承对正类的定义，而合成标签按构造方式定义突变，未考虑它的实际后果。有两种出路：按可确定日期的历史事件标注真实样本，得到可供他人检视和质疑的定义；或舍弃未经校准的概率，直接将特征列交给下游模型。本章余下示例对基于模型的特征大多采用后一种做法。
 
 # %% [markdown]
-# ## The same statistics as Polars expressions
+# <a id="the-same-statistics-as-polars-expressions"></a>
 #
-# The functions above take NumPy arrays and one boundary, which is the right shape for
-# scoring a candidate date. A production feature has the opposite shape: one long frame,
-# one column per statistic, recomputed on a rolling window. `ml4t.engineer` supplies these
-# as Polars expressions over the same frame the rest of the chapter uses.
+# ## 将相同统计量写成 Polars 表达式
 #
-# `coefficient_of_variation` is the standard deviation over the absolute mean, so it is
-# only meaningful on a series whose mean stays away from zero. Daily returns average
-# almost exactly zero, which makes the ratio explode; it is applied here to the absolute
-# return, whose mean is safely positive, and then reads as the relative variability of
-# move size.
+# 上述函数接收 NumPy 数组与单个边界，适合给某个候选日期打分。实际特征流程的输入输出形状则相反：一张长表，每项统计一列，在滚动窗口上重算。`ml4t.engineer` 提供相应的 Polars 表达式，可直接作用于本章其余例子所用的数据表。
+#
+# `coefficient_of_variation` 是标准差除以均值绝对值，所以只在均值明显远离零的序列上有意义。日收益率的均值几乎为零，会让比值爆大。这里改对绝对收益率使用，它的均值为正，此时该比值表示波动幅度的相对变异程度。
 
 # %%
 ENGINEER_WINDOWS = {"short": 50, "long": 100}
@@ -1098,42 +989,21 @@ display(
 )
 
 # %% [markdown]
-# Each column compares a recent window against the one before it, so together they are a
-# rolling version of the distribution family above and can be read on any session without
-# refitting anything. That makes them usable next to the monitoring statistics as
-# continuous inputs, which is the form the caveat two sections up recommends.
+# 每列都将近期窗口与其前一个窗口比较，合起来相当于前述分布特征族的滚动版。每个交易日都能读取，无须重估模型。因此它们能和监测统计量一起作为连续输入，这也是前两节讨论校准局限时建议的使用方式。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **A single-break test and a segmentation answer different questions.**
-#    Zivot-Andrews tests a hypothesis and estimates one date; a segmentation minimises a
-#    cost and returns as many dates as the penalty or the requested count allows. Neither
-#    reports the true number of breaks, because neither has a notion of one.
-# 2. **A break detected on the full sample is not a feature.** Refit the detector forward
-#    through the sample so that every value is computable from what preceded it, and
-#    expect the causal column to be coarser and to revise itself as history accumulates.
-# 3. **CUSUM and MOSUM trade memory against readability.** The cumulative statistic keeps
-#    every deviation and therefore never resets; the moving one forgets outside its window
-#    and stays readable for the next break. Both need a reference period that is fixed
-#    rather than re-estimated, or they are not causal.
-# 4. **Five families cover the ways two windows can differ**: where they sit, how spread
-#    out they are, what shape they have, how each value depends on the last, and whether a
-#    free detector agrees the boundary is where the change is. A detector that reads only
-#    one family can only see the breaks that family is sensitive to.
-# 5. **A learned detector inherits its definition of a break from its labels.** Trained on
-#    constructed examples it separates constructed examples; on market windows the same
-#    model returns a probability whose threshold means nothing, while the underlying
-#    statistics still rank the windows sensibly.
+# ## 要点回顾
 #
-# **Known limitations.** The classification section trains and evaluates on the same
-# constructed distribution, so its cross-validated score bounds nothing about market data.
-# The causal feature refits quarterly, which is a cost decision rather than a statistical
-# one, and a break occurring just after a refit is invisible for up to a quarter. And the
-# monitoring statistics are drawn without decision thresholds: the level at which a
-# crossing should trigger action depends on how much a false alarm costs, which is a
-# question this notebook does not have the information to answer.
+# 1. **单突变检验与分段回答不同问题。** Zivot-Andrews 检验一个假设并估计一个日期；分段则最小化成本，依据惩罚或指定数量返回多个日期。两者都没有对「真实突变数」作出估计，因为该量不在它们的定义中。
+# 2. **全样本检测到的突变不能直接作为特征。** 沿样本时间向前重估，确保每个值都能用当时此前的信息计算。与事后结果相比，这种特征更粗，并会随历史增多而修订。
+# 3. **CUSUM 与 MOSUM 在记忆长度与后续可读性之间取舍。** 累计统计量保留每一次偏差，永不自动复位；移动和舍弃窗口外的数据，因而仍易识别下一次突变。两者都应使用预先固定的参考期，不能不断事后重估基准，才能保持本例要求的因果口径。
+# 4. **五个特征族覆盖两窗口差异的不同方面**：两个窗口的位置、离散程度、分布形状、相邻值依赖，以及自由选择的变点是否落在候选边界。只看一族的检测器，只能识别该族敏感的突变。
+# 5. **学习型检测器从标签继承突变定义。** 在合成例子上训练，就善于区分合成例子。迁移到市场窗口，同一模型给出的概率门槛可能不再有意义，但底层统计量仍可为各窗口排出有意义的次序。
 #
-# **Previous**: `01_visual_diagnostics` for stationarity testing.
-# **Next**: `03_fractional_differencing` for reaching stationarity without discarding the
-# level.
+# **已知限制。** 分类部分在同一种合成分布上训练与评估，交叉验证分数无法给出市场表现的界限。因果特征按季重估，是为了控制成本；若突变恰在重估后发生，最多可能一个季度都看不见。此外，监测图没有决策阈值：越线达到何种程度应采取行动，取决于误报的成本，本笔记本没有足够信息给出答案。
+#
+# **上一篇**：`01_visual_diagnostics` 讲解平稳性检验。
+# **下一步**：`03_fractional_differencing` 介绍如何实现平稳化，同时保留序列的
+# 水平信息。

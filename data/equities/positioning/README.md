@@ -1,18 +1,21 @@
-# Equity Positioning: 13F + Form 4
+<a id="equity-positioning-13f--form-4"></a>
 
-SEC regulatory filings that capture **positions** and **insider activity**
-at the equity level. All data is public domain (SEC EDGAR). Respect the
-10 req/sec rate limit via a descriptive `User-Agent` — downloaders here
-handle this automatically.
+# 股票持仓与交易披露：13F 和 Form 4
 
-## Datasets
+这些 SEC 监管申报记录的是单只股票的**持仓情况**与**内部人交易活动**。原说明将这些 SEC EDGAR 数据列为公有领域。下载时应使用能说明请求者身份的 `User-Agent`，并遵守每秒 10 次请求的上限；本目录的下载器会自动处理。
 
-| Dataset | Filing | Universe | Script | Loader(s) |
+<a id="datasets"></a>
+
+## 数据集
+
+| 数据集 | 申报表 | 覆盖范围 | 脚本 | 加载方式 |
 | --- | --- | --- | --- | --- |
-| Institutional holdings | 13F | Curated 10 managers (per-cik) or full universe (bulk) | `13f_download.py` | `load_institutional_holdings_13f`, `load_13f_stock_features`, `load_13f_edges`, `load_13f_bulk_holdings` |
-| Insider transactions | Form 4 | User-chosen tickers | `form4_download.py` | Raw XML — read directly via `pathlib` (see Ch4 NB 03) |
+| 机构持仓 | 13F | 选定的 10 家投资管理机构（按 CIK 获取）或所有机构（批量获取） | `13f_download.py` | `load_institutional_holdings_13f`、`load_13f_stock_features`、`load_13f_edges`、`load_13f_bulk_holdings` |
+| 内部人交易 | Form 4 | 用户选定的股票代码 | `form4_download.py` | 原始 XML，使用 `pathlib` 直接读取（见第 4 章笔记本 03） |
 
-## Download Commands
+<a id="download-commands"></a>
+
+## 下载命令
 
 ```bash
 # === 13F (institutional holdings) ===
@@ -32,7 +35,18 @@ uv run python data/equities/positioning/form4_download.py --ticker TSLA --count 
 uv run python data/equities/positioning/form4_download.py --ticker TSLA,AAPL,MSFT --count 10
 ```
 
-## Directory Layout
+<!-- ml4t-zh-fence:c054eec520f98b07 -->
+**代码注释（中文对照）**
+
+- 第 1 行：=== 13F（机构持仓）===
+- 第 3 行：按 CIK 下载（默认）：选定的 10 家投资管理机构，每家最近 4 份 13F-HR 申报
+- 第 8 行：批量模式：选择一个或多个季度申报窗口（使用 SEC 的季度标记）
+- 第 12 行：=== Form 4（内部人交易）===
+<!-- /ml4t-zh-fence -->
+
+<a id="directory-layout"></a>
+
+## 目录结构
 
 ```
 $ML4T_DATA_PATH/equities/positioning/
@@ -50,7 +64,29 @@ $ML4T_DATA_PATH/equities/positioning/
     └── {TICKER}/{accession}.xml             # Raw Form 4 insider filings
 ```
 
-## Loading
+<!-- ml4t-zh-fence:5b3fb01a32b09c6c -->
+**围栏内容（中文对照）**
+
+```text
+$ML4T_DATA_PATH/equities/positioning/
+├── 13f/
+│   ├── institutional_holdings.parquet       # 按 CIK 存放：原始持仓（选定的 10 家投资管理机构）
+│   ├── institution_stock_edges.parquet      # 按 CIK 存放：从机构指向股票的持股关系边
+│   ├── stock_features.parquet               # 按 CIK 存放：股票层面的特征
+│   ├── coownership_matrix.npy               # 按 CIK 存放：股票之间两两相似度
+│   ├── coownership_stocks.txt               # 按 CIK 存放：矩阵行列对应的 CUSIP 证券标识符
+│   └── bulk/
+│       └── {YYYYQN}/
+│           ├── institutional_holdings.parquet   # 批量模式：整个申报窗口中的全部标的（约 3M 行）
+│           └── bulk_13f.zip                     # 缓存的 SEC 原始 ZIP 压缩包
+└── form4/
+    └── {TICKER}/{accession}.xml             # 原始 Form 4 内部人申报
+```
+<!-- /ml4t-zh-fence -->
+
+<a id="loading"></a>
+
+## 加载
 
 ```python
 from data import (
@@ -69,13 +105,21 @@ edges = load_13f_edges()
 q3_2024 = load_13f_bulk_holdings("2024Q3")
 ```
 
-The holdings schema preserves both SEC dates: `report_date` is the quarter-end
-position date and `filing_date` is when the filing became public.
+<!-- ml4t-zh-fence:a5f4a634379dbb3b -->
+**代码注释（中文对照）**
 
-## Consumers
+- 第 8 行：按 CIK 读取 13F（选定的投资管理机构）
+- 第 13 行：批量读取 13F（一个季度的全部机构）
+<!-- /ml4t-zh-fence -->
 
-- **Ch4 NB 03** — Form 4 insider-transaction parsing
-- **Ch4 NB 05** — Full-universe 13F analysis via `--mode bulk`
-- **Ch10 NB 02** — Asset embeddings from 13F holdings
-- **Ch22 NB 07** — Institutional ownership graph + crowding signals
-- **Ch23** — `09_knowledge_graph_features`, `05_institutional_holdings_kg`, `04_rag_comparison_benchmark`
+持仓数据同时保留 SEC 的两个日期。`report_date` 是季末持仓的所属日期，`filing_date` 是这份申报实际对外公开的日期。
+
+<a id="consumers"></a>
+
+## 使用这些数据的示例
+
+- **第 4 章笔记本 03**：解析 Form 4 内部人交易记录。
+- **第 4 章笔记本 05**：通过 `--mode bulk` 分析全部机构的 13F 持仓。
+- **第 10 章笔记本 02**：从 13F 持仓学习资产的嵌入表示。
+- **第 22 章笔记本 07**：构建机构持股图谱和交易拥挤度信号。
+- **第 23 章**：`09_knowledge_graph_features`、`05_institutional_holdings_kg`、`04_rag_comparison_benchmark`。

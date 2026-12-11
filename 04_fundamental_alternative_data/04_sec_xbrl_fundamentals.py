@@ -103,6 +103,13 @@
 # uv run python data/equities/fundamentals/xbrl_download.py --ciks 320193
 # ```
 #
+# <!-- ml4t-zh-fence:fa95fc4f17bd1c69 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：20 只美国大盘股 × 2022–2024 年 × 11 个标准概念（约 2–3 分钟）
+# - 第 4 行：自定义年份范围或 CIK 列表
+# <!-- /ml4t-zh-fence -->
+#
 # 如果找不到 parquet 文件，加载器会抛出 `DataNotFoundError` 并给出完整的补救命令。笔记本内部不会悄悄发送 HTTP 请求。
 #
 # <a id="cross-references"></a>

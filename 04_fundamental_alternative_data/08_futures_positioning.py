@@ -54,6 +54,13 @@
 # python data/etfs/market/download.py --symbol SPY                      # the price series
 # ```
 #
+# <!-- ml4t-zh-fence:488e3e4639ed3584 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：本笔记本使用的品种子集
+# - 第 2 行：配套的价格序列
+# <!-- /ml4t-zh-fence -->
+#
 # <a id="cross-references"></a>
 #
 # ## 相关资料

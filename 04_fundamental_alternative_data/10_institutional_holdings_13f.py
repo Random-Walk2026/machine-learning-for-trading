@@ -14,59 +14,58 @@
 # ---
 
 # %% [markdown]
-# # Institutional Holdings from SEC 13F Bulk Data
+# <a id="institutional-holdings-from-sec-13f-bulk-data"></a>
 #
-# **Chapter 4: Fundamental and Alternative Data**
-# **Docker image**: `ml4t`
-# **Section Reference**: Section 4.1 (The Point-in-Time Pipeline)
+# # 利用 SEC 13F 批量数据分析机构持仓
 #
-# ## Purpose
+# **第 4 章：基本面数据与另类数据**
+# **Docker 镜像**：`ml4t`
+# **对应小节**：第 4.1 节（构建符合历史时点的数据流程）
 #
-# Notebook 02 read one manager's Form 13F through a library. This one reads all of them. The SEC
-# publishes every quarter's filings as a single archive: several million positions from around
-# seven thousand managers, which is the whole institutional cross-section of the US equity market
-# in one file, free.
+# <a id="purpose"></a>
 #
-# Working at that scale changes what the exercise is about. A single filing can be read and
-# sanity-checked by eye; seven thousand cannot, and among them are filers who transposed a
-# column, reported in the wrong unit, or spelled a company's name in a way no other filer used.
-# Most of this notebook is the screening that has to happen before an aggregate over the file
-# means anything: every one of those errors reaches a ranking intact, and none of them announces
-# itself.
+# ## 目的
 #
-# ## Learning Objectives
+# 笔记本 02 通过现成的库读取一位管理机构的 Form 13F，本篇则读取全部机构。SEC 将每季申报打成一个归档包，包含约七千家管理机构的数百万条持仓。一份免费文件，就能看到美国股票市场整个机构持仓横截面。
 #
-# After completing this notebook, you will be able to:
+# 规模扩大后，任务的重心随之改变。一份申报可以靠肉眼核对，七千份却不行。其中会有人填反列、用错单位，或将公司名称写成其他申报人都没用过的形式。本篇的大部分工作，是在全表汇总之前筛查数据：以上错误都能原封不动地进入排名，而且没有一个会主动提醒你。
 #
-# - Load a quarter of the SEC's bulk 13F archive and identify the columns that make a position
-#   row unique.
-# - Select one filing per manager per quarter when the archive holds originals, amendments and
-#   two report periods at once.
-# - Detect filings whose reported values are in the wrong unit, using a quantity the filing
-#   itself makes checkable, and account for what screening them out removes.
-# - Aggregate positions across managers on an identifier rather than on a name.
-# - Measure how widely a stock is held and read that as a crowding proxy with its limits stated.
-# - Build the two edge sets a holdings graph needs, and say which artifact a downstream notebook
-#   should actually read.
+# <a id="learning-objectives"></a>
 #
-# ## Prerequisites
+# ## 学习目标
 #
-# One quarter of the bulk archive, about 80 MB:
+# 学完本笔记本，你将能够：
+#
+# - 加载 SEC 13F 批量归档的一个季度，并识别能唯一确定一条持仓记录的列。
+# - 当归档中同时含有初始申报、修正申报甚至两个报告期时，为每家管理机构每季选一份申报。
+# - 用申报记录自身可检验的量发现价值单位可能有误的文件，报告筛除它们造成的影响。
+# - 按证券标识符而非名称跨机构汇总持仓。
+# - 衡量一只股票被持有的广度，将其解读为拥挤度的代理指标，并说明局限。
+# - 构建持仓关系图所需的两类边，说明下游笔记本实际该读取哪个数据产物。
+#
+# <a id="prerequisites"></a>
+#
+# ## 先修知识
+#
+# 一个季度的批量归档约为 80 MB：
 #
 # ```bash
 # python data/equities/positioning/13f_download.py --mode bulk --quarters 2024Q3
 # ```
 #
-# ## Cross-References
+# <a id="cross-references"></a>
 #
-# - **Upstream**: `data/equities/positioning/13f_download.py --mode bulk` (SEC quarterly data sets)
-# - **Related**: [`02_sec_filing_explorer`](02_sec_filing_explorer.ipynb) (one manager's 13F through a library)
-# - **Downstream**: `22_rag_financial_research/07_institutional_holdings_graph.py`, which reads
-#   the canonical edge artifact through `load_13f_edges` rather than rebuilding it
+# ## 相关资料
 #
-# **Data source**: https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets
+# - **上游来源**：`data/equities/positioning/13f_download.py --mode bulk`（SEC 季度数据集）
+# - **相关示例**：[`02_sec_filing_explorer`](02_sec_filing_explorer.ipynb)（通过现成的库读取单个机构的 13F）
+# - **后续示例**：`22_rag_financial_research/07_institutional_holdings_graph.py` 通过 `load_13f_edges` 读取标准边表，无须在下游重新构建
+#
+# **数据来源**：https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets
 
 # %%
+# 中文说明
+# 使用 SEC 13F 批量数据分析机构持仓，研究大型管理机构及共同持有网络。
 """Institutional Holdings from SEC 13F Bulk Data - analyze top managers and ownership networks."""
 
 import plotly.express as px
@@ -76,53 +75,53 @@ from data import load_13f_bulk_holdings
 from utils.style import COLORS, show_plotly_with_alt
 
 # %% [markdown]
-# The two screening bounds below are the settings that decide which filings are believed. They
-# bracket the price of a share of anything a 13F can report: a stock trading under a dollar is
-# not in a 13F portfolio at a material size, and nothing trades above ten thousand dollars a
-# share except a handful of names that do not move a total. A filing whose positions imply a
-# price outside that bracket has reported its values in a different unit from everyone else.
+# 下方两条筛选边界决定哪些申报可信。它们框定 13F 证券每股价格的合理范围：低于一美元的股票通常不太可能以较大金额出现在 13F 组合中；高于一万美元的股票则极少，不足以显著改变总体结果。若一份申报的持仓隐含价格超出这个区间，说明其金额可能使用了与其他申报不同的单位。
 
 # %% tags=["parameters"]
-QUARTER = "2024Q3"  # SEC filing-window label; a Q3 window spans 1 September to 30 November
-TOP_N = 500  # managers carried into the holdings analysis, ranked by reported value
-MIN_IMPLIED_PRICE = 1.0  # a filing implying less than this per share is screened out
-MAX_IMPLIED_PRICE = 10_000.0  # and so is one implying more
-MIN_SHARED_MANAGERS = 5  # managers two stocks must share before they get a co-ownership edge
-CO_OWNERSHIP_UNIVERSE = 500  # stocks entering the pairwise co-ownership pass
-THRESHOLD_GRID = [5, 50, 100, 150, 200, 250, 300, 350]  # thresholds the edge density is measured at
+QUARTER = "2024Q3"  # SEC 申报窗口标签；Q3 窗口从 9 月 1 日到 11 月 30 日
+TOP_N = 500  # 按申报价值排名后，纳入持仓分析的管理机构数
+MIN_IMPLIED_PRICE = 1.0  # 隐含每股价格低于该值的申报将被筛除
+MAX_IMPLIED_PRICE = 10_000.0  # 隐含每股价格高于此值的也筛除
+MIN_SHARED_MANAGERS = 5  # 两只股票至少要有这么多共同持有的机构，才建立共同持有边
+CO_OWNERSHIP_UNIVERSE = 500  # 进入两两共同持有分析的股票数
+THRESHOLD_GRID = [5, 50, 100, 150, 200, 250, 300, 350]  # 衡量边密度时试用的阈值
 
 # %% [markdown]
-# ## 1. The archive
+# <a id="1-the-archive"></a>
 #
-# The downloader parses the SEC's quarterly zip once and writes one parquet per quarter. Each row
-# is one position in one filing.
+# ## 1. 归档数据
 #
-# | Column | Meaning |
+# 下载器将 SEC 的季度 zip 解析一次，每季写成一个 parquet 文件。每一行表示一份申报中的一项持仓。
+#
+# | 列 | 含义 |
 # | --- | --- |
-# | `cik` | The manager's Central Index Key, which identifies the filer permanently |
-# | `accession_no` | The filing's own identifier; a manager may have several in one window |
-# | `cusip` | The security's identifier, and the only reliable key for a holding |
-# | `issuer` | The company name **as that filer typed it** |
-# | `value_thousands` | The reported dollar value of the position |
-# | `shares` | The reported number of shares |
-# | `filing_date` | The date the filing reached EDGAR |
-# | `company_name` | The manager's name as it appears on the cover page |
+# | `cik` | 管理机构的中央索引号，永久标识该申报人 |
+# | `accession_no` | 此份申报的唯一编号；同一机构在某个窗口内可能提交多份 |
+# | `cusip` | 证券标识符，也是持仓唯一可靠的连接键 |
+# | `issuer` | **由该申报人自行输入**的公司名称 |
+# | `value_thousands` | 申报中列出的头寸美元价值 |
+# | `shares` | 申报股数 |
+# | `filing_date` | 文件提交至 EDGAR 的日期 |
+# | `company_name` | 封面上列示的管理机构名称 |
 
 # %%
 holdings = load_13f_bulk_holdings(QUARTER)
 
 print(f"Positions: {len(holdings):,}")
 print(f"Filings: {holdings['accession_no'].n_unique():,}")
+# 显示文字：按 CIK 统计的管理机构数：`{holdings['cik'].n_unique():,}`
 print(f"Managers by CIK: {holdings['cik'].n_unique():,}")
+# 显示文字：按 CUSIP 统计的证券数：`{holdings['cusip'].n_unique():,}`
 print(f"Securities by CUSIP: {holdings['cusip'].n_unique():,}")
+# 显示文字：申报窗口：`{holdings['filing_date'].min()}` 至 `{holdings['filing_date'].max()}`
 print(f"Filing window: {holdings['filing_date'].min()} to {holdings['filing_date'].max()}")
 
 # %% [markdown]
-# ### A name is not a key
+# <a id="a-name-is-not-a-key"></a>
 #
-# `issuer` is free text that each filer types, so the same security arrives under many spellings.
-# Anything that groups on it will split one company into several, and the effect is worst on the
-# most widely held names, which is exactly where an ownership analysis looks.
+# ### 名称不能充当连接键
+#
+# `issuer` 是每位申报人自行输入的自由文本，同一证券可能有多种拼法。按此字段分组会将同一家公司拆成数家。受影响最重的正是最广泛持有的证券，而持仓分析往往最关心它们。
 
 # %%
 spellings = (
@@ -130,20 +129,22 @@ spellings = (
     .agg(pl.col("issuer").n_unique().alias("distinct_spellings"))
     .sort("distinct_spellings", descending=True)
 )
+# 显示文字：有多种写法的证券数：`{(spellings['distinct_spellings'] > 1).sum():,}`
 print(f"Securities with more than one spelling: {(spellings['distinct_spellings'] > 1).sum():,}")
+# 显示文字：单个证券最多有多少种写法：`{spellings['distinct_spellings'].max()}`
 print(f"Most spellings of a single security: {spellings['distinct_spellings'].max()}")
 holdings.filter(pl.col("cusip") == spellings["cusip"][0]).select("issuer").unique().head(6)
 
 # %% [markdown]
-# ## 2. Screening the filings
+# <a id="2-screening-the-filings"></a>
 #
-# ### One filing per manager
+# ## 2. 筛查申报
 #
-# A filing window catches originals, amendments, and occasionally two report periods, so a
-# manager can appear several times. The one to keep is the most recent, and *most recent* means
-# the latest filing date. An accession number looks sortable and is not: its first block is the
-# identifier of the filing agent that submitted the document, so ordering by it ranks agents
-# rather than dates.
+# <a id="one-filing-per-manager"></a>
+#
+# ### 每家管理机构保留一份申报
+#
+# 一个申报窗口会同时包含初次申报、修正申报，偶尔还有两个报告期，因此同一机构可能出现多次。保留*申报日期*最近的一份。申报文件编号看似可以排序，实则首段是递交文件的申报代理人标识。按编号排列是在排代理人，不是在排时间。
 
 # %%
 filings = (
@@ -156,25 +157,24 @@ filings = (
 )
 latest_filings = filings.group_by("cik", maintain_order=True).first()
 
+# 显示文字：窗口中的申报数：`{len(filings):,}`
 print(f"Filings in the window: {len(filings):,}")
+# 显示文字：各机构仅保留最近一份后的申报数：`{len(latest_filings):,}`
 print(f"After keeping the latest per manager: {len(latest_filings):,}")
 repeat_filers = filings.group_by("cik").len().filter(pl.col("len") > 1)
+# 显示文字：提交多份申报的管理机构数：`{len(repeat_filers):,}`
 print(f"Managers with more than one filing: {len(repeat_filers):,}")
+# 显示文字：上述机构提交的申报数：`{int(repeat_filers['len'].sum()):,}`
 print(f"Filings those managers account for: {int(repeat_filers['len'].sum()):,}")
 
 # %% [markdown]
-# ### Filings whose numbers do not go together
+# <a id="filings-whose-numbers-do-not-go-together"></a>
 #
-# The SEC changed the value field from thousands of dollars to whole dollars, and the column name
-# in this archive still carries the old convention. Filers did not all move at once, and share
-# counts are misreported too, so a filing can be wrong in either of its two numeric columns.
+# ### 数字之间不自洽的申报
 #
-# Which of them is wrong is not determinable from the file, and it does not need to be. The two
-# columns constrain each other: value divided by shares is a price per share, and a price has a
-# knowable range whatever units the two sides were meant to be in. A filing whose positions imply
-# a price outside that range is internally inconsistent, and that is enough to set it aside. The
-# median across a filing's positions is what makes the test robust to one bad row in an otherwise
-# sound filing.
+# SEC 曾将价值字段的单位从千美元改为美元，归档中的列名却仍沿用旧习惯。不同申报人并未同时完成过渡，股数也可能错报，因此两个数值字段中的任一个都可能出错。
+#
+# 单凭文件无法判断到底哪一列错了，筛查时也无须先搞清这一点。两列互为约束：金额除以股数应为每股价格，无论本想使用什么单位，股价总有可知的合理范围。若整份申报的持仓隐含价格超出范围，足以说明内部矛盾，可先搁置。使用该份申报所有持仓的中位数，可以避免因一条坏记录误伤整份正常申报。
 
 # %%
 implied_prices = (
@@ -193,16 +193,21 @@ too_high = screened.filter(pl.col("median_implied_price") > MAX_IMPLIED_PRICE)
 too_low = screened.filter(pl.col("median_implied_price") < MIN_IMPLIED_PRICE)
 no_price = screened.filter(pl.col("median_implied_price").is_null())
 
+# 显示文字：通过筛查的申报：共 `{len(screened):,}` 份，保留 `{len(kept):,}` 份
 print(f"Filings kept: {len(kept):,} of {len(screened):,}")
+# 显示文字：隐含每股价格超过 `{MAX_IMPLIED_PRICE:,.0f}` 美元：`{len(too_high):,}` 份，申报价值 `{too_high['reported_value'].sum() / 1000000000000.0:.2f}` 万亿美元
 print(
     f"  implying more than ${MAX_IMPLIED_PRICE:,.0f} a share: {len(too_high):,}, carrying ${too_high['reported_value'].sum() / 1e12:.2f}T"
 )
+# 显示文字：隐含每股价格低于 `{MIN_IMPLIED_PRICE:,.0f}` 美元：`{len(too_low):,}` 份，申报价值 `{too_low['reported_value'].sum() / 1000000000000.0:.2f}` 万亿美元
 print(
     f"  implying less than ${MIN_IMPLIED_PRICE:,.0f} a share: {len(too_low):,}, carrying ${too_low['reported_value'].sum() / 1e12:.2f}T"
 )
+# 显示文字：完全未申报股数：`{len(no_price):,}` 份，申报价值 `{no_price['reported_value'].sum() / 1000000000000.0:.2f}` 万亿美元
 print(
     f"  reporting no shares at all: {len(no_price):,}, carrying ${no_price['reported_value'].sum() / 1e12:.2f}T"
 )
+# 显示文字：筛查前的申报价值合计：`{total_value / 1000000000000.0:.2f}` 万亿美元
 print(f"Total reported value before screening: ${total_value / 1e12:.2f}T")
 screened.filter(~pl.col("believable")).sort("reported_value", descending=True).head(5).select(
     "company_name",
@@ -212,16 +217,11 @@ screened.filter(~pl.col("believable")).sort("reported_value", descending=True).h
 )
 
 # %% [markdown]
-# The two failures are different sizes and different problems. A handful of filings imply prices
-# in the tens of thousands of dollars a share and carry trillions of reported value between them,
-# which is enough to put a small trust company above Vanguard in an unscreened ranking by size.
-# Several hundred more imply prices below a dollar; they are numerous and carry almost nothing, so
-# they distort a count of managers rather than a total. Reporting both, separately, is what lets a
-# reader decide whether the screen was the right one, and looking at a few of each is what
-# suggests where the error is - which the file itself never states.
+# 高低两端的错误规模不同，影响的指标也不同。少数申报隐含每股数万美元，申报总值合计数万亿美元，足以在未经筛查的规模榜上让小型信托公司的名次超过 Vanguard。另有数百份隐含每股低于一美元，文件多但总值很小，主要扭曲管理机构家数。分别报告两端，读者才能判断筛选是否恰当；各抽几份查看，可以推测错在哪里，文件本身不会明说。
 
 # %%
 top_managers = kept.sort("reported_value", descending=True).head(TOP_N)
+# 显示文字：排名前 `{TOP_N}` 家管理机构的 13F 股票申报价值合计：`{top_managers['reported_value'].sum() / 1000000000000.0:.1f}` 万亿美元
 print(
     f"Reported 13F equity value across the top {TOP_N} managers: ${top_managers['reported_value'].sum() / 1e12:.1f}T"
 )
@@ -232,21 +232,18 @@ top_managers.head(15).select(
 )
 
 # %% [markdown]
-# A 13F reports long positions in US-listed equities and the options on them. It is not assets
-# under management: a manager's bonds, cash, private holdings and non-US listings are all absent,
-# and a short book is absent too. "Reported 13F value" is the phrase to use for these figures,
-# and the distinction matters most for exactly the managers at the top of this table, whose
-# non-equity businesses are large.
+# 13F 披露的是美国上市股票及其期权的多头持仓。管理机构另有债券、现金、私募持仓、境外挂牌证券及空头，这些均不在表中。因此应称「13F 申报价值」，不能当作管理资产总额。对于排名靠前、非股票业务也很庞大的管理机构，这个区别尤其重要。
 
 # %% [markdown]
-# ## 3. What the top managers hold
+# <a id="3-what-the-top-managers-hold"></a>
 #
-# Restricting the position rows to the filings that survived screening gives the panel every
-# aggregate below is computed on. Grouping is on CUSIP, with one spelling of the name carried
-# through for legibility.
+# ## 3. 最大的管理机构持有哪些证券？
+#
+# 只取通过筛查的申报所对应的持仓行，就得到以下全部汇总所用的面板。按 CUSIP 分组，另带一种名称写法供阅读。
 
 # %%
 top_holdings = holdings.join(top_managers.select("accession_no"), on="accession_no", how="semi")
+# 显示文字：排名前 `{TOP_N}` 家机构的持仓数：`{len(top_holdings):,}`
 print(f"Positions held by the top {TOP_N} managers: {len(top_holdings):,}")
 
 by_security = (
@@ -266,18 +263,17 @@ by_security.head(15).select(
 )
 
 # %% [markdown]
-# ### Breadth and size are different questions
+# <a id="breadth-and-size-are-different-questions"></a>
 #
-# The number of managers holding a security says how widely it is owned; the aggregate value says
-# how much is in it, and the two are only loosely related. Among the most widely held names below,
-# securities sitting within a few managers of each other differ by several times in the value
-# behind them. Crowding, in the sense that matters when everyone reaches for the exit at once, is
-# the breadth measure; size is what decides how much has to go through the exit.
+# ### 持仓广度与持仓规模回答不同的问题
+#
+# 持有某证券的机构数说明持有面有多广，总市值说明投入了多少资金，两者只有松散联系。下列广泛持有的证券中，有些持有人只差几家，总金额却相差数倍。当所有人同时想卖出时，反映拥挤程度的是持有广度，决定有多少资金需要退出的则是金额。
 
 # %%
 breadth_leaders = by_security.head(15).with_columns(
-    pl.col("managers_holding").cast(pl.Int64)  # a uint reads as categorical and loses the scale
+    pl.col("managers_holding").cast(pl.Int64)  # 无符号整数会被识别为类别，数值刻度随之丢失
 )
+# 显示文字：持有机构数量相近的证券，其申报市值可相差数倍
 fig = px.bar(
     breadth_leaders.to_pandas(),
     x="issuer",
@@ -292,6 +288,7 @@ fig = px.bar(
     color_continuous_scale=[COLORS["silver_muted"], COLORS["blue"]],
 )
 fig.update_layout(xaxis_tickangle=45, margin=dict(b=150, r=120), height=520)
+# 显示文字：柱状图展示持有人最广的十五只证券，按持有机构数排序，柱高表示申报总价值。即便持有机构数量接近，柱高仍可相差数倍。
 show_plotly_with_alt(
     fig,
     "Bar chart of the fifteen most widely held securities, ordered by the number of managers "
@@ -300,31 +297,31 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# **What breadth does not measure.** A manager holding a hundred dollars of a stock counts the
-# same as one holding a billion, and an index fund holds nearly everything, so the top of a
-# breadth ranking is partly a list of index constituents. Weighting by position value, or
-# restricting to managers whose portfolios are concentrated, are the two usual corrections, and
-# both are choices a reader should make deliberately rather than inherit.
+# **广度衡量不到什么？** 持有某只股票一百美元与持有十亿美元的机构，各算一个持有人。指数基金又几乎持有所有成分股，所以广度排名前列部分反映的只是指数成分资格。常见调整有两种：按持仓价值加权，或只看组合较集中的机构。选择哪一种，应根据目的明确决定。
 
 # %% [markdown]
-# ## 4. Ownership as a graph
+# <a id="4-ownership-as-a-graph"></a>
 #
-# Two edge sets come out of a holdings panel, and Chapter 23's graph models consume both. The
-# **manager to security** edges are bipartite, one per position, weighted by value. The
-# **security to security** edges connect two stocks whenever enough managers hold both, which is
-# what lets a signal on one name propagate to its co-owned peers.
+# ## 4. 用图表示持仓关系
+#
+# 持仓面板可生成两组边，第 23 章的图模型都会使用。**管理机构到证券**是二部图的边，每项持仓一条，按价值加权。**证券到证券**的边则连接被足够多共同机构持有的两只股票，使某只证券上的信号能够传播至与它共同持有的证券。
 
 # %%
 manager_edges = top_holdings.group_by("cik", "company_name", "cusip").agg(
     pl.col("issuer").mode().first().alias("issuer"),
     pl.col("value_thousands").sum().alias("position_value"),
 )
+# 显示文字：从管理机构到证券的边数：`{len(manager_edges):,}`
 print(f"Manager-to-security edges: {len(manager_edges):,}")
 manager_edges.head(5)
 
 
 # %%
 def co_ownership_edges(positions: pl.DataFrame, min_shared: int, universe_cap: int) -> pl.DataFrame:
+    # 中文说明
+    # 两两检查证券对，至少有 `min_shared` 家管理机构共同持有才建立边。
+    #
+    # 这一遍计算量随证券数量呈平方增长，因此仅取持有人最广的前 `universe_cap` 只，不遍历整个横截面。
     """Securities held by at least `min_shared` managers in common, pairwise.
 
     The pass is quadratic in the number of securities, so it runs over the `universe_cap`
@@ -372,29 +369,35 @@ def co_ownership_edges(positions: pl.DataFrame, min_shared: int, universe_cap: i
 
 # %%
 co_owned = co_ownership_edges(top_holdings, MIN_SHARED_MANAGERS, CO_OWNERSHIP_UNIVERSE)
-# The universe is the cap or the number of securities available, whichever is smaller; using the
-# cap where it exceeds what is there would divide by pairs that were never considered.
+# 证券池大小取上限与实际可用证券数二者中的较小值。若实际数量不足仍按上限计算，会把根本未考虑的证券对计入分母。
 universe = min(CO_OWNERSHIP_UNIVERSE, top_holdings["cusip"].n_unique())
 possible_pairs = universe * (universe - 1) // 2
 
+# 显示文字：纳入配对分析的证券数：`{universe:,}`
 print(f"Securities in the pairwise pass: {universe:,}")
+# 显示文字：已考察证券对数：`{possible_pairs:,}`
 print(f"Pairs considered: {possible_pairs:,}")
+# 显示文字：至少有 `{MIN_SHARED_MANAGERS}` 家共同持有人时的边数：`{len(co_owned):,}`
 print(f"Edges at {MIN_SHARED_MANAGERS} or more shared managers: {len(co_owned):,}")
+# 显示文字：生成图的密度：`{len(co_owned) / possible_pairs:.1%}`
 print(f"Density of the resulting graph: {len(co_owned) / possible_pairs:.1%}")
 
 # %% [markdown]
-# ### The density is the first thing to look at
+# <a id="the-density-is-the-first-thing-to-look-at"></a>
 #
-# A graph in which every pair is connected carries no information, whatever the edges are called.
-# The threshold above was chosen as a round number rather than from the data, and the distribution
-# of shared-manager counts says what a round number was always going to miss.
+# ### 先看图的密度
+#
+# 如果每对证券都相连，那么无论怎样命名这些边，它们都无法区分任何关系。上面的阈值只是选了一个整数，并非根据数据选择。共同持有人数的分布会显示这种取整式选法忽略了什么。
 
 # %%
 shared_counts = co_ownership_edges(top_holdings, 0, universe)["shared_managers"]
+# 显示文字：两只样本证券的共同持有人数，第十百分位：`{shared_counts.quantile(0.1):.0f}`
 print(
     f"Managers two of these securities share, at the tenth percentile: {shared_counts.quantile(0.1):.0f}"
 )
+# 显示文字：中位数：`{shared_counts.median():.0f}`
 print(f"Median: {shared_counts.median():.0f}")
+# 显示文字：任意一对证券之间的最小重合数：`{shared_counts.min():,}`
 print(f"Smallest overlap between any two: {shared_counts.min():,}")
 
 density = pl.DataFrame(
@@ -419,6 +422,7 @@ fig = px.line(
     color_discrete_sequence=[COLORS["blue"]],
 )
 fig.update_layout(height=380, yaxis_tickformat=".0%")
+# 显示文字：折线图展示共同持有人数门槛与获连接证券对占比之间的关系。大部分范围内占比都是百分之百，直到门槛超过两百家共同机构，曲线才陡降。
 show_plotly_with_alt(
     fig,
     "Line chart of the share of security pairs that are connected against the number of shared "
@@ -427,11 +431,11 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ### Normalizing does not rescue it
+# <a id="normalizing-does-not-rescue-it"></a>
 #
-# The obvious repair is to divide the shared count by how widely the less-held of the two is
-# held, which is the overlap coefficient: one means every manager holding the rarer security also
-# holds the other. It corrects for breadth, and here it saturates too.
+# ### 归一化也无法解决问题
+#
+# 一个直观修正是用两者中较少的持有人数作分母，以共同持有人数除之，这就是重叠系数。如果它等于一，说明持有较冷门证券的所有机构也持有另一只。它校正了广度差异，但在这里也很快饱和。
 
 # %%
 breadth = dict(zip(by_security["cusip"], by_security["managers_holding"], strict=True))
@@ -441,64 +445,43 @@ overlap = co_ownership_edges(top_holdings, 0, universe).with_columns(
         return_dtype=pl.Float64,
     )
 )
+# 显示文字：重叠系数中位数：`{overlap['overlap_coefficient'].median():.2f}`
 print(f"Median overlap coefficient: {overlap['overlap_coefficient'].median():.2f}")
+# 显示文字：系数超过 0.9 的证券对占比：`{(overlap['overlap_coefficient'] > 0.9).mean():.1%}`
 print(f"Share of pairs above 0.9: {(overlap['overlap_coefficient'] > 0.9).mean():.1%}")
 overlap.sort("overlap_coefficient", descending=True).head(5).select(
     "issuer_a", "issuer_b", "shared_managers", pl.col("overlap_coefficient").round(3)
 )
 
 # %% [markdown]
-# The pairs at the top of that list are not economically related to each other. They are ordinary
-# index constituents, and what the edge says is that the same large managers hold both, because
-# those managers hold the index.
+# 名单最上方的证券对未必有经济上的关联。它们只是普通的指数成分股，边表明持有指数的同一批大型机构同时持有两者。
 #
-# The universe is the reason, and it was chosen two cells earlier: the five hundred most widely
-# held securities, held by the five hundred largest managers, are the securities and the managers
-# for which co-ownership is nearly universal by construction. A discriminating version of this
-# graph needs a universe that was not selected on breadth, or managers whose portfolios are
-# concentrated rather than index-tracking. Building the edges is easy; making them mean something
-# is a question about which slice of the file they are built from.
+# 原因出在前两个单元所选的证券池。由最大的五百家机构持有、又是持有人最广的五百只证券，本来就几乎处处共同持有。要构建有区分度的图，可以选不按持有人广度预筛的证券池，或只看投资集中、而非跟踪指数的机构。建边很简单，边有没有含义，取决于从归档中选了哪部分数据。
 #
-# The edges here are illustrative. `22_rag_financial_research/07_institutional_holdings_graph.py`
-# reads the canonical artifact through `load_13f_edges`, which the downloader builds over the
-# curated multi-quarter panel rather than over one quarter of the bulk file.
+# 此处的边仅作演示。`22_rag_financial_research/07_institutional_holdings_graph.py` 通过 `load_13f_edges` 读取标准数据产物，供其使用的下载器根据经整理的多季度面板构建边，并非只用批量归档的一个季度。
 
 # %% [markdown]
-# ## 5. Bulk archive against live filings
+# <a id="5-bulk-archive-against-live-filings"></a>
 #
-# The two ingestion paths answer different questions, and the difference is timing.
+# ## 5. 批量归档与实时申报
 #
-# | Mode | Source | Scope | Answers |
+# 两种获取方式回答不同问题，主要差别在信息抵达的时间。
+#
+# | 模式 | 来源 | 范围 | 回答的问题 |
 # | --- | --- | --- | --- |
-# | `--mode bulk` | The quarterly zip | Every filer, one quarter | What did the whole institutional cross-section hold? |
-# | `--mode per-cik` | The submissions API and each filing's XML | A named list of managers, many quarters | How has this manager's book changed? |
+# | `--mode bulk` | 季度压缩包 | 一个季度的全体申报人 | 整个机构横截面持有哪些证券？ |
+# | `--mode per-cik` | Submissions API 与逐份申报的 XML | 指定管理机构的多个季度 | 这家机构的组合如何变化？ |
 #
-# A quarter's positions are reported as of the quarter end and are due forty-five days later, so
-# the newest position in a filing is at least six weeks old when it becomes public. The bulk
-# archive is assembled after the filing window closes, which adds several weeks more. Anything
-# that depends on reacting to a disclosure reads the individual filings from EDGAR as they land,
-# which is public information the moment it is submitted; the bulk file is for the cross-section,
-# not for the reaction.
+# 季度持仓以季末为准，申报期限为四十五天后，因此按这一披露节奏，公众获悉时最新仓位也已是至少约六周前的情况。批量归档在申报窗口关闭后才整理，又多出几周。若策略需要响应披露，应在个别文件提交 EDGAR 并成为公开信息时立即读取。批量文件适合研究横截面，无法用于模拟即时反应。
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. Group on the identifier, never on the name. A filer types the issuer name and thousands of
-#    securities in this archive carry more than one spelling, with the most widely held names
-#    carrying the most. A ranking built on names is wrong worst exactly where it is read.
-# 2. A bulk regulatory file is not clean because it is official. A few filings are internally
-#    inconsistent and they land at the top of any ranking by size. The filing supplies its own
-#    check without needing to know which of its columns is wrong: value divided by shares is a
-#    price, and a price has a knowable range.
-# 3. Say what a screen removed. Reporting the number of filings and the share of the total value
-#    dropped is what separates a screen from a quiet deletion.
-# 4. An accession number is not a timestamp. Its leading block identifies the filing agent, so
-#    ordering by it ranks agents. Use the filing date.
-# 5. Breadth and size are different measures of institutional interest and rank differently.
-#    Breadth is the crowding proxy, and it weights a hundred-dollar position the same as a
-#    billion-dollar one, which is the correction to make before acting on it.
-# 6. Report a graph's density before believing its edges. Among widely held securities held by
-#    large managers, every pair shares hundreds of holders, so any round-number threshold connects
-#    everything and normalizing by breadth saturates as well. The edge set then describes index
-#    membership. Fixing it is a question about which slice of the file the graph is built from,
-#    not about the threshold.
+# ## 要点回顾
+#
+# 1. 按标识符分组。发行人名称由申报人输入，本归档中有数千只证券不止一种写法，持有最广的证券写法也最多。按名称排名，会在读者最关注的榜单前列错得最厉害。
+# 2. 监管归档虽来自官方，仍须清洗。少数内部不一致的申报会冲上任何按规模排序的榜首。无须先知道哪一列错，文件已经提供交叉核对手段：金额除以股数等于价格，而股价有可判断的合理范围。
+# 3. 明确告诉读者筛掉了什么。报告删除的申报数及其占总价值的比例，才便于核查筛选的后果。
+# 4. 申报编号不能当时间戳。编号的首段标识申报代理人，按它排序得到的是代理人的次序。应使用申报日期。
+# 5. 持有广度与金额规模衡量机构兴趣的不同方面，排名也会不同。广度可代理拥挤度，但会将一百美元持仓与十亿美元持仓同等计数，据此行动前应处理这一局限。
+# 6. 解读边之前先报告图密度。大机构持有最广的股票彼此往往有数百名共同持有人，所以随手取个整数门槛容易把所有证券都连上，按广度归一也会饱和。这时边表主要在描述指数成分资格。要改善含义，应重新审视构图所选数据，而非单改门槛。

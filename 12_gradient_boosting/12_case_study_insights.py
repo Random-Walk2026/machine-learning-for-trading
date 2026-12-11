@@ -14,37 +14,32 @@
 # ---
 
 # %% [markdown]
-# # Case Study Insights: Gradient Boosting
+# <a id="case-study-insights-gradient-boosting"></a>
 #
-# **Docker image**: `ml4t`
+# # 案例研究比较：梯度提升
 #
-# **Purpose**: assemble the cross-case-study view of LightGBM and contrast it
-# with the linear baseline (Ch11) and the tabular deep-learning variant (TabM).
-# Per-case-study deep dives live in `case_studies/{cs}/13_model_analysis.py`;
-# this notebook is the comparative view across all nine case studies.
+# **Docker 镜像**：`ml4t`
 #
-# **Learning objectives**
+# **目的**：汇总多个案例中 LightGBM 的表现，并与第 11 章的线性基准和用于表格数据的深度学习模型 TabM 对照。每个案例的深入分析见 `case_studies/{cs}/13_model_analysis.py`；本笔记本横向比较全部九个案例。
 #
-# - For each case study, read the highest-IC GBM configuration's average daily
-#   Spearman IC with HAC interval on the primary label
-# - Compare GBM design choices - loss function, tree depth, optimal iteration
-#   count - and locate the operating regime that achieves the highest IC
-# - Inspect per-fold IC distributions and the validation to holdout decay where
-#   the holdout retrain has been run
-# - Compare full-coverage GBM and linear daily-IC point estimates without
-#   treating fold summaries as an uncertainty estimator, faceted across labels
-# - Extend the comparison across labels (horizon view) and across the
-#   classification ↔ regression metric symmetry
-# - Inspect feature-importance rank shift versus the linear baseline, per-fold rank
-#   stability, and the TabM-vs-GBM-vs-linear three-way picture
+# **学习目标**
 #
-# **Book reference**: Section 12.6 - Case study insights.
+# - 针对每个案例，查看主标签上 IC 最高的 GBM 配置，读取其日均 Spearman IC 与 HAC（异方差与自相关一致）置信区间。
+# - 比较 GBM 的损失函数、树深及最优迭代次数，找出达到最高 IC 的设置。
+# - 查看逐折 IC 分布；若已完成留出集评估所需的重新训练，还要考察从验证集到留出集的 IC 衰减。
+# - 按标签分别比较完整覆盖评估样本的 GBM 和线性模型的日均 IC 点估计，同时避免将折级汇总当作不确定性估计。
+# - 将比较扩展至不同标签（预测期限视角），并考察分类与回归指标的双向对照。
+# - 检查特征重要性相对线性基准的排名变化、各折之间排名的稳定性，以及 TabM、GBM 和线性模型的三方表现。
 #
-# **Prerequisites**: each case study's `07_gbm.py` pipeline has populated
-# `run_log/registry.db` for the GBM family. Where present, `tabular_dl.py`
-# adds TabM rows. Teaching notebooks NB01-NB11 cover the underlying techniques.
+# **对应书中章节**：第 12.6 节，案例研究洞见。
+#
+# **前置条件**：各案例的 `07_gbm.py` 流程须已将 GBM 系列的结果写入 `run_log/registry.db`。若有 `tabular_dl.py`，它还会添加 TabM 的记录。教学笔记本 NB01–NB11 介绍所用方法。
 
 # %%
+# 中文说明
+# 案例研究比较：从多个案例的注册表汇总梯度提升结果。
+#
+# 以下所有比较都只对覆盖相同数据折且评估天数相同的配置进行排名。
 """Case Study Insights: Gradient Boosting cross-case-study registry aggregation.
 
 Every comparison below ranks only configurations that covered the same folds and the
@@ -59,8 +54,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 
-# ml4t.diagnostic dlopens cudart; load torch first so its bundled CUDA
-# runtime wins. Same precedence pattern as case_studies/utils/model_analysis.py.
+# ml4t.diagnostic 通过 dlopen 加载 cudart。先加载 torch，使其自带的 CUDA 运行库优先生效。载入优先顺序与 case_studies/utils/model_analysis.py 相同。
 import torch  # noqa: F401
 from IPython.display import Markdown, display
 from matplotlib.colors import LinearSegmentedColormap
@@ -94,9 +88,7 @@ from utils.paths import get_case_study_dir
 from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, ml4t_diverging, ml4t_palette, show_with_alt
 
-# LightGBM records synthetic feature names when fitted on an array with an eval_set,
-# and sklearn then warns at every predict on an array that has none to compare. One
-# message, not the category: the fit and the predictions are unaffected.
+# 使用数组和 eval_set 拟合时，LightGBM 会记录自动生成的特征名，而预测用的数组没有可供比较的特征名，所以 sklearn 每次预测都会发出警告。仅过滤这一条消息，保留同类其他警告；拟合与预测均不受影响。
 warnings.filterwarnings(
     "ignore",
     message="X does not have valid feature names",
@@ -114,15 +106,11 @@ SEED = 42
 set_global_seeds(SEED)
 
 # %% [markdown]
-# ## 1. Scope and Coverage
+# <a id="1-scope-and-coverage"></a>
 #
-# The GBM grid spans four tree-depth profiles
-# (7 / 15 / 31 / 63 leaves) × 3 regression loss functions (MSE / MAE /
-# Huber), evaluated at 10 boosting checkpoints per configuration. Direction
-# labels add a binary-logistic variant. The headline metric is average daily
-# cross-sectional Spearman IC with a HAC confidence interval on the primary label
-# (`prediction_metrics.ic_mean_daily`, `ic_ci_lo`, `ic_ci_hi`, `ic_t_hac`).
-# The linear family (Ch11) and TabM (`tabular_dl`) are loaded as baselines.
+# ## 1. 范围与覆盖情况
+#
+# GBM 网格包含四种树深设置（7／15／31／63 个叶子）与三种回归损失函数（MSE／MAE／Huber）的组合，每种配置在 10 个提升迭代检查点上评估。方向标签另有二元逻辑损失的设置。主要指标是主标签上逐日横截面 Spearman IC 的均值及其 HAC 置信区间（`prediction_metrics.ic_mean_daily`、`ic_ci_lo`、`ic_ci_hi`、`ic_t_hac`）。第 11 章的线性模型系列和 TabM（`tabular_dl`）作为基准一并加载。
 
 # %%
 coverage_rows = []
@@ -147,22 +135,23 @@ for cs in CASE_STUDY_IDS:
     )
 
 coverage_df = pl.DataFrame(coverage_rows)
+# 显示文字：各案例中 GBM／TabM／线性模型的覆盖情况（主标签及已训练的标签）：
 print("GBM / TabM / Linear coverage per case study (primary label and labels trained):")
 coverage_df
 
 # %% [markdown]
-# ## 2. Cross-CS Forest of Highest-IC GBM Configurations
+# <a id="2-cross-cs-forest-of-highest-ic-gbm-configurations"></a>
 #
-# For each case study, the GBM configuration with the highest average daily IC
-# on the primary label is plotted with its HAC interval. Filled markers
-# indicate $|t_{HAC}| > 2$ (CI excludes zero); open markers indicate the CI
-# overlaps zero.
+# ## 2. 各案例 IC 最高的 GBM 配置：森林图
+#
+# 对每个案例，绘制主标签上日均 IC 最高的 GBM 配置及其 HAC 区间。实心标记表示 $|t_{HAC}| > 2$（置信区间不包含零），空心标记表示区间与零重叠。
 
 # %%
 gbm_rank1 = collect_rank1_per_cs(
     CASE_STUDY_IDS,
     family=FAMILY,
 )
+# 显示文字：各案例 IC 最高的 GBM 配置（主标签，日均 IC 与 HAC 95% 置信区间）：
 print(
     "Highest-IC GBM configuration per case study (primary label, average daily IC ± HAC 95 % CI):"
 )
@@ -184,7 +173,9 @@ fig, forest_ax = plot_cross_cs_forest(
     family=FAMILY,
     title="Highest-IC GBM per case study, with HAC intervals",
 )
+# 显示文字：日均 IC（HAC 95% 置信区间）
 forest_ax.set_xlabel("Average daily IC (HAC 95 % CI)")
+# 显示文字：森林图每行对应一个案例的主标签，展示日均 IC 及其 HAC 区间。垂直参考线位于零。实心点表示区间不含零，空心点表示区间包含零。
 show_with_alt(
     fig,
     "Forest plot of average daily IC with a HAC interval, one row per case study on its "
@@ -193,8 +184,7 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The next cell derives the cross-case conclusion from the selected rows, naming
-# no case study or value that it has not just computed.
+# 下一个单元根据入选记录生成跨案例结论，只会引用本次实际计算出的案例名称和数值。
 
 # %%
 clear_zero = gbm_rank1.filter((pl.col("ic_ci_lo") > 0) | (pl.col("ic_ci_hi") < 0))[
@@ -203,6 +193,7 @@ clear_zero = gbm_rank1.filter((pl.col("ic_ci_lo") > 0) | (pl.col("ic_ci_hi") < 0
 overlap_zero = gbm_rank1.filter((pl.col("ic_ci_lo") <= 0) & (pl.col("ic_ci_hi") >= 0))[
     "short_name"
 ].to_list()
+# 显示文字：**计算结果解读。** 在 `{gbm_rank1.height}` 个案例中，`{len(clear_zero)}` 个的 GBM HAC 区间不含零（`{', '.join(clear_zero) or 'none'}`）。区间与零重叠的案例有：`{', '.join(overlap_zero) or 'none'}`。
 display(
     Markdown(
         "**Computed reading.** "
@@ -213,12 +204,11 @@ display(
 )
 
 # %% [markdown]
-# ## 3. Within-Family Comparison
+# <a id="3-within-family-comparison"></a>
 #
-# How much does each design knob change the IC at the primary label? Three
-# subsections trace the structured grid: loss function (3a), tree depth (3b),
-# and checkpoint dynamics (3c). Each is presented with HAC intervals so the
-# resolution between operating points stays explicit.
+# ## 3. GBM 系列内部比较
+#
+# 每项设计选择能使主标签的 IC 改变多少？下面按网格的结构分三节考察损失函数（3a）、树深（3b）和不同检查点下的变化（3c）。每项都配 HAC 区间，以便判断不同设置的结果能否区分。
 
 
 # %%
@@ -228,17 +218,18 @@ grid_primary = collect_grid_per_cs(
     config_parser=parse_gbm_config,
 )
 grid_regression = grid_primary.filter(pl.col("objective_kind") == "regression")
+# 显示文字：按（案例、配置）列出的 GBM 网格：共 `{grid_primary.height}` 行，其中 `{grid_regression.height}` 行为回归结果。
 print(
     f"Per-(CS, config) GBM grid: {grid_primary.height} rows total, "
     f"{grid_regression.height} regression rows."
 )
 
 # %% [markdown]
-# ### 3a. Loss function (MSE / MAE / Huber)
+# <a id="3a-loss-function-mse--mae--huber"></a>
 #
-# For each case study, the highest-IC configuration is selected within each
-# regression loss family, then the three (case study, loss) IC values are plotted
-# side by side with HAC interval bars.
+# ### 3a. 损失函数（MSE／MAE／Huber）
+#
+# 对于每个案例，先在采用同一种回归损失函数的配置中选出 IC 最高者，再将三种损失函数对应的 IC 并排绘制，附上各自的 HAC 区间线。
 
 # %%
 loss_best = (
@@ -257,8 +248,7 @@ loss_colors = {
 cs_order = sorted(loss_best["short_name"].unique().to_list())
 
 # %% [markdown]
-# The helper adds bars and intervals without rendering an unfinished figure
-# between notebook cells.
+# 辅助函数添加柱形和区间，在相邻笔记本单元之间不渲染未完成的图形。
 
 
 # %%
@@ -290,7 +280,7 @@ def add_loss_bars(ax: plt.Axes, x: np.ndarray, width: float) -> None:
 
 
 # %% [markdown]
-# Shared labels and a zero line make the grouped confidence intervals comparable.
+# 统一的标签和零参考线使各组置信区间便于比较。
 
 # %%
 fig, ax = plt.subplots(figsize=(11, 5))
@@ -300,9 +290,12 @@ add_loss_bars(ax, x, width)
 ax.set_xticks(x)
 ax.set_xticklabels(cs_order, rotation=35, ha="right")
 ax.axhline(0, color=COLORS["neutral"], linewidth=0.7, linestyle="--")
+# 显示文字：日均 IC（HAC 95% 置信区间）
 ax.set_ylabel("Average daily IC (HAC 95 % CI)")
+# 显示文字：各案例、各损失函数下 IC 最高的 GBM
 ax.set_title("Highest-IC GBM by loss function and case study")
 ax.legend(frameon=False, fontsize=9, loc="best")
+# 显示文字：日均 IC 分组柱状图。每个案例为一组，每种损失函数对应一根柱，参考线位于零。
 show_with_alt(
     fig,
     "Grouped bars of average daily IC, one group per case study and one bar per loss "
@@ -310,7 +303,7 @@ show_with_alt(
 )
 
 # %%
-# Aggregate: which loss achieves the highest of the three on each CS?
+# 汇总：针对每个案例，三种损失函数中哪一种取得最高 IC？
 loss_top_per_cs = (
     loss_best.sort("ic_mean_daily", descending=True, nulls_last=True)
     .group_by("short_name", maintain_order=True)
@@ -320,6 +313,7 @@ loss_top_per_cs = (
     .rename({"len": "n_cs_with_highest_ic"})
     .sort(["n_cs_with_highest_ic", "loss"], descending=[True, False])
 )
+# 显示文字：各案例中取得最高 IC 的损失函数（统计主标签为回归目标的案例数）：
 print(
     "Loss function achieving the highest IC per case study (count across regression-primary CSs):"
 )
@@ -330,6 +324,7 @@ loss_count_text = ", ".join(
     f"{row['loss'].upper()}: {row['n_cs_with_highest_ic']}"
     for row in loss_top_per_cs.iter_rows(named=True)
 )
+# 显示文字：**损失函数比较结果。** 各损失函数取得最高 IC 的次数为 `{loss_count_text}`。可结合图上的 HAC 区间判断同一子图中能否区分不同损失函数的表现。
 display(
     Markdown(
         f"**Computed loss comparison.** Highest-IC loss counts are {loss_count_text}. "
@@ -338,13 +333,11 @@ display(
 )
 
 # %% [markdown]
-# ### 3b. Tree depth heatmap
+# <a id="3b-tree-depth-heatmap"></a>
 #
-# Within each case study, the highest IC achieved by each leaf profile -
-# 7 / 15 / 31 / 63 leaves - is shown as a heatmap cell. Panels with a
-# clean diagonal favor a specific depth; panels that are nearly flat across
-# leaves indicate the depth knob has no resolution at this signal-to-noise
-# ratio.
+# ### 3b. 树深热力图
+#
+# 在每个案例内，将 7／15／31／63 个叶子的每种设置所能达到的最高 IC 填入热力图单元格。若子图中出现清晰的对角线结构，说明存在受偏好的深度；若沿叶子数方向几乎没有变化，则在当前信噪比下，调节深度所产生的差别难以辨别。
 
 # %%
 depth_pivot = (
@@ -382,8 +375,11 @@ for i in range(len(cs_labels)):
                 fontsize=8,
                 color=COLORS["silver"] if abs(v) > 0.6 * vmax else COLORS["neutral"],
             )
+# 显示文字：各案例、各叶子数设置下 IC 最高的 GBM
 ax.set_title("Highest-IC GBM by leaf profile and case study")
+# 显示文字：日均 IC
 fig.colorbar(im, ax=ax, fraction=0.045, pad=0.04, label="Average daily IC")
+# 显示文字：日均 IC 热力图，每行代表一个案例，每列代表一种叶子数设置，单元格颜色按色标表示其数值。
 show_with_alt(
     fig,
     "Heatmap of average daily IC with one row per case study and one column per leaf "
@@ -402,6 +398,7 @@ depth_spread = (
     .sort("spread", descending=True)
 )
 widest_depth = depth_spread.row(0, named=True)
+# 显示文字：**深度比较结果。** 在此快照中，`{widest_depth['short_name']}` 不同叶子数设置之间的 IC 极差最大（`{widest_depth['n_leaf_profiles']}` 种设置的 IC 相差 `{widest_depth['spread']:+.4f}`）。应将各极差与相应子图的 HAC 区间对照，不能因某个点估计最大就断定差异已经可以区分。
 display(
     Markdown(
         f"**Computed depth comparison.** {widest_depth['short_name']} has the widest "
@@ -412,14 +409,11 @@ display(
 )
 
 # %% [markdown]
-# ### 3c. Checkpoint dynamics
+# <a id="3c-checkpoint-dynamics"></a>
 #
-# Where in the boosting trajectory does the highest-IC checkpoint sit? For
-# each case study we plot the highest-validation-IC GBM configuration's mean
-# cross-sectional IC against the boosting checkpoint (number of trees,
-# 50–500). The trajectory is read from `learning_curves.parquet` written by
-# the boosting runner during training; the final early-stopped checkpoint is
-# the IC that propagates to the selected row in `prediction_metrics`.
+# ### 3c. 提升迭代检查点的变化
+#
+# IC 最高的检查点处于提升过程的哪个阶段？对每个案例，选取验证集 IC 最高的 GBM 配置，绘制其平均横截面 IC 随提升迭代检查点变化的曲线（树的数量为 50–500）。曲线来自提升训练程序在训练期间写入的 `learning_curves.parquet`；经早停选出的最终检查点的 IC 将写入 `prediction_metrics` 的入选记录。
 
 # %%
 ckpt_df = collect_gbm_checkpoint_trajectories(gbm_rank1)
@@ -430,13 +424,14 @@ if ckpt_df.is_empty() or "short_name" not in ckpt_df.columns:
         "Re-run the GBM boosting sweep before this notebook."
     )
     raise RuntimeError(msg)
+# 显示文字：`{ckpt_df['short_name'].n_unique()}` 个案例的逐检查点 IC（`{ckpt_df.height}` 行“案例、迭代次数”组合）。
 print(
     f"Per-checkpoint IC for {ckpt_df['short_name'].n_unique()} case studies "
     f"({ckpt_df.height} (CS, iteration) rows)."
 )
 
 # %%
-# Ordered by the iteration of each case study's peak IC, ties by peak magnitude.
+# 按各案例 IC 达到峰值时的迭代次数排序，次数相同则按峰值大小排序。
 peak_table = (
     ckpt_df.group_by("short_name", maintain_order=True)
     .agg(
@@ -451,7 +446,7 @@ peak_table = (
 cs_order = peak_table["short_name"].to_list()
 
 # %% [markdown]
-# Small multiples keep each trajectory on its own axis while sharing the tree budget.
+# 使用小多图，使各条曲线各有自己的坐标轴，同时共用树数量预算。
 
 # %%
 fig, axes = plt.subplots(3, 3, figsize=(11, 7.5), sharex=True)
@@ -468,12 +463,16 @@ for i, cs in enumerate(cs_order):
     ax.axhline(0, color=COLORS["neutral"], linewidth=0.6, linestyle="--")
     ax.set_title(f"{cs}  ({cfg.replace('_', ' ')})", fontsize=9)
     if i % 3 == 0:
+        # 显示文字：IC（各折均值）
         ax.set_ylabel("IC (mean across folds)")
     if i // 3 == 2:
+        # 显示文字：提升迭代次数
         ax.set_xlabel("Boosting iteration")
 min_peak = int(peak_table["argmax_iter"].min())
 max_peak = int(peak_table["argmax_iter"].max())
+# 显示文字：各案例验证集 IC 随提升迭代次数的变化
 fig.suptitle("Validation IC against boosting iteration, per case study", fontsize=10)
+# 显示文字：每个案例一个小图，绘制其入选配置的验证集 IC 随提升迭代次数的变化，并标出峰值。
 show_with_alt(
     fig,
     "One small panel per case study, each showing validation IC against boosting "
@@ -486,6 +485,7 @@ peak_table
 # %%
 early_peaks = peak_table.filter(pl.col("argmax_iter") <= 150)["short_name"].to_list()
 budget_peaks = peak_table.filter(pl.col("argmax_iter") == max_peak)["short_name"].to_list()
+# 显示文字：**检查点结果。** `{peak_table.height}` 个子图中，有 `{len(early_peaks)}` 个在不超过 150 棵树时达到峰值（`{', '.join(early_peaks) or 'none'}`）。其中有 `{len(budget_peaks)}` 个在所观察到的 `{max_peak}` 棵树边界达到峰值（`{', '.join(budget_peaks) or 'none'}`）。
 display(
     Markdown(
         f"**Computed checkpoint reading.** {len(early_peaks)} of {peak_table.height} panels "
@@ -496,18 +496,18 @@ display(
 )
 
 # %% [markdown]
-# ## 4. Stability and Uncertainty
+# <a id="4-stability-and-uncertainty"></a>
 #
-# Average daily IC with HAC CI is the headline metric. Per-fold IC is the
-# stability diagnostic, and the validation→holdout decay is the
-# generalization diagnostic.
+# ## 4. 稳定性与不确定性
+#
+# 主要指标是日均 IC 及其 HAC 置信区间。逐折 IC 用于诊断稳定性，验证集到留出集的衰减用于诊断泛化能力。
 
 # %% [markdown]
-# ### 4a. Per-fold IC distribution
+# <a id="4a-per-fold-ic-distribution"></a>
 #
-# For each case study's highest-IC GBM configuration, the per-fold IC
-# distribution is shown as a box-plus-scatter. The reference comparison is
-# Ch11 §4 - the linear panels frame the GBM panels' fold-stability picture.
+# ### 4a. 逐折 IC 分布
+#
+# 取每个案例 IC 最高的 GBM 配置，用箱线图叠加散点展示其逐折 IC 分布。可与第 11 章第 4 节的线性模型子图对照，理解 GBM 在各折间的稳定性。
 
 # %%
 gbm_fold = collect_fold_ic_per_cs(gbm_rank1)
@@ -521,6 +521,7 @@ gbm_fold_summary = (
     )
     .sort("median", descending=True)
 )
+# 显示文字：IC 最高的 GBM 配置的逐折 IC 汇总（主标签）：
 print("Per-fold IC summary for the highest-IC GBM configuration (primary label):")
 gbm_fold_summary
 
@@ -538,8 +539,11 @@ for i, arr in enumerate(data):
 ax.axhline(0, color=COLORS["neutral"], linewidth=0.7, linestyle="--")
 ax.set_xticks(positions)
 ax.set_xticklabels(present, rotation=30, ha="right")
+# 显示文字：逐折 Spearman IC
 ax.set_ylabel("Per-fold Spearman IC")
+# 显示文字：IC 最高的 GBM 配置的逐折 IC
 ax.set_title("Per-fold IC of the highest-IC GBM configuration")
+# 显示文字：每个案例一个箱线图，表示逐折 Spearman IC。叠加的点代表各折，虚线位于零。
 show_with_alt(
     fig,
     "Box plots of per-fold Spearman IC, one box per case study with the individual folds "
@@ -551,6 +555,7 @@ gbm_positive_majority = gbm_fold_summary.filter(pl.col("pct_positive") > 0.5)[
     "short_name"
 ].to_list()
 gbm_min_folds = int(gbm_fold_summary["n_folds"].min())
+# 显示文字：**逐折诊断结果。** `{gbm_fold_summary.height}` 条入选 GBM 记录中，`{len(gbm_positive_majority)}` 条有超过半数的折取得正 IC（`{', '.join(gbm_positive_majority) or 'none'}`）。按入选配置精确匹配的面板最少包含 `{gbm_min_folds}` 折；统计推断仍应依据日度序列的 HAC 结果。
 display(
     Markdown(
         f"**Computed fold diagnostic.** {len(gbm_positive_majority)} of "
@@ -561,12 +566,11 @@ display(
 )
 
 # %% [markdown]
-# ### 4b. Validation → holdout decay dumbbell
+# <a id="4b-validation--holdout-decay-dumbbell"></a>
 #
-# Where the holdout retrain has been run, the validation-fold IC and the
-# nested-holdout IC are linked by a dumbbell. The case studies without GBM
-# holdout rows in the registry are excluded - the gap is explicit, not
-# silent.
+# ### 4b. 验证集至留出集的衰减：哑铃图
+#
+# 当留出集评估所需的重新训练已经完成时，用哑铃图连接验证折 IC 和嵌套留出集 IC。注册表中缺少 GBM 留出集记录的案例会被排除，并明确说明缺口。
 
 
 # %%
@@ -582,6 +586,8 @@ HOLDOUT_QUERY = """
 
 # %%
 def load_selected_holdout(case_study: str, family: str, config_name: str) -> dict | None:
+    # 中文说明
+    # 为验证集选出的配置加载唯一匹配的留出集记录。
     """Load one unique holdout row for the validation-selected configuration."""
     db_path = get_case_study_dir(case_study) / "run_log" / "registry.db"
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
@@ -628,16 +634,17 @@ for selected in gbm_rank1.iter_rows(named=True):
     if holdout is not None:
         holdout_rows.append(holdout)
 holdout_df = pl.DataFrame(holdout_rows) if holdout_rows else pl.DataFrame()
+# 显示文字：`{gbm_rank1.height}` 个案例中，`{holdout_df.height}` 个可提供验证集所选 GBM 配置的留出集结果。
 print(
     f"GBM holdout for the validation-selected configuration is available for "
     f"{holdout_df.height} of {gbm_rank1.height} case studies."
 )
 
 # %% [markdown]
-# Available rows are aligned to the validation-selected configurations before plotting.
+# 绘图前，将可用记录与验证集选出的配置对齐。
 
 # %% [markdown]
-# Segments and endpoint intervals show the direction and uncertainty of each change.
+# 用线段和端点区间展示每项变化的方向和不确定性。
 
 # %%
 if not holdout_df.is_empty():
@@ -662,7 +669,7 @@ if not holdout_df.is_empty():
 
 
 # %% [markdown]
-# Legend elements distinguish endpoints from the direction of each segment.
+# 用图例区分端点的含义和各线段的方向。
 
 
 # %%
@@ -676,8 +683,7 @@ def holdout_legend() -> list[Line2D]:
 
 
 # %% [markdown]
-# The complete dumbbell is assembled in one rendering cell so Jupyter never
-# captures a partial plot.
+# 在一个渲染单元里画完整张哑铃图，避免 Jupyter 捕获到未完成的图。
 
 
 # %%
@@ -696,7 +702,9 @@ def plot_holdout_decay(decay_df: pl.DataFrame) -> plt.Figure:
     ax.set_yticklabels(decay_df["short_name"].to_list())
     ax.invert_yaxis()
     ax.axvline(0, color=COLORS["neutral"], linewidth=0.7, linestyle="--")
+    # 显示文字：日均 IC（HAC 95% 置信区间）
     ax.set_xlabel("Average daily IC (HAC 95 % CI)")
+    # 显示文字：IC 最高的 GBM 配置在验证集与留出集上的 IC
     ax.set_title("Validation and holdout IC for the highest-IC GBM configuration")
     ax.legend(handles=holdout_legend(), loc="best", frameon=False, fontsize=9)
     fig.tight_layout()
@@ -704,10 +712,11 @@ def plot_holdout_decay(decay_df: pl.DataFrame) -> plt.Figure:
 
 
 # %% [markdown]
-# The completed chart is rendered only when an exact selected holdout row exists.
+# 仅当留出集中有精确对应入选配置的记录时，才渲染完成的图表。
 
 # %%
 if holdout_df.is_empty():
+    # 显示文字：**没有留出集图表**：本次运行的各个案例均没有入选 GBM 配置的留出集结果，因此没有可与验证集 IC 配对的数值。
     display(
         Markdown(
             "**No holdout chart**: no case study in this run has a holdout result for its "
@@ -716,6 +725,7 @@ if holdout_df.is_empty():
     )
 else:
     fig = plot_holdout_decay(decay_df)
+    # 显示文字：每个案例对应一条水平线，连接验证集 IC 与留出集 IC，两端各有一个标记，零位置画有虚线。
     show_with_alt(
         fig,
         "One horizontal line per case study joining its validation IC to its holdout IC, "
@@ -724,6 +734,7 @@ else:
 
 # %%
 holdout_names = holdout_df["short_name"].to_list() if not holdout_df.is_empty() else []
+# 显示文字：**留出集覆盖结果。** `{gbm_rank1.height}` 个案例中，`{len(holdout_names)}` 个有精确对应验证集所选 GBM 配置的主标签留出集记录（`{', '.join(holdout_names) or 'none'}`）。覆盖稀少时不对总体衰减作结论。
 display(
     Markdown(
         f"**Computed holdout coverage.** The validation-selected GBM configuration has an "
@@ -734,13 +745,11 @@ display(
 )
 
 # %% [markdown]
-# ## 5. GBM versus Linear
+# <a id="5-gbm-versus-linear"></a>
 #
-# Per case study, how much does GBM raise the average daily IC over the
-# strongest full-coverage linear configuration? Two descriptive views compare
-# the primary-label point estimates (5a) and the same delta across labels (5b).
-# We do not treat a pair of fold summaries as an uncertainty estimator; each
-# family's HAC interval comes from its chronological daily IC series.
+# ## 5. GBM 与线性模型
+#
+# 相较于完整覆盖评估样本的最优线性配置，每个案例采用 GBM 后，日均 IC 提高了多少？以下从两个角度作描述性比较：主标签上的点估计（5a），以及在不同标签上得到的同一类差值（5b）。两个模型系列各自的 HAC 区间均来自按时间顺序排列的日度 IC 序列；一对折级汇总不能用来估计差值的不确定性。
 
 # %%
 linear_rank1 = collect_rank1_per_cs(
@@ -751,11 +760,7 @@ linear_fold = collect_fold_ic_per_cs(linear_rank1)
 
 
 # %% [markdown]
-# `select_rank1` makes a family's own candidates comparable - same folds, same number of
-# days - but it does that within a family. Two families can each be internally
-# comparable and still be scored over different windows, which is what the day counts
-# printed below reveal. Subtracting across such a pair charges a window difference to
-# the model family, so those pairs are dropped.
+# `select_rank1` 保证一个模型系列内的候选配置具有可比性，即使用相同的折和相同的评估天数，但这个约束只限于系列内部。两个系列可能各自内部可比，彼此的评分窗口却并不相同，下文打印的天数就能揭示这种差异。直接将这样一对结果相减，会把窗口差异归给模型系列，因此剔除这些组合。
 
 # %%
 delta_all = (
@@ -783,6 +788,7 @@ delta_excluded = delta_all.filter(pl.col("gbm_days") != pl.col("linear_days"))
 delta_primary = delta_all.filter(pl.col("gbm_days") == pl.col("linear_days"))
 
 if not delta_excluded.is_empty():
+    # 显示文字：**因覆盖不一致而排除：** 在 `{delta_all.height}` 个案例中，有 `{delta_excluded.height}` 个案例的入选 GBM 与入选线性配置的评分天数不同。两者的差值会将窗口效应混入系列效应，因此下图略去这些案例。
     display(
         Markdown(
             f"**Excluded for unequal coverage:** {delta_excluded.height} of "
@@ -794,6 +800,7 @@ if not delta_excluded.is_empty():
     display(delta_excluded.select("short_name", "gbm_days", "linear_days"))
 
 if delta_primary.is_empty():
+    # 显示文字：**无法比较。** 没有案例同时具备按相同天数评分的入选 GBM 和线性配置，因此没有可报告的匹配主标签差值。
     display(
         Markdown(
             "**No comparison is possible.** No case study has a selected GBM and a "
@@ -802,6 +809,7 @@ if delta_primary.is_empty():
         )
     )
 else:
+    # 显示文字：完整覆盖匹配后，GBM 减去线性模型的日均 IC 差值（描述性比较）：
     print("Descriptive GBM minus Linear daily-IC delta at matched full coverage:")
     display(
         delta_primary.select(
@@ -825,8 +833,11 @@ if not delta_primary.is_empty():
     ax.set_yticks(y)
     ax.set_yticklabels(delta_primary["short_name"].to_list())
     ax.invert_yaxis()
+    # 显示文字：日均 IC 点估计之差（GBM − 线性模型）
     ax.set_xlabel("Average daily IC point-estimate delta (GBM - Linear)")
+    # 显示文字：主标签上覆盖匹配的 GBM 与线性模型之差
     ax.set_title("Matched-coverage GBM minus Linear at the primary label")
+    # 显示文字：水平柱状图显示在评估覆盖匹配的情况下，GBM 与线性模型的日均 IC 之差。每个案例一根柱，零处画有参考线。
     show_with_alt(
         fig,
         "Horizontal bars of the difference in average daily IC between the GBM and the "
@@ -835,6 +846,7 @@ if not delta_primary.is_empty():
 
 # %%
 n_positive = delta_primary.filter(pl.col("delta") > 0).height
+# 显示文字：**比较结果。** 两个系列均有入选配置的案例共 `{delta_all.height}` 个，其中 `{delta_primary.height}` 个案例的两种入选配置按相同天数评分，GBM 在其中 `{n_positive}` 个案例取得较高的日均 IC 点估计。本图只作描述性比较：两个系列各自根据日度序列估计 HAC 区间，因此不能为差值给出基于配对折的置信结论。
 display(
     Markdown(
         f"**Computed comparison.** GBM has the higher daily-IC point estimate in "
@@ -847,12 +859,11 @@ display(
 )
 
 # %% [markdown]
-# ### 5b. GBM minus Linear, faceted by label
+# <a id="5b-gbm-minus-linear-faceted-by-label"></a>
 #
-# The primary-label delta is a single horizon per case study. Faceting
-# across all labels where both families trained shows whether the GBM
-# advantage (or absence thereof) is consistent across horizons within a
-# panel.
+# ### 5b. GBM 与线性模型之差，按标签分组展示
+#
+# 主标签差值对于每个案例只反映一个预测期限。将两个系列都训练过的全部标签分别展示，有助于判断在同一个案例内，GBM 的优势（或缺乏优势）是否在不同期限上一致。
 
 
 # %%
@@ -885,10 +896,7 @@ def regression_labels(cs: str, family: str) -> list[str]:
 
 
 # %% [markdown]
-# Both families pass through the same complete-coverage selector, which makes
-# each family's selection comparable against its own alternatives. It does not make
-# the two selections comparable to each other, so the join below keeps only the
-# cells where both were scored over the same number of days.
+# 两类模型都经过同一套完整覆盖筛选，使各自的入选配置与同系列内其他配置可比；该筛选并不保证两个系列的入选结果彼此可比，因此以下连接操作只保留二者评分天数相同的单元格。
 
 # %%
 gbm_horizon = collect_multi_label_per_cs(
@@ -903,14 +911,10 @@ lin_horizon = collect_multi_label_per_cs(
 )
 
 # %% [markdown]
-# Two optional family-label cells are ambiguous: NASDAQ-100 GBM
-# `fwd_ret_5m` has two complete rank-one candidates, while the S&P
-# equity-option Linear `fwd_ret_risk_adj_5d` cell has five. Those family-label
-# cells are excluded rather than resolved arbitrarily. Primary labels and all
-# unambiguous family-label cells remain in the notebook.
+# 有两个可选的“系列、标签”组合无法唯一确定：纳斯达克 100 的 GBM 在 `fwd_ret_5m` 上有两个完整覆盖且排名第一的候选，标普股票与期权的线性模型在 `fwd_ret_risk_adj_5d` 上有五个。这两个组合都予以排除，避免任意挑选。本笔记本保留主标签及所有可以唯一确定的系列与标签组合。
 
 # %% [markdown]
-# Matched case-study and label rows form the descriptive family-difference panel.
+# 将案例与标签匹配的记录组合起来，形成描述模型系列差异的面板。
 
 # %%
 facet_all = (
@@ -934,12 +938,12 @@ facet_all = (
     .with_columns(delta=pl.col("gbm_ic") - pl.col("lin_ic"))
     .sort(["short_name", "label"])
 )
-# Same cross-family coverage rule as 5a: each family's selection is comparable
-# within its own family, which does not make the two comparable to each other.
+# 沿用 5a 的跨系列覆盖规则：各系列入选配置在各自系列内部可比，并不能由此认定它们彼此可比。
 facet_excluded = facet_all.filter(pl.col("gbm_days") != pl.col("lin_days"))
 facet_df = facet_all.filter(pl.col("gbm_days") == pl.col("lin_days"))
 
 if not facet_excluded.is_empty():
+    # 显示文字：**因覆盖不一致而排除：** `{facet_all.height}` 个（案例、标签）组合中，`{facet_excluded.height}` 个配对中的入选配置评分天数不同。
     display(
         Markdown(
             f"**Excluded for unequal coverage:** {facet_excluded.height} of "
@@ -950,6 +954,7 @@ if not facet_excluded.is_empty():
     display(facet_excluded.select("short_name", "label", "gbm_days", "lin_days"))
 
 if facet_df.is_empty():
+    # 显示文字：**无法比较。** 没有任何（案例、标签）组合的入选 GBM 与入选线性配置按相同天数评分。
     display(
         Markdown(
             "**No comparison is possible.** No (case study, label) cell pairs a selected "
@@ -957,6 +962,7 @@ if facet_df.is_empty():
         )
     )
 else:
+    # 显示文字：`{facet_df.height}` 个评估覆盖匹配的（案例、标签）组合中，GBM 减去线性模型的差值：
     print(f"GBM-minus-Linear deltas across {facet_df.height} matched-coverage (CS, label) cells:")
     display(
         facet_df.select(
@@ -984,13 +990,16 @@ if not facet_df.is_empty():
             yticks.append(y_off)
             ylabels.append(f"{cs} · {r['label']}")
             y_off += 1
-        y_off += 0.5  # gap between case studies
+        y_off += 0.5  # 案例之间的间距
     ax.set_yticks(yticks)
     ax.set_yticklabels(ylabels, fontsize=8)
     ax.invert_yaxis()
     ax.axvline(0, color=COLORS["neutral"], linewidth=0.7, linestyle="--")
+    # 显示文字：日均 IC 差值（GBM − 线性模型）
     ax.set_xlabel("Average daily IC delta (GBM − Linear)")
+    # 显示文字：各案例内按标签比较 GBM 与线性模型之差
     ax.set_title("GBM minus Linear, by label within each case study")
+    # 显示文字：水平柱表示 GBM 与线性模型的 IC 差值，每个标签一根柱，按案例分组，零处有参考线。
     show_with_alt(
         fig,
         "Horizontal bars of the IC difference between the GBM and the linear model, one "
@@ -999,6 +1008,7 @@ if not facet_df.is_empty():
 
 # %%
 if facet_df.is_empty():
+    # 显示文字：**无法比较预测期限。** 每个（案例、标签）组合的两种入选配置评分天数都不同，因此没有覆盖匹配的极差可报告。
     display(
         Markdown(
             "**No horizon comparison.** Every (case study, label) cell paired selections "
@@ -1010,6 +1020,7 @@ else:
     facet_positive = facet_df.filter(pl.col("delta") > 0).height
     largest_facet = facet_df.sort("delta", descending=True).row(0, named=True)
     smallest_facet = facet_df.sort("delta").row(0, named=True)
+    # 显示文字：**预测期限比较结果。** 在 `{facet_df.height}` 个覆盖匹配的案例与标签组合中，GBM 在 `{facet_positive}` 个组合取得较高的点估计。差值从 `{smallest_facet['short_name']}` 的 `{smallest_facet['label']}`（`{smallest_facet['delta']:+.4f}`）到 `{largest_facet['short_name']}` 的 `{largest_facet['label']}`（`{largest_facet['delta']:+.4f}`）。
     display(
         Markdown(
             f"**Computed horizon comparison.** GBM has the higher point estimate in "
@@ -1021,10 +1032,14 @@ else:
     )
 
 # %% [markdown]
-# ## 6. Multi-Label Horizon and Metric Symmetry
+# <a id="6-multi-label-horizon-and-metric-symmetry"></a>
+#
+# ## 6. 多标签的预测期限与指标的双向对照
 
 # %% [markdown]
-# ### 6a. GBM IC across regression labels per case study
+# <a id="6a-gbm-ic-across-regression-labels-per-case-study"></a>
+#
+# ### 6a. 各案例中 GBM 在不同回归标签上的 IC
 
 # %%
 HORIZON_DAYS = {
@@ -1044,16 +1059,9 @@ HORIZON_DAYS = {
 }
 
 # %% [markdown]
-# Only panels with at least two mapped horizons enter the log-scale comparison.
+# 只有至少有两个已映射预测期限的面板才进入对数坐标上的比较。
 #
-# The sibling figure in Chapter 13 also drops cells whose scored folds cover only part of
-# the case study's modelling grid, because joining a partial-grid point to a full-grid one
-# on a shared IC axis reads as one quantity moving with horizon. `gbm_horizon` carries the
-# same `covers_fold_grid` column and this cell does not filter on it, because no gbm or
-# linear run can be partial: `us_equities_panel/12_dl_weekly` is the only notebook in the
-# corpus with a non-zero `MAX_FOLDS`, and it is a deep-learning notebook. Give any gbm or
-# linear notebook a fold reduction and this cell needs Chapter 13's retain-and-report
-# split before it is read again.
+# 第 13 章的对应图还会剔除评分折仅覆盖案例建模网格一部分的单元格，因为在共同的 IC 轴上将覆盖部分网格的点与覆盖全部网格的点连起来，看起来像同一指标随预测期限发生了变化。`gbm_horizon` 也有同一个 `covers_fold_grid` 列，但本单元没有用它筛选，因为现有 GBM 和线性运行均不会只用部分折：整个项目只有 `us_equities_panel/12_dl_weekly` 把 `MAX_FOLDS` 设为非零，而那是一个深度学习笔记本。如果今后缩减任何 GBM 或线性笔记本的折数，再次解释本图前，就必须像第 13 章一样，将保留的结果与另行报告的结果分开。
 
 # %%
 plot_horizon = gbm_horizon.with_columns(
@@ -1068,7 +1076,7 @@ multi_cs = (
 plot_horizon = plot_horizon.filter(pl.col("short_name").is_in(multi_cs))
 
 # %% [markdown]
-# Each line carries its own HAC band; marker and line style supplement the compact palette.
+# 每条线都有自己的 HAC 区间带，标记形状和线型用于补充数量有限的颜色。
 
 # %%
 if plot_horizon.height > 0:
@@ -1078,9 +1086,7 @@ if plot_horizon.height > 0:
     markers = ["o", "s", "D", "^", "v", "P", "X", "*"]
     linestyles = ["-", "--", "-.", ":", "-", "--", "-.", ":"]
     for idx, cs in enumerate(cs_sorted):
-        # Sorted on (horizon_days, label): two targets can share a horizon, and their tie
-        # order decides which point the line reaches first, so sorting on the horizon
-        # alone made the figure differ run to run.
+        # 按 (horizon_days, label) 排序：两个目标可能共用一个期限，并列时的顺序决定曲线先到哪个点。以前只按期限排序，导致同一幅图在不同运行之间发生变化。
         sub = plot_horizon.filter(pl.col("short_name") == cs).sort(["horizon_days", "label"])
         if sub.height < 2:
             continue
@@ -1102,11 +1108,15 @@ if plot_horizon.height > 0:
             alpha=0.9,
         )
     ax.set_xscale("log")
+    # 显示文字：预测期限（交易日，对数刻度）
     ax.set_xlabel("Horizon (trading days, log scale)")
+    # 显示文字：日均 IC（HAC 95% 置信带）
     ax.set_ylabel("Average daily IC (HAC 95 % CI band)")
     ax.axhline(0, color=COLORS["neutral"], linewidth=0.7, linestyle="--")
+    # 显示文字：各回归预测期限上 IC 最高的 GBM 配置
     ax.set_title("Highest-IC GBM configuration across regression horizons")
     ax.legend(loc="best", frameon=False, fontsize=8, ncol=2)
+    # 显示文字：以对数刻度表示标签的预测期限，纵轴为日均 IC，每个案例一条线，零处有参考线。
     show_with_alt(
         fig,
         "Average daily IC against label horizon on a log axis, one line per case study, "
@@ -1124,6 +1134,7 @@ horizon_ranges = (
     .with_columns(ic_range=pl.col("max_ic") - pl.col("min_ic"))
     .sort("ic_range", descending=True)
 )
+# 显示文字：**预测期限覆盖结果。** `{horizon_ranges.height}` 个案例至少有两个可比的回归预测期限。上面列出了其精确 IC 范围；对只有一个期限的面板不判断跨期限趋势。
 display(
     Markdown(
         f"**Computed horizon coverage.** {horizon_ranges.height} case studies have at least "
@@ -1133,36 +1144,22 @@ display(
 )
 
 # %% [markdown]
-# ### 6b. Classification ↔ regression metric symmetry
+# <a id="6b-classification--regression-metric-symmetry"></a>
 #
-# A GBM trained on a continuous return label has a regression score; the
-# same model class can be trained on the binary direction label of the
-# same horizon. Two symmetric questions arise on the case studies that
-# carry binary direction labels paired to the regression labels:
+# ### 6b. 分类与回归指标的双向对照
 #
-# - **Direction A** - the GBM classification model's score, evaluated as
-#   IC against the *continuous* return, asks whether the directional
-#   classifier is also a useful *cross-sectional ranker*. Read from
-#   `prediction_metrics.ic_mean_daily` for `task_type='classification'` rows.
-# - **Direction B** - the GBM regression model's score, evaluated as AUC
-#   against the *binary* direction, asks whether the continuous regression
-#   score is also a useful *binary classifier*. Computed on the fly here
-#   from raw OOF predictions.
+# 用连续收益标签训练 GBM，可以得到回归得分。同一类模型也可以用相同期限的二元方向标签训练。在具有成对回归标签与二元方向标签的案例中，可以从两个方向提问：
 #
-# The pairs are discovered from the registry rather than listed here. A case study
-# qualifies when this family has registered validation predictions for a
-# `fwd_ret_<horizon>` label and for a `fwd_dir_<horizon>` or `fwd_class_<horizon>`
-# label at the same horizon, and the direction label's own surface is binary. A
-# ternary label needs a multiclass score and is out of scope, so it is skipped by
-# measuring its domain and naming it, not by being absent from a list: the previous
-# hand-written literal had lost `us_firm_characteristics` and reported a full count
-# of itself, and the comment that stood here called `fwd_class_1m` ternary when its
-# domain is {0, 1}. This mirrors Ch11 §6b for the linear family.
+# - **方向 A**：把 GBM 分类模型的得分与*连续*收益比较，计算 IC，检验方向分类器是否也能有效进行*横截面排序*。从 `task_type='classification'` 的记录中读取 `prediction_metrics.ic_mean_daily`。
+# - **方向 B**：把 GBM 回归模型的得分与*二元*方向比较，计算 AUC，检验连续回归得分是否也能有效用于*二元分类*。这里直接用原始折外预测现场计算。
+#
+# 配对从注册表自动发现。如果这个模型系列为 `fwd_ret_<horizon>` 标签和同期限的 `fwd_dir_<horizon>` 或 `fwd_class_<horizon>` 标签都登记了验证预测，并且方向标签的实际取值为二元，该案例才满足条件。三元标签需要多分类评分，不在本节范围内；程序检查标签取值域，列出并跳过相应组合，不依赖一张预先写好的名单。之前手写的列表就漏掉了 `us_firm_characteristics`，却将列表自身的长度当成完整计数；此处原来的注释还把 `fwd_class_1m` 称为三元，但其取值域实际为 {0, 1}。这与第 11 章第 6b 节对线性模型系列的处理一致。
 
 # %%
 SYMMETRY_PAIRS, SYMMETRY_SKIPS = discover_symmetry_pairs(CASE_STUDY_IDS, FAMILY)
 for line in SYMMETRY_SKIPS:
     print(f"  skipped {line}")
+# 显示文字：在 `{len(SYMMETRY_PAIRS)}` 个案例中找到 `{sum((len(pairs) for pairs in SYMMETRY_PAIRS.values()))}` 对匹配的标签
 print(
     f"{sum(len(pairs) for pairs in SYMMETRY_PAIRS.values())} matched label pairs across "
     f"{len(SYMMETRY_PAIRS)} case studies"
@@ -1170,8 +1167,7 @@ print(
 
 
 # %% [markdown]
-# Binary labels align on canonical timestamp and symbol before the regression
-# score is evaluated as a direction classifier.
+# 先按标准时间戳和资产代码对齐二元标签，再将回归得分作为方向分类器进行评估。
 
 # %%
 
@@ -1209,6 +1205,7 @@ def gbm_direction_b_auc(selected: dict, dir_label: str) -> dict | None:
     merged = preds.join(dir_df, on=["timestamp", "symbol"], how="inner")
     domain = set(merged["y_dir"].unique().drop_nulls().to_list())
     if not domain.issubset({0, 1}):
+        # 显示文字：跳过 `{cs}`/`{dir_label}`：y_dir 的取值域 `{domain}` 并非二元 {0,1}
         print(f"  SKIP {cs}/{dir_label}: y_dir domain {domain} is not binary {{0,1}}")
         return None
     merged = merged.filter(pl.col("y_dir").is_in([0, 1]) & pl.col("y_score").is_not_null())
@@ -1238,8 +1235,7 @@ direction_rank1 = collect_multi_label_per_cs(
 )
 
 # %% [markdown]
-# Direction A comes from the selected classification row; Direction B uses the
-# exact selected regression prediction hash against the paired binary label.
+# 方向 A 取自入选分类记录；方向 B 按入选回归预测的确切哈希定位数据，并针对配对的二元标签评估。
 
 # %%
 sym_rows = []
@@ -1257,10 +1253,7 @@ for cs, pairs in SYMMETRY_PAIRS.items():
             cls_hi = top.get("ic_ci_hi")
             cls_t = top.get("ic_t_hac")
             cls_cfg = top["config_name"]
-            # The classifier's AUC against its own direction label. It is the third
-            # column of the book's Table 12.4 and sits in the same prediction_metrics
-            # row as the IC above; until 2026-09-18 the selector did not read it, so
-            # this notebook published a table it could not reproduce from its own output.
+            # 分类器对自身方向标签的 AUC。这是书中表 12.4 的第三列，与上文的 IC 来自 prediction_metrics 的同一行。直到 2026-09-18，筛选器都未读取这一字段，因而本笔记本刊出的表格一度无法用自身输出复现。
             cls_auc = top.get("auc_mean_daily")
             cls_auc_lo = top.get("auc_ci_lo")
             cls_auc_hi = top.get("auc_ci_hi")
@@ -1292,17 +1285,13 @@ for cs, pairs in SYMMETRY_PAIRS.items():
         )
 
 # %% [markdown]
-# The combined table keeps both metric directions and their selected identities visible.
+# 合并后的表格既展示两个指标方向，也保留相应入选配置的身份信息。
 
 # %%
 
-# A full schema, not schema_overrides. Discovery can legitimately return nothing - every
-# declared pair skipped, or a registry with no classification runs for this family - and a
-# frame built from an empty list with partial overrides has no string columns at all, so
-# the selection below raises ColumnNotFoundError and the skip reasons this section exists
-# to print never reach the reader. An empty frame with the right columns renders as an
-# empty table, which is the correct answer.
+# 使用完整的字段模式，而非 schema_overrides。自动发现完全可能找不到记录，例如所有声明的配对都被跳过，或注册表中没有该系列的分类运行。若只指定部分类型覆盖并以空列表创建数据框，框中将完全没有字符串列，下面的筛选便会抛出 ColumnNotFoundError，本节原本要向读者展示的跳过原因也不会出现。具有正确列的空数据框会正常显示为空表，这才是应有的结果。
 sym_df = pl.DataFrame(sym_rows, schema=SYMMETRY_TABLE_SCHEMA)
+# 显示文字：方向 A（GBM 分类得分 → IC）、分类器自身的 AUC，以及方向 B（GBM 回归得分 → AUC）：
 print(
     "Direction A (GBM classification score → IC), the classifier's own AUC, "
     "and Direction B (GBM regression score → AUC):"
@@ -1349,7 +1338,9 @@ ax.axvline(0, color=COLORS["neutral"], lw=0.7, linestyle="--")
 ax.set_yticks(y)
 ax.set_yticklabels(labels_y)
 ax.invert_yaxis()
+# 显示文字：日均 IC（HAC 95% 置信区间）
 ax.set_xlabel("Average daily IC (HAC 95 % CI)")
+# 显示文字：分类得分与连续收益的比较
 ax.set_title("Classification score against the continuous return")
 
 ax = axes[1]
@@ -1359,9 +1350,12 @@ ax.axvline(0.5, color=COLORS["neutral"], lw=0.7, linestyle="--")
 ax.set_yticks(y)
 ax.set_yticklabels([])
 ax.invert_yaxis()
+# 显示文字：AUC（回归得分，汇集全部折外预测）
 ax.set_xlabel("AUC (regression score, pooled OOF)")
+# 显示文字：回归得分与二元方向的比较
 ax.set_title("Regression score against the binary direction")
 
+# 显示文字：左图展示分类得分相对于连续收益的 IC，每对标签占一行，附 HAC 区间，参考线位于零。右图展示回归得分相对于二元方向的汇总折外 AUC，参考线位于二分之一。
 show_with_alt(
     fig,
     "Two panels. Left: the classification score's IC against the continuous return, one "
@@ -1375,8 +1369,7 @@ direction_a_positive = sym_df.filter(pl.col("cls_score_ic") > 0).height
 direction_b_valid = sym_df.filter(pl.col("reg_score_auc").is_not_null())
 native_valid = sym_df.filter(pl.col("cls_score_auc").is_not_null())
 native_clears = native_valid.filter(pl.col("cls_score_auc_lo") > 0.5).height
-# A count over the pairs that happen to be present is not a count over the corpus, so the
-# skipped candidates are named in the same sentence rather than left to the log above.
+# 仅统计碰巧存在的配对不能代表整个项目。因此，在同一句中列出跳过的候选项，读者无须回到前面的日志查找。
 skip_note = (
     f", with {len(SYMMETRY_SKIPS)} candidate pair(s) skipped ({'; '.join(SYMMETRY_SKIPS)})"
     if SYMMETRY_SKIPS
@@ -1387,6 +1380,7 @@ max_auc_distance = (
     if not direction_b_valid.is_empty()
     else float("nan")
 )
+# 显示文字：**指标双向对照结果。** 配对由注册表自动发现，`{sym_df.height}` 个匹配组合中，`{direction_a_positive}` 个的方向 A 指标为正`{skip_note}`。分类器自身的 AUC 在 `{native_valid.height}` 个组合中的 `{native_clears}` 个超过二分之一。`{direction_b_valid.height}` 个组合有方向 B 的结果，其 AUC 偏离随机水平的最大绝对距离为 `{max_auc_distance:.4f}`。
 display(
     Markdown(
         f"**Computed metric symmetry.** Direction A is positive in {direction_a_positive} of "
@@ -1399,24 +1393,26 @@ display(
 )
 
 # %% [markdown]
-# ## 7. Interpretability
+# <a id="7-interpretability"></a>
 #
-# Three diagnostics read the fold models each selected run saved: feature-importance
-# rank shift against the linear baseline (7a), per-fold rank stability of GBM
-# importances (7b), and the TabM-vs-GBM-vs-Linear three-way picture (7c).
+# ## 7. 可解释性
+#
+# 以下三项诊断读取各个入选运行在每一折保存的模型：与线性基准比较的特征重要性排名变化（7a）、GBM 特征重要性逐折排名的稳定性（7b），以及 TabM、GBM 与线性模型的三方比较（7c）。
 
 
 # %%
 NON_FEATURE_COLS = {"timestamp", "symbol", "stock_id", "product", "position", "instrument_id"}
 IMPORTANCE_CASES = ["etfs", "sp500_options", "us_firm_characteristics", "us_equities_panel"]
 
-# A penalized fit drives coefficients to exactly zero, and a feature the model does not
-# use has no rank. Ranking those alongside the rest would fill the comparison with ties
-# broken by feature name, so they come out and the surviving count is reported.
+# 带惩罚项的拟合可将系数压到恰好为零，模型没有使用的特征也就谈不上排名。若把它们和其余特征一起排序，比较就会被大量只能靠特征名决定先后的并列项淹没。因此移除这些特征，并报告实际保留下来的个数。
 ZERO_TOL = 1e-12
 
 
 def _load_linear_importance(cs: str, training_hash: str) -> dict[str, float]:
+    # 中文说明
+    # 对一次线性训练运行的所有折，计算每项特征系数绝对值的均值。
+    #
+    # 流水线将每折拟合好的估计器保存在该次运行的 `models` 目录下。系数存放在估计器对象内，没有单独的系数表。若某个特征在每一折的系数都被模型压到零，则将其移除。
     """Mean absolute coefficient per feature, over the folds of one linear training run.
 
     The pipeline stores each fold's fitted estimator under the run's `models`
@@ -1428,8 +1424,7 @@ def _load_linear_importance(cs: str, training_hash: str) -> dict[str, float]:
     rows = []
     for fold_path in fold_paths:
         with warnings.catch_warnings():
-            # Read for `coef_` only, never to predict, so an estimator pickled by a
-            # different scikit-learn is safe to unpickle here.
+            # 这里只读取 `coef_`，从不用该对象预测，因此这里可以读取由不同版本 scikit-learn 序列化的估计器。
             warnings.filterwarnings(
                 "ignore", category=InconsistentVersionWarning, module="sklearn.base"
             )
@@ -1458,7 +1453,7 @@ def _load_linear_importance(cs: str, training_hash: str) -> dict[str, float]:
 
 
 # %% [markdown]
-# Rank dictionaries use the same feature intersection for both families.
+# 两个系列的排名字典使用相同的特征交集。
 
 
 # %%
@@ -1471,9 +1466,7 @@ def _feature_ranks(
         .agg(pl.col("importance").mean().alias("imp"))
         .iter_rows()
     )
-    # Ties break by feature name rather than by set iteration order: gain importances tie
-    # readily, and with per-process string hashing the same registries produced different
-    # ranks from one run to the next.
+    # 并列时按特征名决定先后，而非依赖集合的迭代顺序：增益重要性很容易出现并列，而字符串哈希随进程而变，曾导致同一份注册表在不同运行中得到不同排名。
     common = sorted(set(gbm_imp) & set(linear_imp))
     gbm_order = sorted(common, key=lambda feature: (-gbm_imp[feature], feature))
     linear_order = sorted(common, key=lambda feature: (-linear_imp[feature], feature))
@@ -1484,16 +1477,11 @@ def _feature_ranks(
 
 
 # %% [markdown]
-# ### 7a. Feature importance - GBM versus the linear baseline
+# <a id="7a-feature-importance---gbm-versus-the-linear-baseline"></a>
 #
-# For each case study that saved both boosters and linear fold models, features are
-# ranked by GBM gain importance and by the linear model's mean |coefficient|, both
-# averaged across folds. The rank shift `linear_rank − gbm_rank` is positive for
-# features the GBM promotes over the linear model (typically interaction or regime
-# features) and negative for features the linear model promotes (typically monotonic
-# predictors). The baseline is whichever linear configuration validation selected, so
-# a sparse fit such as a lasso contributes only the features it kept; `n_common_features`
-# says how many that leaves.
+# ### 7a. 特征重要性：GBM 与线性基准
+#
+# 若案例同时保存了提升模型和各折的线性模型，就分别按 GBM 的增益重要性和线性模型的系数绝对值排名，两者都先在各折取均值。排名变化 `linear_rank − gbm_rank` 为正，表示 GBM 把该特征排得比线性模型更高（通常是交互或市场状态特征）；为负，表示线性模型排得更高（通常是单调的预测因子）。基准取验证集选出的线性配置，因此套索回归等稀疏拟合只贡献其保留下来的特征，`n_common_features` 给出最终共同特征的数量。
 
 
 # %%
@@ -1540,13 +1528,14 @@ def feature_rank_shift(cs: str) -> dict | None:
 
 
 # %% [markdown]
-# Apply the comparison only where both exact selected artifact sets exist.
+# 仅在两个入选配置都有精确对应的完整产物时进行比较。
 
 # %%
 rank_shift_summary = [
     entry for cs in IMPORTANCE_CASES if (entry := feature_rank_shift(cs)) is not None
 ]
 
+# 显示文字：已计算 `{len(rank_shift_summary)}` 个案例的 GBM 与线性模型特征排名变化。
 print(f"Computed GBM-vs-linear rank shifts for {len(rank_shift_summary)} case studies.")
 shift_summary_df = (
     pl.DataFrame(
@@ -1559,6 +1548,7 @@ shift_summary_df
 
 # %%
 if not rank_shift_summary:
+    # 显示文字：**没有排名提升图**：没有案例同时具备 GBM 重要性产物和各折线性模型，因此没有两套排名可供相减。
     display(
         Markdown(
             "**No promotion chart**: no case study has both a GBM importance artifact and "
@@ -1566,9 +1556,7 @@ if not rank_shift_summary:
         )
     )
 else:
-    # Each panel ranks its own case study's features, so the y axes carry different
-    # categories and cannot be shared: one shared axis would draw the last panel's
-    # feature names beside every panel's bars.
+    # 每个子图按其自身案例的特征排序，纵轴类别不同，不能共用纵轴；否则每个子图的柱形旁边都会显示最后一个子图的特征名称。
     fig, axes = plt.subplots(
         1,
         len(rank_shift_summary),
@@ -1577,9 +1565,7 @@ else:
     if len(rank_shift_summary) == 1:
         axes = [axes]
     for ax, entry in zip(axes, rank_shift_summary, strict=False):
-        # `rank_shift` is an integer and features tie on it readily, so head/tail would
-        # otherwise pick an arbitrary member of a tied block: which feature names the
-        # panel draws would change between executions on identical data.
+        # `rank_shift` 是整数，特征很容易并列。如果不另行处理，直接取首尾若干行就会从并列组中任意选一个成员，同样的数据多次执行时可能绘出不同的特征名。
         s = entry["_shifts"].sort(["rank_shift", "feature"], descending=[True, False])
         n_show = min(15, s.height)
         top_promotions = s.head(n_show // 2)
@@ -1595,9 +1581,12 @@ else:
         ax.set_yticks(y)
         ax.set_yticklabels(plot_set["feature"].to_list(), fontsize=7)
         ax.axvline(0, color=COLORS["neutral"], linewidth=0.7, linestyle="--")
+        # 显示文字：线性模型排名 − GBM 排名（正值表示 GBM 排得更高）
         ax.set_xlabel("Linear rank − GBM rank (positive = GBM promotion)")
         ax.set_title(entry["short_name"])
+    # 显示文字：线性基准与 GBM 的特征排名之差
     fig.suptitle("Feature rank difference between the linear baseline and the GBM")
+    # 显示文字：每个案例一个水平柱状子图，标注各自的特征。各柱长度表示线性基准排名与 GBM 排名之差，零处有参考线；向右的柱表示 GBM 对该特征的排名更高。
     show_with_alt(
         fig,
         "One panel per case study of horizontal bars, each panel labelled with its own "
@@ -1607,21 +1596,22 @@ else:
     )
 
 # %% [markdown]
-# Rank shifts are descriptive diagnostics of how the two model families use
-# the shared feature library. They do not establish that a promoted feature
-# causes the GBM-minus-linear performance difference.
+# 排名变化用于描述两类模型对共同特征集合的不同用法，不能据此断定某个排名上升的特征造成了 GBM 与线性模型的表现差异。
 
 # %% [markdown]
-# ### 7b. Per-fold feature-rank stability
+# <a id="7b-per-fold-feature-rank-stability"></a>
 #
-# For each case study, the top-10 GBM features by mean gain are identified,
-# then re-ranked within each fold. Mean pairwise Spearman rank correlation
-# across folds quantifies whether the same features dominate every fold or
-# whether the top-N rotates regime to regime.
+# ### 7b. 特征排名的逐折稳定性
+#
+# 在每个案例中，先按平均增益找出排名前 10 的 GBM 特征，再在每一折内给这些特征重新排名。各折两两之间 Spearman 秩相关系数的均值可以衡量：究竟每折都由相同的特征主导，还是前 N 名会随市场状态轮换。
 
 
 # %%
 def pairwise_rank_correlation(fold_arrays: list[np.ndarray]) -> tuple[float, float] | None:
+    # 中文说明
+    # 返回各折间两两特征秩相关系数的均值和最小值。
+    #
+    # 排名须处理并列。连续两次使用 argsort 会给重要性相同的特征分配不同的序号，并以数组位置打破平局，既夸大了只在并列层面一致的折之间的相关性，又使结果依赖行顺序。Spearman 相关的定义使用并列项的平均秩。
     """Return mean and minimum pairwise feature-rank correlation.
 
     Ranks are tie-aware. A double ``argsort`` assigns distinct ordinals to equal
@@ -1642,7 +1632,7 @@ def pairwise_rank_correlation(fold_arrays: list[np.ndarray]) -> tuple[float, flo
 
 
 # %% [markdown]
-# Each row uses only folds attached to the exact selected training identity.
+# 每一行只使用能够精确匹配到入选训练运行的折。
 
 
 # %%
@@ -1690,8 +1680,7 @@ def feature_rank_stability(cs: str) -> dict | None:
 
 
 # %% [markdown]
-# The diagnostic remains absent when fewer than two complete folds or three
-# top features are available.
+# 若可用的完整折少于两个，或者排名靠前的可用特征少于三个，则不提供该项诊断。
 
 # %%
 stability_rows = [
@@ -1700,8 +1689,10 @@ stability_rows = [
 
 stability_df = pl.DataFrame(stability_rows)
 if stability_rows:
+    # 显示文字：各案例前 10 个 GBM 特征的逐折排名稳定性：
     print("Per-fold feature-rank stability for the top-10 GBM features per case study:")
 else:
+    # 显示文字：本次没有案例满足此诊断的要求：必须有保存的提升模型，且至少有两个完整折，并有至少三个特征在所有这些折中都有排名。
     print(
         "No case study cleared the bar for this diagnostic: it needs saved boosters, at "
         "least two complete folds and at least three features ranked in all of them."
@@ -1712,6 +1703,7 @@ stability_df
 if not stability_df.is_empty():
     most_stable = stability_df.sort("mean_pairwise_rank_corr", descending=True).row(0, named=True)
     least_stable = stability_df.sort("mean_pairwise_rank_corr").row(0, named=True)
+    # 显示文字：**特征稳定性计算结果。** 主要特征的平均两两秩相关从 `{least_stable['mean_pairwise_rank_corr']:+.2f}`（`{least_stable['short_name']}`）到 `{most_stable['mean_pairwise_rank_corr']:+.2f}`（`{most_stable['short_name']}`）。这是对跨市场状态稳定性的诊断，不能用来推断模型性能。
     display(
         Markdown(
             f"**Computed feature stability.** Mean pairwise top-feature rank correlation spans "
@@ -1721,6 +1713,7 @@ if not stability_df.is_empty():
         )
     )
 else:
+    # 显示文字：**没有稳定性图表**：上表为空，因此没有可报告的秩相关系数。
     display(
         Markdown(
             "**No stability figures**: the table above is empty, so there is no rank "
@@ -1729,12 +1722,11 @@ else:
     )
 
 # %% [markdown]
-# ### 7c. TabM versus GBM versus Linear - three-way picture
+# <a id="7c-tabm-versus-gbm-versus-linear---three-way-picture"></a>
 #
-# TabM (Gorishniy et al., ICLR 2025) is a rank-one adapter MLP ensemble that
-# operates on the same flat feature matrix as GBMs. For each case study
-# the highest average daily IC across configurations within each of the
-# three families is shown side by side at the primary label.
+# ### 7c. TabM、GBM 与线性模型的三方比较
+#
+# TabM（Gorishniy 等，ICLR 2025）是由秩一适配器组成的多层感知机集成，与 GBM 使用相同的二维表格特征矩阵。针对每个案例，在三个系列内分别选出主标签上日均 IC 最高的配置，并列展示其结果。
 
 # %%
 tabm_rank1 = collect_rank1_per_cs(
@@ -1743,12 +1735,7 @@ tabm_rank1 = collect_rank1_per_cs(
 )
 
 # %% [markdown]
-# The same coverage rule as the two sections above, across three families instead of
-# two. Each family's selection is comparable within its own family and not necessarily
-# to the others, so a family appears for a case study only where it covers the same
-# number of days as that case study's GBM selection. GBM is the reference because this
-# frame is built from it and the chart is ordered by it. A family that does not match
-# becomes null and is drawn as a gap, exactly as a family with no result at all is.
+# 沿用前两节的覆盖规则，但将比较从两个系列扩展到三个。各系列的入选配置在本系列内可比，未必能与其他系列直接比较。因此，只有某系列入选配置的评分天数与该案例的入选 GBM 相同时，才绘制该系列。以 GBM 为参照，是因为数据框从 GBM 记录构建，图表也按其排序。天数不匹配的结果记为空值，图中留白，与完全没有结果的情形处理相同。
 
 # %%
 three_way = (
@@ -1790,10 +1777,10 @@ three_way = (
 _lin_mismatch = pl.col("lin_days").is_not_null() & (pl.col("lin_days") != pl.col("gbm_days"))
 _tabm_mismatch = pl.col("tabm_days").is_not_null() & (pl.col("tabm_days") != pl.col("gbm_days"))
 coverage_masked = three_way.filter(_lin_mismatch | _tabm_mismatch)
-# Counted per family cell, not per row: one case study can mismatch on both
-# Linear and TabM, and a row count would report that as one.
+# 按系列单元格计数，而非按行计数。一个案例的线性模型和 TabM 可能都不匹配，按行统计只会算作一个。
 n_masked_cells = three_way.select((_lin_mismatch.sum() + _tabm_mismatch.sum()).alias("n")).item()
 if not coverage_masked.is_empty():
+    # 显示文字：**因覆盖不一致而遮蔽：** 在 `{coverage_masked.height}` 个案例中，`{n_masked_cells}` 个“案例、系列”组合的入选配置与入选 GBM 的评分天数不同，因此留白，不与 GBM 并列绘制。
     display(
         Markdown(
             f"**Masked for unequal coverage:** {n_masked_cells} case study/family "
@@ -1804,6 +1791,7 @@ if not coverage_masked.is_empty():
     )
     display(coverage_masked.select("short_name", "gbm_days", "lin_days", "tabm_days"))
 
+# 显示文字：各案例中线性模型／GBM／TabM 验证集 IC 最高配置的日均 IC（主标签）：
 print("Linear / GBM / TabM highest-validation-IC average daily IC per case study (primary label):")
 display(
     three_way.select(
@@ -1839,9 +1827,12 @@ ax.bar(
 ax.axhline(0, color=COLORS["neutral"], linewidth=0.7, linestyle="--")
 ax.set_xticks(x)
 ax.set_xticklabels(cs_sorted, rotation=35, ha="right")
+# 显示文字：日均 IC
 ax.set_ylabel("Average daily IC")
+# 显示文字：按模型系列和案例划分的最高验证集 IC
 ax.set_title("Highest validation IC by model family and case study")
 ax.legend(frameon=False, fontsize=9, loc="best")
+# 显示文字：最高验证集 IC 的分组柱状图，每个案例一组，每个模型系列一根柱，零处有参考线。
 show_with_alt(
     fig,
     "Grouped bars of highest validation IC, one group per case study and one bar per "
@@ -1849,10 +1840,7 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The comparison is coverage-explicit in both directions: a family with no result
-# stays null, and so does a family whose selection was scored over a different number
-# of days than the GBM selection it would sit beside. Neither is replaced by a result
-# from another label or a different validation span.
+# 比较明确区分两类覆盖问题：一个系列根本没有结果时保留空值；若有结果但其入选配置与旁边的 GBM 配置评分天数不同，同样保留空值。两者都不会用其他标签或其他验证时段的结果替代。
 
 # %%
 tabm_present = set(tabm_rank1["case_study"].to_list())
@@ -1861,6 +1849,7 @@ tabm_mismatched = three_way.filter(
     pl.col("tabm_days").is_not_null() & (pl.col("tabm_days") != pl.col("gbm_days"))
 )["short_name"].to_list()
 tabm_above_gbm = three_way.filter(pl.col("tabm_ic") > pl.col("gbm_ic"))["short_name"].to_list()
+# 显示文字：**三个系列的比较结果。** TabM 缺少结果的案例为 `{', '.join(tabm_missing) or 'no case study'}`，因覆盖不一致而隐去结果的案例为 `{', '.join(tabm_mismatched) or 'no case study'}`。在两系列评分天数相同的记录中，TabM 点估计超过 GBM 的案例为 `{', '.join(tabm_above_gbm) or 'none'}`。
 display(
     Markdown(
         f"**Computed three-family reading.** TabM has no result for "
@@ -1872,10 +1861,11 @@ display(
 )
 
 # %% [markdown]
-# ## 8. Cross-CS Takeaways
+# <a id="8-cross-cs-takeaways"></a>
 #
-# The synthesis below is computed from the selected prediction hashes and their
-# complete fold panels.
+# ## 8. 跨案例要点
+#
+# 以下综合结论根据入选预测的哈希及其对应的完整折面板计算得出。
 
 # %%
 if delta_primary.is_empty():
@@ -1892,6 +1882,11 @@ else:
         f"at {top_delta['delta']:+.4f}; family differences remain descriptive without a "
         "registered daily paired-difference estimator.\n"
     )
+# 显示文字：**要点回顾**
+# 显示文字：- 排除了 `{len(HORIZON_EXCLUSIONS)}` 个存在歧义的可选“系列、预测期限”组合，避免任意挑选。
+# - 在 `{len(tabm_above_gbm)}` 条可比记录中，TabM 超过 GBM；TabM 覆盖缺失时保留空值，不用其他结果替代。
+#
+# **下一步**：第 13 章加入时序深度学习架构，扩展这项比较；第 14 章在符合要求的面板上加入潜在因子模型。
 display(
     Markdown(
         "**Key takeaways**\n\n"

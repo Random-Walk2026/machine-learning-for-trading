@@ -14,41 +14,45 @@
 # ---
 
 # %% [markdown]
-# # Cross-Case-Study Feature Evaluation Summary
+# <a id="cross-case-study-feature-evaluation-summary"></a>
 #
-# **Chapter 8: Feature Engineering**
-# **Section Reference**: 8.6 - Combining Features and Controlling Search
-# **Docker image**: `ml4t`
+# # 各案例的特征评估汇总
 #
-# ## Purpose
+# **第 8 章：特征工程**
+# **对应小节**：8.6，组合特征与控制搜索范围
+# **Docker 镜像**：`ml4t`
 #
-# This notebook is the cross-case-study inventory and presentation layer: it
-# aggregates engineered features and the strongest registry IC per case study across
-# all 9 asset classes. It surfaces:
-# - **Feature counts and families**: how large each case study's feature space is
-# - **Best IC per case study** (from the model registry): how predictive the
-#   strongest family is, by asset class
-# - **Cross-asset patterns**: which feature families generalize vs which are asset-specific
+# <a id="purpose"></a>
 #
-# The HAC-adjusted significance and BH-FDR survival counts themselves are computed
-# upstream, in each case study's `13_model_analysis.py`; this notebook reads and
-# presents their results rather than recomputing them.
+# ## 本篇目的
 #
-# ## Learning Objectives
+# 本笔记本汇集并展示全部 9 个资产类别案例中构造的特征，以及模型注册表中每个案例最高的 IC。由此可以看到：
 #
-# 1. Compare feature predictability across diverse asset classes
-# 2. Read off each case study's best registry IC and feature-space size
-# 3. Identify feature families that generalize vs those that are asset-specific
-# 4. Understand how universe size (breadth) interacts with IC magnitude
+# - **特征数量与特征族**：每个案例的特征空间有多大。
+# - **各案例的最佳 IC**（来自模型注册表）：各个资产类别中，表现最好的模型族具有多强的预测力。
+# - **跨资产规律**：哪些特征族可跨市场使用，哪些只适用于个别资产类别。
 #
-# ## Prerequisites
+# 经 HAC 调整的显著性，以及通过 BH-FDR 多重检验校正的特征数，都在各个案例上游的 `13_model_analysis.py` 中计算。本笔记本读取并展示已有结果。
 #
-# - Case study feature notebooks must have produced `data/features/financial.parquet`
-# - A case study whose `features/` directory holds no panel yet shows as "awaiting".
-#   A checkout that is not wired to a case study at all cannot tell that apart from
-#   an empty one, so it refuses rather than reporting a range over what it could see.
+# <a id="learning-objectives"></a>
+#
+# ## 学习目标
+#
+# 1. 比较不同资产类别中特征的预测能力。
+# 2. 从结果中读出各案例在注册表中的最高 IC，以及特征空间的大小。
+# 3. 找出可跨市场通用的特征族，以及各资产专有的特征族。
+# 4. 理解可交易标的集合的规模（广度）与 IC 大小如何相互作用。
+#
+# <a id="prerequisites"></a>
+#
+# ## 前置条件
+#
+# - 各案例的特征工程笔记本必须已生成 `data/features/financial.parquet`。
+# - 如果某个案例的 `features/` 目录中尚无面板数据，该案例显示为“待生成”（awaiting）。如果当前检出的代码根本没有接入某个案例，就无法判断它与一个空案例有何区别；这时程序将拒绝继续，以免仅按可见案例给出一个看似完整的范围。
 
 # %%
+# 中文说明
+# 各案例的特征评估汇总。
 """Cross-case-study feature evaluation summary."""
 
 import os
@@ -61,21 +65,21 @@ from IPython.display import display
 from plotly.subplots import make_subplots
 
 from utils.paths import display_path, get_case_study_dir
-from utils.style import (  # importing utils.style registers the ml4t Plotly template
+from utils.style import (  # 导入 utils.style 会注册 ml4t 的 Plotly 模板
     COLORS,
     show_plotly_with_alt,
 )
 
 # %% tags=["parameters"]
-# Scale parameters (Papermill overrides for testing; readers see production values)
-START_DATE = None  # use full dataset
+# 控制数据规模的参数（Papermill 会在测试时覆盖它们，读者看到的是正式运行时采用的值）
+START_DATE = None  # 使用完整数据集
 
 # %% [markdown]
-# ## Load Feature Data
+# <a id="load-feature-data"></a>
 #
-# Scan all case study `data/features/` directories for the `financial.parquet`
-# produced by the feature engineering notebooks. We introspect schemas to count
-# features and compare across case studies.
+# ## 载入特征数据
+#
+# 扫描所有案例的 `data/features/` 目录，寻找特征工程笔记本生成的 `financial.parquet`。通过读取表结构统计特征数量，并在案例之间比较。
 
 # %%
 CASE_STUDIES = [
@@ -102,11 +106,19 @@ DISPLAY_NAMES = {
     "us_equities_panel": "US Equities",
 }
 
-# Columns that are identifiers, not features
+# 用于标识记录的列，不计为特征
 _ID_COLS = {"timestamp", "symbol", "product", "stock_id", "instrument_id", "date", "asset"}
 
 
 def resolve_feature_panel(case_study_id: str) -> tuple[str, Path]:
+    # 中文说明
+    # 定位某个案例构造的特征面板，并报告当前状态。
+    #
+    # 案例将特征写入 ``<case_dir>/features/``（命名约定文档将它列在 ``data/features/`` 下，但当前案例布局直接写入 ``features/``）。工作树通过符号链接接入该目录，因此目录不存在和目录为空是两种不同的情况：
+    #
+    # ``readable``     面板已存在于磁盘上，可以扫描。
+    # ``awaiting``     ``features/`` 目录存在，但尚无 ``financial.parquet``，说明案例还未发布特征面板。
+    # ``unreachable``  ``features/`` 目录本身不存在，当前检出未接入此案例，无法报告其是否已发布面板。
     """Locate a case study's engineered feature panel and say what state it is in.
 
     Case studies materialize features under ``<case_dir>/features/`` (the
@@ -131,6 +143,10 @@ def resolve_feature_panel(case_study_id: str) -> tuple[str, Path]:
 
 
 def refuse_a_partial_view(unreachable: list[tuple[str, Path]], n_case_studies: int) -> None:
+    # 中文说明
+    # 如果当前检出看不到某个案例，就抛出异常，以区别于案例本身为空的情形。
+    #
+    # ML4T_OUTPUT_DIR 将每个案例重定向到临时根目录。pytest 会设置这个变量，这时目录为空完全正常。未设置时，各案例均接入正式存储，缺少 ``features/`` 反映的是当前检出无法访问，而非案例本身的状态。本笔记本报告的各项数字（数量、范围以及看似普遍出现的特征族前缀）都取决于能看到哪些案例。在只看到部分案例时发布这些数字，会在读者不知情的情况下用错分母。
     """Raise when a case study is invisible to this checkout rather than empty.
 
     ML4T_OUTPUT_DIR redirects every case study to a scratch root, which pytest sets and
@@ -156,12 +172,14 @@ def refuse_a_partial_view(unreachable: list[tuple[str, Path]], n_case_studies: i
 
 
 def load_feature_info(features_path: Path) -> dict:
+    # 中文说明
+    # 读取 financial.parquet 的表结构，载入特征汇总信息。
     """Load feature summary by introspecting financial.parquet schema."""
     schema = pl.scan_parquet(features_path).collect_schema()
     feature_names = [c for c in schema.names() if c not in _ID_COLS]
     n_features = len(feature_names)
 
-    # Group features into families by prefix (e.g. "mom_", "vol_", "carry_")
+    # 按名称前缀为特征分族，例如 "mom_"、"vol_"、"carry_"
     family_counts: dict[str, int] = {}
     for name in feature_names:
         parts = name.split("_")
@@ -176,7 +194,7 @@ def load_feature_info(features_path: Path) -> dict:
 
 
 # %%
-# Load all feature info
+# 载入所有特征信息
 all_results: dict[str, dict] = {}
 evaluated: dict[str, dict] = {}
 awaiting: list[str] = []
@@ -195,24 +213,26 @@ for cs in CASE_STUDIES:
 
 refuse_a_partial_view(unreachable, len(CASE_STUDIES))
 
+# 显示文字：已有特征的案例：`{len(evaluated)}`/`{len(CASE_STUDIES)}`
 print(f"Case studies with features: {len(evaluated)}/{len(CASE_STUDIES)}")
 if evaluated:
     print(f"  Available: {', '.join(DISPLAY_NAMES[cs] for cs in evaluated)}")
 if awaiting:
+    # 显示文字：等待生成特征的案例：`{', '.join((DISPLAY_NAMES.get(cs, cs) for cs in awaiting))}`
     print(f"  Awaiting features: {', '.join(DISPLAY_NAMES.get(cs, cs) for cs in awaiting)}")
 if unreachable:
+    # 显示文字：当前检出不可见的案例：`{', '.join((DISPLAY_NAMES.get(cs, cs) for (cs, _) in unreachable))}`
     print(
         "  Not visible in this checkout: "
         f"{', '.join(DISPLAY_NAMES.get(cs, cs) for cs, _ in unreachable)}"
     )
 
 # %% [markdown]
-# ## Feature Inventory Summary
+# <a id="feature-inventory-summary"></a>
 #
-# How many features and feature families does each case study engineer, and what
-# are its largest families? (The multiple-testing survival counts are produced
-# upstream in each case study's `13_model_analysis.py`; here we inventory the
-# feature space.)
+# ## 特征清单汇总
+#
+# 每个案例构造了多少特征，分属多少特征族？其中哪些族包含的特征最多？（通过多重检验校正的特征数由各案例上游的 `13_model_analysis.py` 生成；此处清点的是特征空间。）
 
 # %%
 if evaluated:
@@ -233,13 +253,15 @@ if evaluated:
     summary_df = pl.DataFrame(summary_rows)
     display(summary_df)
 else:
+    # 显示文字：暂无特征数据，请先运行各案例的特征工程笔记本。
     print("No feature data available yet. Run case study feature notebooks first.")
 
 # %% [markdown]
-# ## Feature Count Comparison
+# <a id="feature-count-comparison"></a>
 #
-# How does feature set size vary across case studies? More features provide
-# a richer signal space but also increase the multiple testing burden.
+# ## 比较特征数量
+#
+# 各案例的特征集规模有何不同？特征越多，可供研究的信号空间越丰富，但多重检验的负担也越重。
 
 # %%
 if evaluated:
@@ -256,16 +278,21 @@ if evaluated:
             textposition="outside",
         )
     )
+    # 显示文字：各案例构造的金融特征数
+    # 显示文字：案例
+    # 显示文字：特征数量
     fig.update_layout(
         title="Engineered financial features per case study",
         xaxis_title="Case study",
         yaxis_title="Number of features",
         height=450,
     )
+    # 显示文字：在全部 `{len(CASE_STUDIES)}` 个案例中，已有数据的 `{len(n_features)}` 个案例的特征数从 `{min(n_features)}` 到 `{max(n_features)}` 不等
     print(
         f"feature counts range from {min(n_features)} to {max(n_features)} "
         f"across {len(n_features)} of {len(CASE_STUDIES)} case studies"
     )
+    # 显示文字：柱形图横轴为案例，纵轴为各案例构造的金融特征数量，每根柱的上方标出了确切数量。各柱高度大体接近，期货案例最高，加密货币永续合约案例最低，其余案例介于两者之间。没有任何一个案例的特征空间远大于或远小于其他案例。
     show_plotly_with_alt(
         fig,
         (
@@ -279,41 +306,30 @@ if evaluated:
         ),
     )
 else:
+    # 显示文字：暂无特征数据。
     print("No feature data available.")
 
 # %% [markdown]
-# ## Feature Family Distribution
+# <a id="feature-family-distribution"></a>
 #
-# We group features into *families* by their name prefix (the token before the
-# first underscore: `mom_21` and `mom_63` both count as `mom`). This is a coarse,
-# mechanical lens - across nine very different markets it yields on the order of a
-# hundred prefixes, but that overstates the number of distinct ideas. Two effects
-# inflate it: each asset class contributes genuinely specialized measures that
-# appear nowhere else (option `skew`/`term`/`iv`, microstructure `kyle`/`depth`,
-# crypto `funding`/`premium`, futures term-structure), and inconsistent naming
-# splits a few shared concepts (`bb` vs `bollinger` for the same Bollinger %B;
-# `r12`/`r36`/`past` all momentum windows). Read the y-axis as prefixes, not as a
-# taxonomy.
+# ## 特征族的分布
 #
-# What the figure *is* good for is the cross-asset pattern. A heatmap is the right
-# lens for the prefixes that *recur* - momentum, volatility, and returns show up
-# almost everywhere - so we keep those (used in two or more case studies, broadest
-# on top) in the heatmap, and collapse the long tail of single-market prefixes
-# into a companion bar counting how many specialized measures each asset class
-# adds.
+# 按特征名称的前缀把特征分为不同*特征族*，即取第一个下划线之前的词，例如 `mom_21` 和 `mom_63` 都计入 `mom`。这是一种粗略的机械分类方式。在九个差异很大的市场中可得到大约一百个前缀，但这会高估实际不同的构想数。有两类因素推高了数量。第一，每种资产类别确实有仅在其市场中出现的独特指标，例如期权的 `skew`/`term`/`iv`、市场微观结构的 `kyle`/`depth`、加密货币的 `funding`/`premium`，以及期货期限结构。第二，不一致的命名将一些共通概念拆开了，例如相同的布林带 %B 被写为 `bb` 和 `bollinger`，而 `r12`/`r36`/`past` 都表示不同窗口的动量。所以纵轴应理解为前缀清单，而非严格的分类体系。
+#
+# 这张图真正擅长展示的是跨资产规律。对于*反复出现*的前缀，热力图很容易看出分布，例如动量、波动率和收益几乎无处不在。上方热力图保留这些至少出现在两个案例中的前缀，覆盖最广的排在最上方。仅在单一市场出现的众多长尾前缀则汇总在配套柱形图中，统计每类资产贡献了多少个专有的指标前缀。
 
 # %%
 if evaluated:
     cs_list = list(evaluated)
 
-    # Collect all family names across case studies
+    # 收集所有案例的特征族名称
     all_families: set[str] = set()
     for cs in cs_list:
         all_families.update(evaluated[cs]["family_counts"].keys())
 
     if all_families:
         # Breadth = number of case studies each family appears in; total count is
-        # the tiebreak so the heavy hitters float to the top of the heatmap.
+        # 广度表示某个特征族出现于多少案例。广度相同时按特征总数排序，让覆盖广、成员多的特征族排在热力图顶部。
         breadth = {
             fam: sum(1 for cs in cs_list if evaluated[cs]["family_counts"].get(fam, 0) > 0)
             for fam in all_families
@@ -322,15 +338,14 @@ if evaluated:
             fam: sum(evaluated[cs]["family_counts"].get(fam, 0) for cs in cs_list)
             for fam in all_families
         }
-        # Ascending sort: Plotly stacks the first y entry at the bottom, so the
-        # broadest / heaviest families end up on top.
+        # 采用升序排序：Plotly 将第一个纵轴条目放在底部，因此覆盖最广、成员最多的特征族最终出现在顶部。
         recurring = sorted(
             (f for f in all_families if breadth[f] >= 2),
             key=lambda f: (breadth[f], total_count[f], f),
         )
         singletons = [f for f in all_families if breadth[f] == 1]
 
-        # One asset-specific family belongs to exactly one case study; count them.
+        # 资产专有的特征族恰好只出现于一个案例，统计这些特征族。
         singleton_counts = [
             sum(1 for f in singletons if evaluated[cs]["family_counts"].get(f, 0) > 0)
             for cs in cs_list
@@ -341,9 +356,7 @@ if evaluated:
             for fam in recurring
         ]
 
-        # One catch-all "other" bucket can spike far above the real families and
-        # flatten the palette; winsorize the color at the 90th percentile so the
-        # gradient stays readable. Printed counts remain exact.
+        # 兜底的“其他”组可能远大于有明确含义的特征族，使其他颜色难以区分。按第 90 百分位数截断色阶，使颜色梯度易读，打印的数量仍使用精确值。
         _flat = [v for row in heatmap_data for v in row if not np.isnan(v)]
         zmax_cap = float(np.nanpercentile(_flat, 90)) if _flat else None
 
@@ -389,12 +402,12 @@ if evaluated:
             col=1,
         )
         fig.update_xaxes(showticklabels=False, row=1, col=1)
+        # 显示文字：特征前缀
         fig.update_yaxes(title_text="Feature prefix", row=1, col=1)
+        # 显示文字：案例
         fig.update_xaxes(title_text="Case study", row=2, col=1)
         fig.update_yaxes(title_text="Specialized", row=2, col=1)
-        # Establish a clear title hierarchy: prominent claim title on top, the two
-        # panel labels smaller and in body color (the template renders subplot
-        # titles larger/blue, which reads backwards against the main title).
+        # 明确标题层级：在顶部突出显示概括结论的主标题，两个子图的标签用较小字号和正文颜色。模板默认让子图标题更大且用蓝色，视觉层级会盖过主标题。
         fig.update_annotations(font={"size": 13, "color": COLORS["slate"]})
         fig.update_layout(
             title={
@@ -404,6 +417,7 @@ if evaluated:
             height=max(500, len(recurring) * 26 + 280),
             width=max(700, len(cs_list) * 90 + 260),
         )
+        # 显示文字：上下两幅子图共用底部的案例轴。上图以特征前缀为行、案例为列绘制热力图。有该前缀的单元格标出对应案例的特征数，数量越多颜色越深，没有的单元格留白，不标零。各行按前缀的覆盖广度排序，最多案例共有的前缀排在最上方。波动率、收益、动量、夏普比率和用于归入剩余特征的兜底前缀均覆盖多列。隐含波动率和方差溢价的前缀仅出现在涉及期权的两个案例中，接近底部的若干前缀仅出现于一两列。下图用琥珀色柱形统计各案例独有的前缀数，并标出数量。七个案例都拥有自己的专有前缀，股票 ETF 和期货案例最多。
         show_plotly_with_alt(
             fig,
             (
@@ -422,23 +436,24 @@ if evaluated:
             ),
         )
     else:
+        # 显示文字：暂无特征族层面的数据。
         print("No family-level data available.")
 else:
+    # 显示文字：暂无特征数据。
     print("No feature data available.")
 
 # %% [markdown]
-# ## Representative Features Across Case Studies
+# <a id="representative-features-across-case-studies"></a>
 #
-# A sample of each case study's feature space, the first few feature names in schema
-# order, to illustrate the engineered inputs. This is an inventory view,
-# not an IC ranking (per-feature IC is computed in each case study's evaluation
-# notebook).
+# ## 各案例的代表性特征
+#
+# 从每个案例的特征空间中，按表结构中的列顺序选取前几个名称，示例说明构造了哪些输入。这里展示的是清单，而非 IC 排名。每个特征的 IC 在各案例的评估笔记本中计算。
 
 # %%
 if evaluated:
     top_features_all = []
     for cs in evaluated:
-        # Show first 5 feature names per case study
+        # 显示每个案例的前 5 个特征名称
         for feat_name in evaluated[cs]["feature_names"][:5]:
             top_features_all.append(
                 {
@@ -451,26 +466,27 @@ if evaluated:
         top_df = pl.DataFrame(top_features_all)
         display(top_df)
 else:
+    # 显示文字：暂无特征数据。
     print("No feature data available.")
 
 # %% [markdown]
-# ## Breadth vs IC: The Fundamental Law Perspective
+# <a id="breadth-vs-ic-the-fundamental-law-perspective"></a>
 #
-# The Fundamental Law of Active Management says:
+# ## 广度与 IC：主动管理基本定律的视角
+#
+# 主动管理基本定律表述如下：
 #
 # $$IR \approx IC \times \sqrt{BR}$$
 #
-# where $BR$ is the number of independent bets, roughly the universe size. The cell below
-# works the law through two contrasting cases so the arithmetic is visible rather than
-# asserted: a wide universe with a small IC against a narrow one with an IC three times
-# larger. Read which of the two reaches the higher information ratio, and by how much.
+# 其中 $BR$ 为独立投资决策的数量，粗略地可用可交易标的数量近似。下面的单元格用两种对照情况实际演算这一定律：一种是投资范围广但 IC 较小，另一种是范围窄、IC 却是前者的三倍。观察哪种情形的信息比率更高，以及高出多少。
 
 # %%
-# The two contrasting cases the text describes, worked rather than quoted.
+# 实际计算正文描述的两个对照案例，让读者看到推导过程。
 LAW_EXAMPLES = [
     ("wide universe, small IC", 0.01, 3000),
     ("narrow universe, larger IC", 0.03, 20),
 ]
+# 显示文字：信息比率 IR = IC * sqrt(BR)
 print("IR = IC * sqrt(BR)")
 for _label, _ic, _br in LAW_EXAMPLES:
     print(f"  {_label:<28} IC {_ic:.2f}, BR {_br:>5,}  ->  IR {_ic * np.sqrt(_br):.2f}")
@@ -480,28 +496,16 @@ from case_studies.utils.analytics import DATASET_META, load_best_ic_per_family
 from case_studies.utils.paired_metrics import _retired_prediction_hashes
 
 if evaluated:
-    # `exclude_prediction_hashes`, which this call omitted. `load_best_ic_per_family`'s own
-    # docstring says retirement is the usual reason to pass it and that "a retired generation
-    # is exactly the kind of row that holds high coverage" - the coverage bar it ranks inside
-    # is a maximum over the population, so a superseded generation that scored every decision
-    # day clears the bar and then wins on IC. Measured 2026-09-18, three of the nine case
-    # studies were topped by a retired prediction set: cme_futures (0.0443 against the live
-    # 0.0430), fx_pairs (0.0150 against 0.0149) and us_equities_panel, where it also changed
-    # the configuration reported, gbm/leaves_63_huber at 0.0343 against gbm/leaves_63_mae at
-    # 0.0311. The estimated information ratios below are computed from these, so all three
-    # were wrong by the same amount.
+    # 调用原本漏传了 `exclude_prediction_hashes`。`load_best_ic_per_family` 自身的文档字符串说明，通常当某代预测已退役时，需要传入这个参数；“恰恰是已退役的那一代，很可能占据高覆盖率的记录”。候选项所在的覆盖率门槛取自整个总体的最大值，因此，已被取代但在每个决策日都打过分的一代预测，可以跨过门槛，再凭 IC 获胜。2026-09-18 实测，九个案例中有三个的首位由已退役的预测集占据：cme_futures（0.0443，而当前在用的是 0.0430）、fx_pairs（0.0150 对 0.0149）以及 us_equities_panel。最后一个案例甚至改变了报告的配置：原报告为 gbm/leaves_63_huber，IC 为 0.0343，而在用配置是 gbm/leaves_63_mae，IC 为 0.0311。下方的信息比率估计也以这些数值计算，因此三个案例的误差都随之传入。
     #
-    # Retirement is expanded along (training run, checkpoint) rather than taken as the
-    # recorded hashes, because a prediction identity carries its split and the retirement is
-    # recorded on the validation population; `_retired_prediction_hashes` is the helper
-    # `populate_paired_metrics` and `20_strategy_synthesis/01_aggregate_synthesis` both use,
-    # so the three agree by construction rather than by inspection.
+    # 按（训练运行、检查点）展开已退役的预测，而不直接采用记录的哈希值。原因是预测标识本身包含数据划分，而退役记录针对验证集。`populate_paired_metrics` 和 `20_strategy_synthesis/01_aggregate_synthesis` 都调用了辅助函数 `_retired_prediction_hashes`，因此这里与另两处从实现上就保持一致，无需人工逐项比对。
     _retired = frozenset().union(*(_retired_prediction_hashes(cs) for cs in CASE_STUDIES))
+    # 显示文字：从 IC 比较中排除 `{len(_retired):,}` 个已退役的预测标识
     print(f"Excluding {len(_retired):,} retired prediction identities from the IC comparison")
     best_ic_df = load_best_ic_per_family(exclude_prediction_hashes=_retired)
 
     if not best_ic_df.is_empty():
-        # Get best IC per case study (across all families)
+        # 从所有模型族中取出每个案例的最高 IC
         best_per_cs = (
             best_ic_df.sort("ic_mean", descending=True, nulls_last=True)
             .group_by("case_study")
@@ -531,18 +535,20 @@ if evaluated:
             breadth_df = pl.DataFrame(breadth_data).sort("estimated_ir", descending=True)
             display(breadth_df)
         else:
+            # 显示文字：注册表中没有可用的 IC 数据。
             print("No IC data available from registry.")
     else:
+        # 显示文字：注册表中暂时没有模型 IC 数据。
         print("No model IC data in registry yet.")
 else:
+    # 显示文字：暂无特征数据。
     print("No feature data available.")
 
 # %%
-# Visualize breadth vs IC
+# 绘制广度与 IC 的关系
 if evaluated and "breadth_data" in dir() and breadth_data:
     # sizemode="area" is what makes the area proportional to the value. Plotly's default
-    # reads `size` as a diameter, so passing the ratio there makes the AREA scale with its
-    # square and overstates the spread between case studies by that power.
+    # 使用面积模式使圆的面积与数值成比例。Plotly 默认将 `size` 解释为直径，直接传入比率会使面积与比率的平方成比例，从而按平方关系夸大案例间的差距。
     MAX_MARKER_DIAMETER = 60
     _irs = [brow["estimated_ir"] for brow in breadth_data]
     _sizeref = 2.0 * max(_irs) / (MAX_MARKER_DIAMETER**2)
@@ -568,6 +574,9 @@ if evaluated and "breadth_data" in dir() and breadth_data:
         )
     )
 
+    # 显示文字：最佳模型 |IC| 与可交易标的数量，标记面积表示估计信息比率
+    # 显示文字：可交易标的数量（对数刻度）
+    # 显示文字：最佳模型的 |IC|
     fig.update_layout(
         title="Best model |IC| against universe size, marker area by estimated IR",
         xaxis_title="Universe size (number of instruments, log scale)",
@@ -575,6 +584,7 @@ if evaluated and "breadth_data" in dir() and breadth_data:
         xaxis_type="log",
         height=450,
     )
+    # 显示文字：散点图展示各案例最佳模型的信息系数绝对值与可交易标的数量之间的关系，横轴使用对数刻度，从大约二十个标的到数千个。每个带标签的标记代表一个案例，面积表示估计的信息比率，圆越大，比率越高。这些标记没有呈现一致的趋势。最高的信息系数来自约有一百个标的的案例，而覆盖面最大的几个案例中，有两个的信息系数分别处于中、低水平。标记面积与纵向位置讲述了不同的结果：最大的一批圆都在横轴右端，即交易范围最广的位置。
     show_plotly_with_alt(
         fig,
         (
@@ -592,40 +602,20 @@ if evaluated and "breadth_data" in dir() and breadth_data:
     )
 
 # %% [markdown]
-# Read the two encodings in that figure separately, because they say different things.
+# 图中两种视觉编码各有所指，应分开阅读。
 #
-# Vertical position is the per-bet information coefficient, and it does not rise with
-# universe size. The highest coefficient in the panel comes from a case study of about a
-# hundred instruments, and two of the widest universes sit well below it. Nothing here
-# supports "more instruments, better signal".
+# 纵向位置表示每次独立决策的信息系数，它没有随可交易标的数量增加而升高。图中最高的信息系数来自约一百个标的的案例，交易范围最广的案例里有两个都明显低于这个水平。因此，这里没有证据支持“标的越多，信号越好”。
 #
-# Marker area is the estimated information ratio, and the largest circles are at the
-# right-hand end of the axis. That is the law at the top of this section doing its work:
-# an information ratio is a coefficient multiplied by the square root of breadth, so a
-# universe a hundred times wider turns a coefficient ten times smaller into the same
-# ratio. The wide-universe case studies reach competitive ratios on individually weaker
-# signals.
+# 标记面积表示估计的信息比率，最大的圆出现在横轴右端。这体现了本节开头的定律：信息比率等于信息系数乘以广度的平方根。因此，当可交易范围扩大一百倍时，即使信息系数缩小为十分之一，相乘后仍能得到相同的比率。覆盖范围较广的案例，即使单个信号较弱，仍可获得有竞争力的信息比率。
 #
-# Two cautions about reading this as a result. The estimated ratio is the law applied to
-# the plotted coefficient rather than a measured backtest quantity, so the relationship
-# between area and position is partly arithmetic rather than empirical. And breadth in the
-# law means *independent* bets; a universe of three thousand equities that move together
-# supplies far fewer than three thousand, which is the correction the law is most often
-# used without.
+# 把这当作实证结果来读时，需要注意两点。首先，估计信息比率是把图中所示的信息系数代入公式计算得到，并非回测中实测的量，因此面积与位置之间的关系部分来自算术关系。其次，定律中的广度指的是*独立*的投资决策。即使投资范围涵盖三千只股票，如果它们同涨同跌，提供的独立决策也远少于三千。应用这一定律时，人们往往忽略的正是这一修正。
 
 # %% [markdown]
-# ## What the Panels Above Show
+# <a id="what-the-panels-above-show"></a>
 #
-# The notebook aggregates whatever is present in each case study's
-# `data/features/financial.parquet` and the model registry. The substantive
-# findings, meaning which feature families have predictive content for which label
-# and horizon, how many features survive HAC + BH-FDR, and how breadth
-# and how breadth interacts with IC magnitude, are produced by the per-case-study evaluation
-# notebooks (`13_model_analysis.py` in each case study). This summary
-# notebook is a cross-case-study inventory and presentation layer; it does
-# not itself compute IC or run multiple-testing correction.
+# ## 上述图表展示了什么
 #
-# **Next**: See `09_model_based_features/case_study_temporal_summary` for the
-# temporal/model-based feature companion view.
-# **Book**: Chapter 8.6 discusses combining features and controlling the
-# search space to avoid data mining.
+# 本笔记本汇总各案例的 `data/features/financial.parquet` 和模型注册表中已有的数据。哪些特征族对哪些标签、哪些预测期限具有预测力，有多少个特征能通过 HAC 和 BH-FDR 校正，以及广度与 IC 大小如何相互作用，这些实质性结果来自每个案例自己的评估笔记本（各案例中的 `13_model_analysis.py`）。本汇总笔记本负责跨案例清点和展示，不自行计算 IC 或进行多重检验校正。
+#
+# **下一篇**：`09_model_based_features/case_study_temporal_summary` 从时序特征和基于模型的特征角度给出配套的汇总视图。
+# **书中对应内容**：第 8.6 节讨论如何组合特征、控制搜索空间，避免数据挖掘偏差。

@@ -1,54 +1,62 @@
-# Case Study: US Equities Panel
+<a id="case-study-us-equities-panel"></a>
 
-This case study is the broadest cross-sectional equity workflow in the book. It uses daily OHLCV data from NASDAQ Data Link for ~3,200 US stocks spanning 1990 through 2018-Q1 to test whether weak per-stock signals translate into a tradable strategy when scaled across thousands of names. The Fundamental Law of Active Management is the operating frame: the per-stock edge is small, but breadth across the cross-section is supposed to compensate. The role of this case study is to hold that claim against measured signal quality, paired-bootstrap confidence intervals, and an explicit holdout window.
+# 案例研究：美国股票面板
 
-The pipeline is unusually long because the universe is unusually large. Sixteen walk-forward folds (10y train, 1y validation), the most folds of any case study, are paired with multi-horizon labels and a feature panel that mixes momentum, mean-reversion, volatility, liquidity, value proxies, and walk-forward temporal models. The strategy is a daily long-short top-K cross-sectional ranker with dollar-neutral construction and material era-dependent costs (15-30 bps pre-decimalization, 5-15 bps after). The question the strategy-analysis notebook answers is whether the gross signal that survives this much testing also survives selection-adjusted resampling and the 2016-2018 holdout.
+这是全书横截面最广的股票研究流程。使用 NASDAQ Data Link 提供的日频开高低收与成交量（OHLCV）数据，覆盖 1990 年至 2018 年第 1 季度的大约 3,200 只美国股票，检验单只股票上的微弱信号能否借助数千只股票的规模转化为可交易策略。研究以主动管理基本定律为框架：单股优势虽小，理论上可以靠横截面的广度弥补。本案例用实测的信号质量、配对自助法置信区间和明确划定的留出窗口来检验这一说法。
 
-## At a Glance
+标的池格外大，研究流程也格外长。滚动前推使用十六折（每折训练 10 年、验证 1 年），为所有案例中折数最多的设计；另设多个预测期限的标签，特征面板包含动量、均值回归、波动率、流动性、价值代理变量及滚动前推拟合的时序模型。策略每日按横截面得分选取排名两端各 K 只股票做多和做空，按美元金额保持中性。交易成本随时期而变，且足以影响结果：采用十进制定价之前为 15-30 个基点，之后为 5-15 个基点。策略分析笔记本要回答，在如此多的检验后仍存在的成本前信号，能否经受校正选择偏差的重采样和 2016-2018 留出期的考验。
 
-| Property | Value |
-|----------|-------|
-| Asset Class | Broad US equities (NYSE/NASDAQ/AMEX) |
-| Frequency | Daily |
-| Universe | ~3,200 stocks (price > $5, ADV > $1M, point-in-time) |
-| History | 1990-2018Q1 |
-| Primary Label | fwd_ret_1d |
-| CV Folds | 16 (10Y train, 1Y val) |
-| Cost Model | Material (5-30 bps per leg, era-dependent + borrow) |
+<a id="at-a-glance"></a>
 
-## Pipeline
+## 概览
 
-| Stage | Notebook | Chapter | Description | Writes |
-|-------|----------|---------|-------------|--------|
-| Feasibility | [`01_feasibility_analysis`](01_feasibility_analysis.ipynb) | Ch6 | Universe breadth per decision date, cost regime, move-to-cost scale, walk-forward folds | Nothing - the evidence stays in the notebook |
-| Labels | [`02_labels`](02_labels.ipynb) | Ch7 | 1-day, 5-day, and 21-day forward returns | `labels/fwd_ret_1d.parquet`, `labels/fwd_ret_5d.parquet`, `labels/fwd_ret_21d.parquet`, each with a `.digest.json` sidecar |
-| Features | [`03_financial_features`](03_financial_features.ipynb) | Ch8 | 62 cross-sectional factors: momentum, volatility, liquidity, value | `features/financial.parquet` |
-| Temporal | [`04_model_based_features`](04_model_based_features.ipynb) | Ch9 | Walk-forward Wasserstein regime distance, FFD, GARCH features | `features/model_based.parquet` |
-| Evaluation | [`05_evaluation`](05_evaluation.ipynb) | Ch7--9 | Feature-label IC diagnostics across the full panel | `evaluation/triage_ledger.parquet`, `evaluation/ic_timeseries.parquet` |
-| Linear | [`06_linear`](06_linear.ipynb) | Ch11 | Ridge, LASSO, ElasticNet on the full feature matrix | Training runs and prediction sets in `run_log/registry.db`; coefficients under `run_log/training/{hash}/`, scores under `run_log/predictions/{hash}/` |
-| GBM | [`07_gbm`](07_gbm.ipynb) | Ch12 | LightGBM grid across leaf profiles and loss functions | Training runs and prediction sets; boosters, `learning_curves.parquet`, and `fold_metrics.parquet` under `run_log/training/{hash}/` |
-| Tabular DL | [`08_tabular_dl`](08_tabular_dl.ipynb) | Ch12 | TabM attention-style ensembling on the cross-section | Training runs and prediction sets; checkpoints under `run_log/training/tabular_dl/` |
-| NLinear | [`09_dl_nlinear`](09_dl_nlinear.ipynb) | Ch13 | Minimal temporal baseline with last-value normalization | Training runs and prediction sets; checkpoints under `run_log/training/deep_learning/` |
-| LSTM | [`10_dl_lstm`](10_dl_lstm.ipynb) | Ch13 | Sequential memory across daily return windows | Training runs and prediction sets; checkpoints under `run_log/training/deep_learning/` |
-| TSMixer | [`11_dl_tsmixer`](11_dl_tsmixer.ipynb) | Ch13 | Time-mixing and feature-mixing across the 60-day lookback | Training runs and prediction sets; checkpoints under `run_log/training/deep_learning/` |
-| Weekly DL | [`12_dl_weekly`](12_dl_weekly.ipynb) | Ch13 | Weekly-cadence LSTM/NLinear comparison | Training runs and prediction sets; checkpoints under `run_log/training/deep_learning/` |
-| Latent Factors | [`13_latent_factors`](13_latent_factors.ipynb) | Ch14 | Index notebook for PCA + IPCA on the broad equity panel | Nothing - it reads the registry |
-| PCA | [`13a_pca`](13a_pca.ipynb) | Ch14 | Static factor extraction from the return covariance | Training runs and prediction sets |
-| IPCA | [`13b_ipca`](13b_ipca.ipynb) | Ch14 | Instrumented PCA with characteristic-conditioned loadings | Training runs and prediction sets |
-| Causal DML | [`14_causal_dml`](14_causal_dml.ipynb) | Ch15 | Causal effect of 12-1 momentum on daily returns | A row in the registry's `causal_runs` |
-| Model Analysis | [`15_model_analysis`](15_model_analysis.ipynb) | -- | Cross-model IC comparison and fold stability diagnostics | Nothing - it reads the registry |
-| Backtest | [`16_backtest`](16_backtest.ipynb) | Ch16 | Daily long-short top-K strategy simulation | One backtest run per prediction set and entry scheme; `daily_returns.parquet`, `weights.parquet`, `trades.parquet`, `fills.parquet`, `equity.parquet`, `portfolio_state.parquet`, and `spec.json` under `run_log/backtest/{hash}/` |
-| Portfolio | [`17_portfolio_management`](17_portfolio_management.ipynb) | Ch17 | Allocation sweep on the highest-IC GBM signal | One backtest run per allocation method, same artifact layout |
-| Risk | [`18_risk_management`](18_risk_management.ipynb) | Ch19 | Position-level and portfolio-level risk overlays | One backtest run per overlay variant, same artifact layout |
-| Costs | [`19_costs`](19_costs.ipynb) | Ch18 | Cost-grid sweep on the strategies the three earlier stages produced | One backtest run per cost level, same artifact layout |
-| Holdout Predictions | [`20_holdout_predictions`](20_holdout_predictions.ipynb) | Ch20 | Refit of the selected configuration on history ending before the holdout window | One training run and one prediction set at `split='holdout'` |
-| Holdout Backtest | [`21_holdout_backtest`](21_holdout_backtest.ipynb) | Ch20 | The holdout predictions traded under the selected allocator, overlay and cost level | One backtest run at `stage='holdout'`, same artifact layout |
-| Strategy Analysis | [`22_strategy_analysis`](22_strategy_analysis.ipynb) | Ch20 | End-to-end strategy assessment: signal, lineage, holdout, attribution | `results/strategy_assessment.json`, `20_strategy_synthesis/output/us_equities_panel/us_equities_panel_tearsheet.html` |
+| 项目 | 内容 |
+| ---------- | ------- |
+| 资产类别 | 美国广泛股票市场（NYSE/NASDAQ/AMEX） |
+| 频率 | 日频 |
+| 标的池 | 约 3,200 只股票（按历史时点筛选，股价 > $5，日均成交额 ADV > $1M） |
+| 历史区间 | 1990 年至 2018 年第 1 季度（2018Q1） |
+| 主要标签 | fwd_ret_1d |
+| 交叉验证折数 | 16 折（每折训练 10 年、验证 1 年） |
+| 成本模型 | 成本影响显著（每条交易腿 5-30 个基点，随时期变化，另计借券成本） |
 
-## Running
+<a id="pipeline"></a>
+
+## 研究流程
+
+| 阶段 | 笔记本 | 章节 | 说明 | 写入内容 |
+| ------- | ---------- | --------- | ------------- | -------- |
+| 可行性 | [`01_feasibility_analysis`](01_feasibility_analysis.ipynb) | 第 6 章 | 各决策日的标的池广度、所处成本环境、价格变动相对于成本的幅度，以及滚动前推划分 | 无，证据保留在笔记本中 |
+| 标签 | [`02_labels`](02_labels.ipynb) | 第 7 章 | 未来 1 日、5 日及 21 日收益率 | `labels/fwd_ret_1d.parquet`、`labels/fwd_ret_5d.parquet`、`labels/fwd_ret_21d.parquet`，每份均带有 `.digest.json` 配套文件 |
+| 特征 | [`03_financial_features`](03_financial_features.ipynb) | 第 8 章 | 62 个横截面因子，涵盖动量、波动率、流动性和价值 | `features/financial.parquet` |
+| 时序模型特征 | [`04_model_based_features`](04_model_based_features.ipynb) | 第 9 章 | 用滚动前推计算 Wasserstein 市场状态距离、固定宽度分数阶差分（FFD）和 GARCH 特征 | `features/model_based.parquet` |
+| 评估 | [`05_evaluation`](05_evaluation.ipynb) | 第 7--9 章 | 在完整面板上诊断特征与标签的信息系数 | `evaluation/triage_ledger.parquet`, `evaluation/ic_timeseries.parquet` |
+| 线性模型 | [`06_linear`](06_linear.ipynb) | 第 11 章 | 在全部特征矩阵上拟合岭回归、LASSO 和 ElasticNet | 训练运行记录和预测集登记在 `run_log/registry.db`，系数保存在 `run_log/training/{hash}/`，评分保存在 `run_log/predictions/{hash}/` |
+| GBM | [`07_gbm`](07_gbm.ipynb) | 第 12 章 | 建立覆盖不同叶节点设置和损失函数的 LightGBM 网格 | 训练运行记录与预测集，提升树模型、`learning_curves.parquet` 和 `fold_metrics.parquet` 保存在 `run_log/training/{hash}/` |
+| 表格深度学习 | [`08_tabular_dl`](08_tabular_dl.ipynb) | 第 12 章 | 对横截面使用 TabM 注意力式集成 | 训练运行记录与预测集，检查点保存在 `run_log/training/tabular_dl/` |
+| NLinear | [`09_dl_nlinear`](09_dl_nlinear.ipynb) | 第 13 章 | 建立使用最后一个值进行归一化的精简时序基线 | 训练运行记录与预测集，检查点保存在 `run_log/training/deep_learning/` |
+| LSTM | [`10_dl_lstm`](10_dl_lstm.ipynb) | 第 13 章 | 在日收益率窗口中学习序列记忆 | 训练运行记录与预测集，检查点保存在 `run_log/training/deep_learning/` |
+| TSMixer | [`11_dl_tsmixer`](11_dl_tsmixer.ipynb) | 第 13 章 | 在 60 日回看窗口内分别进行时间维度和特征维度的混合 | 训练运行记录与预测集，检查点保存在 `run_log/training/deep_learning/` |
+| 周频深度学习 | [`12_dl_weekly`](12_dl_weekly.ipynb) | 第 13 章 | 在周频下比较 LSTM 与 NLinear | 训练运行记录与预测集，检查点保存在 `run_log/training/deep_learning/` |
+| 潜在因子 | [`13_latent_factors`](13_latent_factors.ipynb) | 第 14 章 | 在广覆盖股票面板上实现 PCA 和 IPCA 的索引笔记本 | 无，只读取注册表 |
+| PCA | [`13a_pca`](13a_pca.ipynb) | 第 14 章 | 从收益率协方差中提取静态因子 | 训练运行记录与预测集 |
+| IPCA | [`13b_ipca`](13b_ipca.ipynb) | 第 14 章 | 使用工具变量主成分分析（IPCA），因子载荷以公司特征为条件 | 训练运行记录与预测集 |
+| 因果双重机器学习 | [`14_causal_dml`](14_causal_dml.ipynb) | 第 15 章 | 考察 12-1 动量对日收益率的因果效应 | 注册表的 `causal_runs` 表中新增一行 |
+| 模型分析 | [`15_model_analysis`](15_model_analysis.ipynb) | -- | 比较各模型的 IC，并诊断不同交叉验证折之间的稳定性 | 无，只读取注册表 |
+| 回测 | [`16_backtest`](16_backtest.ipynb) | 第 16 章 | 模拟每日在排名两端各选 K 只股票的多空策略 | 每组预测集与入场方案产生一项回测记录，`daily_returns.parquet`、`weights.parquet`、`trades.parquet`、`fills.parquet`、`equity.parquet`、`portfolio_state.parquet` 和 `spec.json` 保存在 `run_log/backtest/{hash}/` |
+| 投资组合 | [`17_portfolio_management`](17_portfolio_management.ipynb) | 第 17 章 | 对 IC 最高的 GBM 信号遍历不同配置方法 | 每种配置方法产生一项回测记录，文件布局同上 |
+| 风险 | [`18_risk_management`](18_risk_management.ipynb) | 第 19 章 | 比较仓位层面与投资组合层面的风控叠加 | 每种风控规则变体产生一项回测记录，文件布局同上 |
+| 成本 | [`19_costs`](19_costs.ipynb) | 第 18 章 | 对前三个阶段产生的策略逐一运行成本网格 | 每档成本产生一项回测记录，文件布局同上 |
+| 留出集预测 | [`20_holdout_predictions`](20_holdout_predictions.ipynb) | 第 20 章 | 使用留出窗口开始前已结束的历史数据重新拟合选定配置 | 一项训练记录和一组标记为 `split='holdout'` 的预测 |
+| 留出集回测 | [`21_holdout_backtest`](21_holdout_backtest.ipynb) | 第 20 章 | 按已经选定的配置方法、风控叠加和成本水平交易留出集预测 | 一项标记为 `stage='holdout'` 的回测记录，文件布局同上 |
+| 策略分析 | [`22_strategy_analysis`](22_strategy_analysis.ipynb) | 第 20 章 | 端到端评估策略的信号、结果来源与传递关系、留出表现和业绩归因 | `results/strategy_assessment.json`, `20_strategy_synthesis/output/us_equities_panel/us_equities_panel_tearsheet.html` |
+
+<a id="running"></a>
+
+## 运行方法
 
 ```bash
-# From repo root
+# 从仓库根目录运行
 uv run python case_studies/us_equities_panel/01_feasibility_analysis.py
 uv run python case_studies/us_equities_panel/02_labels.py
 uv run python case_studies/us_equities_panel/03_financial_features.py
@@ -75,33 +83,26 @@ uv run python case_studies/us_equities_panel/21_holdout_backtest.py
 uv run python case_studies/us_equities_panel/22_strategy_analysis.py
 ```
 
-The strategy-analysis notebook in `22_strategy_analysis.py` writes a full diagnostic tear sheet (`template="full"`) to the case study's gitignored output directory; readers regenerate it locally.
+`22_strategy_analysis.py` 中的策略分析笔记本把完整的诊断报告（`template="full"`）写入案例目录下受 Git 忽略的输出目录，读者可在本地重新生成。
 
-## Results
+<a id="results"></a>
 
-This README describes how the case study is built, not what it found. Results are
-not restated here: the registry is rebuilt whenever the case study is re-derived,
-and a number copied into prose stays correct only until the next rebuild.
+## 结果
 
-[`22_strategy_analysis`](22_strategy_analysis.ipynb) reads the registry back and reports the selected
-configuration with its interval evidence. That notebook, and the registry it reads,
-are where a result comes from.
+本说明介绍案例是怎样构建的。研究结果不在此重复列示，因为每次重新推导案例都会重建注册表，复制到正文里的数值只能保证在下次重建之前有效。
 
-To read the results without training anything, download the published bundle, which
-carries the registry and the artifacts behind it:
+[`22_strategy_analysis`](22_strategy_analysis.ipynb) 读取注册表，报告最终选定的配置及其区间估计证据。具体结果以该笔记本和它所读取的注册表为依据。
+
+要直接查看结果，无须训练模型。下载已发布的数据包即可，里面含有注册表及其所引用的结果文件：
 
 ```bash
 uv run python scripts/download_artifacts.py --cs us_equities_panel
 ```
 
-Two bundles are published, and they are separate generations rather than revisions
-of one another. `v3.1.0-artifacts` is current and is what the command above fetches.
-`v3.0.0-artifacts` holds the results as first published. The 3.1 rebuild re-keyed
-every content-addressed hash, so a hash taken from one bundle does not resolve in
-the other.
+已发布两个不同代际的数据包，并非同一份文件的前后修订。`v3.1.0-artifacts` 是当前版，上述命令下载的就是该版；`v3.0.0-artifacts` 保留最初发布的结果。3.1 版重建时重新生成了所有按内容寻址的哈希键，因此从一个包取得的哈希值无法在另一个包中解析。
 
-## Run Log
+<a id="run-log"></a>
 
-`run_log/registry.db` records every training run, prediction set and backtest,
-each addressed by a hash of the specification that produced it. The artifacts sit
-beside it under `run_log/training/`, `run_log/predictions/` and `run_log/backtest/`.
+## 运行日志
+
+`run_log/registry.db` 记录每次训练、每组预测和每次回测，以产生相应结果的规格的哈希值寻址。相关结果文件保存在旁边的 `run_log/training/`、`run_log/predictions/` 和 `run_log/backtest/` 目录下。

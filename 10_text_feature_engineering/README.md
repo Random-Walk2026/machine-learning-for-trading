@@ -1,126 +1,152 @@
-# Chapter 10: Text Feature Engineering
+<a id="chapter-10-text-feature-engineering"></a>
 
-The chapter establishes the baseline methods that made large-scale financial text analysis possible: lexicons, bag-of-words, and TF-IDF. It matters because it shows both why these methods remain useful and why they are not enough for modern trading use cases: they are fast, interpretable, and domain-adaptable, but they cannot represent context, synonymy, negation, or changing meaning across uses.
+# 第 10 章　文本特征工程（Chapter 10: Text Feature Engineering）
 
-## Learning Objectives
+本章从词典、词袋和 TF-IDF 讲起。正是这些基准方法，让大规模分析金融文本成为可能。它们速度快、容易解释，也容易适应特定领域，至今仍有用处。但现代交易还需要理解上下文、近义关系和否定表达，并辨别同一词在不同用法中的含义，这些都超出了基准方法的能力。
 
-- Distinguish lexical features, static embeddings, sequential models, and Transformers in terms of the information each representation preserves and loses
-- Explain how Transformer self-attention produces contextual embeddings and why this resolves key limitations of earlier NLP methods, including polysemy and long-range dependence
-- Apply a practical financial NLP workflow that combines pre-trained checkpoints, domain adaptation when needed, and task fine-tuning for classification or extraction tasks
-- Design text-derived features such as sentiment, narrative surprise, or structured event signals using point-in-time-safe timestamps, model cutoffs, and aggregation rules
-- Evaluate text-derived signals using horizon-aware diagnostics, coverage-aware analysis, and event-time alignment rather than benchmark accuracy alone
-- Use token-level attribution and related diagnostics to audit, debug, and stress-test NLP features before deployment
+<a id="learning-objectives"></a>
 
-## Sections
+## 学习目标
 
-### 10.1 Lexical and Statistical Models
+- 比较词汇特征、静态嵌入、序列模型和 Transformer，辨别各种表示保留和丢失了哪些信息。
+- 解释 Transformer 的自注意力如何产生上下文嵌入，以及这种表示为何能处理早期自然语言处理方法面临的一词多义、长距离依赖等问题。
+- 将预训练模型检查点、按需进行的领域适配和针对具体任务的微调结合起来，完成金融文本分类或信息抽取。
+- 设计情绪、叙事意外程度或结构化事件信号等文本特征。时间戳、模型训练截止日和聚合规则都须符合决策时点的信息边界。
+- 结合预测期限、数据覆盖和事件时间对齐来评估文本信号，不能仅凭基准测试准确率下结论。
+- 上线前，利用词元级归因等诊断手段审查和调试 NLP 特征，并对其进行压力测试。
 
-This section establishes the baseline methods that made large-scale financial text analysis possible: lexicons, bag-of-words, and TF-IDF. It matters because it shows both why these methods remain useful and why they are not enough for modern trading use cases: they are fast, interpretable, and domain-adaptable, but they cannot represent context, synonymy, negation, or changing meaning across uses.
+<a id="sections"></a>
 
-- [`03_sentiment_evolution`](03_sentiment_evolution.ipynb) — The three generations of text features on one sentiment task: a counting lexicon, static embeddings, and a fine-tuned encoder, with the checkpoint's own training data as the reason the comparison is not a controlled one. Needs the `ml4t-py312` image. Uses the Financial PhraseBank.
+## 章节内容
 
-### 10.2 Static Embeddings
+<a id="101-lexical-and-statistical-models"></a>
 
-This section explains the first major leap beyond counting words: learning dense semantic representations from co-occurrence. It matters because it introduces the core intuition behind modern representation learning and shows that the same logic can extend beyond text, as in asset embeddings learned from portfolio holdings. At the same time, it makes clear why static embeddings are still only an intermediate step: one vector per word is not enough for finance, where context changes meaning constantly.
+### 10.1 词汇模型与统计模型
 
-- [`01_word2vec_training`](01_word2vec_training.ipynb) — Word2Vec trained from scratch on financial sentences, and what defining a word by its neighbors does and does not capture. Needs the `ml4t-py312` image. Uses the Financial PhraseBank.
-- [`02_asset_embeddings`](02_asset_embeddings.ipynb) — The same skip-gram objective applied to portfolios rather than sentences, with a 13F holding list as the document and a ticker as the word. Needs the `ml4t-py312` image; about six minutes on CPU. Uses 13F institutional holdings.
+本节介绍使大规模金融文本分析成为可能的三种基准方法：词典、词袋和 TF-IDF。它们速度快、容易解释、易于适配金融领域，因此仍有价值。但它们无法表示上下文、近义关系和否定表达，也无法识别词义怎样随用法而变，单靠它们还不足以满足现代交易研究。
 
-### 10.3 Sequential Models
+- [`03_sentiment_evolution`](03_sentiment_evolution.ipynb) — 在同一项情绪分析任务上比较三代文本特征：基于计数的词典、静态嵌入和微调后的编码器。由于模型检查点已有自己的训练数据，这次比较并非严格的受控实验。需要 `ml4t-py312` 镜像，数据来自 Financial PhraseBank。
 
-This section gives readers the missing bridge between static embeddings and Transformers. It matters because it explains what RNNs and LSTMs solved, what they could not solve, and why the field moved on. The reader should care because this is the architectural turning point: once long-range dependence, sequential computation, and scaling become bottlenecks, Transformer-style attention stops being a technical curiosity and becomes the practical default.
+<a id="102-static-embeddings"></a>
 
-### 10.4 Transformers
+### 10.2 静态嵌入
 
-This section is the chapter's conceptual center of gravity on model architecture. It explains self-attention, multi-head attention, positional encoding, BERT-style encoders, finance-specific checkpoints, and the practical consequences of domain adaptation, fine-tuning, and model choice. Readers should care because this is where the chapter moves from general NLP history to the modern tools that actually power financial text classification, embedding generation, and representation-based feature engineering.
+从词频统计迈向现代表示学习的第一大步，是利用共现关系学习稠密的语义表示。同样的思路也能走出文本领域，例如从投资组合持仓学习资产嵌入。不过静态嵌入仍是中间阶段：金融语境经常改变词义，每个词只用一个向量并不足够。
 
-- [`04_bert_finetuning`](04_bert_finetuning.ipynb) — Fine-tuning a pre-trained encoder for sentence classification, with the check on what its checkpoint had already seen before fine-tuning began. Uses the Financial PhraseBank.
-- [`05_financial_ner_finetuning`](05_financial_ner_finetuning.ipynb) — Entity recognition as span labeling, where what gets scored is a boundary rather than a sentence. Uses a templated entity corpus.
-- [`06_finbert_cross_dataset`](06_finbert_cross_dataset.ipynb) — A model scored against labels built on a different definition than its own, and the column in the second dataset that accounts for the drop. Uses the FinMarBa dataset.
+- [`01_word2vec_training`](01_word2vec_training.ipynb) — 用 Financial PhraseBank 中的金融句子从头训练 Word2Vec，观察用相邻词定义一个词能捕捉什么，又会遗漏什么。需要 `ml4t-py312` 镜像。
+- [`02_asset_embeddings`](02_asset_embeddings.ipynb) — 把同一个 skip-gram 训练目标用于投资组合：将一份 13F 持仓清单看作文档，将一个股票代码看作一个词。使用 13F 机构持仓数据，需要 `ml4t-py312` 镜像，在 CPU 上约需六分钟。
 
-### 10.5 The Modern Feature Extraction Workflow
+<a id="103-sequential-models"></a>
 
-This is the chapter's real practical core. It explains that a strong text model is not yet a tradable signal unless timestamps, entity resolution, revisions, aggregation rules, model training cutoffs, and evaluation protocols are all made point-in-time safe. It also connects representation models to real feature families such as sentiment, narrative surprise, topic exposure, structured event extraction, and interpretable diagnostics. Readers should care because this section is what turns NLP from a benchmark exercise into a research and production workflow suitable for systematic trading.
+### 10.3 序列模型
 
-- [`07_news_return_signals`](07_news_return_signals.ipynb) — News text turned into dated factors: sentiment, a narrative surprise measure following Bhargava et al. (2023), and the aggregation rules that put each on a decision timestamp. Uses FNSPID news.
-- [`08_text_feature_evaluation`](08_text_feature_evaluation.ipynb) — Whether those signals predict returns, kept separate from whether their construction is sound: the daily information coefficient, a long-short series, and coverage. Reads notebook 07's output.
-- [`09_filing_text_signals`](09_filing_text_signals.ipynb) — Dense filing text in place of headlines: sentence-level scoring of 10-Q MD&A sections for S&P 500 filers, anchored on the filing date. About seven minutes on GPU. Uses the SEC 10-Q MD&A panel.
+在静态嵌入与 Transformer 之间，RNN 和 LSTM 构成了重要的过渡。本节解释它们解决了什么、留下了什么问题，以及研究者为何转向其他架构。当长距离依赖、顺序计算和扩大模型规模成为瓶颈时，Transformer 式的注意力就从一项值得探索的技术发展为实践中的常用方案。
 
-## Running the Notebooks
+<a id="104-transformers"></a>
+
+### 10.4 Transformer 模型
+
+本节集中讨论模型架构，涵盖自注意力、多头注意力、位置编码、BERT 类编码器、金融领域专用的模型检查点，以及领域适配、微调和模型选择对实际应用的影响。由此，读者可以从 NLP 方法的发展历程过渡到当代工具，理解金融文本分类、嵌入生成以及基于表示学习的特征工程如何实现。
+
+- [`04_bert_finetuning`](04_bert_finetuning.ipynb) — 用 Financial PhraseBank 对预训练编码器进行句子分类微调，并核查微调开始之前，该检查点已经见过哪些数据。
+- [`05_financial_ner_finetuning`](05_financial_ner_finetuning.ipynb) — 用模板生成的实体语料做命名实体识别，把任务表述为文本片段标注。评分对象是实体片段的边界，而非整句话。
+- [`06_finbert_cross_dataset`](06_finbert_cross_dataset.ipynb) — 在 FinMarBa 数据集上评估模型。这里的标签定义与模型训练时采用的定义不同，第二个数据集中的一个字段有助于解释评分为何下降。
+
+<a id="105-the-modern-feature-extraction-workflow"></a>
+
+### 10.5 现代文本特征提取流程
+
+本节是本章的实践重点。再好的文本模型，要成为可交易信号，也必须使时间戳、实体匹配、资料修订、聚合规则、模型训练截止日和评估流程都严格遵守决策时点的信息边界。本节把表示模型与具体特征联系起来，包括情绪、叙事意外程度、主题暴露、结构化事件抽取和可解释的诊断指标。这样，NLP 才能从基准测试走向适合系统化交易的研究与生产流程。
+
+- [`07_news_return_signals`](07_news_return_signals.ipynb) — 将 FNSPID 新闻文本转换为带日期的因子：计算情绪，根据 Bhargava 等人（2023）的方法衡量叙事意外程度，再通过聚合规则为每个因子确定可用于决策的时间戳。
+- [`08_text_feature_evaluation`](08_text_feature_evaluation.ipynb) — 读取 Notebook 07 的输出，通过日度信息系数、多空收益序列及覆盖情况，检验信号能否预测收益。这和检验信号的构建过程是否合理是两个问题。
+- [`09_filing_text_signals`](09_filing_text_signals.ipynb) — 用信息密集的申报文本取代新闻标题。利用 SEC 10-Q 管理层讨论与分析（MD&A）面板，对标普 500 公司申报材料的 MD&A 逐句评分，以提交日期为时间锚点。在 GPU 上约需七分钟。
+
+<a id="running-the-notebooks"></a>
+
+## 运行 Notebook
 
 ```bash
-# From the repository root
+# 从仓库根目录运行
 uv run python 10_text_feature_engineering/<notebook>.py
 
-# Test mode (reduced data via Papermill)
+# 测试模式：使用 Papermill 缩小数据规模
 uv run pytest tests/test_chapter_notebooks.py -v -k "10_text_feature_engineering"
 ```
 
-### Docker image split (chapter-specific)
+<a id="docker-image-split-chapter-specific"></a>
 
-Three notebooks require the `ml4t-py312` image because `gensim` has no Python 3.14 wheel:
+### 本章各 Notebook 所需的 Docker 镜像
+
+有三个 Notebook 需要 `ml4t-py312` 镜像，因为 `gensim` 没有适配 Python 3.14 的 wheel 安装包。
 
 ```bash
 docker compose --profile py312 run --rm py312 \
   python 10_text_feature_engineering/01_word2vec_training.py
 ```
 
-| Notebook | Image |
+| Notebook | 镜像 |
 |---|---|
-| `01_word2vec_training` | `ml4t-py312` (gensim Word2Vec) |
-| `02_asset_embeddings` | `ml4t-py312` (gensim Word2Vec) |
-| `03_sentiment_evolution` | `ml4t-py312` (gensim GloVe loader) |
-| `04_bert_finetuning` | `ml4t-gpu` (PyTorch GPU recommended) |
-| `05_financial_ner_finetuning` | `ml4t-gpu` (PyTorch GPU recommended) |
-| `06_finbert_cross_dataset` | `ml4t-gpu` (PyTorch GPU recommended) |
-| `07_news_return_signals` | `ml4t-gpu` (PyTorch GPU recommended) |
-| `08_text_feature_evaluation` | `ml4t` (CPU-only IC + quintile diagnostics) |
-| `09_filing_text_signals` | `ml4t-gpu` (PyTorch GPU recommended) |
+| `01_word2vec_training` | `ml4t-py312`（使用 gensim 的 Word2Vec） |
+| `02_asset_embeddings` | `ml4t-py312`（使用 gensim 的 Word2Vec） |
+| `03_sentiment_evolution` | `ml4t-py312`（使用 gensim 的 GloVe 加载器） |
+| `04_bert_finetuning` | `ml4t-gpu`（建议使用支持 GPU 的 PyTorch） |
+| `05_financial_ner_finetuning` | `ml4t-gpu`（建议使用支持 GPU 的 PyTorch） |
+| `06_finbert_cross_dataset` | `ml4t-gpu`（建议使用支持 GPU 的 PyTorch） |
+| `07_news_return_signals` | `ml4t-gpu`（建议使用支持 GPU 的 PyTorch） |
+| `08_text_feature_evaluation` | `ml4t`（仅用 CPU 计算 IC 并做五分位数组诊断） |
+| `09_filing_text_signals` | `ml4t-gpu`（建议使用支持 GPU 的 PyTorch） |
 
-### Runtime callouts
+<a id="runtime-callouts"></a>
 
-> `02_asset_embeddings`: ~5–6 min (gensim skip-gram on ~500 13F portfolios; CPU-bound).
+### 运行时间说明
+
+> `02_asset_embeddings` 约需 5–6 分钟。在约 500 个 13F 组合上用 gensim 训练 skip-gram，运行速度主要取决于 CPU。
 >
-> `09_filing_text_signals`: ~7 min on GPU (FinBERT sentence-level scoring across S&P-500 MD&A filings, GPU recommended).
+> `09_filing_text_signals` 在 GPU 上约需 7 分钟。FinBERT 对标普 500 公司申报文件中的 MD&A 内容逐句评分，建议使用 GPU。
 
 <!-- primers start -->
-## Background Primers
+<a id="background-primers"></a>
 
-The methods this chapter uses, explained from scratch at [ml4trading.io/primer](https://ml4trading.io/primer/). Each primer is self-contained; the full text is free with an account.
+## 预备知识
 
-**Foundational**
+[ml4trading.io/primer](https://ml4trading.io/primer/) 从基础讲解本章用到的方法。每篇文章都可以独立阅读，注册账户即可免费阅读全文。
 
-- [Training Neural Networks](https://ml4trading.io/primer/training-neural-networks/)
+**基础**
 
-**Intermediate**
+- [训练神经网络](https://ml4trading.io/primer/training-neural-networks/)
 
-- [Coverage-Aware Evaluation and Event-Time Alignment for Text Signals](https://ml4trading.io/primer/coverage-aware-evaluation-and-event-time-alignment-for-text-signals/)
-- [Domain Adaptation vs. Task Fine-Tuning in Financial NLP](https://ml4trading.io/primer/domain-adaptation-vs-task-fine-tuning-in-financial-nlp/)
-- [Self-Attention and Contextual Embeddings](https://ml4trading.io/primer/self-attention-and-contextual-embeddings/)
-- [When Long-Context Encoders Earn Their Keep](https://ml4trading.io/primer/when-long-context-encoders-earn-their-keep/)
+**进阶**
+
+- [文本信号的覆盖度评估与事件时间对齐](https://ml4trading.io/primer/coverage-aware-evaluation-and-event-time-alignment-for-text-signals/)
+- [金融 NLP 中的领域适配与任务微调](https://ml4trading.io/primer/domain-adaptation-vs-task-fine-tuning-in-financial-nlp/)
+- [自注意力与上下文嵌入](https://ml4trading.io/primer/self-attention-and-contextual-embeddings/)
+- [长上下文编码器何时值得使用](https://ml4trading.io/primer/when-long-context-encoders-earn-their-keep/)
 
 <!-- primers end -->
 
-## References
+<a id="references"></a>
 
-- **Allen Huang et al.** (2020). [FinBERT—A Deep Learning Approach to Extracting Textual Information](https://doi.org/10.2139/ssrn.3910214). *SSRN Electronic Journal*.
-- **Ashish Vaswani et al.** (2017). [Attention Is All You Need](http://arxiv.org/abs/1706.03762). *arXiv:1706.03762 [cs]*.
-- **Benjamin Warner et al.** (2024). [Smarter, Better, Faster, Longer: A Modern Bidirectional Encoder for Fast, Memory Efficient, and Long Context Finetuning and Inference](https://arxiv.org/abs/2412.13663v2).
-- **Dogu Araci** (2019). [FinBERT: Financial Sentiment Analysis with Pre-trained Language Models](https://doi.org/10.48550/arXiv.1908.10063).
-- **Edward J. Hu et al.** (2021). [LoRA: Low-Rank Adaptation of Large Language Models](https://arxiv.org/abs/2106.09685v2).
-- **Jacob Devlin et al.** (2019). [BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding](https://doi.org/10.18653/v1/N19-1423). *Association for Computational Linguistics*.
-- **Jeffrey Pennington et al.** (2014). [GloVe: Global Vectors for Word Representation](https://doi.org/10.3115/v1/D14-1162). *Association for Computational Linguistics*.
-- **Leland Bybee et al.** (2023). [Narrative Asset Pricing: Interpretable Systematic Risk Factors from News Text](https://doi.org/10.1093/rfs/hhad042). *The Review of Financial Studies*.
-- **Leland Bybee et al.** (2024). [Business News and Business Cycles](https://doi.org/10.1111/jofi.13377). *The Journal of Finance*.
-- **Nils Reimers and Iryna Gurevych** (2019). [Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks](http://arxiv.org/abs/1908.10084). *arXiv:1908.10084 [cs]*.
-- **Paul C. Tetlock** (2005). [Giving Content to Investor Sentiment: The Role of Media in the Stock Market](https://doi.org/10.2139/ssrn.685145).
-- **Qianqian Xie et al.** (2024). [Finben: A holistic financial benchmark for large language models](https://proceedings.neurips.cc/paper_files/paper/2024/hash/adb1d9fa8be4576d28703b396b82ba1b-Abstract-Datasets_and_Benchmarks_Track.html). *Advances in Neural Information Processing Systems*.
-- **Rajeev Bhargava et al.** (2023). [Quantifying Narratives and Their Impact on Financial Markets](https://doi.org/10.3905/jpm.2023.1.472). *The Journal of Portfolio Management*.
-- **Scott M Lundberg et al.** (2017). [A Unified Approach to Interpreting Model Predictions](http://papers.nips.cc/paper/7062-a-unified-approach-to-interpreting-model-predictions.pdf). *Curran Associates, Inc.*.
-- **Sepp Hochreiter and Jürgen Schmidhuber** (1996). LSTM can solve hard long time lag problems. *MIT Press*.
-- **Shijie Wu et al.** (2023). [BloombergGPT: A Large Language Model for Finance](https://arxiv.org/abs/2303.17564v3).
-- **Stephen Robertson and Hugo Zaragoza** (2009). [The Probabilistic Relevance Framework: BM25 and Beyond](https://doi.org/10.1561/1500000019). *Found. Trends Inf. Retr.*.
-- **Tim Loughran and Bill Mcdonald** (2011). [When Is a Liability Not a Liability? Textual Analysis, Dictionaries, and 10-Ks](https://doi.org/10.1111/j.1540-6261.2010.01625.x). *The Journal of Finance*.
-- **Tim Loughran and Bill McDonald** (2020). [Textual Analysis in Finance](https://doi.org/10.1146/annurev-financial-012820-032249). *Annual Review of Financial Economics*.
-- **Tomas Mikolov et al.** (2013). [Efficient estimation of word representations in vector space](http://arxiv.org/abs/1301.3781). *arXiv preprint arXiv:1301.3781*.
-- **Xavier Gabaix et al.** (2025). [Asset Embeddings](https://doi.org/10.3386/w33651).
+## 参考文献
+
+- **Allen Huang et al.** (2020). [FinBERT—A Deep Learning Approach to Extracting Textual Information](https://doi.org/10.2139/ssrn.3910214). *SSRN Electronic Journal*.（FinBERT：用深度学习提取文本信息）
+- **Ashish Vaswani et al.** (2017). [Attention Is All You Need](http://arxiv.org/abs/1706.03762). *arXiv:1706.03762 [cs]*.（注意力机制足矣）
+- **Benjamin Warner et al.** (2024). [Smarter, Better, Faster, Longer: A Modern Bidirectional Encoder for Fast, Memory Efficient, and Long Context Finetuning and Inference](https://arxiv.org/abs/2412.13663v2).（更智能、更好、更快、更长：一种支持快速、节省内存和长上下文微调与推理的现代双向编码器）
+- **Dogu Araci** (2019). [FinBERT: Financial Sentiment Analysis with Pre-trained Language Models](https://doi.org/10.48550/arXiv.1908.10063).（FinBERT：使用预训练语言模型进行金融情绪分析）
+- **Edward J. Hu et al.** (2021). [LoRA: Low-Rank Adaptation of Large Language Models](https://arxiv.org/abs/2106.09685v2).（LoRA：大语言模型的低秩适配）
+- **Jacob Devlin et al.** (2019). [BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding](https://doi.org/10.18653/v1/N19-1423). *Association for Computational Linguistics*.（BERT：面向语言理解的深层双向 Transformer 预训练）
+- **Jeffrey Pennington et al.** (2014). [GloVe: Global Vectors for Word Representation](https://doi.org/10.3115/v1/D14-1162). *Association for Computational Linguistics*.（GloVe：用于词语表示的全局向量）
+- **Leland Bybee et al.** (2023). [Narrative Asset Pricing: Interpretable Systematic Risk Factors from News Text](https://doi.org/10.1093/rfs/hhad042). *The Review of Financial Studies*.（叙事资产定价：从新闻文本中提取可解释的系统性风险因子）
+- **Leland Bybee et al.** (2024). [Business News and Business Cycles](https://doi.org/10.1111/jofi.13377). *The Journal of Finance*.（商业新闻与经济周期）
+- **Nils Reimers and Iryna Gurevych** (2019). [Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks](http://arxiv.org/abs/1908.10084). *arXiv:1908.10084 [cs]*.（Sentence-BERT：使用孪生 BERT 网络构建句子嵌入）
+- **Paul C. Tetlock** (2005). [Giving Content to Investor Sentiment: The Role of Media in the Stock Market](https://doi.org/10.2139/ssrn.685145).（赋予投资者情绪以具体内容：媒体在股票市场中的作用）
+- **Qianqian Xie et al.** (2024). [Finben: A holistic financial benchmark for large language models](https://proceedings.neurips.cc/paper_files/paper/2024/hash/adb1d9fa8be4576d28703b396b82ba1b-Abstract-Datasets_and_Benchmarks_Track.html). *Advances in Neural Information Processing Systems*.（Finben：大语言模型的综合金融基准测试）
+- **Rajeev Bhargava et al.** (2023). [Quantifying Narratives and Their Impact on Financial Markets](https://doi.org/10.3905/jpm.2023.1.472). *The Journal of Portfolio Management*.（量化叙事及其对金融市场的影响）
+- **Scott M Lundberg et al.** (2017). [A Unified Approach to Interpreting Model Predictions](http://papers.nips.cc/paper/7062-a-unified-approach-to-interpreting-model-predictions.pdf). *Curran Associates, Inc.*.（解释模型预测的统一方法）
+- **Sepp Hochreiter and Jürgen Schmidhuber** (1996). LSTM can solve hard long time lag problems. *MIT Press*.（LSTM 能够处理困难的长时间滞后问题）
+- **Shijie Wu et al.** (2023). [BloombergGPT: A Large Language Model for Finance](https://arxiv.org/abs/2303.17564v3).（BloombergGPT：面向金融的大语言模型）
+- **Stephen Robertson and Hugo Zaragoza** (2009). [The Probabilistic Relevance Framework: BM25 and Beyond](https://doi.org/10.1561/1500000019). *Found. Trends Inf. Retr.*.（概率相关性框架：BM25 及其扩展）
+- **Tim Loughran and Bill Mcdonald** (2011). [When Is a Liability Not a Liability? Textual Analysis, Dictionaries, and 10-Ks](https://doi.org/10.1111/j.1540-6261.2010.01625.x). *The Journal of Finance*.（何时“负债”并非负面用语？文本分析、词典与 10-K 年报）
+- **Tim Loughran and Bill McDonald** (2020). [Textual Analysis in Finance](https://doi.org/10.1146/annurev-financial-012820-032249). *Annual Review of Financial Economics*.（金融领域的文本分析）
+- **Tomas Mikolov et al.** (2013). [Efficient estimation of word representations in vector space](http://arxiv.org/abs/1301.3781). *arXiv preprint arXiv:1301.3781*.（在向量空间中高效估计词语表示）
+- **Xavier Gabaix et al.** (2025). [Asset Embeddings](https://doi.org/10.3386/w33651).（资产嵌入）

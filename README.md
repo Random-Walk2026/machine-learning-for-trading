@@ -335,7 +335,7 @@ docker compose up ml4t
 | `ml4t` | 全部 27 章及 9 项案例（CPU） | 默认选择 |
 | `ml4t-gpu` | 同一个 `ml4t` 镜像，通过 NVIDIA 运行时（`--profile gpu`）运行 | 深度学习章节 |
 | `ml4t-py312` | Python 3.12，供 signatory、esig、gensim、tfcausalimpact 使用 | 约 10 本笔记本 |
-| `benchmark` | 数据库客户端（TimescaleDB、ClickHouse、QuestDB、InfluxDB） | 第 02 章的存储基准测试 |
+| `benchmark` | 数据库客户端（TimescaleDB、ClickHouse、QuestDB、InfluxDB） | 第 2 章的存储基准测试 |
 | `rapids` | RAPIDS cuML 与 LightGBM CUDA，需在本地构建 | 第 12 章的一项 GPU 基准测试 |
 
 ---

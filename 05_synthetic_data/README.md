@@ -1,124 +1,152 @@
-# Chapter 5: Synthetic Financial Data
+<a id="chapter-5-synthetic-financial-data"></a>
 
-Financial research has one realized price path and a research process that searches it repeatedly, which is enough on its own to make a backtest fragile. This chapter asks what it would take to generate more paths worth trusting: what a generator has to preserve, how to tell whether it did, and what the answer costs in privacy and in effort. It works through classical simulation baselines, GANs, diffusion models and LLM-based tabular generation, and it holds each of them to the same evaluation, because the validation protocol matters more here than the choice of architecture.
+# 第 5 章　合成金融数据
 
-## Learning Objectives
+市场价格的历史只实际发生过一次，研究者却会反复在这条轨迹上寻找策略。仅此一点，就足以使回测结果变得脆弱。本章探讨怎样才能生成更多值得信赖的价格路径：生成器需要保留哪些性质，怎样检验它是否做到，以及这需要付出多少隐私和研究成本。经典模拟基线、生成对抗网络、扩散模型和用大语言模型生成表格数据，都接受同一套评估，因为在这个问题上，验证方案比架构选择更重要。
 
-* Explain why trading research is path-limited and how adaptive search and multiple testing can inflate apparent backtest performance.
-* Use classical simulation baselines, including bootstrap and stochastic volatility models, as interpretable benchmarks for synthetic data generation.
-* Select a synthetic-data approach that matches the data structure and downstream objective, including learned generators for time series and tabular financial data.
-* Diagnose generated data using stylized-fact, dependence, and task-based evaluation methods, including Train-Synthetic-Test-Real comparisons.
-* Assess privacy and generator-specific risks, including leakage, bias amplification, overfitting to the generator, and limited scenario novelty.
+<a id="learning-objectives"></a>
 
-## Sections
+## 学习目标
 
-### 5.1 The Quant's Dilemma
+* 解释为什么交易研究受限于实际发生过的价格路径，以及根据结果不断调整搜索方向和反复检验如何抬高表面上的回测业绩。
+* 采用包括自助重采样和随机波动率模型在内的经典模拟方法，作为可解释的合成数据生成基准。
+* 按数据结构与后续用途选择合成方法，包括为金融时间序列和表格数据训练生成器。
+* 从典型统计规律、依赖结构和具体任务等角度诊断生成数据，包括比较“在合成数据上训练、在真实数据上测试”的结果。
+* 评估隐私及不同生成器特有的风险，包括信息泄漏、偏差放大、对生成器过拟合，以及新场景缺乏多样性。
 
-This section explains why backtests are fragile even before any generative model enters the picture. Because strategy research is adaptive and path-limited, strong in-sample results may simply reflect favorable history and repeated search. The section then motivates synthetic data as a way to expand robustness analysis beyond one realized market path, while anchoring the discussion in the stylized facts that any useful generator must preserve.
+<a id="sections"></a>
 
-### 5.2 Evaluating Synthetic Financial Data
+## 各节内容
 
-This section sets the standard the rest of the chapter is measured against, which is why it comes before any generator. Synthetic data can look plausible and still be unusable, because the structure that matters in finance sits in rare events, in shifts in dependence, and in conditional dynamics rather than at the centre of the distribution. It introduces the three criteria the chapter uses throughout - fidelity, utility and privacy - and the fact that they trade off against one another rather than improving together.
+<a id="51-the-quants-dilemma"></a>
 
-### 5.3 Classical Simulation Baselines
+### 5.1 量化研究者的困境
 
-This section gives the chapter intellectual discipline. Rather than jumping straight to deep generators, it shows that bootstrap methods, GBM, jump-diffusion, mean reversion, Heston, and GARCH remain important baselines because they are interpretable, sample-efficient, and easier to validate. Readers should care because these methods define the benchmark a learned generator ought to beat on the diagnostics that actually matter.
+即使尚未引入生成模型，回测也可能很脆弱。研究者会根据前次结果不断调整策略，而历史路径只有一条，因此出色的样本内业绩可能只是碰上了有利的历史环境，或是反复搜索的结果。本节由此提出用合成数据将稳健性分析扩展到这一条已发生路径之外，同时明确任何有用的生成器都应保留哪些经验规律。
 
-- [`00_classical_simulation`](00_classical_simulation.ipynb) — Simulates return paths from GBM, jump diffusion, mean reversion, Heston and GARCH, and resamples real returns with the IID, block and stationary bootstraps, then measures which of them reproduce fat tails and volatility clustering. These are the baselines a learned generator has to beat. Uses ETF data.
+<a id="52-evaluating-synthetic-financial-data"></a>
 
-### 5.4 Generative Model Taxonomy
+### 5.2 评估合成金融数据
 
-This section provides the conceptual map for the rest of the chapter. It distinguishes discriminative from generative modeling and positions VAEs, GANs, diffusion models, and LLM-based tabular generators as alternative ways to learn joint distributions rather than hand-specify them. Its value is orientation: readers can see early that architecture choice is really about preserving the structure their downstream use case needs.
+本节在介绍各种生成器之前先确立全章共同使用的评判标准。合成数据看起来逼真，仍可能无法使用。金融数据的重要结构往往体现在罕见事件、依赖关系的变化和有条件的动态中，仅检查分布中部是不够的。本章始终考察保真度、实用性和隐私三个标准，改善其中一项往往要在另外两项上作出取舍。
 
-### 5.5 GANs for Financial Time Series
+<a id="53-classical-simulation-baselines"></a>
 
-This is the chapter's most differentiated model survey. It moves from the basic adversarial setup to finance-specific variants such as TimeGAN, Tail-GAN, Sig-CWGAN, and GT-GAN, showing how each responds to a concrete weakness of vanilla GANs: temporal structure, tail risk, path fidelity, or irregular timestamps. The section matters because it teaches readers not to ask which GAN is best in general, but which inductive bias matches the task and its failure modes.
+### 5.3 经典模拟基线
 
-- [`01_timegan`](01_timegan.ipynb) — This notebook implements TimeGAN (Yoon, Jarrett & van der Schaar, NeurIPS 2019), the foundational architecture for synthetic financial time series generation. Uses multi_stock_data, state_dict, us_equities data.
-- [`02_tailgan_tail_risk`](02_tailgan_tail_risk.ipynb) — This notebook implements Tail-GAN (Cont, Xu, and Zhang 2022), a GAN architecture that uses differentiable sorting to preserve tail risk characteristics (VaR, ES) in synthetic financial scenarios. Uses etf_returns, etfs, state_dict data.
-- [`03_sigcwgan_signatures`](03_sigcwgan_signatures.ipynb) — Builds the unconditional Sig-Wasserstein GAN, which replaces the learned discriminator with an analytic distance between expected path signatures, and explains how the conditional Sig-CWGAN extends it. Uses S&P 500 log returns. Needs the `py312` profile; see the callout at the end of this file.
-- [`04_gtgan_irregular`](04_gtgan_irregular.ipynb) — This notebook implements a GT-GAN-inspired model (based on Jeon et al., NeurIPS 2022) using Neural ODEs to handle time series with naturally irregular timestamps. Uses Chapter 3 NVDA dollar bars (Databento bar sampling).
+在引入深度生成模型之前，先建立可解释的基线。自助法、几何布朗运动（GBM）、跳跃扩散、均值回归、Heston 模型和 GARCH 模型所需样本较少，也更容易验证。在真正关系到下游用途的诊断指标上，这些方法的表现构成学习型生成器应超越的基准。
 
-### 5.6 Diffusion Models for Financial Time Series
+- [`00_classical_simulation`](00_classical_simulation.ipynb) — 用 GBM、跳跃扩散、均值回归、Heston 和 GARCH 模拟收益率路径，并分别用独立同分布自助法、分块自助法和平稳自助法对真实收益率重采样，检验哪些方法能重现厚尾和波动聚集。这些基线是学习型生成器需要超越的对手。本笔记本使用 ETF 数据。
 
-This section presents diffusion models as a strong, often more stable alternative to adversarial training. It explains the denoising framework, why diffusion can fit financial return structure, how conditional guidance supports regime-aware stress testing, and why Diffusion-TS is a useful reference design for sequential financial data. Readers should care because this is the chapter's clearest candidate for a general-purpose learned generator, but one that still demands careful validation and use-case alignment.
+<a id="54-generative-model-taxonomy"></a>
 
-- [`05_diffusion_ts`](05_diffusion_ts.ipynb) — This notebook implements Diffusion-TS (Yuan & Qiao, ICLR 2024), a diffusion model that decomposes the denoising prediction into trend (polynomial regression) and seasonal (Fourier basis) components. This interpretable structure encourages the model to separate slow drift from periodic patterns, analogous to classical STL decomposition but learned end-to-end within the diffusion framework.
+### 5.4 生成模型的分类
 
-### 5.7 LLMs for Structured Financial Data
+区分判别式建模与生成式建模，并介绍变分自编码器（VAE）、生成对抗网络（GAN）、扩散模型和大语言模型表格生成器如何从数据中学习联合分布，免去手工指定联合分布的需要。选择架构时首先要问：下游用途究竟需要保留哪些结构？
 
-This section extends the synthetic-data discussion beyond return series to mixed-type financial tables. By introducing serialization, the GReaT workflow, and constraint-based postprocessing, it shows where LLMs can be practical for credit, customer, and fundamental data. The key takeaway is pragmatic: LLMs can model heterogeneous schemas well, but they bring new risks around invalid rows, numerical fidelity, and privacy leakage.
+<a id="55-gans-for-financial-time-series"></a>
 
-- [`06_llm_tabular_great`](06_llm_tabular_great.ipynb) — This notebook implements GReaT (Generate Realistic Tabular Data) using the actual be-great library to generate synthetic financial tabular data with LLMs. Uses etf_tabular_data, etfs, from_dir data.
+### 5.5 用于金融时间序列的 GAN
 
-### 5.8 Applying the Fidelity-Utility-Privacy Framework
+本节从基本的对抗训练机制讲到面向金融任务的 TimeGAN、Tail-GAN、Sig-CWGAN 和 GT-GAN。每种设计都针对普通 GAN 的一类不足，分别涉及时间结构、尾部风险、路径保真度或不规则时间戳。比较模型时，应考察其归纳偏好能否应对具体任务及其可能失败的情形，而不是抽象地寻找最好的 GAN。
 
-This is the chapter's methodological center of gravity. It argues that validation matters more than architecture and organizes evaluation around fidelity, utility, and privacy, with TSTR as the main task-based benchmark and leakage or DP checks as privacy controls. This section matters because it turns synthetic data from a modeling curiosity into something readers can govern and assess in a research workflow.
+- [`01_timegan`](01_timegan.ipynb) — 实现 TimeGAN（Yoon、Jarrett 与 van der Schaar，NeurIPS 2019），一种用于生成合成金融时间序列的基础架构。使用 multi_stock_data、state_dict、us_equities 数据。
+- [`02_tailgan_tail_risk`](02_tailgan_tail_risk.ipynb) — 实现 Tail-GAN（Cont、Xu 与 Zhang，2022）。该架构用可微排序，在生成的金融场景中保留在险价值（VaR）和预期损失（ES）等尾部风险特征。使用 etf_returns、etfs、state_dict 数据。
+- [`03_sigcwgan_signatures`](03_sigcwgan_signatures.ipynb) — 构建无条件 Sig-Wasserstein GAN，以期望路径签名之间可解析计算的距离取代训练得到的判别器，并说明带条件的 Sig-CWGAN 如何在此基础上扩展。使用标普 500 指数的对数收益率。需要 `py312` 配置，具体说明见本文件末尾。
+- [`04_gtgan_irregular`](04_gtgan_irregular.ipynb) — 实现一个受 GT-GAN 启发的模型（依据 Jeon 等，NeurIPS 2022），用神经常微分方程处理时间戳天然不等间隔的序列。数据来自第 3 章的 NVDA 成交金额 K 线（对 Databento 数据采样得到）。
 
-- [`07_dp_gan`](07_dp_gan.ipynb) — This notebook demonstrates Differential Privacy (DP) for training generative models using Opacus, PyTorch's official DP library. We train a GAN with formal privacy guarantees that limit information leakage about individual records.
+<a id="56-diffusion-models-for-financial-time-series"></a>
 
-## Running the Notebooks
+### 5.6 用于金融时间序列的扩散模型
+
+与对抗训练相比，扩散模型也是有力的选择，而且训练往往更稳定。本节解释去噪框架、扩散模型为何能够拟合金融收益率的结构、条件引导如何支持考虑市场状态的压力测试，以及 Diffusion-TS 为何可作为处理序列金融数据的参考设计。它是本章中颇有希望的通用学习型生成器，但仍需要围绕具体用途仔细验证。
+
+- [`05_diffusion_ts`](05_diffusion_ts.ipynb) — 实现 Diffusion-TS（Yuan 与 Qiao，ICLR 2024）。该模型将去噪预测拆成趋势成分（多项式回归）和季节成分（傅里叶基）。这种可解释结构有助于把缓慢漂移与周期性模式分开，类似经典的 STL 分解，但整个过程是在扩散框架内端到端学习的。
+
+<a id="57-llms-for-structured-financial-data"></a>
+
+### 5.7 用大语言模型生成结构化金融数据
+
+本节从收益率序列扩展到字段类型各异的金融表格。通过序列化、GReaT 工作流程和带约束的后处理，展示大语言模型如何用于信贷、客户与基本面数据。大语言模型能够对异构字段建模，同时也带来新的问题，包括不合法的数据行、数值保真度不足和隐私泄漏。
+
+- [`06_llm_tabular_great`](06_llm_tabular_great.ipynb) — 直接使用 be-great 库实现 GReaT（Generate Realistic Tabular Data），用大语言模型生成逼真的合成金融表格。使用 etf_tabular_data、etfs、from_dir 数据。
+
+<a id="58-applying-the-fidelity-utility-privacy-framework"></a>
+
+### 5.8 应用保真度、实用性与隐私评估框架
+
+本节是全章的方法核心。验证方案比架构选择更重要，应从保真度、实用性与隐私三个维度进行评估。任务层面的主要基准是 TSTR，即在合成数据上训练、在真实数据上测试；隐私方面则检查信息泄漏或差分隐私（DP）保障。这样，合成数据便可以纳入研究流程，得到切实的评估和治理。
+
+- [`07_dp_gan`](07_dp_gan.ipynb) — 使用 PyTorch 官方差分隐私（DP）库 Opacus 演示如何训练生成模型。本例训练的 GAN 具有形式化的隐私保证，可限制关于个别记录的信息泄漏。
+
+<a id="running-the-notebooks"></a>
+
+## 运行笔记本
 
 ```bash
-# From the repository root
+# 从仓库根目录运行
 uv run python 05_synthetic_data/<notebook>.py
 
-# Test mode (reduced data via Papermill)
+# 测试模式：通过 Papermill 缩小数据规模
 uv run pytest tests/test_chapter_notebooks.py -v -k "05_synthetic_data"
 ```
 
-> Runtime callouts (cold-start, no cached checkpoint):
-> - `01_timegan`: ~12 min, GPU recommended
-> - `02_tailgan_tail_risk`: ~6 min cold / <30 s with cached checkpoint, GPU recommended
-> - `04_gtgan_irregular`: ~6 min, GPU recommended
-> - `05_diffusion_ts`: ~5 min, GPU recommended
-> - `06_llm_tabular_great`: ~13 min, GPU required (distilgpt2 fine-tune)
-> - `07_dp_gan`: ~8 min, GPU recommended
+> 运行时间参考（冷启动且没有缓存的检查点）：
+> - `01_timegan`：约 12 分钟，建议使用 GPU。
+> - `02_tailgan_tail_risk`：冷启动约 6 分钟，使用缓存检查点时少于 30 秒，建议使用 GPU。
+> - `04_gtgan_irregular`：约 6 分钟，建议使用 GPU。
+> - `05_diffusion_ts`：约 5 分钟，建议使用 GPU。
+> - `06_llm_tabular_great`：约 13 分钟，需要 GPU（微调 distilgpt2）。
+> - `07_dp_gan`：约 8 分钟，建议使用 GPU。
 
-> `03_sigcwgan_signatures` requires the `py312` docker profile (signatory/esig are x86-only):
+> `03_sigcwgan_signatures` 需要 Docker 的 `py312` 配置（signatory 和 esig 仅支持 x86）：
 > ```bash
 > docker compose --profile py312 run --rm py312 python 05_synthetic_data/03_sigcwgan_signatures.py
 > ```
 
 <!-- primers start -->
-## Background Primers
+<a id="background-primers"></a>
 
-The methods this chapter uses, explained from scratch at [ml4trading.io/primer](https://ml4trading.io/primer/). Each primer is self-contained; the full text is free with an account.
+## 基础知识读本
 
-**Foundational**
+本章方法的零基础介绍见 [ml4trading.io/primer](https://ml4trading.io/primer/)。每篇读本均可独立阅读，注册账户即可免费阅读全文。
 
-- [ACF and PACF Interpretation](https://ml4trading.io/primer/acf-and-pacf-interpretation/)
-- [Bayes' Theorem and Posterior Distributions](https://ml4trading.io/primer/bayes-theorem-and-posterior-distributions/)
-- [Causality, Confounding, and Why Good Signals Can Be Misleading](https://ml4trading.io/primer/causality-confounding-and-why-good-signals-can-be-misleading/)
-- [Stylized Facts of Financial Time Series for Simulation and Validation](https://ml4trading.io/primer/stylized-facts-of-financial-time-series-for-simulation-and-validation/)
+**基础读本**
 
-**Intermediate**
+- [如何解读自相关函数（ACF）和偏自相关函数（PACF）](https://ml4trading.io/primer/acf-and-pacf-interpretation/)
+- [贝叶斯定理与后验分布](https://ml4trading.io/primer/bayes-theorem-and-posterior-distributions/)
+- [因果、混杂与好信号为什么也可能误导](https://ml4trading.io/primer/causality-confounding-and-why-good-signals-can-be-misleading/)
+- [用于模拟和验证的金融时间序列典型规律](https://ml4trading.io/primer/stylized-facts-of-financial-time-series-for-simulation-and-validation/)
 
-- [Bootstrap Methods for Dependent Financial Time Series](https://ml4trading.io/primer/bootstrap-methods-for-dependent-financial-time-series/)
-- [Tail-Risk Estimation Under Finite Samples](https://ml4trading.io/primer/tail-risk-estimation-under-finite-samples/)
+**进阶读本**
+
+- [具有依赖性的金融时间序列的自助重采样方法](https://ml4trading.io/primer/bootstrap-methods-for-dependent-financial-time-series/)
+- [有限样本下的尾部风险估计](https://ml4trading.io/primer/tail-risk-estimation-under-finite-samples/)
 
 <!-- primers end -->
 
-## References
+<a id="references"></a>
 
-- **Martín Abadi et al.** (2016). [Deep Learning with Differential Privacy](https://doi.org/10.1145/2976749.2978318).
-- **David H. Bailey and Marcos Lopez de Prado** (2014). [The Deflated Sharpe Ratio: Correcting for Selection Bias, Backtest Overfitting and Non-Normality](https://doi.org/10.2139/ssrn.2460551).
-- **David H. Bailey et al.** (2015). [The Probability of Backtest Overfitting](https://doi.org/10.2139/ssrn.2326253).
-- **Tim Bollerslev** (1986). [Generalized autoregressive conditional heteroskedasticity](https://doi.org/10.1016/0304-4076(86)90063-1). *Journal of Econometrics*.
-- **Vadim Borisov et al.** (2023). [Language Models are Realistic Tabular Data Generators](https://doi.org/10.48550/arXiv.2210.06280).
-- **Adil Rengim Cetingoz and Charles-Albert Lehalle** (2025). [Synthetic Data for Portfolios: A Throw of the Dice Will Never Abolish Chance](https://arxiv.org/abs/2501.03993v5).
-- **R. Cont** (2001). [Empirical properties of asset returns: stylized facts and statistical issues](https://doi.org/10.1080/713665670). *Quantitative Finance*.
-- **Rama Cont et al.** (2025). [Tail-GAN: Learning to Simulate Tail Risk Scenarios](https://doi.org/10.48550/arXiv.2203.01664).
-- **Prafulla Dhariwal and Alex Nichol** (2021). [Diffusion Models Beat GANs on Image Synthesis](https://arxiv.org/abs/2105.05233v4).
-- **Florian Eckerli and Joerg Osterrieder** (2021). [Generative Adversarial Networks in finance: an overview](https://doi.org/10.48550/arXiv.2106.06364).
-- **Xuefeng Gao et al.** (2025). [Factor-Based Conditional Diffusion Model for Portfolio Optimization](https://doi.org/10.48550/arXiv.2509.22088).
-- **Jonathan Ho and Tim Salimans** (2022). [Classifier-Free Diffusion Guidance](https://doi.org/10.48550/arXiv.2207.12598).
-- **Jonathan Ho et al.** (2020). [Denoising Diffusion Probabilistic Models](http://arxiv.org/abs/2006.11239). *arXiv:2006.11239 [cs, stat]*.
-- **Jinsung Jeon et al.** (2022). [GT-GAN: General Purpose Time Series Synthesis with Generative Adversarial Networks](https://proceedings.neurips.cc/paper_files/paper/2022/hash/f03ce573aa8bce26f77b76f1cb9ee979-Abstract-Conference.html). *Advances in Neural Information Processing Systems*.
-- **Sohyeon Kwon and Yongjae Lee** (2024). [Can GANs Learn the Stylized Facts of Financial Time Series?](https://doi.org/10.48550/arXiv.2410.09850).
-- **Hao Ni et al.** (2020). [Conditional Sig-Wasserstein GANs for Time Series Generation](http://arxiv.org/abs/2006.05421). *arXiv:2006.05421 [cs, stat]*.
-- **Dimitris N. Politis and Joseph P. Romano** (1994). [The Stationary Bootstrap](https://doi.org/10.2307/2290993). *Journal of the American Statistical Association*.
-- **Marcos López de Prado** (2022). [Type I and Type II Errors of the Sharpe Ratio under Multiple Testing](https://doi.org/10.3905/jpm.2022.1.403). *The Journal of Portfolio Management*.
-- **Tomonori Takahashi and Takayuki Mizuno** (2024). [Generation of synthetic financial time series by diffusion models](https://doi.org/10.48550/arXiv.2410.18897).
-- **Jinsung Yoon et al.** (2019). [Time-series Generative Adversarial Networks](http://papers.nips.cc/paper/8789-time-series-generative-adversarial-networks.pdf). *Curran Associates, Inc.*.
-- **Xinyu Yuan and Yan Qiao** (2024). [Diffusion-TS: Interpretable Diffusion for General Time Series Generation](https://arxiv.org/abs/2403.01742v3).
+## 参考文献
+
+- **Martín Abadi et al.** (2016). [《具有差分隐私的深度学习》（Deep Learning with Differential Privacy）](https://doi.org/10.1145/2976749.2978318).
+- **David H. Bailey and Marcos Lopez de Prado** (2014). [《折减夏普比率：校正选择偏差、回测过拟合与非正态性》（The Deflated Sharpe Ratio: Correcting for Selection Bias, Backtest Overfitting and Non-Normality）](https://doi.org/10.2139/ssrn.2460551).
+- **David H. Bailey et al.** (2015). [《回测过拟合的概率》（The Probability of Backtest Overfitting）](https://doi.org/10.2139/ssrn.2326253).
+- **Tim Bollerslev** (1986). [《广义自回归条件异方差》（Generalized autoregressive conditional heteroskedasticity）](https://doi.org/10.1016/0304-4076(86)90063-1). *Journal of Econometrics*.
+- **Vadim Borisov et al.** (2023). [《语言模型可以生成逼真的表格数据》（Language Models are Realistic Tabular Data Generators）](https://doi.org/10.48550/arXiv.2210.06280).
+- **Adil Rengim Cetingoz and Charles-Albert Lehalle** (2025). [《用于投资组合的合成数据：掷骰子永远无法消除偶然性》（Synthetic Data for Portfolios: A Throw of the Dice Will Never Abolish Chance）](https://arxiv.org/abs/2501.03993v5).
+- **R. Cont** (2001). [《资产收益率的经验性质：典型规律与统计问题》（Empirical properties of asset returns: stylized facts and statistical issues）](https://doi.org/10.1080/713665670). *Quantitative Finance*.
+- **Rama Cont et al.** (2025). [《Tail-GAN：学习模拟尾部风险情景》（Tail-GAN: Learning to Simulate Tail Risk Scenarios）](https://doi.org/10.48550/arXiv.2203.01664).
+- **Prafulla Dhariwal and Alex Nichol** (2021). [《扩散模型在图像合成上胜过 GAN》（Diffusion Models Beat GANs on Image Synthesis）](https://arxiv.org/abs/2105.05233v4).
+- **Florian Eckerli and Joerg Osterrieder** (2021). [《生成对抗网络在金融中的应用综述》（Generative Adversarial Networks in finance: an overview）](https://doi.org/10.48550/arXiv.2106.06364).
+- **Xuefeng Gao et al.** (2025). [《用于投资组合优化的基于因子的条件扩散模型》（Factor-Based Conditional Diffusion Model for Portfolio Optimization）](https://doi.org/10.48550/arXiv.2509.22088).
+- **Jonathan Ho and Tim Salimans** (2022). [《无分类器的扩散引导》（Classifier-Free Diffusion Guidance）](https://doi.org/10.48550/arXiv.2207.12598).
+- **Jonathan Ho et al.** (2020). [《去噪扩散概率模型》（Denoising Diffusion Probabilistic Models）](http://arxiv.org/abs/2006.11239). *arXiv:2006.11239 [cs, stat]*.
+- **Jinsung Jeon et al.** (2022). [《GT-GAN：以生成对抗网络实现通用时间序列合成》（GT-GAN: General Purpose Time Series Synthesis with Generative Adversarial Networks）](https://proceedings.neurips.cc/paper_files/paper/2022/hash/f03ce573aa8bce26f77b76f1cb9ee979-Abstract-Conference.html). *Advances in Neural Information Processing Systems*.
+- **Sohyeon Kwon and Yongjae Lee** (2024). [《GAN 能学到金融时间序列的典型规律吗？》（Can GANs Learn the Stylized Facts of Financial Time Series?）](https://doi.org/10.48550/arXiv.2410.09850).
+- **Hao Ni et al.** (2020). [《用于时间序列生成的条件 Sig-Wasserstein GAN》（Conditional Sig-Wasserstein GANs for Time Series Generation）](http://arxiv.org/abs/2006.05421). *arXiv:2006.05421 [cs, stat]*.
+- **Dimitris N. Politis and Joseph P. Romano** (1994). [《平稳自助法》（The Stationary Bootstrap）](https://doi.org/10.2307/2290993). *Journal of the American Statistical Association*.
+- **Marcos López de Prado** (2022). [《多重检验下夏普比率的第一类与第二类错误》（Type I and Type II Errors of the Sharpe Ratio under Multiple Testing）](https://doi.org/10.3905/jpm.2022.1.403). *The Journal of Portfolio Management*.
+- **Tomonori Takahashi and Takayuki Mizuno** (2024). [《通过扩散模型生成合成金融时间序列》（Generation of synthetic financial time series by diffusion models）](https://doi.org/10.48550/arXiv.2410.18897).
+- **Jinsung Yoon et al.** (2019). [《时间序列生成对抗网络》（Time-series Generative Adversarial Networks）](http://papers.nips.cc/paper/8789-time-series-generative-adversarial-networks.pdf). *Curran Associates, Inc.*.
+- **Xinyu Yuan and Yan Qiao** (2024). [《Diffusion-TS：用于通用时间序列生成的可解释扩散模型》（Diffusion-TS: Interpretable Diffusion for General Time Series Generation）](https://arxiv.org/abs/2403.01742v3).

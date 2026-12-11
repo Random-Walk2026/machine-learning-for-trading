@@ -1,114 +1,136 @@
-# Chapter 2: The Financial Data Universe
+<a id="chapter-2-the-financial-data-universe"></a>
 
-The chapter gives readers the conceptual map they need before touching any dataset. Its key contribution is not just the market / fundamental / alternative taxonomy, but the claim that every dataset embeds definitions about timestamps, adjustments, identifiers, and revisions, and that these choices determine what the data actually means in research.
+# 第 2 章　金融数据全景
 
-## Learning Objectives
+在实际接触数据集之前，本章先帮助读者建立认识金融数据的框架。市场数据、基本面数据和另类数据只是分类的起点。每个数据集对时间戳、调整方式、标识符和历史修订都有自己的定义，这些选择共同决定了研究者手中的数据究竟代表什么。
 
-* Distinguish among market, fundamental, and alternative data, and explain how dataset definitions shape what each source means in research and trading applications
-* Compare the observability, conventions, and engineering constraints of major asset classes, and identify how market structure changes what can be measured and modeled
-* Apply a financial data quality framework to diagnose common failure modes, especially point-in-time violations, survivorship bias, corporate action errors, and identifier mismatches
-* Conduct vendor due diligence across data quality, legal and compliance, and technical and commercial dimensions
-* Choose storage and query architectures that fit research and production needs, including when to use partitioned files, embedded analytical databases, or server-based systems
+<a id="learning-objectives"></a>
 
-## Sections
+## 学习目标
 
-### 2.1 A Modern Taxonomy of Financial Data
+* 区分市场数据、基本面数据与另类数据，解释数据集的定义如何影响每种来源在研究和交易中的含义。
+* 比较主要资产类别在可观测性、市场惯例和工程约束上的差异，说明市场结构如何决定哪些现象可以测量和建模。
+* 运用金融数据质量框架诊断常见问题，特别是使用了当时尚不可得的信息、幸存者偏差、公司行动处理错误，以及标识符错配。
+* 从数据质量、法律与合规、技术和商业条件等方面对数据供应商开展尽职调查。
+* 按研究与生产的需要选择存储和查询架构，判断何时使用分区文件、嵌入式分析数据库或独立数据库服务。
 
-This section gives readers the conceptual map they need before touching any dataset. Its key contribution is not just the market / fundamental / alternative taxonomy, but the claim that every dataset embeds definitions about timestamps, adjustments, identifiers, and revisions, and that these choices determine what the data actually means in research.
+<a id="sections"></a>
 
-### 2.2 The Asset-Class Market Data Landscape
+## 各节内容
 
-This section broadens the discussion from data categories to the practical reality that "price," "liquidity," and even "the dataset" mean different things across equities, ETPs, futures, options, digital assets, FX, fixed income, swaps, and commodities. Its value is comparative: it helps readers understand why engineering choices are inseparable from market structure.
+<a id="21-a-modern-taxonomy-of-financial-data"></a>
 
-- [`01_us_equities_eda`](01_us_equities_eda.ipynb) — This notebook introduces the Wiki Prices dataset - a survivorship-bias-free collection of US equity prices. Understanding survivorship bias is critical for realistic backtesting.
-- [`02_corporate_actions`](02_corporate_actions.ipynb) — This notebook demonstrates how stock splits and dividends break historical price series, and shows the industry-standard backward adjustment methodology used by major data vendors. Correctly adjusting for corporate actions is essential for any ML model using return-based features.
-- [`03_etfs_eda`](03_etfs_eda.ipynb) — This notebook introduces the 50-ETF universe that serves as the foundation for the ETF Rotational Momentum case study throughout the book. We explore the schema, coverage, categories, and data quality characteristics.
-- [`04_cme_futures_eda`](04_cme_futures_eda.ipynb) — This notebook introduces the CME futures dataset shipped with the book. It demonstrates the data structure, coverage, and key concepts for working with futures data.
-- [`05_futures_session_aggregation`](05_futures_session_aggregation.ipynb) — This notebook converts hourly continuous futures data (stored in UTC) to session-aware daily bars. CME futures sessions end at 4:00 PM Central Time, so daily bars must respect this boundary—not midnight UTC.
-- [`06_futures_continuous`](06_futures_continuous.ipynb) — This notebook tackles one of the most critical challenges in futures analysis: creating continuous price series from individual expiring contracts. We implement roll detection algorithms and adjustment methods (Panama, ratio) to eliminate artificial price gaps while preserving accurate return characteristics.
-- [`07_sp500_options_eda`](07_sp500_options_eda.ipynb) — This notebook provides a comprehensive exploration of the AlgoSeek S&P 500 Options Analytics dataset. Options data is fundamentally different from spot market data—it contains forward-looking information about expected volatility, directional sentiment, and tail risk that isn't directly observable in underlying prices.
-- [`08_options_greeks_computation`](08_options_greeks_computation.ipynb) — This notebook derives and implements the Black-Scholes option pricing framework from first principles. We compute implied volatility and all Greeks, then validate our calculations against the pre-computed values in the AlgoSeek options data.
-- [`09_options_continuous`](09_options_continuous.ipynb) — Options are time-decaying instruments. Unlike equities or futures, an option's price reflects both the value of the underlying exposure and the remaining time to expiration.
-- [`10_crypto_perps_eda`](10_crypto_perps_eda.ipynb) — This notebook introduces the cryptocurrency dataset from Binance Futures. We explore hourly OHLCV data and the Premium Index (perpetual futures vs spot spread) that forms the basis for the Crypto Premium Arbitrage case study.
-- [`11_crypto_premium_analysis`](11_crypto_premium_analysis.ipynb) — This notebook demonstrates how to work with Binance perpetual futures premium index data - the foundation for funding rate arbitrage strategies. We load, explore, and analyze premium dynamics across major cryptocurrencies to identify potential arbitrage opportunities.
-- [`12_fx_pairs_eda`](12_fx_pairs_eda.ipynb) — This notebook introduces the FX dataset from OANDA. FX markets are OTC with no centralized exchange, so prices aggregate from multiple liquidity providers.
+### 2.1 现代金融数据分类
 
-### 2.3 A Due Diligence Framework for Data Sourcing
+本节先为接触任何数据集之前的准备工作建立概念框架。除了将数据划分为市场、基本面和另类三类，还要弄清每个数据集如何定义时间戳、调整方式、标识符与历史修订。这些选择直接决定数据在研究中的实际含义。
 
-This is the chapter's risk-control core. It explains that many apparent research successes are manufactured by data defects, then organizes due diligence around general quality dimensions, finance-specific failure modes, vendor evaluation, and internal governance. The section turns abstract warnings into operational rules: point-in-time correctness, survivorship handling, corporate action methodology, identifier integrity, legal rights, and reproducible versioning.
+<a id="22-the-asset-class-market-data-landscape"></a>
 
-- [`13_data_quality_framework`](13_data_quality_framework.ipynb) — The ml4t-data library provides purpose-built tools for financial data quality. This notebook demonstrates the complete data quality workflow: Uses us_equities data.
-- [`14_point_in_time_validation`](14_point_in_time_validation.ipynb) — Point-in-time correctness is essential for valid backtesting. Using information that wasn't available at decision time creates lookahead bias - making backtests look better than they would perform in live trading.
-- [`15_survivorship_bias_detection`](15_survivorship_bias_detection.ipynb) — Survivorship bias is arguably the most dangerous form of data contamination in quantitative finance. This notebook uses real historical data from the US equities dataset (US Equities, originally Quandl WIKI) to demonstrate, detect, and quantify survivorship bias.
-- [`16_provider_comparison`](16_provider_comparison.ipynb) — ML4T Third Edition - Chapter 2: The Financial Data...
+### 2.2 不同资产类别的市场数据
 
-### 2.4 Storing Data
+从数据分类进一步看，同样称为“价格”“流动性”，甚至同样称为一个“数据集”，在股票、交易所交易产品（ETP）、期货、期权、数字资产、外汇、固定收益工具、互换和大宗商品市场中都可能意义不同。本节通过比较这些市场，说明工程上的取舍为什么离不开市场结构。
 
-This section translates data discipline into infrastructure decisions. Rather than promoting a single stack, it explains how storage choice depends on access patterns, scale, concurrency, and operational maturity, and it benchmarks the trade-offs among file formats, embedded engines, and server databases. It gives readers a practical default architecture for modern research workflows while also teaching when more complex systems are justified.
+- [`01_us_equities_eda`](01_us_equities_eda.ipynb) — 介绍 Wiki Prices 数据集。这套美国股票价格数据不受幸存者偏差影响。要让回测贴近实际，首先需要理解幸存者偏差。
+- [`02_corporate_actions`](02_corporate_actions.ipynb) — 演示拆股和股息分配如何造成历史价格序列不连续，并说明主要数据供应商采用的行业标准历史回溯调整方法。凡使用基于收益率的特征训练机器学习模型，都需要正确处理公司行动。
+- [`03_etfs_eda`](03_etfs_eda.ipynb) — 介绍由 50 只 ETF 组成的标的池。贯穿全书的 ETF 轮动动量案例以此为基础。本笔记本考察其数据结构、覆盖范围、类别和数据质量。
+- [`04_cme_futures_eda`](04_cme_futures_eda.ipynb) — 介绍本书提供的 CME 期货数据集，展示其数据结构、覆盖范围以及处理期货数据所需的关键概念。
+- [`05_futures_session_aggregation`](05_futures_session_aggregation.ipynb) — 将按 UTC 存储的连续期货小时数据汇总为按实际交易时段划分的日 K 线。CME 期货交易时段在美国中部时间下午 4:00 结束，因此日线应以该时刻为界，不能按 UTC 午夜切分。
+- [`06_futures_continuous`](06_futures_continuous.ipynb) — 处理期货分析中的关键难题：把逐一到期的合约连成连续价格序列。实现换月检测算法，并运用巴拿马调整法和比例调整法消除换月造成的人为价格跳跃，同时保留正确的收益率特征。
+- [`07_sp500_options_eda`](07_sp500_options_eda.ipynb) — 全面考察 AlgoSeek 标普 500 期权分析数据集。期权数据与现货数据有本质区别，它包含对预期波动率、市场方向情绪和尾部风险的前瞻性信息，仅凭标的价格无法直接观察这些信息。
+- [`08_options_greeks_computation`](08_options_greeks_computation.ipynb) — 从基本原理推导并实现 Black–Scholes 期权定价框架，计算隐含波动率和各项希腊字母风险指标，再与 AlgoSeek 期权数据中预先算好的数值进行核验。
+- [`09_options_continuous`](09_options_continuous.ipynb) — 期权具有时间价值衰减的特性。与股票或期货不同，期权价格既反映标的敞口的价值，也反映距离到期还剩多少时间。
+- [`10_crypto_perps_eda`](10_crypto_perps_eda.ipynb) — 介绍币安期货的加密货币数据，考察小时级开高低收与成交量（OHLCV）以及溢价指数，即永续期货与现货之间的价差。加密货币溢价套利案例以这些数据为基础。
+- [`11_crypto_premium_analysis`](11_crypto_premium_analysis.ipynb) — 演示如何使用币安永续期货溢价指数数据，它是资金费率套利策略的基础。加载并探索主要加密货币的数据，分析溢价的变化，以识别潜在的套利机会。
+- [`12_fx_pairs_eda`](12_fx_pairs_eda.ipynb) — 介绍来自 OANDA 的外汇数据集。外汇在场外交易，没有集中交易所，因此价格由多家流动性提供商的报价汇总而来。
 
-- [`17_complete_pipeline`](17_complete_pipeline.ipynb) — This notebook demonstrates end-to-end data pipelines, bringing together concepts from this chapter: Uses crypto_perps, wiki_provider data.
-- [`18_data_management`](18_data_management.ipynb) — Previous notebooks fetched and validated data. This notebook shows how to manage it at scale using ml4t-data's production features: Uses universe data.
-- [`19_incremental_updates`](19_incremental_updates.ipynb) — The previous notebook introduced DataManager and HiveStorage. This notebook focuses on the update workflow — the core reason ml4t-data exists: Uses all, treasury_yields data.
-- [`20_storage_benchmark_file`](20_storage_benchmark_file.ipynb) — Focus: Pure file format comparison (no query engines) Technologies: CSV, Parquet, Feather (Arrow IPC), HDF5 Operations: Write, Read (with forced materialization), Columnar...
-- [`21_storage_benchmark_database`](21_storage_benchmark_database.ipynb) — > Docker required: This notebook depends on the benchmark environment and > database services.
-- [`22_pandas_polars_benchmark`](22_pandas_polars_benchmark.ipynb) — DataFrame-engine comparison (pandas vs Polars) across read, filter, groupby, join, and lazy operations on synthetic financial data at S/M/L scales. Backs the in-memory engine-choice recommendation in §2.4.
+<a id="23-a-due-diligence-framework-for-data-sourcing"></a>
 
-## Running the Notebooks
+### 2.3 数据采购尽职调查框架
+
+本节构成本章的风险控制核心。许多看似成功的研究其实是数据缺陷造成的假象。尽职调查需要综合考虑通用的质量维度、金融数据特有的故障、供应商评估和内部治理。落实到操作上，包括检查各时点可得的信息、处理幸存者偏差、核实公司行动调整方法、维护标识符完整性、厘清使用权，并保留可复现的数据版本。
+
+- [`13_data_quality_framework`](13_data_quality_framework.ipynb) — ml4t-data 库为金融数据质量提供了专用工具。本笔记本使用 us_equities 数据，演示从头到尾的数据质量检查流程。
+- [`14_point_in_time_validation`](14_point_in_time_validation.ipynb) — 有效回测要求各个历史时点的数据都符合当时的实际情况。使用决策时尚未公布的信息会引入前视偏差，使回测表现优于实际交易可能取得的表现。
+- [`15_survivorship_bias_detection`](15_survivorship_bias_detection.ipynb) — 在量化金融中，幸存者偏差可能是最危险的数据污染形式。本笔记本使用美国股票数据集（US Equities，最初为 Quandl WIKI）的真实历史记录，演示如何识别并量化这种偏差。
+- [`16_provider_comparison`](16_provider_comparison.ipynb) — 《机器学习交易》第三版，第 2 章：金融数据……
+
+<a id="24-storing-data"></a>
+
+### 2.4 数据存储
+
+本节说明如何把严谨的数据管理要求落实到基础设施上。存储选择取决于访问模式、数据规模、并发需求和运维成熟度。本节用基准测试比较文件格式、嵌入式引擎和服务器数据库的取舍，给出现代研究流程通常可以采用的架构，也说明什么情况下值得引入更复杂的系统。
+
+- [`17_complete_pipeline`](17_complete_pipeline.ipynb) — 把本章的概念串成一条端到端的数据流水线，使用 crypto_perps 和 wiki_provider 数据。
+- [`18_data_management`](18_data_management.ipynb) — 前面的笔记本获取并验证了数据。本笔记本使用 universe 数据，演示如何用 ml4t-data 的生产环境功能大规模管理数据。
+- [`19_incremental_updates`](19_incremental_updates.ipynb) — 上一本笔记本介绍了 DataManager 和 HiveStorage。本笔记本使用 all 与 treasury_yields 数据，聚焦 ml4t-data 最核心的用途：更新数据的完整流程。
+- [`20_storage_benchmark_file`](20_storage_benchmark_file.ipynb) — 单独比较文件格式，不使用查询引擎。涉及 CSV、Parquet、Feather（Arrow IPC）和 HDF5，比较的操作包括写入、读取（强制将结果实际载入）、面向列的操作……
+- [`21_storage_benchmark_database`](21_storage_benchmark_database.ipynb) — 需要 Docker。本笔记本依赖基准测试环境和数据库服务。
+- [`22_pandas_polars_benchmark`](22_pandas_polars_benchmark.ipynb) — 在小、中、大（S/M/L）三种规模的合成金融数据上，比较 pandas 和 Polars 两种 DataFrame 引擎的读取、筛选、分组、连接及惰性运算。这项测试为第 2.4 节关于内存数据处理引擎的建议提供依据。
+
+<a id="running-the-notebooks"></a>
+
+## 运行笔记本
 
 ```bash
-# From the repository root
+# 从仓库根目录运行
 uv run python 02_financial_data_universe/<notebook>.py
 
-# Test mode (reduced data via Papermill)
+# 测试模式：通过 Papermill 缩小数据规模
 uv run pytest tests/test_chapter_notebooks.py -v -k "02_financial_data_universe"
 ```
 
-### NB21 storage_benchmark_database prerequisites
+<a id="nb21-storage_benchmark_database-prerequisites"></a>
 
-`21_storage_benchmark_database` exercises 7 storage engines (DuckDB, SQLite, TimescaleDB, ClickHouse, QuestDB, PostgreSQL, Polars Parquet). Of these, **DuckDB and SQLite run locally** with no additional setup; the other five require the benchmark service stack to be running first:
+### 运行 NB21 storage_benchmark_database 的前置条件
+
+`21_storage_benchmark_database` 会测试 7 种存储引擎（DuckDB、SQLite、TimescaleDB、ClickHouse、QuestDB、PostgreSQL 和 Polars Parquet）。其中 **DuckDB 和 SQLite 可以直接在本地运行**，无须额外配置。其余五种要先启动基准测试所需的服务：
 
 ```bash
 docker compose --profile benchmark up -d
 ```
 
-Without these services, NB21 silently falls back to the 2-engine subset (DuckDB + SQLite only) and the comparative server-database results in §2.4 will not be reproduced. Bring the stack down with `docker compose --profile benchmark down` when finished.
+如果没有启动这些服务，NB21 会在不提示的情况下退回只测试 2 种引擎（DuckDB 与 SQLite），这样就无法复现第 2.4 节中各服务器数据库的对比结果。测试结束后，用 `docker compose --profile benchmark down` 停止这些服务。
 
 <!-- primers start -->
-## Background Primers
+<a id="background-primers"></a>
 
-The methods this chapter uses, explained from scratch at [ml4trading.io/primer](https://ml4trading.io/primer/). Each primer is self-contained; the full text is free with an account.
+## 基础知识读本
 
-**Foundational**
+本章方法的零基础介绍见 [ml4trading.io/primer](https://ml4trading.io/primer/)。每篇读本均可独立阅读，注册账户即可免费阅读全文。
 
-- [Point-in-Time Data and Decision-Time Correctness](https://ml4trading.io/primer/point-in-time-data-and-decision-time-correctness/)
-- [Simple Returns vs Log Returns](https://ml4trading.io/primer/simple-returns-vs-log-returns/)
+**基础读本**
+
+- [按历史时点取数与决策时点的正确性](https://ml4trading.io/primer/point-in-time-data-and-decision-time-correctness/)
+- [简单收益率与对数收益率](https://ml4trading.io/primer/simple-returns-vs-log-returns/)
 
 <!-- primers end -->
 
-## References
+<a id="references"></a>
 
-- **Alex Lipton and Marcos Lopez de Prado** (2020). [Three Quant Lessons from COVID-19](https://doi.org/10.2139/ssrn.3580185).
-- **B. Espen Eckbo and Markus Lithell** (2025). [Merger-Driven Listing Dynamics](https://doi.org/10.1017/S0022109023001394). *Journal of Financial and Quantitative Analysis*.
-- **Charles M Jones** Understanding the Market for U.S. Equity Market Data.
-- **David Easley et al.** (2021). [Microstructure in the Machine Age](https://doi.org/10.1093/rfs/hhaa078). *The Review of Financial Studies*.
-- **David Vidal-Tomás** (2022). [Which cryptocurrency data sources should scholars use?](https://doi.org/10.1016/j.irfa.2022.102061). *International Review of Financial Analysis*.
-- **Edwin J. Elton et al.** (1996). [Survivor Bias and Mutual Fund Performance](https://doi.org/10.1093/rfs/9.4.1097). *The Review of Financial Studies*.
-- **Florian Berg et al.** (2022). [Aggregate Confusion: The Divergence of ESG Ratings*](https://doi.org/10.1093/rof/rfac033). *Review of Finance*.
-- **Gene Ekster and Petter N. Kolm** (2020). [Alternative Data in Investment Management: Usage, Challenges and Valuation](https://doi.org/10.2139/ssrn.3715828).
-- **Gueorgui S. Konstantinov** (2025). [On Systematic Currency Management](https://doi.org/10.3905/jpm.2025.1.724). *The Journal of Portfolio Management*.
-- **Hunter Ng et al.** (2025). [Price Discovery and Trading in Prediction Markets](https://doi.org/10.2139/ssrn.5331995).
-- **Igor Makarov and Antoinette Schoar** (2020). [Trading and arbitrage in cryptocurrency markets](https://doi.org/10.1016/j.jfineco.2019.07.001). *Journal of Financial Economics*.
-- **Jacques Joubert et al.** (2024). [The Three Types of Backtests](https://doi.org/10.2139/ssrn.4897573).
-- **John Lehoczky and Mark Schervish** (2018). [Overview and History of Statistics for Equity Markets](https://doi.org/10.1146/annurev-statistics-031017-100518). *Annual Review of Statistics and Its Application*.
-- **Kingsley Y L Fong et al.** (2017). [What Are the Best Liquidity Proxies for Global Research?*](https://doi.org/10.1093/rof/rfx003). *Review of Finance*.
-- **Lin William Cong et al.** (2023). [Crypto Wash Trading](https://doi.org/10.1287/mnsc.2021.02709). *Management Science*.
-- **Marcos Lopez de Prado** (2018). Advances in Financial Machine Learning. *John Wiley & Sons*.
-- **Mark M. Carhart et al.** (2002). [Mutual Fund Survivorship](https://doi.org/10.1093/rfs/15.5.1439). *The Review of Financial Studies*.
-- **Maureen O’Hara** (2015). [High frequency market microstructure](https://doi.org/10.1016/j.jfineco.2015.01.003). *Journal of Financial Economics*.
-- **Nina Karnaukh et al.** (2015). [Understanding FX Liquidity](https://doi.org/10.2139/ssrn.2329738).
-- **SEC** (2020). [Staff Report on Algorithmic Trading in U.S. Capital Markets](https://www.sec.gov/file/staff-report-algorithmic-trading-us-capital-markets).
-- **Songrun He et al.** (2024). [Fundamentals of Perpetual Futures](https://doi.org/10.48550/arXiv.2212.06888).
-- **Tim Loughran and Bill McDonald** (2020). [Textual Analysis in Finance](https://doi.org/10.1146/annurev-financial-012820-032249). *Annual Review of Financial Economics*.
-- **Tyler Shumway** (1997). [The Delisting Bias in CRSP Data](https://doi.org/10.1111/j.1540-6261.1997.tb03818.x). *The Journal of Finance*.
-- **William Beaver et al.** (2007). [Delisting returns and their effect on accounting-based market anomalies](https://doi.org/10.1016/j.jacceco.2006.12.002). *Journal of Accounting and Economics*.
-- **Yin Luo et al.** (2014). Seven Sins of Quantitative Investing.
+## 参考文献
+
+- **Alex Lipton and Marcos Lopez de Prado** (2020). [《新冠疫情给量化投资的三点启示》（Three Quant Lessons from COVID-19）](https://doi.org/10.2139/ssrn.3580185).
+- **B. Espen Eckbo and Markus Lithell** (2025). [《并购驱动的上市公司变动》（Merger-Driven Listing Dynamics）](https://doi.org/10.1017/S0022109023001394). *Journal of Financial and Quantitative Analysis*.
+- **Charles M Jones** 《理解美国股票市场数据市场》（Understanding the Market for U.S. Equity Market Data）.
+- **David Easley et al.** (2021). [《机器时代的市场微观结构》（Microstructure in the Machine Age）](https://doi.org/10.1093/rfs/hhaa078). *The Review of Financial Studies*.
+- **David Vidal-Tomás** (2022). [《学术研究应使用哪些加密货币数据源？》（Which cryptocurrency data sources should scholars use?）](https://doi.org/10.1016/j.irfa.2022.102061). *International Review of Financial Analysis*.
+- **Edwin J. Elton et al.** (1996). [《幸存者偏差与共同基金业绩》（Survivor Bias and Mutual Fund Performance）](https://doi.org/10.1093/rfs/9.4.1097). *The Review of Financial Studies*.
+- **Florian Berg et al.** (2022). [《汇总中的分歧：ESG 评级为何出现差异》（Aggregate Confusion: The Divergence of ESG Ratings*）](https://doi.org/10.1093/rof/rfac033). *Review of Finance*.
+- **Gene Ekster and Petter N. Kolm** (2020). [《投资管理中的另类数据：应用、挑战与估值》（Alternative Data in Investment Management: Usage, Challenges and Valuation）](https://doi.org/10.2139/ssrn.3715828).
+- **Gueorgui S. Konstantinov** (2025). [《论系统化货币管理》（On Systematic Currency Management）](https://doi.org/10.3905/jpm.2025.1.724). *The Journal of Portfolio Management*.
+- **Hunter Ng et al.** (2025). [《预测市场中的价格发现与交易》（Price Discovery and Trading in Prediction Markets）](https://doi.org/10.2139/ssrn.5331995).
+- **Igor Makarov and Antoinette Schoar** (2020). [《加密货币市场中的交易与套利》（Trading and arbitrage in cryptocurrency markets）](https://doi.org/10.1016/j.jfineco.2019.07.001). *Journal of Financial Economics*.
+- **Jacques Joubert et al.** (2024). [《回测的三种类型》（The Three Types of Backtests）](https://doi.org/10.2139/ssrn.4897573).
+- **John Lehoczky and Mark Schervish** (2018). [《股票市场统计方法的概览与历史》（Overview and History of Statistics for Equity Markets）](https://doi.org/10.1146/annurev-statistics-031017-100518). *Annual Review of Statistics and Its Application*.
+- **Kingsley Y L Fong et al.** (2017). [《全球研究应选用哪些流动性代理指标？》（What Are the Best Liquidity Proxies for Global Research?*）](https://doi.org/10.1093/rof/rfx003). *Review of Finance*.
+- **Lin William Cong et al.** (2023). [《加密货币市场的虚假交易》（Crypto Wash Trading）](https://doi.org/10.1287/mnsc.2021.02709). *Management Science*.
+- **Marcos Lopez de Prado** (2018). 《金融机器学习进阶》（Advances in Financial Machine Learning）. *John Wiley & Sons*.
+- **Mark M. Carhart et al.** (2002). [《共同基金的存续问题》（Mutual Fund Survivorship）](https://doi.org/10.1093/rfs/15.5.1439). *The Review of Financial Studies*.
+- **Maureen O’Hara** (2015). [《高频市场微观结构》（High frequency market microstructure）](https://doi.org/10.1016/j.jfineco.2015.01.003). *Journal of Financial Economics*.
+- **Nina Karnaukh et al.** (2015). [《理解外汇流动性》（Understanding FX Liquidity）](https://doi.org/10.2139/ssrn.2329738).
+- **SEC** (2020). [《关于美国资本市场算法交易的工作人员报告》（Staff Report on Algorithmic Trading in U.S. Capital Markets）](https://www.sec.gov/file/staff-report-algorithmic-trading-us-capital-markets).
+- **Songrun He et al.** (2024). [《永续期货的基本原理》（Fundamentals of Perpetual Futures）](https://doi.org/10.48550/arXiv.2212.06888).
+- **Tim Loughran and Bill McDonald** (2020). [《金融学中的文本分析》（Textual Analysis in Finance）](https://doi.org/10.1146/annurev-financial-012820-032249). *Annual Review of Financial Economics*.
+- **Tyler Shumway** (1997). [《CRSP 数据中的退市偏差》（The Delisting Bias in CRSP Data）](https://doi.org/10.1111/j.1540-6261.1997.tb03818.x). *The Journal of Finance*.
+- **William Beaver et al.** (2007). [《退市收益率及其对基于会计指标的市场异象的影响》（Delisting returns and their effect on accounting-based market anomalies）](https://doi.org/10.1016/j.jacceco.2006.12.002). *Journal of Accounting and Economics*.
+- **Yin Luo et al.** (2014). 《量化投资的七宗罪》（Seven Sins of Quantitative Investing）.

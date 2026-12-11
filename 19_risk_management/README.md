@@ -1,138 +1,166 @@
-# Chapter 19: Risk Management
+<a id="chapter-19-risk-management"></a>
 
-This opening section reframes risk management as part of system design rather than post hoc reporting. It explains why a strategy is not deployable until its limits, escalation rules, and governance artifacts are defined in advance, auditable, and point-in-time safe.
+# 第 19 章　风险管理（Chapter 19: Risk Management）
 
-## Learning Objectives
+开篇把风险管理放在系统设计阶段。要让策略具备部署条件，必须提前定义限额、逐级上报的规则及治理文档，并确保它们可审计、只依赖当时可得的信息。事后编写业绩报告无法替代这些准备。
 
-- Measure tail risk with VaR and CVaR, including regime-conditional estimates and liquidity-aware interpretation
-- Evaluate path risk using drawdown depth, drawdown duration, recovery time, and related path-dependent metrics
-- Decompose portfolio risk into market, factor, sector, geographic, and macro exposures to distinguish intended from unintended bets
-- Design and interpret historical, hypothetical, and reverse stress tests that challenge return, cost, volatility, and correlation assumptions together
-- Build adaptive risk controls, including volatility targeting, exposure caps, and position-level exits, using only information available at decision time
-- Specify kill switches, drift monitoring, and governance artifacts that turn a backtested strategy into a deployable trading system
+<a id="learning-objectives"></a>
 
-## Sections
+## 学习目标
 
-### 19.1 Turning Your Backtest Winner into a Tradable System
+- 用风险价值（VaR）和条件风险价值（CVaR）衡量尾部风险，结合市场状态进行条件估计，并考虑流动性来解读结果。
+- 用回撤深度、持续时间、恢复时间等依赖路径的指标评估路径风险。
+- 将组合风险分解为市场、因子、行业、地区及宏观敞口，区分有意承担和无意引入的风险。
+- 设计并解读历史、假设和反向压力测试，让收益、成本、波动率与相关性假设一起接受检验。
+- 仅使用决策时已知的信息，构建波动率目标、敞口上限、单仓退出等自适应风控措施。
+- 明确紧急停机开关、漂移监测及风险治理文档，使回测策略能部署为交易系统。
 
-This opening section reframes risk management as part of system design rather than post hoc reporting. It explains why a strategy is not deployable until its limits, escalation rules, and governance artifacts are defined in advance, auditable, and point-in-time safe.
+<a id="sections"></a>
 
-- [`01_var_cvar`](01_var_cvar.ipynb) — This notebook demonstrates VaR and CVaR computation methods—historical, parametric, and Cornish-Fisher—along with backtesting to validate estimates against realized losses. These tail risk metrics form the foundation for risk budgeting and regulatory reporting.
-- [`06_stress_testing`](06_stress_testing.ipynb) — This notebook demonstrates stress testing methodologies including historical crisis replay, hypothetical scenarios, and Monte Carlo simulation. We treat historical crises as regime exemplars that reveal strategy behavior under extreme conditions.
+## 章节内容
 
-### 19.2 A Practical Risk Taxonomy for Quant Strategies
+<a id="191-turning-your-backtest-winner-into-a-tradable-system"></a>
 
-This section gives readers a usable map of what can actually go wrong in production. By linking market, factor, leverage, concentration, liquidity, model, and operational risk to observable proxies and controls, it turns abstract risk categories into practical monitoring and portfolio rules.
+### 19.1 将回测胜出的策略变成可交易系统
 
-- [`04_factor_exposure`](04_factor_exposure.ipynb) — This notebook decomposes portfolio risk into factor components using regression-based methods. We estimate exposures to market, size, value, profitability, and investment factors, and track how these exposures change over time.
-- [`06_stress_testing`](06_stress_testing.ipynb) — This notebook demonstrates stress testing methodologies including historical crisis replay, hypothetical scenarios, and Monte Carlo simulation. We treat historical crises as regime exemplars that reveal strategy behavior under extreme conditions.
+开篇把风险管理放在系统设计阶段。要让策略具备部署条件，必须提前定义限额、逐级上报的规则及治理文档，并确保它们可审计、只依赖当时可得的信息。事后编写业绩报告无法替代这些准备。
 
-### 19.3 Measuring the Tail: VaR and CVaR
+- [`01_var_cvar`](01_var_cvar.ipynb) — 演示 VaR 与 CVaR 的历史法、参数法及 Cornish–Fisher 法，并通过回测与实际损失比较来验证估计。这些尾部风险指标是风险预算和监管报告的基础。
+- [`06_stress_testing`](06_stress_testing.ipynb) — 演示历史危机重放、假设情景和蒙特卡洛模拟等压力测试方法。将以往危机当作极端市场状态的样本，观察策略在这种环境下如何表现。
 
-Here the chapter moves from ordinary variability to true downside risk. It explains why VaR alone is incomplete, why CVaR is more informative once losses breach a threshold, and why regime-conditional and liquidity-aware tail estimates are more realistic than a single unconditional number.
+<a id="192-a-practical-risk-taxonomy-for-quant-strategies"></a>
 
-- [`01_var_cvar`](01_var_cvar.ipynb) — This notebook demonstrates VaR and CVaR computation methods—historical, parametric, and Cornish-Fisher—along with backtesting to validate estimates against realized losses. These tail risk metrics form the foundation for risk budgeting and regulatory reporting.
+### 19.2 量化策略的实用风险分类
 
-### 19.4 Drawdowns, Path Risk, and Time-to-Recovery
+列出生产中可能出问题的地方，将市场、因子、杠杆、集中度、流动性、模型和运营风险分别对应到可观测指标及控制工具，使抽象类别落实为监控和组合管理规则。
 
-This section shifts the focus from point losses to lived investor experience. By covering drawdown depth, duration, recovery time, and related path-risk measures, it shows why strategies fail not only because they lose money, but because they lose it in ways allocators and operators cannot tolerate.
+- [`04_factor_exposure`](04_factor_exposure.ipynb) — 采用回归将组合风险分解为因子成分，估计市场、规模、价值、盈利能力及投资因子的敞口，并跟踪它们如何随时间变化。
+- [`06_stress_testing`](06_stress_testing.ipynb) — 演示历史危机重放、假设情景和蒙特卡洛模拟等压力测试方法。将以往危机当作极端市场状态的样本，观察策略在这种环境下如何表现。
 
-- [`01_var_cvar`](01_var_cvar.ipynb) — This notebook demonstrates VaR and CVaR computation methods—historical, parametric, and Cornish-Fisher—along with backtesting to validate estimates against realized losses. These tail risk metrics form the foundation for risk budgeting and regulatory reporting.
-- [`02_exit_strategies`](02_exit_strategies.ipynb) — This notebook explores exit strategies that protect profits and limit losses. We compare fixed stops, trailing stops, volatility-adjusted exits, and hybrid approaches, analyzing whipsaw costs and the tradeoff between protection and premature exit.
-- [`03_position_sizing_mae_mfe`](03_position_sizing_mae_mfe.ipynb) — This notebook demonstrates position sizing methods and MAE/MFE analysis for stop calibration. We implement fixed fractional and volatility-based sizing, then use trade excursion analysis to optimize stop placement.
-- [`10_ml4t_backtest_risk_demo`](10_ml4t_backtest_risk_demo.ipynb) — Demonstrates the ml4t.backtest.risk module—the library implementation of risk management concepts discussed in Chapter 19. This provides production-ready stop-loss rules, rule composition, and portfolio-level kill switches.
+<a id="193-measuring-the-tail-var-and-cvar"></a>
 
-### 19.5 Decomposing Factor, Sector, and Macro Exposures
+### 19.3 用 VaR 与 CVaR 衡量尾部
 
-This section asks where portfolio risk really comes from. It shows how factor, sector, geographic, and macro decomposition reveal whether performance reflects intended exposures, accidental bets, or risks that were never part of the original thesis.
+从一般性波动转向下行风险。VaR 给出损失门槛，却没有道出越过门槛后的损失程度，后者可由 CVaR 补充。与单一无条件数值相比，分市场状态并考虑流动性的尾部估计更符合实际。
 
-- [`04_factor_exposure`](04_factor_exposure.ipynb) — This notebook decomposes portfolio risk into factor components using regression-based methods. We estimate exposures to market, size, value, profitability, and investment factors, and track how these exposures change over time.
-- [`05_trade_shap_diagnostics`](05_trade_shap_diagnostics.ipynb) — This notebook demonstrates TradeShapAnalyzer from ml4t.diagnostic.evaluation, which connects SHAP explanations to trade outcomes for systematic improvement. Trade-level SHAP forensics help answer the key risk question: why did this trade fail?
+- [`01_var_cvar`](01_var_cvar.ipynb) — 演示 VaR 与 CVaR 的历史法、参数法及 Cornish–Fisher 法，并通过回测与实际损失比较来验证估计。这些尾部风险指标是风险预算和监管报告的基础。
 
-### 19.6 Stress Testing and Scenario Analysis
+<a id="194-drawdowns-path-risk-and-time-to-recovery"></a>
 
-This section broadens risk measurement beyond history-matching. By replaying crises, constructing hypothetical shock matrices, and using reverse stress tests, it shows how to identify vulnerabilities before markets force the question in real time.
+### 19.4 回撤、路径风险与恢复时间
 
-- [`06_stress_testing`](06_stress_testing.ipynb) — This notebook demonstrates stress testing methodologies including historical crisis replay, hypothetical scenarios, and Monte Carlo simulation. We treat historical crises as regime exemplars that reveal strategy behavior under extreme conditions.
+把视角从某一时点的损失转向投资者实际经历的过程。考察回撤深度、持续时间、恢复时间及其他路径风险指标。策略可能因亏损而失败，也可能因为亏损发生的方式令配置资金的人或运营团队无法承受。
 
-### 19.7 Adaptive Risk Controls Without Leakage
+- [`01_var_cvar`](01_var_cvar.ipynb) — 演示 VaR 与 CVaR 的历史法、参数法及 Cornish–Fisher 法，并通过回测与实际损失比较来验证估计。这些尾部风险指标是风险预算和监管报告的基础。
+- [`02_exit_strategies`](02_exit_strategies.ipynb) — 探索保护利润和限制损失的退出策略。比较固定止损、移动止损、随波动率调整的退出及混合方法，分析来回触发的损耗，以及保护持仓与过早退出之间的取舍。
+- [`03_position_sizing_mae_mfe`](03_position_sizing_mae_mfe.ipynb) — 演示仓位管理和用最大不利/有利变动（MAE/MFE）校准止损。实现固定比例和基于波动率的定仓，再用每笔交易期间的价格变动分析优化止损位置。
+- [`10_ml4t_backtest_risk_demo`](10_ml4t_backtest_risk_demo.ipynb) — 演示 ml4t.backtest.risk 模块，即第 19 章风险管理概念在软件库中的实现，包括可用于生产的止损规则、规则组合及组合层紧急停机开关。
 
-This is the chapter's operational core for live implementation. It explains how volatility targeting, exposure caps, turnover tightening, and position-level exits can adapt to changing conditions without smuggling future information into the backtest.
+<a id="195-decomposing-factor-sector-and-macro-exposures"></a>
 
-- [`02_exit_strategies`](02_exit_strategies.ipynb) — This notebook explores exit strategies that protect profits and limit losses. We compare fixed stops, trailing stops, volatility-adjusted exits, and hybrid approaches, analyzing whipsaw costs and the tradeoff between protection and premature exit.
-- [`07_drift_detection`](07_drift_detection.ipynb) — This notebook demonstrates drift detection methods for production ML trading systems. When live data distributions diverge from training data, models silently degrade.
-- [`08_ml_exit_signals`](08_ml_exit_signals.ipynb) — This notebook demonstrates a two-model architecture for exit timing. The entry model predicts high-return opportunities while the exit model predicts adverse moves.
-- [`09_deep_hedging`](09_deep_hedging.ipynb) — This notebook demonstrates deep hedging (Buehler et al., 2019): a neural network learns hedging positions that minimize CVaR of terminal PnL under transaction costs. Where Section 19.7 builds adaptive risk controls from rules (vol targeting, regime caps, stops), this notebook shows how the same risk objective can be optimized end-to-end by a neural network — bridging the gap between measurement (Section 19.3) and learned control.
-- [`11_systematic_risk_sweep`](11_systematic_risk_sweep.ipynb) — Demonstrates how to systematically optimize position-level exit rules (StopLoss, TakeProfit, TrailingStop) through 1D sweeps, 2D grid searches, and MAE/MFE-calibrated stops. Rather than hand-picking 3-5 configurations, we sweep the full parameter space and visualize Sharpe/Calmar trade-offs as heatmaps --- letting the data reveal the optimal risk regime.
+### 19.5 分解因子、行业与宏观敞口
 
-### 19.8 Applying Kill Switches and Risk Governance
+追问组合风险来自哪里。通过因子、行业、地域及宏观分解，判断表现来自有意配置的敞口、偶然押注，还是原有投资假设从未考虑的风险。
 
-This section turns metrics and controls into institutional process. It defines what failure conditions look like, how escalation should work, when re-research is required, and why drift detection and written risk governance are necessary for any strategy that is meant to survive contact with the market.
+- [`04_factor_exposure`](04_factor_exposure.ipynb) — 采用回归将组合风险分解为因子成分，估计市场、规模、价值、盈利能力及投资因子的敞口，并跟踪它们如何随时间变化。
+- [`05_trade_shap_diagnostics`](05_trade_shap_diagnostics.ipynb) — 演示 ml4t.diagnostic.evaluation 中的 TradeShapAnalyzer，将 SHAP 解释与实际交易结果联系起来，以便有系统地改进。逐笔 SHAP 归因有助于回答“这笔交易为什么失败”。
 
-- [`07_drift_detection`](07_drift_detection.ipynb) — This notebook demonstrates drift detection methods for production ML trading systems. When live data distributions diverge from training data, models silently degrade.
-- [`10_ml4t_backtest_risk_demo`](10_ml4t_backtest_risk_demo.ipynb) — Demonstrates the ml4t.backtest.risk module—the library implementation of risk management concepts discussed in Chapter 19. This provides production-ready stop-loss rules, rule composition, and portfolio-level kill switches.
+<a id="196-stress-testing-and-scenario-analysis"></a>
 
-The cross-case-study risk-overlay comparison lives in Chapter 20: see [`20_strategy_synthesis/07_regime_risk`](../20_strategy_synthesis/07_regime_risk.ipynb).
+### 19.6 压力测试与情景分析
 
-## Running the Notebooks
+风险衡量还须超越对历史的拟合。通过重放危机、构建假设冲击矩阵和做反向压力测试，在市场真正施压之前找出脆弱环节。
+
+- [`06_stress_testing`](06_stress_testing.ipynb) — 演示历史危机重放、假设情景和蒙特卡洛模拟等压力测试方法。将以往危机当作极端市场状态的样本，观察策略在这种环境下如何表现。
+
+<a id="197-adaptive-risk-controls-without-leakage"></a>
+
+### 19.7 无信息泄漏的自适应风险控制
+
+本节聚焦实盘操作。说明波动率目标、敞口上限、收紧换手约束和单仓退出如何随环境变化而调整，同时防止把未来信息偷偷带入回测。
+
+- [`02_exit_strategies`](02_exit_strategies.ipynb) — 探索保护利润和限制损失的退出策略。比较固定止损、移动止损、随波动率调整的退出及混合方法，分析来回触发的损耗，以及保护持仓与过早退出之间的取舍。
+- [`07_drift_detection`](07_drift_detection.ipynb) — 演示生产环境下机器学习交易系统的漂移检测。当实盘数据分布偏离训练分布，模型表现可能在没有明显告警时逐步恶化。
+- [`08_ml_exit_signals`](08_ml_exit_signals.ipynb) — 演示双模型退出择时架构：入场模型寻找高收益机会，退出模型预测不利变动。
+- [`09_deep_hedging`](09_deep_hedging.ipynb) — 演示深度对冲（Buehler 等，2019），训练神经网络学习对冲仓位，在计入交易成本后最小化期末损益的 CVaR。§19.7 用波动率目标、分状态限额和止损等规则构建自适应控制，这里则由网络端到端优化同一风险目标，把 §19.3 的风险测量与学习得出的控制联系起来。
+- [`11_systematic_risk_sweep`](11_systematic_risk_sweep.ipynb) — 用一维扫描、二维网格搜索及经 MAE/MFE 校准的止损，有系统地优化 StopLoss、TakeProfit 和 TrailingStop 等单仓退出规则。遍历整个参数空间，将夏普比率与 Calmar 比率间的权衡画成热力图，让数据呈现较优的风控区域，避免只凭经验挑 3–5 个配置。
+
+<a id="198-applying-kill-switches-and-risk-governance"></a>
+
+### 19.8 实施紧急停机与风险治理
+
+将指标和控制措施落实为组织流程。明确什么情况构成失败、如何逐级处理、何时需要重新研究，以及希望经受真实市场检验的策略为何必须配备漂移检测与书面治理规则。
+
+- [`07_drift_detection`](07_drift_detection.ipynb) — 演示生产环境下机器学习交易系统的漂移检测。当实盘数据分布偏离训练分布，模型表现可能在没有明显告警时逐步恶化。
+- [`10_ml4t_backtest_risk_demo`](10_ml4t_backtest_risk_demo.ipynb) — 演示 ml4t.backtest.risk 模块，即第 19 章风险管理概念在软件库中的实现，包括可用于生产的止损规则、规则组合及组合层紧急停机开关。
+
+跨案例比较附加风险控制的效果，见第 20 章 [`20_strategy_synthesis/07_regime_risk`](../20_strategy_synthesis/07_regime_risk.ipynb)。
+
+<a id="running-the-notebooks"></a>
+
+## 运行 Notebook
 
 ```bash
-# From the repository root
+# 从仓库根目录运行
 uv run python 19_risk_management/<notebook>.py
 
-# Test mode (reduced data via Papermill)
+# 测试模式：使用 Papermill 缩小数据规模
 uv run pytest tests/test_chapter_notebooks.py -v -k "19_risk_management"
 ```
 
 <!-- primers start -->
-## Background Primers
+<a id="background-primers"></a>
 
-The methods this chapter uses, explained from scratch at [ml4trading.io/primer](https://ml4trading.io/primer/). Each primer is self-contained; the full text is free with an account.
+## 预备知识
 
-**Foundational**
+[ml4trading.io/primer](https://ml4trading.io/primer/) 从基础讲解本章用到的方法。每篇文章都可以独立阅读，注册账户即可免费阅读全文。
 
-- [Volatility: Realized, Implied, and Why It Clusters](https://ml4trading.io/primer/volatility-realized-implied-and-why-it-clusters/)
+**基础**
 
-**Intermediate**
+- [波动率：已实现波动率、隐含波动率及波动率聚集的原因](https://ml4trading.io/primer/volatility-realized-implied-and-why-it-clusters/)
 
-- [Bootstrap Methods for Dependent Financial Time Series](https://ml4trading.io/primer/bootstrap-methods-for-dependent-financial-time-series/)
-- [Drift Detection and Trigger Design](https://ml4trading.io/primer/drift-detection-and-trigger-design/)
-- [Forecast Evaluation with Noisy Volatility Proxies](https://ml4trading.io/primer/forecast-evaluation-with-noisy-volatility-proxies/)
-- [Kelly Criterion and Fractional Kelly for Multi-Asset Portfolios](https://ml4trading.io/primer/kelly-criterion-and-fractional-kelly-for-multi-asset-portfolios/)
-- [Range-Based Volatility Estimators from OHLC Data](https://ml4trading.io/primer/range-based-volatility-estimators-from-ohlc-data/)
-- [Stress Testing and Reverse Stress Testing for Systematic Portfolios](https://ml4trading.io/primer/stress-testing-and-reverse-stress-testing-for-systematic-portfolios/)
-- [Structural Break Diagnostics and Time-Since-Break Features](https://ml4trading.io/primer/structural-break-diagnostics-and-time-since-break-features/)
-- [Tail-Risk Estimation Under Finite Samples](https://ml4trading.io/primer/tail-risk-estimation-under-finite-samples/)
-- [Value-at-Risk, CVaR, and Expected Shortfall for Systematic Strategies](https://ml4trading.io/primer/value-at-risk-cvar-and-expected-shortfall-for-systematic-strategies/)
-- [Volatility Forecasting Mechanics for Risk Control](https://ml4trading.io/primer/volatility-forecasting-mechanics-for-risk-control/)
-- [Volatility Models as Feature Extractors: GARCH, EGARCH, and HAR](https://ml4trading.io/primer/volatility-models-as-feature-extractors-garch-egarch-and-har/)
+**进阶**
+
+- [具有相关性的金融时间序列的自助法](https://ml4trading.io/primer/bootstrap-methods-for-dependent-financial-time-series/)
+- [漂移检测与触发条件设计](https://ml4trading.io/primer/drift-detection-and-trigger-design/)
+- [用含噪的波动率代理指标评估预测](https://ml4trading.io/primer/forecast-evaluation-with-noisy-volatility-proxies/)
+- [多资产组合中的凯利准则与分数凯利](https://ml4trading.io/primer/kelly-criterion-and-fractional-kelly-for-multi-asset-portfolios/)
+- [利用 OHLC 数据中的价格区间估算波动率](https://ml4trading.io/primer/range-based-volatility-estimators-from-ohlc-data/)
+- [系统化组合的压力测试与反向压力测试](https://ml4trading.io/primer/stress-testing-and-reverse-stress-testing-for-systematic-portfolios/)
+- [结构突变诊断与距上次突变时长特征](https://ml4trading.io/primer/structural-break-diagnostics-and-time-since-break-features/)
+- [有限样本下的尾部风险估计](https://ml4trading.io/primer/tail-risk-estimation-under-finite-samples/)
+- [系统化策略的 VaR、CVaR 与预期尾部损失](https://ml4trading.io/primer/value-at-risk-cvar-and-expected-shortfall-for-systematic-strategies/)
+- [风险控制中的波动率预测机制](https://ml4trading.io/primer/volatility-forecasting-mechanics-for-risk-control/)
+- [将 GARCH、EGARCH 和 HAR 波动率模型用作特征提取器](https://ml4trading.io/primer/volatility-models-as-feature-extractors-garch-egarch-and-har/)
 
 <!-- primers end -->
 
-## References
+<a id="references"></a>
 
-- **Aaron Brixton et al.** (2022). [A Changing Stock-Bond Correlation](https://www.aqr.com/Insights/Research/Journal-Article/A-Changing-Stock-Bond-Correlation). *AQR Alternative Thinking*.
-- **A. E. Whalley and P. Wilmott** (1997). [An Asymptotic Analysis of an Optimal Hedging Model for Option Pricing with Transaction Costs](https://doi.org/10.1111/1467-9965.00034). *Mathematical Finance*.
-- **Alan Moreira and Tyler Muir** (2017). [Volatility-Managed Portfolios](https://doi.org/10.1111/jofi.12513). *The Journal of Finance*.
-- **Andrew Ang and Allan Timmermann** (2011). [Regime Changes and Financial Markets](https://doi.org/10.2139/ssrn.1919497).
-- **Andrew J. Patton** (2011). [Volatility forecast comparison using imperfect volatility proxies](https://doi.org/10.1016/j.jeconom.2010.03.034). *Journal of Econometrics*.
-- **Ashwin Alankar et al.** (2023). [Fairy Tails: Lessons from 150 Years of Drawdowns](https://doi.org/10.3905/jpm.2023.1.503). *The Journal of Portfolio Management*.
-- **{Board of Governors of the Federal Reserve System** (2011). [Supervisory Guidance on Model Risk Management - SR Letter 11-7](https://www.federalreserve.gov/supervisionreg/srletters/sr1107.htm).
-- **Brian Hurst** (2010). Understanding Risk Parity.
-- **Campbell R. Harvey et al.** (2022). [An Investor’s Guide to Crypto](https://doi.org/10.2139/ssrn.4124576).
-- **Giuseppe A. Paleologo** (2025). The Elements of Quantitative Investing. *John Wiley & Sons*.
-- **G. William Schwert** (1989). [Why Does Stock Market Volatility Change Over Time?](https://doi.org/10.1111/j.1540-6261.1989.tb02647.x). *The Journal of Finance*.
-- **H. Buehler et al.** (2019). [Deep hedging](https://doi.org/10.1080/14697688.2019.1571683). *Quantitative Finance*.
-- **Hervé Zumbach and Gilles Zumbach** (2025). [A Quantitative Approach to Historical Stress Tests](https://doi.org/10.3905/jpm.2025.1.742). *The Journal of Portfolio Management*.
-- **Kent Daniel and Tobias J. Moskowitz** (2016). [Momentum crashes](https://doi.org/10.1016/j.jfineco.2015.12.002). *Journal of Financial Economics*.
-- **Kevin Khang** (2022). [Toward Regime-Aware Risk Forecasts](https://doi.org/10.3905/jpm.2022.48.5.049). *The Journal of Portfolio Management*.
-- **Marcos Lopez de Prado** (2018). Advances in Financial Machine Learning. *John Wiley & Sons*.
-- **Michele Leonardo Bianchi et al.** (2023). [Fat and Heavy Tails in Asset Management](https://doi.org/10.3905/jpm.2023.1.501). *The Journal of Portfolio Management*.
-- **Peter Reinhard Hansen and Asger Lunde** (2006). [Consistent ranking of volatility models](https://doi.org/10.1016/j.jeconom.2005.01.005). *Journal of Econometrics*.
-- **R. Cont** (2001). [Empirical properties of asset returns: stylized facts and statistical issues](https://doi.org/10.1080/713665670). *Quantitative Finance*.
-- **R. Douglas Martin et al.** (2024). [Minimum Downside Risk Portfolios](https://doi.org/10.3905/jpm.2024.1.642). *The Journal of Portfolio Management*.
-- **R. Tyrrell Rockafellar and Stanislav Uryasev** (2000). [Optimization of conditional value-at-risk](https://doi.org/10.21314/JOR.2000.038). *The Journal of Risk*.
-- **Samir Varma** (2025). [The False Promise of Drawdown Rules: New Evidence and a Better Framework](https://doi.org/10.3905/jpm.2025.1.765). *The Journal of Portfolio Management*.
-- **Sid Browne et al.** (2023). [Timing and Sizing Skills of Systematic Strategies across Time and Economic Regimes](https://doi.org/10.3905/jpm.2023.1.505). *The Journal of Portfolio Management*.
-- **Tim Bollerslev** (1986). [Generalized autoregressive conditional heteroskedasticity](https://doi.org/10.1016/0304-4076(86)90063-1). *Journal of Econometrics*.
-- **Yizhan Shu and John M. Mulvey** (2025). [Dynamic Factor Allocation Leveraging Regime-Switching Signals](https://doi.org/10.3905/jpm.2024.1.649). *The Journal of Portfolio Management*.
+## 参考文献
+
+- **Aaron Brixton et al.** (2022). [A Changing Stock-Bond Correlation](https://www.aqr.com/Insights/Research/Journal-Article/A-Changing-Stock-Bond-Correlation). *AQR Alternative Thinking*.（变化中的股债相关性）
+- **A. E. Whalley and P. Wilmott** (1997). [An Asymptotic Analysis of an Optimal Hedging Model for Option Pricing with Transaction Costs](https://doi.org/10.1111/1467-9965.00034). *Mathematical Finance*.（含交易成本的期权定价最优对冲模型的渐近分析）
+- **Alan Moreira and Tyler Muir** (2017). [Volatility-Managed Portfolios](https://doi.org/10.1111/jofi.12513). *The Journal of Finance*.（波动率管理组合）
+- **Andrew Ang and Allan Timmermann** (2011). [Regime Changes and Financial Markets](https://doi.org/10.2139/ssrn.1919497).（市场状态转换与金融市场）
+- **Andrew J. Patton** (2011). [Volatility forecast comparison using imperfect volatility proxies](https://doi.org/10.1016/j.jeconom.2010.03.034). *Journal of Econometrics*.（使用不完美的波动率代理比较波动率预测）
+- **Ashwin Alankar et al.** (2023). [Fairy Tails: Lessons from 150 Years of Drawdowns](https://doi.org/10.3905/jpm.2023.1.503). *The Journal of Portfolio Management*.（尾部故事：150 年回撤史的教训）
+- **{Board of Governors of the Federal Reserve System** (2011). [Supervisory Guidance on Model Risk Management - SR Letter 11-7](https://www.federalreserve.gov/supervisionreg/srletters/sr1107.htm).（模型风险管理监管指引：SR 11-7 号函）
+- **Brian Hurst** (2010). Understanding Risk Parity.（理解风险平价）
+- **Campbell R. Harvey et al.** (2022). [An Investor’s Guide to Crypto](https://doi.org/10.2139/ssrn.4124576).（投资者的加密资产指南）
+- **Giuseppe A. Paleologo** (2025). The Elements of Quantitative Investing. *John Wiley & Sons*.（量化投资基础）
+- **G. William Schwert** (1989). [Why Does Stock Market Volatility Change Over Time?](https://doi.org/10.1111/j.1540-6261.1989.tb02647.x). *The Journal of Finance*.（为什么股票市场的波动率会随时间变化？）
+- **H. Buehler et al.** (2019). [Deep hedging](https://doi.org/10.1080/14697688.2019.1571683). *Quantitative Finance*.（深度对冲）
+- **Hervé Zumbach and Gilles Zumbach** (2025). [A Quantitative Approach to Historical Stress Tests](https://doi.org/10.3905/jpm.2025.1.742). *The Journal of Portfolio Management*.（历史压力测试的量化方法）
+- **Kent Daniel and Tobias J. Moskowitz** (2016). [Momentum crashes](https://doi.org/10.1016/j.jfineco.2015.12.002). *Journal of Financial Economics*.（动量崩盘）
+- **Kevin Khang** (2022). [Toward Regime-Aware Risk Forecasts](https://doi.org/10.3905/jpm.2022.48.5.049). *The Journal of Portfolio Management*.（迈向考虑市场状态的风险预测）
+- **Marcos Lopez de Prado** (2018). Advances in Financial Machine Learning. *John Wiley & Sons*.（金融机器学习进阶）
+- **Michele Leonardo Bianchi et al.** (2023). [Fat and Heavy Tails in Asset Management](https://doi.org/10.3905/jpm.2023.1.501). *The Journal of Portfolio Management*.（资产管理中的肥尾与重尾）
+- **Peter Reinhard Hansen and Asger Lunde** (2006). [Consistent ranking of volatility models](https://doi.org/10.1016/j.jeconom.2005.01.005). *Journal of Econometrics*.（波动率模型的一致性排序）
+- **R. Cont** (2001). [Empirical properties of asset returns: stylized facts and statistical issues](https://doi.org/10.1080/713665670). *Quantitative Finance*.（资产收益的实证性质：典型事实与统计问题）
+- **R. Douglas Martin et al.** (2024). [Minimum Downside Risk Portfolios](https://doi.org/10.3905/jpm.2024.1.642). *The Journal of Portfolio Management*.（最小下行风险组合）
+- **R. Tyrrell Rockafellar and Stanislav Uryasev** (2000). [Optimization of conditional value-at-risk](https://doi.org/10.21314/JOR.2000.038). *The Journal of Risk*.（条件风险价值优化）
+- **Samir Varma** (2025). [The False Promise of Drawdown Rules: New Evidence and a Better Framework](https://doi.org/10.3905/jpm.2025.1.765). *The Journal of Portfolio Management*.（回撤规则的虚幻承诺：新证据与更好的框架）
+- **Sid Browne et al.** (2023). [Timing and Sizing Skills of Systematic Strategies across Time and Economic Regimes](https://doi.org/10.3905/jpm.2023.1.505). *The Journal of Portfolio Management*.（跨时期、跨经济状态的系统化策略择时与定仓能力）
+- **Tim Bollerslev** (1986). [Generalized autoregressive conditional heteroskedasticity](https://doi.org/10.1016/0304-4076(86)90063-1). *Journal of Econometrics*.（广义自回归条件异方差）
+- **Yizhan Shu and John M. Mulvey** (2025). [Dynamic Factor Allocation Leveraging Regime-Switching Signals](https://doi.org/10.3905/jpm.2024.1.649). *The Journal of Portfolio Management*.（利用状态转换信号进行动态因子配置）

@@ -1,112 +1,140 @@
-# Chapter 22: RAG for Financial Research
+<a id="chapter-22-rag-for-financial-research"></a>
 
-The chapter explains why text classification is not enough once the practitioner's task becomes open-ended analysis rather than fixed-label prediction. It positions LLMs as a shift from extracting features to answering analyst-style questions, but immediately frames hallucination as the central obstacle in finance. Readers should care because it sets up the chapter's core claim: generative AI only becomes usable in high-stakes financial settings when it is grounded in verifiable evidence rather than trusted as an oracle.
+# 第 22 章　面向金融研究的检索增强生成（Chapter 22: RAG for Financial Research）
 
-## Learning Objectives
+当任务从预测固定标签变为开放式分析，文本分类便不够用。大语言模型（LLM）将工作从提取特征扩展到回答分析师式的问题，但模型“幻觉”随即成为金融应用的核心障碍。在影响重大的金融场景中，生成式 AI 必须立足于可核验的证据，才能成为可用的研究工具。
 
-- Explain why hallucination makes ungrounded LLM use unacceptable in finance and why retrieval-augmented generation is the core architectural response
-- Design a financial RAG pipeline from document ingestion through retrieval and grounded generation, including structure-aware parsing, chunking, metadata, embeddings, and citation support
-- Compare generic and domain-specific embedding models and evaluate retrieval quality on a target corpus using practical retrieval metrics and latency trade-offs
-- Build a retrieval stack that combines semantic search, lexical search, metadata filtering, and re-ranking to improve precision and recall on financial documents
-- Use constraint-based prompting, citation checks, and tool-verified computation to make generated answers more faithful, auditable, and numerically reliable
-- Diagnose RAG failures by separating retrieval, context, synthesis, computation, and abstention errors, and apply targeted evaluation methods to improve each component
-- Distinguish when to use RAG versus fine-tuning for financial applications, and explain how RAG functions as one tool within broader agentic workflows
+<a id="learning-objectives"></a>
 
-## Sections
+## 学习目标
 
-### 22.1 From Feature Extraction to Generation
+- 解释模型幻觉为何使金融领域无法接受脱离依据的 LLM 输出，以及为什么检索增强生成（RAG）是核心的架构应对方案。
+- 设计从文档摄取、检索到有据生成的金融 RAG 流程，涵盖结构感知解析、分块、元数据、嵌入与引用支持。
+- 比较通用及领域专用嵌入模型，在目标语料上结合实际检索指标和延迟取舍评估质量。
+- 结合语义搜索、词法搜索、元数据过滤及重排序，提高金融文档检索的精确率与召回率。
+- 用约束式提示、引用核查及经工具验证的计算，使回答更忠于资料、更易审计，数字也更可靠。
+- 区分检索、上下文、综合、计算及应否拒答环节的错误，定位 RAG 故障，并对各环节做有针对性的评估与改进。
+- 判断金融应用何时用 RAG、何时用微调，解释 RAG 如何作为工具嵌入更广泛的智能体工作流程。
 
-This section explains why text classification is not enough once the practitioner's task becomes open-ended analysis rather than fixed-label prediction. It positions LLMs as a shift from extracting features to answering analyst-style questions, but immediately frames hallucination as the central obstacle in finance. Readers should care because it sets up the chapter's core claim: generative AI only becomes usable in high-stakes financial settings when it is grounded in verifiable evidence rather than trusted as an oracle.
+<a id="sections"></a>
 
-### 22.2 Grounding LLMs with Retrieval-Augmented Generation
+## 章节内容
 
-This section introduces RAG as the architectural answer to hallucination and lays out the index, retrieve, generate pipeline in clear engineering terms. It also distinguishes the appealing simplicity of the baseline design from the much harder production reality in financial documents, where naive pipelines fail quickly. Readers should care because this is the conceptual backbone of the chapter: the model is valuable not because it "knows," but because it can synthesize over retrieved evidence.
+<a id="221-from-feature-extraction-to-generation"></a>
 
-### 22.3 Intelligent Document Ingestion
+### 22.1 从提取特征到生成回答
 
-This section argues that RAG quality starts before retrieval, with the way filings and related documents are parsed, chunked, and annotated. It shows why fixed-size chunking breaks tables, headers, temporal context, and citation traceability, then motivates structure-aware parsing, multimodal handling, and rich metadata as non-negotiable for financial corpora. Readers should care because poor ingestion silently corrupts everything downstream: if the semantic units are wrong, neither embeddings nor prompting can recover what was lost.
+对开放式分析而言，文本分类无法满足固定标签预测之外的需求。LLM 使系统可以回答分析师提出的问题，但金融应用首先要面对幻觉。本章的主线是，让生成内容依托可核实的证据，而不把模型本身当成权威答案来源。
 
-- [`01_sec_filing_pipeline`](01_sec_filing_pipeline.ipynb) — - Compare two practical approaches to SEC filing ingestion for downstream RAG systems. - Add the metadata needed for point-in-time filtering and citation traceability.
+<a id="222-grounding-llms-with-retrieval-augmented-generation"></a>
 
-### 22.4 Domain-Specific Embeddings
+### 22.2 用检索增强生成为 LLM 提供依据
 
-This section explains why generic embeddings are often inadequate for financial retrieval and why domain-adapted models matter for jargon, entities, regulation, and quantitative concepts. It also adds practical engineering considerations such as benchmark use, corpus-specific evaluation, dimensionality, and storage trade-offs. Readers should care because retrieval quality is not a cosmetic optimization; it determines whether the system can even surface the evidence needed for a trustworthy answer.
+介绍 RAG 如何通过架构应对幻觉，按工程步骤拆解为建索引、检索与生成。简单的基准方案不难理解，但朴素的流程遇到复杂的真实金融文档很快就会失灵。模型的价值在于能够综合检索到的证据，而不在于看起来“知道”答案。
 
-- [`02_domain_embeddings_comparison`](02_domain_embeddings_comparison.ipynb) — This notebook compares embedding models for financial document retrieval: Uses synthetic data.
+<a id="223-intelligent-document-ingestion"></a>
 
-### 22.5 Hybrid Retrieval and Vector Databases
+### 22.3 智能文档摄取
 
-This section shows that semantic search alone is not enough for finance, where exact terms such as tickers, filing types, and codes matter. By combining vector search with lexical ranking and metadata filtering, the chapter presents hybrid retrieval as the practical default rather than an advanced extra. Readers should care because this is where the system becomes robust to the actual query mix analysts use, instead of only performing well on clean semantic paraphrases.
+RAG 质量从检索前就已开始决定，取决于如何解析、切分和标注申报材料等文档。固定长度切块可能割裂表格、表头和时间语境，也破坏引用的可追溯性。金融语料因而需要感知结构的解析、多模态内容处理及详实的元数据。语义单元一旦切错，丢失的信息很难靠后续嵌入或提示词找回。
 
-- [`03_hybrid_retrieval`](03_hybrid_retrieval.ipynb) — This notebook demonstrates hybrid retrieval combining: Uses cross_encoder data.
+- [`01_sec_filing_pipeline`](01_sec_filing_pipeline.ipynb) — - 比较两种将 SEC 申报文件接入下游 RAG 系统的实用方法。 - 补充按历史时点筛选及追溯引用所需的元数据。
 
-### 22.6 Re-ranking and Constraint-Based Prompting
+<a id="224-domain-specific-embeddings"></a>
 
-This section moves from finding candidate evidence to making grounded answers more precise and defensible. It combines cross-encoder re-ranking, context-window discipline, citation-constrained prompting, and tool-verified numeric computation to turn the LLM into a synthesis engine rather than a free-form generator. Readers should care because this is where the chapter makes financial RAG operationally credible: answers must not only sound right, but be supported, calculationally reliable, and audit-friendly.
+### 22.4 金融领域专用嵌入
 
-- [`05_10k_rag_assistant`](05_10k_rag_assistant.ipynb) — This notebook demonstrates a production-grade RAG (Retrieval-Augmented Generation) system for analyzing SEC 10-K filings. Key features: Uses data, documents, parquet_documents data.
+通用嵌入往往难以充分处理金融检索中的术语、实体、法规和数量概念，领域适配因而很重要。同时还要考虑基准测试、目标语料上的专门评估、嵌入维度及存储取舍。检索质量决定系统是否找得到支撑可信回答的证据。
 
-### 22.7 Diagnosing RAG Pipeline Bottlenecks
+- [`02_domain_embeddings_comparison`](02_domain_embeddings_comparison.ipynb) — 在合成数据上比较用于金融文档检索的不同嵌入模型。
 
-This section treats RAG as a system that must be measured and debugged, not admired through demos. By separating retrieval, context, synthesis, computation, and abstention failures, it gives readers a practical framework for evaluation and iteration, including RAGAs, claim-level checks, and production observability. Readers should care because without this diagnostic lens, teams cannot tell whether a bad answer comes from retrieval, ranking, prompting, or arithmetic, and therefore cannot improve the system systematically.
+<a id="225-hybrid-retrieval-and-vector-databases"></a>
 
-- [`04_ragas_evaluation`](04_ragas_evaluation.ipynb) — This notebook implements a finance-oriented evaluation harness that...
-- [`08_rag_security`](08_rag_security.ipynb) — This notebook demonstrates attack and defense evaluation for document-grounded finance assistants, a critical concern when RAG systems operate on untrusted or adversarial document corpora.
+### 22.5 混合检索与向量数据库
 
-### 22.8 Applications and Strategic Choices
+仅靠语义搜索无法应对金融查询。股票代码、申报文件类型及各种编号等精确用词往往很关键。将向量搜索、词法排序及元数据过滤结合，适合作为常规做法。这样既能处理措辞不同、语义接近的问题，也能覆盖分析师日常使用的多种查询。
 
-This section anchors the architecture in concrete financial use cases, especially a 10-K due diligence assistant and an ESG analysis comparison. It also gives the clearest strategic boundary in the chapter: fine-tuning is for repeatable label-producing skills, while RAG is for evidence-grounded reasoning over changing documents. Readers should care because this section translates technical design choices into organizational decisions about what kind of AI workflow they are actually building.
+- [`03_hybrid_retrieval`](03_hybrid_retrieval.ipynb) — 使用 cross_encoder 数据演示多种检索方法的组合，即混合检索。
 
-- [`05_10k_rag_assistant`](05_10k_rag_assistant.ipynb) — This notebook demonstrates a production-grade RAG (Retrieval-Augmented Generation) system for analyzing SEC 10-K filings. Key features: Uses data, documents, parquet_documents data.
-- [`06_esg_rag_vs_finetune`](06_esg_rag_vs_finetune.ipynb) — This notebook compares two approaches to ESG (Environmental, Social, Governance) analysis: Uses finbert_pipeline data.
-- [`07_institutional_holdings_graph`](07_institutional_holdings_graph.ipynb) — Build a bipartite institution-stock graph from the 13F holdings artifact and derive co-ownership similarity, institutional momentum, and crowding signals for alpha research.
+<a id="226-re-ranking-and-constraint-based-prompting"></a>
 
-### 22.9 Introducing Agentic Frameworks
+### 22.6 重排序与约束式提示
 
-This section positions RAG not as the endpoint, but as one tool inside broader multi-step agent workflows. It introduces the controller, tool, and memory pattern, then shows how grounded document retrieval fits into a larger architecture that may also use code, APIs, and databases. Readers should care because it opens the path from cited question-answering to goal-directed analytical workflows while keeping grounding as a core control mechanism.
+找到候选证据之后，要使回答更精确、经得起追问。交叉编码器重排序、管理上下文窗口、要求引用的提示设计，以及由工具核验的数值计算，使 LLM 专注于综合证据。金融回答除了听来合理，还必须有出处、计算可靠并便于审计。
 
-## Running the Notebooks
+- [`05_10k_rag_assistant`](05_10k_rag_assistant.ipynb) — 演示用于分析 SEC 10-K 年报的生产级检索增强生成（RAG）系统。示例使用 data、documents、parquet_documents 数据。
+
+<a id="227-diagnosing-rag-pipeline-bottlenecks"></a>
+
+### 22.7 诊断 RAG 流程瓶颈
+
+将 RAG 作为可测量和调试的系统，分别定位检索、上下文、综合、计算和拒答失效。结合 RAGAs、逐项主张核查及生产环境可观测性进行评估和迭代。团队须先查清错误回答源于检索、排序、提示还是算术，才能有系统地改进。
+
+- [`04_ragas_evaluation`](04_ragas_evaluation.ipynb) — 本 Notebook 实现了一套面向金融场景的评估工具……
+- [`08_rag_security`](08_rag_security.ipynb) — 演示如何对基于文档证据的金融助手开展攻防评估。当 RAG 面对不可信或具有对抗性的文档语料时，这项评估尤其重要。
+
+<a id="228-applications-and-strategic-choices"></a>
+
+### 22.8 应用与技术路线选择
+
+通过 10-K 年报尽调助手和 ESG 分析对照，将整个架构落实到金融任务。在需要反复产生同类标签时适合微调；围绕持续变化的文档进行有证据支撑的推理时适合 RAG。这样便能把技术选择联系到组织真正要建立的 AI 工作流程。
+
+- [`05_10k_rag_assistant`](05_10k_rag_assistant.ipynb) — 演示用于分析 SEC 10-K 年报的生产级检索增强生成（RAG）系统。示例使用 data、documents、parquet_documents 数据。
+- [`06_esg_rag_vs_finetune`](06_esg_rag_vs_finetune.ipynb) — 用 finbert_pipeline 数据比较两种环境、社会与治理（ESG）分析方法。
+- [`07_institutional_holdings_graph`](07_institutional_holdings_graph.ipynb) — 从 13F 持仓数据构建机构与股票的二部图，推导共同持股相似度、机构动量和交易拥挤度信号，用于 alpha 研究。
+
+<a id="229-introducing-agentic-frameworks"></a>
+
+### 22.9 智能体框架入门
+
+RAG 可以成为多步骤智能体流程中的一个工具。介绍控制器、工具和记忆的架构，并将有据可查的文档检索与代码、API 和数据库纳入同一系统。这样即可从带引用的问答走向目标导向的分析流程，同时让证据约束继续发挥控制作用。
+
+<a id="running-the-notebooks"></a>
+
+## 运行 Notebook
 
 ```bash
-# From the repository root
+# 从仓库根目录运行
 uv run python 22_rag_financial_research/<notebook>.py
 
-# Test mode (reduced data via Papermill)
+# 测试模式：使用 Papermill 缩小数据规模
 uv run pytest tests/test_chapter_notebooks.py -v -k "22_rag_financial_research"
 ```
 
-## References
+<a id="references"></a>
 
-- **Aditya Kusupati et al.** (2024). [Matryoshka Representation Learning](https://doi.org/10.48550/arXiv.2205.13147).
-- **Alejandro Lopez-Lira** (2023). [Risk Factors That Matter: Textual Analysis of Risk Disclosures for the Cross-Section of Returns](https://doi.org/10.2139/ssrn.3313663).
-- **Alejandro Lopez-Lira and Yuehua Tang** (2025). [Can ChatGPT Forecast Stock Price Movements? Return Predictability and Large Language Models](https://doi.org/10.48550/arXiv.2304.07619).
-- **Alejandro Lopez-Lira et al.** (2025). [The Memorization Problem: Can We Trust LLMs' Economic Forecasts?](https://doi.org/10.2139/ssrn.5217505).
-- **Allen Huang et al.** (2020). [FinBERT—A Deep Learning Approach to Extracting Textual Information](https://doi.org/10.2139/ssrn.3910214). *SSRN Electronic Journal*.
-- **Ashish Vaswani et al.** (2017). [Attention Is All You Need](http://arxiv.org/abs/1706.03762). *arXiv:1706.03762 [cs]*.
-- **Chanyeol Choi et al.** (2025). [FinDER: Financial Dataset for Question Answering and Evaluating Retrieval-Augmented Generation](https://doi.org/10.48550/arXiv.2504.15800).
-- **Dongyu Ru et al.** (2024). [RAGChecker: A Fine-grained Framework for Diagnosing Retrieval-Augmented Generation](https://doi.org/10.48550/arXiv.2408.08067).
-- **Gordon V. Cormack et al.** (2009). [Reciprocal rank fusion outperforms condorcet and individual rank learning methods](https://doi.org/10.1145/1571941.1572114). *Association for Computing Machinery*.
-- **Guido Baltussen et al.** (2025). [Natural Language Processing for Asset Managers: Turning Text into Alpha](https://doi.org/10.3905/jpm.2025.1.784). *The Journal of Portfolio Management*.
-- **Hoyoung Lee et al.** (2025). [Your AI, Not Your View: The Bias of LLMs in Investment Analysis](https://doi.org/10.48550/arXiv.2507.20957).
-- **Hugo Bowne-Anderson** (2025). [Stop Building AI Agents: Use Smarter LLM Workflows](https://decodingml.substack.com/p/stop-building-ai-agents).
-- **Jason Wei et al.** (2023). [Chain-of-Thought Prompting Elicits Reasoning in Large Language Models](https://doi.org/10.48550/arXiv.2201.11903).
-- **Lingyun Zhao et al.** (2020). [A BERT based Sentiment Analysis and Key Entity Detection Approach for Online Financial Texts](http://arxiv.org/abs/2001.05326). *arXiv:2001.05326 [cs]*.
-- **Luyu Gao et al.** (2022). [Precise Zero-Shot Dense Retrieval without Relevance Labels](https://doi.org/10.48550/arXiv.2212.10496).
-- **Manuel Faysse et al.** (2025). [ColPali: Efficient Document Retrieval with Vision Language Models](https://doi.org/10.48550/arXiv.2407.01449).
-- **Nelson F. Liu et al.** (2023). [Lost in the Middle: How Language Models Use Long Contexts](https://doi.org/10.48550/arXiv.2307.03172).
-- **Nils Reimers and Iryna Gurevych** (2019). [Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks](http://arxiv.org/abs/1908.10084). *arXiv:1908.10084 [cs]*.
-- **Orion Weller et al.** (2025). [On the Theoretical Limitations of Embedding-Based Retrieval](https://doi.org/10.48550/arXiv.2508.21038).
-- **Patrick Lewis et al.** (2021). [Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks](https://doi.org/10.48550/arXiv.2005.11401).
-- **Preetha Saha et al.** (2025). [Large Language Model Agents for Investment Management: Foundations, Benchmarks, and Research Frontiers](https://doi.org/10.2139/ssrn.5447274).
-- **Qianqian Xie et al.** (2023). [Pixiu: A large language model, instruction data and evaluation benchmark for finance](https://proceedings.neurips.cc/paper_files/paper/2023/hash/6a386d703b50f1cf1f61ab02a15967bb-Abstract-Datasets_and_Benchmarks.html). *arXiv preprint arXiv:2306.05443*.
-- **Qianqian Xie et al.** (2024). [Finben: A holistic financial benchmark for large language models](https://proceedings.neurips.cc/paper_files/paper/2024/hash/adb1d9fa8be4576d28703b396b82ba1b-Abstract-Datasets_and_Benchmarks_Track.html). *Advances in Neural Information Processing Systems*.
-- **Rodrigo Nogueira and Kyunghyun Cho** (2020). [Passage Re-ranking with BERT](https://doi.org/10.48550/arXiv.1901.04085).
-- **Shahul Es et al.** (2025). [Ragas: Automated Evaluation of Retrieval Augmented Generation](https://doi.org/10.48550/arXiv.2309.15217).
-- **Shunyu Yao et al.** (2023). [ReAct: Synergizing Reasoning and Acting in Language Models](https://doi.org/10.48550/arXiv.2210.03629).
-- **Stephen Robertson and Hugo Zaragoza** (2009). [The Probabilistic Relevance Framework: BM25 and Beyond](https://doi.org/10.1561/1500000019). *Found. Trends Inf. Retr.*.
-- **Tim Loughran and Bill Mcdonald** (2011). [When Is a Liability Not a Liability? Textual Analysis, Dictionaries, and 10-Ks](https://doi.org/10.1111/j.1540-6261.2010.01625.x). *The Journal of Finance*.
-- **Xu Liu et al.** (2024). [Moirai-MoE: Empowering Time Series Foundation Models with Sparse Mixture of Experts](https://doi.org/10.48550/arXiv.2410.10469).
-- **Yangyang Yu et al.** (2024). [FinCon: A Synthesized LLM Multi-Agent System with Conceptual Verbal Reinforcement for Enhanced Financial Decision Making](https://doi.org/10.48550/arXiv.2407.06567).
-- **Yaxuan Kong et al.** (2024). [Large Language Models for Financial and Investment Management: Models, Opportunities, and Challenges](https://doi.org/10.3905/jpm.2024.1.646). *The Journal of Portfolio Management*.
-- **Yixuan Tang and Yi Yang** (2025). [FinMTEB: Finance Massive Text Embedding Benchmark](https://doi.org/10.48550/arXiv.2502.10990).
-- **Ziang Fang and Jason Moore** (2025). What AI Can (and Can't Yet) Do for Alpha.
+## 参考文献
+
+- **Aditya Kusupati et al.** (2024). [Matryoshka Representation Learning](https://doi.org/10.48550/arXiv.2205.13147).（俄罗斯套娃式表示学习）
+- **Alejandro Lopez-Lira** (2023). [Risk Factors That Matter: Textual Analysis of Risk Disclosures for the Cross-Section of Returns](https://doi.org/10.2139/ssrn.3313663).（哪些风险因素重要：从风险披露文本分析收益横截面）
+- **Alejandro Lopez-Lira and Yuehua Tang** (2025). [Can ChatGPT Forecast Stock Price Movements? Return Predictability and Large Language Models](https://doi.org/10.48550/arXiv.2304.07619).（ChatGPT 能预测股票价格走势吗？收益可预测性与大语言模型）
+- **Alejandro Lopez-Lira et al.** (2025). [The Memorization Problem: Can We Trust LLMs' Economic Forecasts?](https://doi.org/10.2139/ssrn.5217505).（记忆问题：大语言模型的经济预测值得信赖吗？）
+- **Allen Huang et al.** (2020). [FinBERT—A Deep Learning Approach to Extracting Textual Information](https://doi.org/10.2139/ssrn.3910214). *SSRN Electronic Journal*.（FinBERT：用深度学习提取文本信息）
+- **Ashish Vaswani et al.** (2017). [Attention Is All You Need](http://arxiv.org/abs/1706.03762). *arXiv:1706.03762 [cs]*.（注意力机制足矣）
+- **Chanyeol Choi et al.** (2025). [FinDER: Financial Dataset for Question Answering and Evaluating Retrieval-Augmented Generation](https://doi.org/10.48550/arXiv.2504.15800).（FinDER：用于问答和评估检索增强生成的金融数据集）
+- **Dongyu Ru et al.** (2024). [RAGChecker: A Fine-grained Framework for Diagnosing Retrieval-Augmented Generation](https://doi.org/10.48550/arXiv.2408.08067).（RAGChecker：用于诊断检索增强生成的细粒度框架）
+- **Gordon V. Cormack et al.** (2009). [Reciprocal rank fusion outperforms condorcet and individual rank learning methods](https://doi.org/10.1145/1571941.1572114). *Association for Computing Machinery*.（倒数排名融合优于孔多塞法和单独的排序学习方法）
+- **Guido Baltussen et al.** (2025). [Natural Language Processing for Asset Managers: Turning Text into Alpha](https://doi.org/10.3905/jpm.2025.1.784). *The Journal of Portfolio Management*.（面向资产管理者的自然语言处理：将文本转化为 alpha）
+- **Hoyoung Lee et al.** (2025). [Your AI, Not Your View: The Bias of LLMs in Investment Analysis](https://doi.org/10.48550/arXiv.2507.20957).（你的 AI 未必代表你的观点：投资分析中大语言模型的偏差）
+- **Hugo Bowne-Anderson** (2025). [Stop Building AI Agents: Use Smarter LLM Workflows](https://decodingml.substack.com/p/stop-building-ai-agents).（停止构建 AI 智能体：改用更合理的大语言模型工作流程）
+- **Jason Wei et al.** (2023). [Chain-of-Thought Prompting Elicits Reasoning in Large Language Models](https://doi.org/10.48550/arXiv.2201.11903).（思维链提示可激发大语言模型的推理能力）
+- **Lingyun Zhao et al.** (2020). [A BERT based Sentiment Analysis and Key Entity Detection Approach for Online Financial Texts](http://arxiv.org/abs/2001.05326). *arXiv:2001.05326 [cs]*.（基于 BERT 的在线金融文本情绪分析与关键实体检测方法）
+- **Luyu Gao et al.** (2022). [Precise Zero-Shot Dense Retrieval without Relevance Labels](https://doi.org/10.48550/arXiv.2212.10496).（无需相关性标签的精确零样本稠密检索）
+- **Manuel Faysse et al.** (2025). [ColPali: Efficient Document Retrieval with Vision Language Models](https://doi.org/10.48550/arXiv.2407.01449).（ColPali：使用视觉语言模型高效检索文档）
+- **Nelson F. Liu et al.** (2023). [Lost in the Middle: How Language Models Use Long Contexts](https://doi.org/10.48550/arXiv.2307.03172).（迷失于中段：语言模型如何使用长上下文）
+- **Nils Reimers and Iryna Gurevych** (2019). [Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks](http://arxiv.org/abs/1908.10084). *arXiv:1908.10084 [cs]*.（Sentence-BERT：使用孪生 BERT 网络构建句子嵌入）
+- **Orion Weller et al.** (2025). [On the Theoretical Limitations of Embedding-Based Retrieval](https://doi.org/10.48550/arXiv.2508.21038).（基于嵌入的检索方法的理论局限）
+- **Patrick Lewis et al.** (2021). [Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks](https://doi.org/10.48550/arXiv.2005.11401).（用于知识密集型 NLP 任务的检索增强生成）
+- **Preetha Saha et al.** (2025). [Large Language Model Agents for Investment Management: Foundations, Benchmarks, and Research Frontiers](https://doi.org/10.2139/ssrn.5447274).（用于投资管理的大语言模型智能体：基础、基准与研究前沿）
+- **Qianqian Xie et al.** (2023). [Pixiu: A large language model, instruction data and evaluation benchmark for finance](https://proceedings.neurips.cc/paper_files/paper/2023/hash/6a386d703b50f1cf1f61ab02a15967bb-Abstract-Datasets_and_Benchmarks.html). *arXiv preprint arXiv:2306.05443*.（貔貅：金融大语言模型、指令数据与评估基准）
+- **Qianqian Xie et al.** (2024). [Finben: A holistic financial benchmark for large language models](https://proceedings.neurips.cc/paper_files/paper/2024/hash/adb1d9fa8be4576d28703b396b82ba1b-Abstract-Datasets_and_Benchmarks_Track.html). *Advances in Neural Information Processing Systems*.（Finben：大语言模型的综合金融基准测试）
+- **Rodrigo Nogueira and Kyunghyun Cho** (2020). [Passage Re-ranking with BERT](https://doi.org/10.48550/arXiv.1901.04085).（使用 BERT 对段落重新排序）
+- **Shahul Es et al.** (2025). [Ragas: Automated Evaluation of Retrieval Augmented Generation](https://doi.org/10.48550/arXiv.2309.15217).（Ragas：检索增强生成的自动化评估）
+- **Shunyu Yao et al.** (2023). [ReAct: Synergizing Reasoning and Acting in Language Models](https://doi.org/10.48550/arXiv.2210.03629).（ReAct：在语言模型中协同推理与行动）
+- **Stephen Robertson and Hugo Zaragoza** (2009). [The Probabilistic Relevance Framework: BM25 and Beyond](https://doi.org/10.1561/1500000019). *Found. Trends Inf. Retr.*.（概率相关性框架：BM25 及其扩展）
+- **Tim Loughran and Bill Mcdonald** (2011). [When Is a Liability Not a Liability? Textual Analysis, Dictionaries, and 10-Ks](https://doi.org/10.1111/j.1540-6261.2010.01625.x). *The Journal of Finance*.（何时“负债”并非负面用语？文本分析、词典与 10-K 年报）
+- **Xu Liu et al.** (2024). [Moirai-MoE: Empowering Time Series Foundation Models with Sparse Mixture of Experts](https://doi.org/10.48550/arXiv.2410.10469).（Moirai-MoE：用稀疏混合专家增强时间序列基础模型）
+- **Yangyang Yu et al.** (2024). [FinCon: A Synthesized LLM Multi-Agent System with Conceptual Verbal Reinforcement for Enhanced Financial Decision Making](https://doi.org/10.48550/arXiv.2407.06567).（FinCon：通过概念性语言强化增强金融决策的集成式 LLM 多智能体系统）
+- **Yaxuan Kong et al.** (2024). [Large Language Models for Financial and Investment Management: Models, Opportunities, and Challenges](https://doi.org/10.3905/jpm.2024.1.646). *The Journal of Portfolio Management*.（面向金融与投资管理的大语言模型：模型、机会与挑战）
+- **Yixuan Tang and Yi Yang** (2025). [FinMTEB: Finance Massive Text Embedding Benchmark](https://doi.org/10.48550/arXiv.2502.10990).（FinMTEB：大规模金融文本嵌入基准）
+- **Ziang Fang and Jason Moore** (2025). What AI Can (and Can't Yet) Do for Alpha.（人工智能在寻找 alpha 方面能做什么，又有哪些暂时做不到）

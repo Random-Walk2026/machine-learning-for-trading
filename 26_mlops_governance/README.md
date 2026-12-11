@@ -1,124 +1,148 @@
-# Chapter 26: MLOps and Governance
+<a id="chapter-26-mlops-and-governance"></a>
 
-A model has cleared every backtest, the deployment verification of Chapter 25 has taken the system live, and real capital is now flowing through it. Keeping it working, and failing safely when it cannot, is the next problem. Every deployed model decays: regimes shift, competitors discover similar signals, and the relationships the model learned gradually erode. The difference between a profitable trading operation and a capital-destroying one often comes down to how quickly that decay is detected and how safely the system responds.
+# 第 26 章　机器学习运维与治理（Chapter 26: MLOps and Governance）
 
-This chapter builds the post-deployment infrastructure that separates production-grade systems from research prototypes. The central diagnostic is the failure taxonomy in Section 26.1: *technical* failures are verification problems (same inputs producing different outputs); *statistical* failures are performance problems (same outputs no longer predicting returns). Conflating them wastes time and capital. From there, the chapter builds three layers: detection (rolling metrics, drift diagnostics, online detectors), response (shadow mode, A/B, staged rollouts), and automated safety (multi-level circuit breakers). The supporting MLOps stack (feature stores, registries, CI/CD) is treated as enabling infrastructure to be right-sized to team maturity rather than adopted wholesale.
+模型已通过所有回测，经第 25 章的部署验证上线，真正的资金正在系统中流转。接下来的问题是如何保持运行，以及无法正常运行时怎样安全失效。市场状态改变，竞争者发现相似信号，模型学到的关系逐渐减弱，部署后的模型都会衰减。交易业务能否盈利、会不会反而损耗资本，往往取决于多快发现衰减，以及系统能多安全地响应。
 
-All seven notebooks operate on real artifacts from the `us_equities_panel` case study: its holdout boundary, its stored prediction streams, its feature panels, and the SQLite registry that records every training run. The circuit-breaker notebook drives its market-risk rules with SPY's own path through the 2020 selloff; only its latency stream is synthetic, because this repository holds no recorded system-latency series. Broker connectivity stays out of scope.
+本章构建研究原型走向生产所需的上线后基础设施。§26.1 的失效分类贯穿全章：*技术失效*是验证问题，即相同输入产生不同输出；*统计失效*是表现问题，即相同输出已不能预测收益。混淆两者会浪费时间与资金。接下来建立三层机制：检测（滚动指标、漂移诊断、在线检测器）、响应（影子模式、A/B、分阶段放量）及自动安全控制（多层熔断）。特征库、登记库和 CI/CD 等 MLOps 工具用于支撑这些机制，应按团队成熟度配置。
 
-Every notebook binds its settings in a `parameters` cell with a Settings section stating what each one decides, so the windows, thresholds and model configurations can be changed without editing the code that reads them.
+全部七个 Notebook 都读取 `us_equities_panel` 案例的真实产物，包括留出集边界、保存的预测流、特征面板，以及记录每次训练运行的 SQLite 登记库。熔断器 Notebook 用 SPY 在 2020 年抛售期间的实际路径驱动市场风险规则；只有延迟序列是合成的，因为仓库未保存实测系统延迟。此处不涉及连接经纪商。
 
-## Learning Objectives
+各 Notebook 都在 `parameters` 单元集中绑定设置，并在 Settings 小节说明各参数决定什么。改变窗口、阈值和模型配置时，无需修改读取它们的代码。
 
-1. Distinguish technical pipeline divergence from statistical performance decay, and choose the corresponding diagnostic and response workflow.
-2. Build a live-monitoring framework that combines data-integrity gates, rolling performance metrics, backtest-to-live comparison, and execution-quality checks.
-3. Apply drift diagnostics to production artifacts, including PSI, K-S, SHAP-based feature monitoring, and online detectors such as ADWIN-style methods and DDM.
-4. Design a safe model-update workflow using shadow mode, incumbent-vs-candidate evaluation, explicit promotion criteria, staged rollout gates, and tested rollback procedures.
-5. Implement multi-level circuit breakers across trade, strategy, portfolio, and system layers, with clear recovery and override discipline.
-6. Evaluate and right-size the supporting MLOps stack, including feature stores, data versioning and lineage, model registries, experiment tracking, and CI/CD controls.
+<a id="learning-objectives"></a>
 
-## Chapter Sections
+## 学习目标
 
-| §    | Title                                 | Core Idea                                                                                                |
+1. 区分技术流程偏离和统计表现衰减，分别选择相应的诊断与响应流程。
+2. 建立结合数据完整性门槛、滚动业绩指标、回测与实盘对照及执行质量检查的实时监测框架。
+3. 对生产产物实施漂移诊断，包括 PSI、K-S 检验、基于 SHAP 的特征监测以及 ADWIN 式方法和 DDM 等在线检测器。
+4. 利用影子模式、现任与候选模型的对照、明确的晋级标准、分阶段放量门槛及经过验证的回滚流程，设计安全的模型更新。
+5. 在交易、策略、组合和系统各层实施熔断，明确恢复和人工覆盖的规则。
+6. 评估并按实际需要配置 MLOps 工具，包括特征库、数据版本及沿袭、模型登记、实验跟踪与 CI/CD 控制。
+
+<a id="chapter-sections"></a>
+
+## 章节内容
+
+| § | 标题 | 核心思路 |
 |------|---------------------------------------|----------------------------------------------------------------------------------------------------------|
-| 26.1 | Two Sources of Live Trading Failure   | The technical-vs-statistical failure taxonomy that organizes the rest of the chapter.                    |
-| 26.2 | Performance Monitoring                | Rolling metrics, alert thresholds, dashboards, and backtest-to-live realization ratios.                  |
-| 26.3 | Drift Detection                       | PSI / K-S for data drift, SHAP for feature drift, ADWIN-style and DDM for concept drift.                 |
-| 26.4 | Safe Model Updates                    | Shadow mode, then capital-capped A/B, then staged rollout, gated by explicit promotion criteria and rollback. |
-| 26.5 | Circuit Breakers and Safety           | Multi-level breakers (loss, position, anomaly, infrastructure) and the closed / open / half-open lifecycle. |
-| 26.6 | MLOps Infrastructure Overview        | Feature stores, data versioning, model registries and CI/CD, right-sized to operational maturity.        |
-| 26.7 | Summary                               | The three-layer governance model from detection to response to automated safety.                         |
+| 26.1 | 实盘交易失效的两个来源 | 区分技术性和统计性失效，这一分类贯穿其余各节。 |
+| 26.2 | 表现监测 | 滚动指标、告警阈值、仪表板，以及回测表现到实盘的兑现比例。 |
+| 26.3 | 漂移检测 | 用 PSI 与 K-S 检验数据漂移，用 SHAP 监测特征漂移，用 ADWIN 式方法和 DDM 检测概念漂移。 |
+| 26.4 | 安全更新模型 | 先运行影子模式，再做资金设限的 A/B 测试，最后分阶段放量，各步都设置明确的晋级标准与回滚机制。 |
+| 26.5 | 熔断器与安全控制 | 针对损失、持仓、异常和基础设施的多层熔断器，以及闭合、断开和半开三个生命周期状态。 |
+| 26.6 | MLOps 基础设施概览 | 按运营成熟度配置特征库、数据版本管理、模型登记库和 CI/CD。 |
+| 26.7 | 小结 | 三层治理模型，从检测、响应到自动安全控制。 |
 
-## Notebooks
+<a id="notebooks"></a>
 
-### Detection (§26.2–§26.3)
+## Notebook
 
-| Notebook                                                            | What It Teaches                                                                                                                                                                                                                                                                       |
+<a id="detection-262263"></a>
+
+### 检测（§26.2–§26.3）
+
+| Notebook | 学习内容 |
 |---------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [`01_drift_monitoring`](01_drift_monitoring.ipynb)                  | Builds the four-panel drift dashboard behind Figure 26.2 on the case study's holdout prediction stream: the population stability index per feature, the launch-against-latest prediction-score density, and the rolling information coefficient and hit rate. Separates a broken data feed from a genuine distribution change by validating the feature panel before measuring anything, and reads the stability index beside the Kolmogorov-Smirnov test rather than instead of it. Every alert threshold is a declared parameter carrying the reason it holds its value. **Requires a holdout prediction set, which this case study's registry does not yet hold.** |
-| [`02_online_drift_detection`](02_online_drift_detection.ipynb)      | Runs two sequential detectors over a year of real prediction error for two linear configurations: a two-window mean-shift test on error magnitude, and a bad-day frequency monitor in the style of the Drift Detection Method. Calibrates each on a period it is not then judged over, places the alerts against a volatility proxy calibrated on the prior year, and keeps the sign when measuring how far each alert fell from the nearest turbulent episode. Asserts that the two configurations are actually different streams before comparing detector behaviour across them. |
+| [`01_drift_monitoring`](01_drift_monitoring.ipynb) | 使用案例的留出集预测流构建图 26.2 的四面板漂移仪表板：各特征的总体稳定性指数（PSI）、上线时与最近一期预测分数的密度、滚动信息系数及命中率。先验证特征面板，再测量变化，以区分数据源故障与真正的分布变化。把稳定性指数与 Kolmogorov–Smirnov 检验结合解读。所有告警阈值都是显式参数，并注明选择理由。**这项演示需要留出集预测，而该案例的登记库目前尚未存有这组数据。** |
+| [`02_online_drift_detection`](02_online_drift_detection.ipynb) | 对两个线性模型配置一年的真实预测误差运行两种顺序检测器：用双窗口检验判断误差幅度均值是否偏移，以及按漂移检测方法（DDM）的思路监测表现不佳日的频率。各检测器均在评估期以外的数据上校准，再将告警与使用上一年数据校准的波动代理对齐。计算告警距最近市场动荡阶段的时间时保留正负号。在对比检测行为前，先检查两套配置确实产生不同的预测流。 |
 
-### Response (§26.4)
+<a id="response-264"></a>
 
-| Notebook                                                       | What It Teaches                                                                                                                                                                                                                                                                                  |
+### 响应（§26.4）
+
+| Notebook | 学习内容 |
 |---------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [`03_safe_model_rollout`](03_safe_model_rollout.ipynb)         | Runs a candidate model in shadow mode against the deployed one on real prediction artifacts, and applies a five-criterion promotion gate whose thresholds are fixed before the evaluation starts. The criteria cover a minimum Sharpe improvement rather than a positive one, a minimum observation window, and two checks that the candidate is still trading the same kind of book. The decision is read off the gate, so a rebuilt case study reports what it produced. Stops where the gate stops: A/B testing and staged capital begin only after every criterion is met. |
+| [`03_safe_model_rollout`](03_safe_model_rollout.ipynb) | 利用真实预测产物，让候选模型与已部署模型以影子模式并行。按评估前固定阈值的五项标准决定是否晋级，其中要求夏普改善达到最低幅度、观测窗口足够长，另有两项检查确认候选仍在交易同类组合。晋级结论直接取决于检查结果，因此重建案例后会如实报告新的决定。只有五项全部通过，才进入 A/B 测试和分阶段投入资金。 |
 
-### Automated Safety (§26.5)
+<a id="automated-safety-265"></a>
 
-| Notebook                                                  | What It Teaches                                                                                                                                                                                                                                                                                  |
+### 自动安全控制（§26.5）
+
+| Notebook | 学习内容 |
 |----------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [`04_circuit_breakers`](04_circuit_breakers.ipynb)        | Builds one closed / open / half-open state machine and four halt rules on top of it: drawdown from the running peak, loss within a session, consecutive losing sessions, and system latency. The half-open state is the design decision the notebook exists to make, since a breaker that closes on a timer resumes trading into whatever stopped it. A manager log records every transition rather than only the trips, which is what lets an operator reconstruct a halt afterwards. Driven by SPY's own path through the 2020 selloff, with a synthetic latency stream for the infrastructure breaker. |
+| [`04_circuit_breakers`](04_circuit_breakers.ipynb) | 建立具有闭合、断开和半开三种状态的状态机，并设置四种暂停规则：相对运行峰值的回撤、单个交易时段亏损、连续交易时段亏损和系统延迟。设计重点是半开状态；单凭计时器重新闭合，会在原先导致停机的环境中贸然恢复交易。管理日志记录每次状态转移，便于事后重建暂停过程。以 SPY 在 2020 年抛售中的实际路径驱动风险规则，基础设施熔断器采用合成延迟序列。 |
 
-### MLOps Infrastructure (§26.6)
+<a id="mlops-infrastructure-266"></a>
 
-| Notebook                                                              | What It Teaches                                                                                                                                                                                                                                                                                                                                |
+### MLOps 基础设施（§26.6）
+
+| Notebook | 学习内容 |
 |----------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [`05_feast_feature_store`](05_feast_feature_store.ipynb)              | Builds the control logic a feature store automates, by hand, against the case study's own feature tables: feature views with an entity key, an event timestamp and a time to live; a point-in-time offline join with a guard that refuses to reach past the holdout; an as-of retrieval of the kind a live system issues; and a measurement of what one session of look-ahead does to the served feature vector. |
-| [`05b_feast_live`](05b_feast_live.ipynb)                              | Runs Feast end to end on the same artifacts and checks its answers against the hand-written join, feature by feature. The check is the point: a feature store is configured rather than written, so a wrong timestamp field or time to live produces a store that runs and answers wrongly. Restricts the event set to keys both sources hold first, since a store carries the last value forward and an exact-key join does not. Requires `feast>=0.40`. |
-| [`06_mlflow_experiments`](06_mlflow_experiments.ipynb)                | Reads the case study's registry as an experiment tracker, rebuilds a searchable run catalog from it, resolves one catalog row back to the files that make it reproducible, then logs the same catalog into MLflow and checks that its queries return the same runs in the same order. Keeps ranking separate from selection, since ordering by information coefficient describes the predictions and is not what decides deployment. |
+| [`05_feast_feature_store`](05_feast_feature_store.ipynb) | 用案例本身的特征表手工实现特征库自动化的控制逻辑：为特征视图设置实体键、事件时间戳与有效时长；按历史时点进行离线关联，并设置保护以防越过留出边界；按实盘方式查询指定时点最近可得的值；最后测量偷看未来一个交易时段对实际提供的特征向量有多大影响。 |
+| [`05b_feast_live`](05b_feast_live.ipynb) | 用相同产物端到端运行 Feast，逐项核对其结果与手写关联。特征库主要靠配置，配错时间戳字段或有效时长，程序仍可运行但答案会错，核对因此至关重要。先将事件限定为双方均有的键，因为特征库会沿用最近一次取值，精确键关联则不会。需要 `feast>=0.40`。 |
+| [`06_mlflow_experiments`](06_mlflow_experiments.ipynb) | 将案例登记库作为实验跟踪器，重建可搜索的运行目录，从某条目录记录追溯到复现所需文件。把同一目录记入 MLflow，核验两边的查询返回相同运行且顺序一致。按信息系数排序只是描述预测表现，应与决定是否部署分开。 |
 
-## Running the Notebooks
+<a id="running-the-notebooks"></a>
+
+## 运行 Notebook
 
 ```bash
-# Production run (from the repo root)
+# 从仓库根目录以生产模式运行
 uv run python 26_mlops_governance/01_drift_monitoring.py
 
-# Test mode (reduced data via Papermill)
+# 测试模式：使用 Papermill 缩小数据规模
 uv run pytest tests/test_chapter_notebooks.py -v -k "26_mlops_governance"
 
-# Execute a notebook and keep its outputs
+# 执行 Notebook 并保留其输出
 uv run jupyter nbconvert --to notebook --execute --inplace \
   26_mlops_governance/01_drift_monitoring.ipynb
 ```
 
-Do not set `MPLBACKEND=Agg` or `PLOTLY_RENDERER=json` when executing these notebooks. Either one suppresses the figures the executed notebook is supposed to carry.
+运行这些 Notebook 时请勿设置 `MPLBACKEND=Agg` 或 `PLOTLY_RENDERER=json`，任一设置都会抑制本应保存在已执行 Notebook 中的图表。
 
-## Dependencies
+<a id="dependencies"></a>
 
-**Upstream chapters**:
+## 依赖关系
 
-* Chapter 11 (ML Pipeline): the registry schema (`training_runs`, `prediction_sets`, `backtest_runs`) consumed throughout.
-* Chapter 16 (Strategy Simulation): the baseline backtest metrics `06_mlflow_experiments` reads.
-* Chapter 19 (Risk Management): the drawdown and limit framework §26.5 reuses.
-* Chapter 25 (Live Trading Systems): the deployment verification that precedes this monitoring workflow.
+**上游章节**
 
-**Forward references**: none. Chapter 26 closes the implementation arc; Chapter 27 reflects on what a systematic edge looks like once the full pipeline runs as one continuously validated system.
+* 第 11 章（机器学习流程）：提供全章使用的登记库模式（`training_runs`、`prediction_sets`、`backtest_runs`）。
+* 第 16 章（策略模拟）：提供 `06_mlflow_experiments` 读取的基准回测指标。
+* 第 19 章（风险管理）：提供 §26.5 复用的回撤和限额框架。
+* 第 25 章（实盘交易系统）：介绍本章监测工作流之前所需的部署验证。
 
-**Key external libraries**: Feast (>= 0.40) for the §26.6 live integration, MLflow (3.x) for experiment tracking, SciPy for the Kolmogorov-Smirnov test, and the `ml4t-data` and `ml4t-diagnostic` libraries for loaders, metrics and the case-study registry interface.
+**后续引用**：无。第 26 章完成实施部分；第 27 章回顾当完整流程作为一个持续验证的系统运行时，系统化优势体现在哪里。
+
+**主要外部软件库**：§26.6 用 Feast（>= 0.40）进行实际集成；MLflow（3.x）用于实验跟踪，SciPy 用于 Kolmogorov–Smirnov 检验，`ml4t-data` 和 `ml4t-diagnostic` 提供数据加载、指标及案例登记库接口。
 
 <!-- primers start -->
-## Background Primers
+<a id="background-primers"></a>
 
-The methods this chapter uses, explained from scratch at [ml4trading.io/primer](https://ml4trading.io/primer/). Each primer is self-contained; the full text is free with an account.
+## 预备知识
 
-**Foundational**
+[ml4trading.io/primer](https://ml4trading.io/primer/) 从基础讲解本章用到的方法。每篇文章都可以独立阅读，注册账户即可免费阅读全文。
 
-- [Hypothesis Testing and P-Values](https://ml4trading.io/primer/hypothesis-testing-and-p-values/)
+**基础**
 
-**Intermediate**
+- [假设检验与 p 值](https://ml4trading.io/primer/hypothesis-testing-and-p-values/)
 
-- [Champion-Challenger Evaluation and Shadow Mode in Trading Systems](https://ml4trading.io/primer/champion-challenger-evaluation-and-shadow-mode-in-trading-systems/)
-- [Drift Detection and Trigger Design](https://ml4trading.io/primer/drift-detection-and-trigger-design/)
-- [Training-Serving Skew, Point-in-Time Joins, and Feature Stores](https://ml4trading.io/primer/training-serving-skew-point-in-time-joins-and-feature-stores/)
+**进阶**
+
+- [交易系统中的现任–挑战者模型评估与影子模式](https://ml4trading.io/primer/champion-challenger-evaluation-and-shadow-mode-in-trading-systems/)
+- [漂移检测与触发条件设计](https://ml4trading.io/primer/drift-detection-and-trigger-design/)
+- [训练与服务偏差、按历史时点关联与特征库](https://ml4trading.io/primer/training-serving-skew-point-in-time-joins-and-feature-stores/)
 
 <!-- primers end -->
 
-## References
+<a id="references"></a>
 
-- Bailey, David H., and Marcos López de Prado. 2014. ["The Deflated Sharpe Ratio: Correcting for Selection Bias, Backtest Overfitting and Non-Normality."](https://doi.org/10.2139/ssrn.2460551) SSRN.
-- Bifet, Albert, and Ricard Gavaldà. 2007. ["Learning from Time-Changing Data with Adaptive Windowing."](https://doi.org/10.1137/1.9781611972771.42) *Proceedings of the 2007 SIAM International Conference on Data Mining*.
-- Board of Governors of the Federal Reserve System. 2011. [*Supervisory Guidance on Model Risk Management — SR Letter 11-7*.](https://www.federalreserve.gov/supervisionreg/srletters/sr1107.htm)
-- Capponi, Agostino, Chengpiao Huang, J. Antonio Sidaoui, Kaizheng Wang, and Jiacheng Zou. 2025. ["The Nonstationarity-Complexity Tradeoff in Return Prediction."](https://doi.org/10.2139/ssrn.5980654) SSRN.
-- Gama, João, Pedro Medas, Gladys Castillo, and Pedro Rodrigues. 2004. ["Learning with Drift Detection."](https://doi.org/10.1007/978-3-540-28645-5_29) *Advances in Artificial Intelligence – SBIA 2004*.
-- Harvey, Campbell R., Yan Liu, and Heqing Zhu. 2016. ["…and the Cross-Section of Expected Returns."](https://doi.org/10.1093/rfs/hhv059) *Review of Financial Studies* 29 (1): 5–68.
-- Hinder, Fabian, Valerie Vaquet, and Barbara Hammer. 2023. ["One or Two Things We know about Concept Drift — A Survey on Monitoring Evolving Environments."](https://doi.org/10.48550/arXiv.2310.15826) arXiv:2310.15826.
-- Korn, Olaf, Philipp M. Möller, and Christian Schwehm. 2022. ["Drawdown Measures: Are They All the Same?"](https://doi.org/10.3905/jpm.2022.1.346) *The Journal of Portfolio Management* 48 (5): 104–120.
-- Lopez de Prado, Marcos, Alexander Lipton, and Vincent Zoonekynd. 2025. ["How to Use the Sharpe Ratio."](https://doi.org/10.2139/ssrn.5520741) SSRN.
-- Lu, Jie, Anjin Liu, Fan Dong, Feng Gu, Joao Gama, and Guangquan Zhang. 2018. ["Learning under Concept Drift: A Review."](https://doi.org/10.1109/TKDE.2018.2876857) *IEEE Transactions on Knowledge and Data Engineering*.
-- Lundberg, Scott M., and Su-In Lee. 2017. ["A Unified Approach to Interpreting Model Predictions."](http://papers.nips.cc/paper/7062-a-unified-approach-to-interpreting-model-predictions.pdf) *NeurIPS 30*.
-- McLean, R. David, and Jeffrey Pontiff. 2016. ["Does Academic Research Destroy Stock Return Predictability?"](https://doi.org/10.1111/jofi.12365) *Journal of Finance* 71 (1): 5–32.
-- Paleyes, Andrei, Raoul-Gabriel Urma, and Neil D. Lawrence. 2023. ["Challenges in Deploying Machine Learning: A Survey of Case Studies."](https://doi.org/10.1145/3533378) *ACM Computing Surveys* 55 (6): 1–29.
-- Sculley, D., Gary Holt, Daniel Golovin, Eugene Davydov, Todd Phillips, Dietmar Ebner, Vinay Chaudhary, Michael Young, Jean-François Crespo, and Dan Dennison. 2015. ["Hidden Technical Debt in Machine Learning Systems."](https://proceedings.neurips.cc/paper_files/paper/2015/hash/86df7dcfd896fcaf2674f757a2463eba-Abstract.html) *NeurIPS 28*.
-- Studer, Stefan, Thanh Binh Bui, Christian Drescher, Alexander Hanuschkin, Ludwig Winkler, Steven Peters, and Klaus-Robert Müller. 2021. ["Towards CRISP-ML(Q): A Machine Learning Process Model with Quality Assurance Methodology."](https://doi.org/10.3390/make3020020) *Machine Learning and Knowledge Extraction* 3 (2): 392–413.
-- Varma, Samir. 2025. ["The False Promise of Drawdown Rules: New Evidence and a Better Framework."](https://doi.org/10.3905/jpm.2025.1.765) *The Journal of Portfolio Management* 52 (1): 145–161.
+## 参考文献
+
+- Bailey, David H., and Marcos López de Prado. 2014. ["The Deflated Sharpe Ratio: Correcting for Selection Bias, Backtest Overfitting and Non-Normality."](https://doi.org/10.2139/ssrn.2460551) SSRN.（折减夏普比率：校正选择偏差、回测过拟合与非正态性）
+- Bifet, Albert, and Ricard Gavaldà. 2007. ["Learning from Time-Changing Data with Adaptive Windowing."](https://doi.org/10.1137/1.9781611972771.42) *Proceedings of the 2007 SIAM International Conference on Data Mining*.（通过自适应窗口从随时间变化的数据中学习）
+- Board of Governors of the Federal Reserve System. 2011. [*Supervisory Guidance on Model Risk Management — SR Letter 11-7*.](https://www.federalreserve.gov/supervisionreg/srletters/sr1107.htm)（模型风险管理监管指引：SR 11-7 号函）
+- Capponi, Agostino, Chengpiao Huang, J. Antonio Sidaoui, Kaizheng Wang, and Jiacheng Zou. 2025. ["The Nonstationarity-Complexity Tradeoff in Return Prediction."](https://doi.org/10.2139/ssrn.5980654) SSRN.（收益预测中非平稳性与复杂性的权衡）
+- Gama, João, Pedro Medas, Gladys Castillo, and Pedro Rodrigues. 2004. ["Learning with Drift Detection."](https://doi.org/10.1007/978-3-540-28645-5_29) *Advances in Artificial Intelligence – SBIA 2004*.（使用漂移检测进行学习）
+- Harvey, Campbell R., Yan Liu, and Heqing Zhu. 2016. ["…and the Cross-Section of Expected Returns."](https://doi.org/10.1093/rfs/hhv059) *Review of Financial Studies* 29 (1): 5–68.（……与预期收益的横截面）
+- Hinder, Fabian, Valerie Vaquet, and Barbara Hammer. 2023. ["One or Two Things We know about Concept Drift — A Survey on Monitoring Evolving Environments."](https://doi.org/10.48550/arXiv.2310.15826) arXiv:2310.15826.（关于概念漂移的若干认识：监测演化环境研究综述）
+- Korn, Olaf, Philipp M. Möller, and Christian Schwehm. 2022. ["Drawdown Measures: Are They All the Same?"](https://doi.org/10.3905/jpm.2022.1.346) *The Journal of Portfolio Management* 48 (5): 104–120.（回撤指标都一样吗？）
+- Lopez de Prado, Marcos, Alexander Lipton, and Vincent Zoonekynd. 2025. ["How to Use the Sharpe Ratio."](https://doi.org/10.2139/ssrn.5520741) SSRN.（如何使用夏普比率）
+- Lu, Jie, Anjin Liu, Fan Dong, Feng Gu, Joao Gama, and Guangquan Zhang. 2018. ["Learning under Concept Drift: A Review."](https://doi.org/10.1109/TKDE.2018.2876857) *IEEE Transactions on Knowledge and Data Engineering*.（概念漂移下的学习：综述）
+- Lundberg, Scott M., and Su-In Lee. 2017. ["A Unified Approach to Interpreting Model Predictions."](http://papers.nips.cc/paper/7062-a-unified-approach-to-interpreting-model-predictions.pdf) *NeurIPS 30*.（解释模型预测的统一方法）
+- McLean, R. David, and Jeffrey Pontiff. 2016. ["Does Academic Research Destroy Stock Return Predictability?"](https://doi.org/10.1111/jofi.12365) *Journal of Finance* 71 (1): 5–32.（学术研究会摧毁股票收益的可预测性吗？）
+- Paleyes, Andrei, Raoul-Gabriel Urma, and Neil D. Lawrence. 2023. ["Challenges in Deploying Machine Learning: A Survey of Case Studies."](https://doi.org/10.1145/3533378) *ACM Computing Surveys* 55 (6): 1–29.（部署机器学习的挑战：案例综述）
+- Sculley, D., Gary Holt, Daniel Golovin, Eugene Davydov, Todd Phillips, Dietmar Ebner, Vinay Chaudhary, Michael Young, Jean-François Crespo, and Dan Dennison. 2015. ["Hidden Technical Debt in Machine Learning Systems."](https://proceedings.neurips.cc/paper_files/paper/2015/hash/86df7dcfd896fcaf2674f757a2463eba-Abstract.html) *NeurIPS 28*.（机器学习系统中的隐性技术债务）
+- Studer, Stefan, Thanh Binh Bui, Christian Drescher, Alexander Hanuschkin, Ludwig Winkler, Steven Peters, and Klaus-Robert Müller. 2021. ["Towards CRISP-ML(Q): A Machine Learning Process Model with Quality Assurance Methodology."](https://doi.org/10.3390/make3020020) *Machine Learning and Knowledge Extraction* 3 (2): 392–413.（迈向 CRISP-ML(Q)：引入质量保证方法的机器学习流程模型）
+- Varma, Samir. 2025. ["The False Promise of Drawdown Rules: New Evidence and a Better Framework."](https://doi.org/10.3905/jpm.2025.1.765) *The Journal of Portfolio Management* 52 (1): 145–161.（回撤规则的虚幻承诺：新证据与更好的框架）

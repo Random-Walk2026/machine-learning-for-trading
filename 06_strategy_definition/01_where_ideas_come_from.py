@@ -14,54 +14,42 @@
 # ---
 
 # %% [markdown]
-# # Where a trading idea meets the data — cross-asset momentum EDA
+# <a id="where-a-trading-idea-meets-the-data--cross-asset-momentum-eda"></a>
 #
-# **Docker image**: `ml4t`
+# # 交易想法如何接受数据检验：跨资产动量的探索性分析
 #
-# **Purpose**: Before we freeze a setup or fit a model, we test whether one concrete
-# idea — **cross-asset momentum** on the 100-ETF universe — actually leaves a
-# footprint in the data. This is the exploratory step that sits between a *story*
-# ("what rose recently keeps rising") and a *strategy*. We use the single most
-# informative EDA tool in this domain: **sort by the signal, then look at forward
-# returns per bucket.**
+# **Docker 镜像**：`ml4t`
 #
-# ## The idea and its mechanism
+# **目的**：在锁定研究设定或拟合模型之前，先检验一个具体想法能否在数据中留下痕迹：由 100 只 ETF 组成的投资范围中，是否存在**跨资产动量**？这一步位于*故事*（“最近上涨的资产还会继续上涨”）与*策略*之间。本例使用这类问题中最有信息量的一种探索性数据分析（EDA）方法：**按信号排序分组，再看各组未来的收益率。**
 #
-# The idea: assets that went up over the past year tend to keep earning more than the
-# rest of the universe over the next month, *across* asset classes (equities, sectors, countries, bonds,
-# commodities). Before any statistics, name the mechanism — *who is on the other
-# side, and why are they happy to trade with us?* This idea sits in the "behind"
-# family: we are betting others are slow or a step behind, not that we are paid to
-# bear a risk.
+# <a id="the-idea-and-its-mechanism"></a>
 #
-# - **SLOW**: macro information diffuses across siloed markets with a lag; capital
-#   moves to the trend slowly. That gradual adjustment *is* the return.
-# - **WRONG**: investors under-react to news and chase performance, extending trends
-#   past fundamentals.
+# ## 想法与作用机制
 #
-# So this is a SLOW/WRONG blend. That also tells us the failure mode in advance:
-# momentum reverses sharply at turning points, and — because everyone can read the
-# same price history — the edge is the kind that **decays**. Keep that hypothesis in
-# mind; the data will have something to say about it.
+# 这个想法认为，过去一年上涨的资产，未来一个月往往还能跑赢投资范围内的其他资产，而且这种规律*跨越*资产类别，包括股票、行业、国家、债券和商品。先别急着做统计检验，请先说清机制：*谁站在交易的另一边？他们为什么愿意与我们成交？* 这个想法属于“对手慢了一步”的一类。我们押注的是其他参与者反应较慢或落后一步，而非因承担某种风险获得补偿。
 #
-# ## Learning objectives
+# - **SLOW（反应慢）**：不同市场彼此分隔，宏观信息的传递存在时滞；资金也会慢慢移向已经形成的趋势。这种逐步调整的过程*本身就是*收益来源。
+# - **WRONG（判断有偏）**：投资者先对新闻反应不足，随后又追逐业绩，趋势因而延伸到超出基本面支撑的程度。
 #
-# - Build a monthly cross-sectional panel from the ETF daily data.
-# - Construct the classic **12-1 month momentum** signal (skip the most recent month).
-# - Run the **quintile conditional-return sort** and read it for *monotonicity,
-#   magnitude, and shape*.
-# - Stress the result by **era** — the difference between a footprint and an artifact.
-# - Leave with a measured reading that motivates the rest of the chapter: freeze the
-#   setup, validate walk-forward, and respect costs and effective sample size.
+# 可见，这个想法结合了 SLOW 与 WRONG 两种机制。由此也能事先推断它会怎样失效：到市场转折处，动量可能急剧反转；而且，既然人人都能读取同一段价格历史，这类优势就可能**逐渐衰减**。请先记住这个假设，后面的数据可以用来检验它。
 #
-# **Book reference**: Chapter 6 §6.1–§6.2 (from idea to evidence; mapping strategies
-# and sources of edge); Chapter 7 (defining a tradable label and the conditional
-# feature–label relationship).
+# <a id="learning-objectives"></a>
 #
-# **Prerequisites**: `data` package on `PYTHONPATH`; ETF parquet present at
-# `ML4T_DATA_PATH/etfs/market/`. Run `python data/etfs/market/download.py` if missing.
+# ## 学习目标
+#
+# - 从 ETF 日度数据构建月度横截面面板。
+# - 构造经典的 **12-1 个月动量**信号，跳过最近一个月。
+# - **按信号分为五组并计算条件收益率**，从*单调性、幅度和形状*三个方面解读结果。
+# - **按时代分段**检验结果是否稳健，分辨数据中真实的痕迹和样本造成的假象。
+# - 根据实测结果理解本章后续步骤的必要性：固定研究设定、向前滚动验证，并充分考虑成本和有效样本量。
+#
+# **对应书中内容**：第 6 章 §6.1–§6.2（从想法走向证据，梳理策略及其优势来源）；第 7 章（定义可交易的标签，以及以特征为条件研究标签表现）。
+#
+# **前置条件**：`PYTHONPATH` 中可找到 `data` 包，且 ETF 的 Parquet 数据文件已保存在 `ML4T_DATA_PATH/etfs/market/`。缺少数据时运行 `python data/etfs/market/download.py`。
 
 # %%
+# 中文说明
+# 跨资产动量的探索性数据分析：从一个故事走向可度量的证据。
 """Cross-asset momentum EDA — from a story to a measured footprint."""
 
 import matplotlib.pyplot as plt
@@ -72,19 +60,18 @@ from data import load_etfs
 from utils.style import COLORS, add_message_title, show_with_alt
 
 # %% tags=["parameters"]
-# Production defaults — Papermill injects overrides for CI
-LOOKBACK = 12  # months of past return in the signal
-SKIP = 1  # skip the most recent month (the "12-1" convention)
-N_QUANTILES = 5  # quintiles
-MIN_NAMES = 30  # minimum eligible ETFs in a month to include it
+# 正式运行的默认值；持续集成（CI）时，Papermill 会注入覆盖参数。
+LOOKBACK = 12  # 信号回看过去多少个月的收益率
+SKIP = 1  # 跳过最近一个月（“12-1”惯例）
+N_QUANTILES = 5  # 分为五个等分组
+MIN_NAMES = 30  # 一个月内至少需要多少只符合条件的 ETF，才能纳入该月
 
 # %% [markdown]
-# ## 1. Build the monthly panel
+# <a id="1-build-the-monthly-panel"></a>
 #
-# The signal and the outcome both live at a **monthly** cadence: we rank the
-# universe once a month and hold for the next month. We take each ETF's last close
-# of the month. `close` from `load_etfs()` is split/dividend-adjusted, so simple
-# returns are total returns.
+# ## 1. 构建月度面板
+#
+# 信号与结果都采用**月度**频率：每月给标的排一次名，并在下个月持仓。对每只 ETF，取当月最后一个收盘价。`load_etfs()` 返回的 `close` 已按拆股与分红调整，因此用它计算的简单收益率就是总收益率。
 
 # %%
 prices = load_etfs().select("timestamp", "symbol", "close")
@@ -98,22 +85,21 @@ monthly = (
 
 n_days, n_symbols = prices["timestamp"].n_unique(), prices["symbol"].n_unique()
 span = monthly["timestamp"]
+# 显示文字：日度面板：`{n_days:>4}` 个交易日 × `{n_symbols}` 只 ETF
 print(f"Daily panel:   {n_days:>4} days x {n_symbols} ETFs")
+# 显示文字：月度面板：`{span.n_unique():>4}` 个月 × `{n_symbols}` 只 ETF
 print(f"Monthly panel: {span.n_unique():>4} months x {n_symbols} ETFs")
+# 显示文字：覆盖区间：`{span.min():%Y-%m}` 至 `{span.max():%Y-%m}`
 print(f"Span:          {span.min():%Y-%m} to {span.max():%Y-%m}")
 
 # %% [markdown]
-# ## 2. The signal and the outcome
+# <a id="2-the-signal-and-the-outcome"></a>
 #
-# **Signal — 12-1 momentum**: the cumulative return from 12 months ago to *one month
-# ago*. Skipping the most recent month is deliberate: it sidesteps the short-term
-# reversal that contaminates a raw 12-month return (that reversal is a *different*
-# mechanism — liquidity provision — with the opposite sign).
+# ## 2. 信号与结果变量
 #
-# **Outcome — forward 1-month return**: what we actually earn holding the next month.
-# Note the two clocks are already distinct: a 12-month **lookback** feeding a 1-month
-# **holding period**. Keeping them separate is a core discipline of the strategy
-# research framework (§6.3–§6.5).
+# **信号——12-1 动量**：从 12 个月前到*一个月前*的累计收益率。刻意跳过最近一个月，是为了避开会混入原始 12 个月收益率的短期反转。反转背后是*另一种*机制，即提供流动性，其信号方向恰好相反。
+#
+# **结果变量——未来 1 个月的收益率**：即下个月实际持有资产所获得的收益率。这里已经出现两种不同的时间尺度：信号有 12 个月的**回看期**，之后的**持有期**则为 1 个月。把两者分清，是策略研究框架的一项基本要求（§6.3–§6.5）。
 
 # %%
 monthly = monthly.with_columns(
@@ -122,37 +108,26 @@ monthly = monthly.with_columns(
 )
 
 # %% [markdown]
-# ## 3. The simplest test: sort into quintiles, look at forward returns
+# <a id="3-the-simplest-test-sort-into-quintiles-look-at-forward-returns"></a>
 #
-# Each month we rank every eligible ETF by its momentum signal and split them into
-# five equal buckets (quintile 1 = worst past year, quintile 5 = best), form an
-# **equal-weight portfolio** of each bucket, and record its return over the *next*
-# month. If the mechanism has a footprint, the buckets should line up: higher past
-# momentum → higher forward return.
+# ## 3. 最简单的检验：按动量分成五组，再看远期收益
 #
-# We report each bucket two ways:
+# 每个月，把所有符合条件的 ETF 按动量信号排名，并分成数量相近的五组（第 1 组过去一年的表现最差，第 5 组最好）。对每一组构建**等权投资组合**，记录*下一个月*的收益。若动量机制确实留下了痕迹，各组就应该呈现相应次序：过去动量越高 → 未来收益率越高。
 #
-# - **Gross** — its raw forward return.
-# - **Net of the market** — the bucket minus the equal-weight universe that month
-#   (its *relative* performance). This strips out beta — the return you get just for
-#   being invested — and leaves the momentum *tilt*. Note this is net of the
-#   **benchmark**, not net of **trading costs**: we have not subtracted a basis point
-#   of cost anywhere in this notebook.
+# 每组报告两种收益率：
 #
-# We are reading three things:
+# - **毛收益率**：该组原始的远期收益率。
+# - **相对市场的净收益率**：从该组收益率中减去同月全体合资格 ETF 的等权收益率，得到它的*相对*表现。这个计算扣除市场整体带来的贝塔收益，即只要持有资产就能获得的那部分收益，留下与动量*倾斜*有关的部分。这里扣除的是**基准收益**，并未扣除**交易成本**。整本笔记本中，我们连一个基点的交易成本都没有扣。
 #
-# - **Monotonicity** — does the relationship order correctly across *all* buckets,
-#   not just top-vs-bottom?
-# - **Magnitude** — is the top-minus-bottom spread economically material?
-# - **Shape** — is the effect smooth (premium-like) or concentrated in the tails
-#   (event-like)?
+# 看结果时，请回答三个问题：
+#
+# - **单调性**：从第一组到第五组，*所有*组是否都大体排列有序，还是仅有头尾两组存在差异？
+# - **幅度**：最高组与最低组的收益率差在经济意义上是否足够大？
+# - **形状**：效应是否平滑分布在各组之间，像一种持续的溢价？还是主要集中在尾部，更像由少数事件触发？
 
 # %% [markdown]
-# The eligible cross-section keeps the months where both the signal and the outcome are
-# present and at least `MIN_NAMES` ETFs qualify. Sorting by `(timestamp, momentum,
-# symbol)` breaks a tie in the signal by symbol, so the rank is stable from run to run.
-# The quintile is then cut at the rank quantiles $1 + k(n-1)/5$, which is what pandas'
-# `qcut` does on a rank: buckets stay balanced and no tie merges two of them.
+# 构建合资格横截面时，要求信号和结果变量同时可得，并且当月至少有 `MIN_NAMES` 只 ETF 符合条件。按 `(timestamp, momentum,
+# symbol)` 排序；若动量相同，使用交易代码打破并列，从而确保每次运行都得到相同的排名。随后在排名的分位点 $1 + k(n-1)/5$ 处分为五组，这正是 pandas 对排名使用 `qcut` 时的做法。这样既能使各组规模均衡，也不会因为数值并列而把两组合并。
 
 # %%
 elig = (
@@ -167,15 +142,11 @@ for k in (1, 2, 3, 4):
     quintile = quintile + (rank > 1 + 0.2 * k * (n_names - 1)).cast(pl.Int32)
 elig = elig.with_columns(quintile=quintile)
 qs = list(range(1, N_QUANTILES + 1))
+# 显示文字：横截面观测数：`{elig.height:,}`，覆盖 `{elig['timestamp'].n_unique()}` 个月
 print(f"Cross-sectional observations: {elig.height:,} over {elig['timestamp'].n_unique()} months")
 
 # %% [markdown]
-# Each bucket becomes an equal-weight portfolio in each month, alongside the equal-weight
-# universe as a benchmark, and both are averaged across months. The horizon reported is
-# the one the design uses: the sort ranks once a month and holds for one month, so a
-# monthly return is the honest unit. Raising a single-month cross-sectional sort to the
-# twelfth power would assume the edge recurs in every month of the year, and the by-era
-# split below is the reason not to assume it.
+# 每个月，都为每一组构建一个等权组合，同时以全体标的的等权组合作为基准；然后分别对各组和基准的月收益率取跨月平均。报告的收益期应与研究设计一致。这里每月排序一次并持有一个月，因此月收益率才是恰当的单位。把单月横截面排序得到的结果直接按十二次方复合，就等于假设这种优势一年中每个月都会重复出现。下面按年代分组的结果将说明为什么不能直接作此假设。
 
 # %%
 benchmark = elig.group_by("timestamp").agg(bench=pl.col("fwd_ret").mean())
@@ -188,9 +159,11 @@ wide = (
 
 bench_pct = benchmark["bench"].mean() * 100  # %/month
 gross = [wide[str(q)].mean() * 100 for q in qs]  # %/month, quintile 1..5
-net_bps = [(wide[str(q)] - wide["bench"]).mean() * 1e4 for q in qs]  # bps/month, net of benchmark
+net_bps = [(wide[str(q)] - wide["bench"]).mean() * 1e4 for q in qs]  # 基点/月，已扣除基准收益
 
+# 显示文字：基准（全体标的等权）：`{bench_pct:.2f}`% / 月
 print(f"\nBenchmark (equal-weight universe): {bench_pct:.2f}% / month")
+# 显示文字：各动量五分组未来 1 个月的收益率：
 print("Forward 1-month return by momentum quintile:")
 print(
     pl.DataFrame(
@@ -202,11 +175,13 @@ print(
     )
 )
 
-# The top-minus-bottom spread is identical gross or net — the benchmark cancels.
-long_short = (wide["5"] - wide["1"]).drop_nulls()  # tradable Q5-Q1, dollar-neutral
+# 最高组减最低组的收益率差，在扣除基准前后都一样，因为相减时基准会抵消。
+long_short = (wide["5"] - wide["1"]).drop_nulls()  # 可交易的 Q5-Q1 组合，多空名义金额相等
 spread_bps = net_bps[-1] - net_bps[0]
 ls_t = long_short.mean() / long_short.std() * np.sqrt(long_short.len())
+# 显示文字：最高组减最低组的收益率差：`{spread_bps:.0f}` 基点/月（扣除基准前后相同）
 print(f"\nTop-minus-bottom spread: {spread_bps:.0f} bps / month (same gross or net)")
+# 显示文字：可交易的多空组合（Q5-Q1）：`{long_short.mean() * 10000.0:.0f}` 基点/月，t = `{ls_t:.2f}`（n = `{long_short.len()}`），未扣交易成本
 print(
     f"Tradable long-short (Q5-Q1): {long_short.mean() * 1e4:.0f} bps / month, "
     f"t = {ls_t:.2f} (n = {long_short.len()}) — before costs"
@@ -219,12 +194,16 @@ labels = [str(q) for q in qs]
 bg = axg.bar(labels, gross, color=COLORS["slate"], width=0.68)
 bg[-1].set_color(COLORS["amber"])
 axg.axhline(bench_pct, ls="--", lw=1, color="grey")
+# 显示文字：各动量五分组未来 1 个月的毛收益率
+# 显示文字：标的范围为 100 只 ETF，每月调仓；虚线代表全体标的的等权组合
 add_message_title(
     axg,
     "Forward 1-month return by momentum quintile, gross",
     subtitle="100-ETF universe, monthly rebalance; dashed line is the equal-weight universe",
 )
+# 显示文字：动量五分组
 axg.set_xlabel("Momentum quintile")
+# 显示文字：未来 1 个月的收益率，%
 axg.set_ylabel("Forward 1-month return, %")
 for x, v in zip(labels, gross):
     axg.text(x, v + 0.02, f"{v:.2f}", ha="center", va="bottom", fontsize=10)
@@ -233,12 +212,16 @@ axg.margins(y=0.16)
 bn = axn.bar(labels, net_bps, color=COLORS["slate"], width=0.68)
 bn[-1].set_color(COLORS["amber"])
 axn.axhline(0, ls="--", lw=1, color="grey")
+# 显示文字：同一批分组扣除等权基准收益后的表现
+# 显示文字：各组收益率减同月全体标的收益率，单位为基点
 add_message_title(
     axn,
     "The same buckets net of the equal-weight universe",
     subtitle="Bucket return minus the universe return in the same month, in basis points",
 )
+# 显示文字：动量五分组（1 = 最差 → 5 = 最好）
 axn.set_xlabel("Momentum quintile  (1 = worst  →  5 = best)")
+# 显示文字：扣除市场基准后的收益率，基点/月
 axn.set_ylabel("Net of market, bps / month")
 for x, v in zip(labels, net_bps):
     axn.text(
@@ -250,6 +233,7 @@ for x, v in zip(labels, net_bps):
         fontsize=10,
     )
 axn.margins(y=0.20)
+# 显示文字：两幅柱状图均展示五个动量组。左图按百分比绘出各组未来 1 个月的毛收益率，虚线标示全体标的等权组合的收益率。右图按基点绘出相同分组扣除该基准后的收益率，虚线标示零值。两图都以琥珀色突出最高组，每根柱子均标注其数值。
 show_with_alt(
     fig,
     "Two bar panels over the five momentum quintiles. The left panel plots each "
@@ -260,25 +244,14 @@ show_with_alt(
 )
 
 # %% [markdown]
-# **Read it.** Gross, all five buckets sit close together and close to the dashed
-# benchmark line: most of what they earn is beta, the return for being invested at all
-# while the universe drifted up. The right panel takes the universe out and leaves the
-# *tilt*: the lower buckets net negative, the upper ones net positive, ordering roughly
-# with past momentum. The printed table above carries the levels; what the figure is for
-# is the ordering and the size of the gaps against the benchmark. The top-minus-bottom
-# spread is identical gross or net, because the benchmark cancels, and the long-short
-# t-statistic is printed beside it - read it before reading the spread. On the full
-# sample the footprint is there and it is small, and one average over two decades can
-# hide a lot, so the next section cuts the sample by era.
+# **读图。** 看毛收益，五组彼此接近，也都靠近代表基准的虚线。各组所赚收益的大部分是贝塔收益，即标的整体上涨期间，仅仅持有资产就能获得的回报。右图减去全体标的的收益后，留下了动量*倾斜*：较低组的相对收益为负，较高组为正，整体排序大体符合过去动量的高低。上表给出了具体收益率，图的用处是看清各组次序，以及它们与基准之间的差距。由于同一个基准会被抵消，最高组减最低组的收益率差在扣除基准前后都一样。旁边还列出了多空组合的 t 统计量，应先看它，再解读收益率差。全样本中的确看到了动量的痕迹，但幅度很小。一个横跨二十年的平均数可能掩盖很多细节，所以下一节按年代拆分样本。
 
 # %% [markdown]
-# ## 4. Is it lumpy but present, or an artifact? Split by era
+# <a id="4-is-it-lumpy-but-present-or-an-artifact-split-by-era"></a>
 #
-# A real mechanism is usually *lumpy but present*: still there when the sample is cut
-# by time, even if it is not equally strong everywhere. An effect that lives entirely in
-# one period is telling you what it actually is. We split the sample in half and rerun
-# the sort. Recall the mechanism's own warning: information-based edges **decay** as
-# everyone learns to read the same price history.
+# ## 4. 效应虽不均匀却始终存在，还是纯属样本现象？按年代拆分
+#
+# 真实机制的影响往往*强弱不均，却仍有迹可循*。按时间划分样本后，它应该还能看得到，只是各时期未必同样强。如果某种效应完全局限在一个时期，它的这种表现本身就揭示了它的性质。把样本分成前后两半，在两段中分别重做排序。请记住从机制本身就能推出的一个警示：一旦人人都会解读相同的价格历史，来自信息的优势便会**衰减**。
 
 # %%
 wide_era = wide.with_columns(
@@ -315,7 +288,9 @@ q1_bps, q5_bps, spreads = (
 )
 x = np.arange(len(eras))
 w = 0.38
+# 显示文字：最差五分组（Q1）
 ax.bar(x - w / 2, q1_bps, w, label="Worst quintile (Q1)", color=COLORS["slate"])
+# 显示文字：最佳五分组（Q5）
 ax.bar(x + w / 2, q5_bps, w, label="Best quintile (Q5)", color=COLORS["amber"])
 for xi, (q1, q5, sp) in enumerate(zip(q1_bps, q5_bps, spreads)):
     ax.text(
@@ -324,11 +299,15 @@ for xi, (q1, q5, sp) in enumerate(zip(q1_bps, q5_bps, spreads)):
     ax.text(
         xi + w / 2, q5, f"{q5:.0f}", ha="center", va="bottom" if q5 >= 0 else "top", fontsize=10
     )
+    # 显示文字：收益率差 `{sp:.0f}` 个基点
     ax.text(xi, max(q1, q5) + 3, f"spread {sp:.0f} bps", ha="center", va="bottom", fontsize=11)
 ax.axhline(0, lw=0.8, color="grey")
 ax.set_xticks(x)
 ax.set_xticklabels(eras)
+# 显示文字：未来 1 个月扣除市场基准后的收益率，基点/月
 ax.set_ylabel("Forward 1-month return, net of market, bps / month")
+# 显示文字：按十年分段，第 1 组和第 5 组相对于全体标的的净收益
+# 显示文字：以基点表示的月均值；标注的差距为第 5 组减第 1 组
 add_message_title(
     ax,
     "Quintile 1 and quintile 5 net of the universe, by decade",
@@ -336,6 +315,7 @@ add_message_title(
 )
 ax.legend(frameon=False, loc="lower right")
 ax.margins(y=0.2)
+# 显示文字：一张分组柱状图，每个十年对应一对柱子：灰蓝色代表动量最差组，琥珀色代表最好组。柱高为扣除等权基准后的月均收益率，以基点计，与零线对照。每根柱子都标上数值，每对柱子上方还标出第 5 组减第 1 组的收益率差。
 show_with_alt(
     fig,
     "A grouped bar chart with one pair of bars per decade: the worst momentum quintile "
@@ -345,27 +325,17 @@ show_with_alt(
 )
 
 # %% [markdown]
-# **Read it.** Net of the market, the gap between the top and bottom quintile is wide
-# in the first decade and much narrower in the second; both spreads are in the printed
-# table. An information-based edge fading as it becomes widely known is one reading of
-# that, and it is the reading the mechanism named at the top of the notebook predicts.
-# Two things keep it at suggestive rather than shown: the tradable long-short is not
-# statistically significant in either era, which the `ls_t` column reports, and a
-# two-bucket split is itself a coarse cut. The exercises move the boundary and ask how
-# stable the fade is.
+# **读图。** 扣除市场基准后，前十年最高组与最低组的差距较大，后十年则明显收窄；两段时期的收益率差都列在表中。一种解释是，来自信息的优势随着广为人知而减弱，这正是笔记本开头提出的机制所预期的结果。但目前只有提示性证据，还不足以证明这一解释。其一，在两个时期，可交易多空组合的收益均未达到统计显著，见 `ls_t` 列；其二，只把时间分成两段，切得仍然太粗。练习中会移动分界点，检查衰减现象是否稳定。
 
 # %% [markdown]
-# ## 5. One feasibility check: how fast does the signal turn over?
+# <a id="5-one-feasibility-check-how-fast-does-the-signal-turn-over"></a>
 #
-# Costs are decided by turnover, and turnover is governed by how much the ranking
-# changes month to month. We measure the month-over-month rank autocorrelation of
-# the signal: a high autocorrelation means this month's ranking is largely last month's
-# ranking, so we trade little.
+# ## 5. 一项可行性检查：信号换手有多快？
+#
+# 交易成本取决于换手，而换手又取决于每月排名的变化程度。这里用信号排名相邻两个月的自相关系数衡量其持续性。自相关越高，本月排名与上月越接近，需要交易的数量就越少。
 
 # %% [markdown]
-# The Spearman rank correlation is the Pearson correlation of the ranks. Each pair of
-# adjacent months is joined on the symbols present in both, kept only where at least
-# `MIN_NAMES` symbols survive the join, and the per-pair correlations are averaged.
+# 斯皮尔曼秩相关，就是对排名计算皮尔逊相关。对每两个相邻月份，按交易代码匹配两个月都出现的 ETF，只保留至少有 `MIN_NAMES` 个标的匹配成功的月份对，再对各对月份的相关系数取平均。
 
 # %%
 mom = monthly.select("timestamp", "symbol", "momentum").drop_nulls("momentum")
@@ -385,28 +355,20 @@ pairs = (
     )
 )
 autocorr = pairs.group_by("mi").agg(rho=pl.corr("r_curr", "r_prev"))["rho"].mean()
+# 显示文字：相邻月份排名的平均自相关系数：`{autocorr:.3f}`
 print(f"Mean month-over-month rank autocorrelation: {autocorr:.3f}")
+# 显示文字：（自相关高 → 排名持续性强 → 换手与成本相对较低。）
 print("(High → the ranking is persistent → turnover and costs are modest.)")
 
 # %% [markdown]
-# ## 6. What the EDA established, and what comes next
+# <a id="6-what-the-eda-established-and-what-comes-next"></a>
 #
-# What it established, and what it did **not**:
+# ## 6. 这次探索性分析说明了什么，下一步做什么？
 #
-# - Net of the market, the mechanism leaves a **top-concentrated** tilt: enough to be
-#   worth engineering, not enough to trade on its own. The tradable long-short is
-#   **not statistically significant** at the t-statistic printed above, and all of this
-#   is **before costs**.
-# - It is **regime-dependent**: the spread is much narrower in the second decade than
-#   in the first. Evaluation must respect *when* the edge lived, which is why we
-#   validate **walk-forward** rather than on a shuffled or full-sample average.
-# - The signal is **persistent**, at the rank autocorrelation printed above, so
-#   turnover is low and costs are unlikely to erase the tilt outright. We have still
-#   not subtracted a single basis point.
+# 由这次分析可以得到以下判断，并应同时注意各项结论的**限度**：
 #
-# Nothing here is a backtest. It is visual confirmation that there is *something* to
-# model, plus a set of cautions. The rest of the chapter turns this into a disciplined
-# evaluation: **freeze the setup** (§6.3), **validate it walk-forward without leakage**
-# (§6.5), and keep the search **countable and auditable** (§6.7). Chapter 7 then
-# defines a **tradable label** and accounts for **overlap and effective sample size**
-# before trusting any significance.
+# - 扣除市场基准后，动量机制留下的倾斜主要**集中在排名靠前的组**。这个现象值得进一步做特征工程，但不足以单独据此交易。根据上面列出的 t 统计量，可交易的多空组合**并未达到统计显著**，而且所有结果都**尚未扣除成本**。
+# - 这种效应**取决于市场环境**，后十年的组间差明显小于前十年。评估时必须考虑优势*在哪段时间*出现，因此我们采用**向前滚动验证**，不能依赖打乱时间顺序的评估或全样本平均值。
+# - 上面的排名自相关系数显示，信号具有**持续性**。这意味着换手较低，成本不太可能将这点倾斜完全抵消。不过，到目前为止我们仍未扣除哪怕一个基点的交易成本。
+#
+# 这里做的还不是回测。图形提供的证据只是确认了存在*值得建模的现象*，同时也指出几项注意事项。本章接下来会把这些初步发现纳入严谨的评估流程：**固定研究设定**（§6.3）、**在没有信息泄漏的前提下向前滚动验证**（§6.5），并让搜索过程中的**每次尝试都可计数、可审查**（§6.7）。第 7 章再定义**可交易的标签**，把**观测重叠与有效样本量**考虑在内，然后才判断统计显著性是否可信。

@@ -1,134 +1,164 @@
-# Chapter 15: Causal Machine Learning
+<a id="chapter-15-causal-machine-learning"></a>
 
-Chapter 7 introduced causal thinking as a falsification filter: directed acyclic graphs to encode mechanism assumptions, the structural roles of confounders, mediators, and colliders, and a set of single-feature plausibility checks. Those diagnostics are bivariate — they test one feature at a time and cannot detect multivariate confounding. This chapter supplies the multivariate estimation machinery that surviving features require.
+# 第 15 章　因果机器学习（Chapter 15: Causal Machine Learning）
 
-The methods here answer harder questions than prediction does: how large is a treatment effect after orthogonalizing against high-dimensional confounders, did a discrete event actually move prices relative to a data-driven counterfactual, and which variables in a multivariate system drive which others at what lags. Each question demands a different estimator — Double Machine Learning for continuous treatments, Bayesian Structural Time-Series for discrete events, and causal discovery for structure learning — and each estimator rests on assumptions that must be stated and tested.
+第 7 章用因果思维初步证伪研究假设：用有向无环图（DAG）记录对机制的假设，区分混杂变量、中介变量和碰撞点，并对单个特征做合理性检查。这些双变量诊断一次只检查一个特征，找不出多变量混杂。本章介绍通过初筛的特征接下来需要用到的多变量估计方法。
 
-The chapter's recurring lesson is that a sophisticated estimator cannot rescue an identification failure. Credible causal work begins with treatment, outcome, estimand, and adjustment-set discipline, runs through validation and refutation, and ends with a clear-eyed reading of which claims survive scrutiny and which collapse.
+本章回答的问题比预测更难：针对高维混杂因素进行正交化后，处理效应有多大？相对数据构造的反事实，某次离散事件是否真的推动了价格？多变量系统中，哪些变量以多长的滞后驱动另一些变量？三个问题各有适用方法：用双重机器学习处理连续处理变量，用贝叶斯结构时间序列研究离散事件，用因果发现学习结构。每种估计方法都有必须说清并检验的假设。
 
-## Learning Objectives
+再精巧的估计方法也无法挽救识别失败。可信的因果研究首先要明确定义处理、结果、目标估计量和调整集，再做验证与反驳检验，最终辨认哪些主张经受住了审查、哪些已经站不住脚。
 
-- Define a causal research question in terms of treatment, outcome, estimand, and counterfactual, and use DAGs to justify an admissible adjustment set
-- Apply validation and refutation tools — placebo tests, sensitivity analysis, and subset-stability checks — to assess whether a causal claim is robust enough to inform trading research
-- Use Double Machine Learning to estimate causal effects of continuous treatments in the presence of high-dimensional confounders, while respecting temporal cross-fitting and pre-treatment timing discipline
-- Use Bayesian Structural Time-Series to estimate the impact of discrete events by constructing data-driven counterfactuals and evaluating spillover risk in control series
-- Use causal discovery methods such as PCMCI, NOTEARS, and VAR-LiNGAM to generate candidate structures and interpret them as hypotheses requiring further validation rather than as definitive causal truth
-- Distinguish predictive signal from causal effect, and interpret cross-dataset evidence with attention to confounding bias, multiple testing, and the gap between statistical significance and refutation survival
+<a id="learning-objectives"></a>
 
-## Sections
+## 学习目标
 
-### 15.1 From Theory to Estimation
+- 以处理、结果、目标估计量和反事实界定因果问题，并用 DAG 论证所选调整集有效。
+- 用安慰剂检验、敏感性分析和子样本稳定性检查等验证与反驳工具，评估因果主张是否足够稳健，能否为交易研究提供依据。
+- 存在高维混杂变量时，用双重机器学习估计连续处理变量的因果效应，按时间顺序交叉拟合，严格限定处理前可用的信息。
+- 用贝叶斯结构时间序列构造数据驱动的反事实，估计离散事件的影响，同时评估控制序列受到溢出影响的风险。
+- 通过 PCMCI、NOTEARS 和 VAR-LiNGAM 等因果发现方法提出候选结构，将结果视为待进一步验证的假设。
+- 区分预测信号与因果效应。解读跨数据集证据时，考虑混杂偏差、多重检验，以及“统计显著”和“通过反驳检验”之间的差距。
 
-Bridges the qualitative DAG assessment from Section 7.5 to quantitative estimation, and maps three distinct causal questions — continuous treatment effects, discrete-event impact, and structure discovery — to the estimators and Python libraries that address each.
+<a id="sections"></a>
 
-- [`01_library_overview`](01_library_overview.ipynb) — Decision guide for choosing among EconML, DoWhy, CausalML, Tigramite, and causal-learn by question type, treatment type, and data structure. Demonstrates the core API patterns on synthetic data with a known true ATE so the libraries can be compared on common ground.
+## 章节内容
 
-### 15.2 Identification and Validation
+<a id="151-from-theory-to-estimation"></a>
 
-Establishes the shared framework that precedes every estimator: specifying treatment, outcome, and estimand; using DAGs and the backdoor criterion to choose admissible adjustment sets; and selecting among alternative identification designs (instrumental variables, difference-in-differences, regression discontinuity, and event-study counterfactuals) when backdoor adjustment is not credible.
+### 15.1 从理论到估计
 
-### 15.3 Validation and Refutation
+从 §7.5 的定性 DAG 评估走向定量估计，将连续处理效应、离散事件影响、结构发现三类因果问题分别对应到具体估计方法与 Python 软件库。
 
-Develops the diagnostic workflow that any causal claim must survive — placebo and negative-control tests, sensitivity to omitted confounding, and stability across samples, specifications, and outcomes — and stresses that these checks can weaken a claim but never prove it.
+- [`01_library_overview`](01_library_overview.ipynb) — 根据问题类型、处理类型和数据结构，在 EconML、DoWhy、CausalML、Tigramite 和 causal-learn 之间选择。在平均处理效应（ATE）真值已知的合成数据上演示各库的核心 API，使它们可以在同等条件下比较。
 
-- [`02_dowhy_causal_graph`](02_dowhy_causal_graph.ipynb) — Walks the full DoWhy validation workflow on the crypto funding-rate setting, comparing the same extreme-premium treatment against two outcomes (forward returns vs. premium reversion). Uses backdoor estimation, OLS+HAC inference, train/test splits with horizon purge, and the complete refutation battery, showing how outcome choice determines causal credibility.
+<a id="152-identification-and-validation"></a>
 
-### 15.4 Isolating Factor Effects with DML
+### 15.2 识别与验证
 
-Explains the residual-on-residual intuition, cross-fitting, and orthogonal scores behind Double Machine Learning, then applies it to ETF and crypto momentum, regime-conditional position sizing, and factor-zoo validation — repeatedly showing that apparent factor relationships shrink, move, or disappear once confounding is addressed.
+不论采用哪种估计方法，先界定处理、结果与目标估计量，用 DAG 和后门准则选择有效调整集。若后门调整不可信，则比较工具变量、双重差分、断点回归及事件研究反事实等其他识别设计。
 
-- [`03_econml_dml`](03_econml_dml.ipynb) — Estimates the causal effect of skip-recent 6-1 momentum on 21-day forward ETF returns. Compares naive OLS against DML (EconML LinearDML and a manual implementation), demonstrates HAC standard-error inflation, walk-forward cross-fitting with embargo, block-permutation refutation, and nuisance-model sensitivity across linear and gradient-boosting learners.
-- [`04_dml_crypto_regime`](04_dml_crypto_regime.ipynb) — Applies DML to the crypto perpetual-funding premium z-score on 8-hour forward returns, with subgroup effects by volatility regime and a single-model regime-interaction test. Demonstrates market-wide regime construction, block-permutation refutation across multiple block sizes, and the EconML W-vs-X distinction between controls and effect modifiers.
-- [`05_momentum_causal_trading`](05_momentum_causal_trading.ipynb) — Uses CausalForestDML to estimate regime-conditional CATEs and tests whether causal position sizing improves out-of-sample performance against naive and heuristic baselines under transaction costs. Shows that causal scaling reduces degradation when training-period heterogeneity persists but cannot rescue a signal that inverts out of sample.
-- [`11_factor_zoo_validation`](11_factor_zoo_validation.ipynb) — Applies post-double-selection LASSO (Belloni-Chernozhukov-Hansen 2014; Feng, Giglio, and Xiu 2020) to test which factors retain marginal pricing power for a held-out broad-market ETF. Building the zoo from PCA factors plus managed-portfolio candidates, it shows how the held-out outcome breaks the tautology that arises when the outcome lies in the column span of the controls.
-- [`02_dowhy_causal_graph`](02_dowhy_causal_graph.ipynb) — Also supports this section's outcome-choice discussion through its two-outcome refutation comparison.
+<a id="153-validation-and-refutation"></a>
 
-### 15.5 Measuring Event Impact with Bayesian Structural Time-Series
+### 15.3 验证与反驳
 
-Turns from continuous exposures to discrete events, framing event studies as counterfactual-construction problems. Uses FOMC announcements to show both what BSTS can reveal and how it fails when controls are contaminated by spillover.
+一项因果主张需要经过安慰剂与负对照检验，评估对遗漏混杂的敏感度，并在不同样本、模型设定及结果变量上检查稳定性。这些诊断能削弱主张，却不能证明其必然成立。
 
-- [`06_fed_announcement_bsts`](06_fed_announcement_bsts.ipynb) - A BSTS event study of four FOMC announcements on the IEF Treasury ETF. Daily log returns give the cumulative effect return units. The notebook pairs `tfcausalimpact` with per-event control-as-target and placebo checks; these diagnostics do not flag the corrected run, while daily event timing and possible weak control spillover keep the estimates model-dependent.
+- [`02_dowhy_causal_graph`](02_dowhy_causal_graph.ipynb) — 在加密资产资金费率场景中演示完整的 DoWhy 验证流程。以相同的极端溢价为处理，分别考察未来收益和溢价回归两种结果。结合后门估计、OLS 与 HAC 推断、按预测期限清除重叠的训练/测试划分及整套反驳检验，说明选择哪个结果变量会怎样影响因果结论的可信度。
 
-### 15.6 Causal Discovery from Observational Data
+<a id="154-isolating-factor-effects-with-dml"></a>
 
-Addresses the harder setting where the causal structure is unknown, introducing PCMCI, NOTEARS, VAR-LiNGAM, and Granger causality as hypothesis generators rather than truth machines, and emphasizing how strongly their conclusions depend on their assumptions.
+### 15.4 用双重机器学习分离因子效应
 
-- [`07_tigramite_time_series`](07_tigramite_time_series.ipynb) — Demonstrates PCMCI on a four-asset macro panel (GLD, IEF, SPY, VIX), testing lagged links with ParCorr independence and confirming with block-bootstrap stability, contrasted against pairwise Granger causality. Reports a null result: no lagged edge is stable above the robustness threshold.
-- [`08_neural_causal_discovery`](08_neural_causal_discovery.ipynb) — Runs NOTEARS, VAR-LiNGAM (from scratch and via causal-learn), PCMCI, and Granger causality on a shared seven-ETF panel, enabling direct comparison on identical data. Includes synthetic-DGP validation, block-bootstrap stability, and effect-size interpretation, illustrating how method outputs diverge from zero to dozens of edges.
-- [`09_adia_causal_benchmark`](09_adia_causal_benchmark.ipynb) — Reproduces the ADIA Lab Causal Discovery Challenge (Olivetti et al., 2026) in a simplified setting: a supervised classifier learns variable roles from engineered causal features and is contrasted with a PC-algorithm baseline. Frames the supervised win as amortized inference under a known synthetic regime, not transferable causal competence.
+解释双重机器学习（DML）的“残差对残差”回归、交叉拟合和正交得分，再用于 ETF 和加密资产动量、按市场状态确定仓位，以及“因子动物园”的验证。多个例子都显示，控制混杂后，表面的因子关系可能缩小、发生变化甚至消失。
 
-### 15.7 Case Study Causal Evidence
+- [`03_econml_dml`](03_econml_dml.ipynb) — 估计剔除最近一个月的 6-1 动量对 ETF 未来 21 日收益的因果效应。比较朴素 OLS 与 DML（EconML 的 LinearDML 和手工实现），演示 HAC 标准误增大、带隔离期的前向交叉拟合、区块置换反驳检验，并比较线性学习器与梯度提升学习器，考察对辅助模型选择的敏感性。
+- [`04_dml_crypto_regime`](04_dml_crypto_regime.ipynb) — 用 DML 估计加密资产永续合约资金费溢价 z 分数对未来 8 小时收益的影响。按波动状态估计子组效应，并在单一模型内检验状态交互。演示如何构建全市场状态、用多个区块大小做置换反驳检验，以及 EconML 中 W（控制变量）与 X（效应修饰变量）的区别。
+- [`05_momentum_causal_trading`](05_momentum_causal_trading.ipynb) — 用 CausalForestDML 估计不同市场状态下的条件平均处理效应（CATE），在计入交易成本后，与朴素基准和经验规则基准相比，检验按因果效应定仓能否改善样本外表现。如果训练期的异质性持续存在，这种缩放能减轻表现衰减，但无法挽救在样本外方向反转的信号。
+- [`11_factor_zoo_validation`](11_factor_zoo_validation.ipynb) — 采用双重选择后的 LASSO（Belloni、Chernozhukov 和 Hansen，2014；Feng、Giglio 和 Xiu，2020），检验哪些因子对一只留出的宽基 ETF 仍有边际定价能力。用 PCA 因子与管理组合候选因子组成因子集；若结果已在控制变量的列空间里，检验会沦为同义反复，留出结果变量打破了这一循环。
+- [`02_dowhy_causal_graph`](02_dowhy_causal_graph.ipynb) — 其中对两个结果变量进行的反驳检验对照，也为本节关于如何选择结果变量的讨论提供了证据。
 
-Synthesizes DML estimates across the nine case studies, scoring each primary treatment against two gates — HAC significance and block-permutation refutation — and showing that confounding bias is pervasive and that predictive power and causal effect are distinct objects.
+<a id="155-measuring-event-impact-with-bayesian-structural-time-series"></a>
 
-- [`10_case_study_insights`](10_case_study_insights.ipynb) — Queries the per-case-study causal registries to build a cross-dataset forest of DML effects with HAC confidence intervals, a confounding-bias comparison against naive OLS, the HAC-by-refutation cross-tabulation, and multi-horizon coverage. Provides the chapter's reader-facing synthesis; per-case-study deep dives live in `case_studies/{cs}/12_causal_dml.py`.
+### 15.5 用贝叶斯结构时间序列测量事件影响
 
-### 15.8 Summary
+从连续暴露转向离散事件，将事件研究表述为构造反事实的问题。用 FOMC 公告演示贝叶斯结构时间序列（BSTS）能揭示什么，也演示控制序列受到事件溢出影响时方法如何失灵。
 
-Distills method selection into an assumption-fragility ordering and connects causal estimates to downstream use: weighting factors by causal confidence in portfolio construction (Chapter 17) and accounting for effect uncertainty when sizing positions in risk management (Chapter 19).
+- [`06_fed_announcement_bsts`](06_fed_announcement_bsts.ipynb) - 对四次 FOMC 公告与美国国债 ETF IEF 进行 BSTS 事件研究，以日对数收益作为输入，使累积效应也用收益单位表示。配合 `tfcausalimpact`，对每次事件轮流把控制序列作为目标，并进行安慰剂检查。修正后的运行没有触发这些诊断，但事件时间只精确到日、控制序列仍可能有微弱溢出，估计因此依赖模型假设。
 
-## Running the Notebooks
+<a id="156-causal-discovery-from-observational-data"></a>
+
+### 15.6 从观测数据发现因果结构
+
+当因果结构未知时，用 PCMCI、NOTEARS、VAR-LiNGAM 和格兰杰因果分析生成假设。这些方法不能直接给出因果真相，其结论高度依赖各自假设。
+
+- [`07_tigramite_time_series`](07_tigramite_time_series.ipynb) — 在四资产宏观面板（GLD、IEF、SPY、VIX）上演示 PCMCI，以 ParCorr 条件独立性检验筛查滞后联系，用区块自助法检验稳定性，并与成对格兰杰因果检验相比。结果为阴性：没有哪条滞后边的稳定性超过稳健性门槛。
+- [`08_neural_causal_discovery`](08_neural_causal_discovery.ipynb) — 在相同的七只 ETF 面板上运行 NOTEARS、VAR-LiNGAM（手工及 causal-learn 两种实现）、PCMCI 与格兰杰因果检验，便于直接对比。通过已知数据生成过程的合成验证、区块自助稳定性检验及效应量解读，展示不同方法如何从零条边到数十条边得出不同结果。
+- [`09_adia_causal_benchmark`](09_adia_causal_benchmark.ipynb) — 在简化环境中复现 ADIA Lab 因果发现挑战（Olivetti 等，2026）：监督分类器从手工构建的因果特征学习变量角色，并与 PC 算法基准比较。监督方法在这里胜出，体现的是已知合成机制下的摊销推断，不能据此认定它能把因果识别能力迁移到其他场景。
+
+<a id="157-case-study-causal-evidence"></a>
+
+### 15.7 案例研究的因果证据
+
+汇总九个案例的 DML 估计，对每个主要处理变量设两道关：HAC 显著性与区块置换反驳检验。证据显示混杂偏差普遍存在，也说明预测力和因果效应属于不同的研究对象。
+
+- [`10_case_study_insights`](10_case_study_insights.ipynb) — 查询各案例的因果实验登记库，生成跨数据集的 DML 效应森林图及 HAC 置信区间，与朴素 OLS 对照混杂偏差，列出 HAC 显著性与反驳结果的交叉表，以及多个期限的覆盖情况。这里提供全章综合分析，各案例详见 `case_studies/{cs}/12_causal_dml.py`。
+
+<a id="158-summary"></a>
+
+### 15.8 小结
+
+将方法选择归纳为按假设脆弱程度排列的顺序，并联系后续应用：第 17 章在组合构建中按因果可信度为因子加权，第 19 章在风险管理中确定仓位时考虑效应估计的不确定性。
+
+<a id="running-the-notebooks"></a>
+
+## 运行 Notebook
 
 ```bash
-# From the repository root
+# 从仓库根目录运行
 uv run python 15_causal_estimation/<notebook>.py
 
-# Test mode (reduced data via Papermill)
+# 测试模式：使用 Papermill 缩小数据规模
 uv run pytest tests/test_chapter_notebooks.py -v -k "15_causal_estimation"
 
-# Headless (no display)
+# 无图形界面运行（不需要显示器）
 MPLBACKEND=Agg PLOTLY_RENDERER=json uv run python 15_causal_estimation/<notebook>.py
 ```
 
-> `08_neural_causal_discovery` runs ~40 minutes end-to-end (NOTEARS block-bootstrap plus PCMCI conditional-independence search).
+> `08_neural_causal_discovery` 从头运行约需 40 分钟，包括 NOTEARS 区块自助法和 PCMCI 条件独立性搜索。
 >
-> `06_fed_announcement_bsts` requires `/opt/bsts/bin/python` in the `ml4t-py312` Docker image. The isolated interpreter preserves the image's NumPy 2 signature stack for every other notebook while satisfying `tfcausalimpact`'s NumPy 1 and pandas 2.2 requirements.
+> `06_fed_announcement_bsts` 需要 `ml4t-py312` Docker 镜像中的 `/opt/bsts/bin/python`。使用独立解释器，可满足 `tfcausalimpact` 对 NumPy 1 和 pandas 2.2 的要求，同时让其他 Notebook 继续使用该镜像原有的 NumPy 2 签名计算环境。
 
-## Dependencies
+<a id="dependencies"></a>
 
-**Upstream**: Chapter 7 (§7.5) introduces DAGs, structural roles, and single-feature plausibility checks that this chapter generalizes to the multivariate setting.
+## 依赖关系
 
-**Downstream**: Chapter 17 (Portfolio Construction) can weight factors by causal confidence; Chapter 19 (Risk Management) can account for effect uncertainty when sizing positions.
+**上游章节**：第 7 章（§7.5）介绍 DAG、结构角色和单特征合理性检查，本章推广到多变量情形。
 
-**Key libraries**: `econml`, `dowhy`, `tfcausalimpact`, `tigramite`, `causal-learn`, `lightgbm`, and `ml4t-diagnostic` for HAC inference and refutation utilities.
+**下游章节**：第 17 章（组合构建）可按因果可信度为因子加权；第 19 章（风险管理）可在确定仓位时计入效应的不确定性。
+
+**主要软件库**：`econml`、`dowhy`、`tfcausalimpact`、`tigramite`、`causal-learn`、`lightgbm`，以及提供 HAC 推断和反驳工具的 `ml4t-diagnostic`。
 
 <!-- primers start -->
-## Background Primers
+<a id="background-primers"></a>
 
-The methods this chapter uses, explained from scratch at [ml4trading.io/primer](https://ml4trading.io/primer/). Each primer is self-contained; the full text is free with an account.
+## 预备知识
 
-**Foundational**
+[ml4trading.io/primer](https://ml4trading.io/primer/) 从基础讲解本章用到的方法。每篇文章都可以独立阅读，注册账户即可免费阅读全文。
 
-- [Causality, Confounding, and Why Good Signals Can Be Misleading](https://ml4trading.io/primer/causality-confounding-and-why-good-signals-can-be-misleading/)
+**基础**
 
-**Intermediate**
+- [因果关系、混杂以及好信号为何也会误导](https://ml4trading.io/primer/causality-confounding-and-why-good-signals-can-be-misleading/)
 
-- [Backdoor Adjustment and Control Selection in Causal DAGs](https://ml4trading.io/primer/backdoor-adjustment-and-control-selection-in-causal-dags/)
-- [Interference, Spillovers, and SUTVA Violations in Financial Markets](https://ml4trading.io/primer/interference-spillovers-and-sutva-violations-in-financial-markets/)
-- [Potential Outcomes and the Rubin Causal Model](https://ml4trading.io/primer/potential-outcomes-and-the-rubin-causal-model/)
-- [What the BSTS Counterfactual Actually Learns](https://ml4trading.io/primer/what-the-bsts-counterfactual-actually-learns/)
+**进阶**
 
-**Advanced**
+- [因果 DAG 中的后门调整与控制变量选择](https://ml4trading.io/primer/backdoor-adjustment-and-control-selection-in-causal-dags/)
+- [金融市场中的干扰、溢出和对稳定单元处理值假设（SUTVA）的违反](https://ml4trading.io/primer/interference-spillovers-and-sutva-violations-in-financial-markets/)
+- [潜在结果与鲁宾因果模型](https://ml4trading.io/primer/potential-outcomes-and-the-rubin-causal-model/)
+- [BSTS 反事实真正学到了什么](https://ml4trading.io/primer/what-the-bsts-counterfactual-actually-learns/)
 
-- [Bayesian Inference and MCMC for Time Series](https://ml4trading.io/primer/bayesian-inference-and-mcmc-for-time-series/)
-- [Sensitivity Analysis, Placebos, and Negative Controls in Observational Finance](https://ml4trading.io/primer/sensitivity-analysis-placebos-and-negative-controls-in-observational-finance/)
-- [Why Orthogonalization Works: The Mechanism Behind Double Machine Learning](https://ml4trading.io/primer/why-orthogonalization-works-the-mechanism-behind-double-machine-learning/)
+**高级**
+
+- [时间序列的贝叶斯推断与马尔可夫链蒙特卡洛](https://ml4trading.io/primer/bayesian-inference-and-mcmc-for-time-series/)
+- [观测性金融研究中的敏感性分析、安慰剂与负对照](https://ml4trading.io/primer/sensitivity-analysis-placebos-and-negative-controls-in-observational-finance/)
+- [正交化为何有效：双重机器学习背后的机制](https://ml4trading.io/primer/why-orthogonalization-works-the-mechanism-behind-double-machine-learning/)
 
 <!-- primers end -->
 
-## References
+<a id="references"></a>
 
-- **Aapo Hyvärinen et al.** (2010). [Estimation of a Structural Vector Autoregression Model Using Non-Gaussianity](https://www.jmlr.org/papers/v11/hyvarinen10a.html). *Journal of Machine Learning Research*.
-- **Alexander Reisach et al.** (2021). [Beware of the Simulated DAG! Causal Discovery Benchmarks May Be Easy to Game](https://proceedings.neurips.cc/paper_files/paper/2021/hash/e987eff4a7c7b7e580d659feb6f60c1a-Abstract.html). *Curran Associates, Inc.*.
-- **Alexandre Belloni et al.** (2012). [Inference on Treatment Effects After Selection Amongst High-Dimensional Controls](https://doi.org/10.48550/arXiv.1201.0224).
-- **Ali Shojaie and Emily B. Fox** (2022). [Granger Causality: A Review and Recent Advances](https://doi.org/10.1146/annurev-statistics-040120-010930). *Annual Review of Statistics and Its Application*.
-- **David H. Bailey and Marcos Lopez de Prado** (2014). [The Deflated Sharpe Ratio: Correcting for Selection Bias, Backtest Overfitting and Non-Normality](https://doi.org/10.2139/ssrn.2460551).
-- **Emanuele Olivetti et al.** (2026). [Can AI Learn Causal Structure? Evidence from ADIA Lab's Causal Discovery Challenge](https://doi.org/10.2139/ssrn.6125566).
-- **Guanhao Feng et al.** (2020). [Taming the Factor Zoo: A Test of New Factors](https://doi.org/10.1111/jofi.12883). *The Journal of Finance*.
-- **Guido W. Imbens and Joshua D. Angrist** (1994). [Identification and Estimation of Local Average Treatment Effects](https://doi.org/10.2307/2951620). *Econometrica*.
-- **Jakob Runge et al.** (2019). [Inferring causation from time series in Earth system sciences](https://doi.org/10.1038/s41467-019-10105-3). *Nature Communications*.
-- **Kay H. Brodersen et al.** (2015). [Inferring causal impact using Bayesian structural time-series models](https://doi.org/10.1214/14-AOAS788). *The Annals of Applied Statistics*.
-- **Marcos Lopez de Prado** (2022). [Causal Factor Investing: Can Factor Investing Become Scientific?](https://doi.org/10.2139/ssrn.4205613).
-- **Peter Spirtes et al.** (2000). Causation, Prediction, and Search.
-- **Victor Chernozhukov et al.** (2018). [Double/debiased machine learning for treatment and structural parameters](https://doi.org/10.1111/ectj.12097). *The Econometrics Journal*.
-- **Xun Zheng et al.** (2018). [DAGs with NO TEARS: Continuous Optimization for Structure Learning](https://doi.org/10.48550/arXiv.1803.01422).
+## 参考文献
+
+- **Aapo Hyvärinen et al.** (2010). [Estimation of a Structural Vector Autoregression Model Using Non-Gaussianity](https://www.jmlr.org/papers/v11/hyvarinen10a.html). *Journal of Machine Learning Research*.（利用非高斯性估计结构向量自回归模型）
+- **Alexander Reisach et al.** (2021). [Beware of the Simulated DAG! Causal Discovery Benchmarks May Be Easy to Game](https://proceedings.neurips.cc/paper_files/paper/2021/hash/e987eff4a7c7b7e580d659feb6f60c1a-Abstract.html). *Curran Associates, Inc.*.（当心模拟 DAG！因果发现基准测试可能很容易被取巧利用）
+- **Alexandre Belloni et al.** (2012). [Inference on Treatment Effects After Selection Amongst High-Dimensional Controls](https://doi.org/10.48550/arXiv.1201.0224).（从高维控制变量中进行选择后的处理效应推断）
+- **Ali Shojaie and Emily B. Fox** (2022). [Granger Causality: A Review and Recent Advances](https://doi.org/10.1146/annurev-statistics-040120-010930). *Annual Review of Statistics and Its Application*.（格兰杰因果关系：综述与新进展）
+- **David H. Bailey and Marcos Lopez de Prado** (2014). [The Deflated Sharpe Ratio: Correcting for Selection Bias, Backtest Overfitting and Non-Normality](https://doi.org/10.2139/ssrn.2460551).（折减夏普比率：校正选择偏差、回测过拟合与非正态性）
+- **Emanuele Olivetti et al.** (2026). [Can AI Learn Causal Structure? Evidence from ADIA Lab's Causal Discovery Challenge](https://doi.org/10.2139/ssrn.6125566).（人工智能能学习因果结构吗？来自 ADIA Lab 因果发现挑战的证据）
+- **Guanhao Feng et al.** (2020). [Taming the Factor Zoo: A Test of New Factors](https://doi.org/10.1111/jofi.12883). *The Journal of Finance*.（驯服因子动物园：新因子的检验方法）
+- **Guido W. Imbens and Joshua D. Angrist** (1994). [Identification and Estimation of Local Average Treatment Effects](https://doi.org/10.2307/2951620). *Econometrica*.（局部平均处理效应的识别与估计）
+- **Jakob Runge et al.** (2019). [Inferring causation from time series in Earth system sciences](https://doi.org/10.1038/s41467-019-10105-3). *Nature Communications*.（从地球系统科学的时间序列推断因果关系）
+- **Kay H. Brodersen et al.** (2015). [Inferring causal impact using Bayesian structural time-series models](https://doi.org/10.1214/14-AOAS788). *The Annals of Applied Statistics*.（使用贝叶斯结构时间序列推断因果影响）
+- **Marcos Lopez de Prado** (2022). [Causal Factor Investing: Can Factor Investing Become Scientific?](https://doi.org/10.2139/ssrn.4205613).（因果因子投资：因子投资能成为一门科学吗？）
+- **Peter Spirtes et al.** (2000). Causation, Prediction, and Search.（因果、预测与搜索）
+- **Victor Chernozhukov et al.** (2018). [Double/debiased machine learning for treatment and structural parameters](https://doi.org/10.1111/ectj.12097). *The Econometrics Journal*.（处理效应及结构参数的双重／去偏机器学习）
+- **Xun Zheng et al.** (2018). [DAGs with NO TEARS: Continuous Optimization for Structure Learning](https://doi.org/10.48550/arXiv.1803.01422).（无泪的 DAG：用连续优化学习结构）

@@ -9,5 +9,5 @@
   "model_name": "Qwen/Qwen2.5-7B-Instruct",
   "max_companies": 0,
   "written_at": "2026-05-22T23:50:00Z",
-  "note": "这是仓库随附的标普 100 指数成份公司 10-K 年报抽取缓存的初始元数据。每次重新抽取时都会生成新的元数据。"
+  "note": "Bootstrap metadata for the SP100 10-K cache shipped with the repo. Regenerated on any fresh extraction run."
 }

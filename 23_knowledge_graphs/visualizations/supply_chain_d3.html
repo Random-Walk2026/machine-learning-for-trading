@@ -85,86 +85,6 @@
     <script>
     const graphData = {"nodes": [{"id": "Apple Inc", "group": 2, "type": "company", "degree": 2, "risk_level": "low"}, {"id": "TSMC", "group": 1, "type": "supplier", "degree": 61, "risk_level": "high"}, {"id": "Foxconn", "group": 1, "type": "supplier", "degree": 33, "risk_level": "high"}, {"id": "AbbVie Inc", "group": 2, "type": "company", "degree": 4, "risk_level": "low"}, {"id": "Samsung", "group": 1, "type": "supplier", "degree": 28, "risk_level": "high"}, {"id": "Lupron", "group": 1, "type": "supplier", "degree": 1, "risk_level": "low"}, {"id": "ABBOTT LABORATORIES", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "ADOBE INC", "group": 2, "type": "company", "degree": 2, "risk_level": "low"}, {"id": "Microsoft", "group": 1, "type": "supplier", "degree": 1, "risk_level": "low"}, {"id": "AIG Parent", "group": 2, "type": "company", "degree": 4, "risk_level": "low"}, {"id": "Fortitude Re", "group": 1, "type": "supplier", "degree": 1, "risk_level": "low"}, {"id": "lessors", "group": 1, "type": "supplier", "degree": 1, "risk_level": "low"}, {"id": "employees", "group": 1, "type": "supplier", "degree": 1, "risk_level": "low"}, {"id": "subsidiaries", "group": 1, "type": "supplier", "degree": 1, "risk_level": "low"}, {"id": "AMGEN INC", "group": 2, "type": "company", "degree": 5, "risk_level": "medium"}, {"id": "Lilly", "group": 1, "type": "supplier", "degree": 1, "risk_level": "low"}, {"id": "contract manufacturers", "group": 1, "type": "supplier", "degree": 1, "risk_level": "low"}, {"id": "Broadcom Inc", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "ASE", "group": 1, "type": "supplier", "degree": 1, "risk_level": "low"}, {"id": "American Express Co", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "BOEING CO", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "BANK OF AMERICA CORP /DE/", "group": 2, "type": "company", "degree": 2, "risk_level": "low"}, {"id": "Booking Holdings Inc", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "BlackRock, Inc", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "BRISTOL MYERS SQUIBB CO", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "Bristol Myers Squibb Co", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "COLGATE PALMOLIVE CO", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "COMCAST CORP", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "Capital One Financial Corp", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "CONOCOPHILLIPS", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "ConocoPhillips", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "DEERE & CO", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "John Deere", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "Walt Disney Co", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "FORD MOTOR CO", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "General Dynamics Corp", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "GILEAD SCIENCES, INC", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "General Motors Co", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "Alphabet Inc", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "The Goldman Sachs Group, Inc", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "Goldman Sachs Group Inc", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "HONEYWELL INTERNATIONAL INC", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "Honeywell International Inc", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "International Business Machines Corp", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "Intel Corp", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "JOHNSON & JOHNSON", "group": 2, "type": "company", "degree": 2, "risk_level": "low"}, {"id": "JPMORGAN CHASE & CO", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "Linde PLC", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "LOCKHEED MARTIN CORP", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "LOWES COMPANIES INC", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "McDONALDS CORP", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "Medtronic plc", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "METLIFE INC", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "Meta Platforms, Inc", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "3M CO", "group": 2, "type": "company", "degree": 2, "risk_level": "low"}, {"id": "Altria Group, Inc", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "Merck & Co., Inc", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "MORGAN STANLEY", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "Microsoft Corp", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "Netflix Inc", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "NIKE, Inc", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "Oracle Corp", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "PEPSICO INC", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "Pfizer Inc", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "Philip Morris International Inc", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "PayPal Holdings, Inc", "group": 2, "type": "company", "degree": 2, "risk_level": "low"}, {"id": "STARBUCKS CORP", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "AT&T INC", "group": 2, "type": "company", "degree": 3, "risk_level": "low"}, {"id": "THERMO FISHER SCIENTIFIC INC", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "Tesla, Inc", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "UNITEDHEALTH GROUP INC", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "UNION PACIFIC CORP", "group": 2, "type": "company", "degree": 2, "risk_level": "low"}, {"id": "Union Pacific Corp", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}, {"id": "Walmart Inc", "group": 2, "type": "company", "degree": 1, "risk_level": "low"}], "links": [{"source": 0, "target": 1, "type": "supplies"}, {"source": 0, "target": 2, "type": "supplies"}, {"source": 1, "target": 3, "type": "supplies"}, {"source": 1, "target": 6, "type": "supplies"}, {"source": 1, "target": 7, "type": "supplies"}, {"source": 1, "target": 14, "type": "supplies"}, {"source": 1, "target": 17, "type": "supplies"}, {"source": 1, "target": 19, "type": "supplies"}, {"source": 1, "target": 20, "type": "supplies"}, {"source": 1, "target": 21, "type": "supplies"}, {"source": 1, "target": 22, "type": "supplies"}, {"source": 1, "target": 23, "type": "supplies"}, {"source": 1, "target": 24, "type": "supplies"}, {"source": 1, "target": 25, "type": "supplies"}, {"source": 1, "target": 26, "type": "supplies"}, {"source": 1, "target": 27, "type": "supplies"}, {"source": 1, "target": 28, "type": "supplies"}, {"source": 1, "target": 29, "type": "supplies"}, {"source": 1, "target": 30, "type": "supplies"}, {"source": 1, "target": 31, "type": "supplies"}, {"source": 1, "target": 32, "type": "supplies"}, {"source": 1, "target": 33, "type": "supplies"}, {"source": 1, "target": 34, "type": "supplies"}, {"source": 1, "target": 35, "type": "supplies"}, {"source": 1, "target": 36, "type": "supplies"}, {"source": 1, "target": 37, "type": "supplies"}, {"source": 1, "target": 38, "type": "supplies"}, {"source": 1, "target": 39, "type": "supplies"}, {"source": 1, "target": 40, "type": "supplies"}, {"source": 1, "target": 41, "type": "supplies"}, {"source": 1, "target": 42, "type": "supplies"}, {"source": 1, "target": 43, "type": "supplies"}, {"source": 1, "target": 44, "type": "supplies"}, {"source": 1, "target": 45, "type": "supplies"}, {"source": 1, "target": 46, "type": "supplies"}, {"source": 1, "target": 47, "type": "supplies"}, {"source": 1, "target": 48, "type": "supplies"}, {"source": 1, "target": 49, "type": "supplies"}, {"source": 1, "target": 50, "type": "supplies"}, {"source": 1, "target": 51, "type": "supplies"}, {"source": 1, "target": 52, "type": "supplies"}, {"source": 1, "target": 53, "type": "supplies"}, {"source": 1, "target": 54, "type": "supplies"}, {"source": 1, "target": 55, "type": "supplies"}, {"source": 1, "target": 56, "type": "supplies"}, {"source": 1, "target": 57, "type": "supplies"}, {"source": 1, "target": 58, "type": "supplies"}, {"source": 1, "target": 59, "type": "supplies"}, {"source": 1, "target": 60, "type": "supplies"}, {"source": 1, "target": 61, "type": "supplies"}, {"source": 1, "target": 62, "type": "supplies"}, {"source": 1, "target": 63, "type": "supplies"}, {"source": 1, "target": 64, "type": "supplies"}, {"source": 1, "target": 65, "type": "supplies"}, {"source": 1, "target": 66, "type": "supplies"}, {"source": 1, "target": 67, "type": "supplies"}, {"source": 1, "target": 68, "type": "supplies"}, {"source": 1, "target": 69, "type": "supplies"}, {"source": 1, "target": 70, "type": "supplies"}, {"source": 1, "target": 71, "type": "supplies"}, {"source": 1, "target": 72, "type": "supplies"}, {"source": 1, "target": 73, "type": "supplies"}, {"source": 2, "target": 3, "type": "supplies"}, {"source": 2, "target": 14, "type": "supplies"}, {"source": 2, "target": 17, "type": "supplies"}, {"source": 2, "target": 20, "type": "supplies"}, {"source": 2, "target": 21, "type": "supplies"}, {"source": 2, "target": 22, "type": "supplies"}, {"source": 2, "target": 24, "type": "supplies"}, {"source": 2, "target": 25, "type": "supplies"}, {"source": 2, "target": 27, "type": "supplies"}, {"source": 2, "target": 31, "type": "supplies"}, {"source": 2, "target": 32, "type": "supplies"}, {"source": 2, "target": 34, "type": "supplies"}, {"source": 2, "target": 35, "type": "supplies"}, {"source": 2, "target": 37, "type": "supplies"}, {"source": 2, "target": 38, "type": "supplies"}, {"source": 2, "target": 42, "type": "supplies"}, {"source": 2, "target": 45, "type": "supplies"}, {"source": 2, "target": 46, "type": "supplies"}, {"source": 2, "target": 48, "type": "supplies"}, {"source": 2, "target": 49, "type": "supplies"}, {"source": 2, "target": 50, "type": "supplies"}, {"source": 2, "target": 52, "type": "supplies"}, {"source": 2, "target": 53, "type": "supplies"}, {"source": 2, "target": 54, "type": "supplies"}, {"source": 2, "target": 57, "type": "supplies"}, {"source": 2, "target": 60, "type": "supplies"}, {"source": 2, "target": 61, "type": "supplies"}, {"source": 2, "target": 62, "type": "supplies"}, {"source": 2, "target": 64, "type": "supplies"}, {"source": 2, "target": 65, "type": "supplies"}, {"source": 2, "target": 66, "type": "supplies"}, {"source": 2, "target": 67, "type": "supplies"}, {"source": 3, "target": 4, "type": "supplies"}, {"source": 3, "target": 5, "type": "supplies"}, {"source": 4, "target": 14, "type": "supplies"}, {"source": 4, "target": 20, "type": "supplies"}, {"source": 4, "target": 22, "type": "supplies"}, {"source": 4, "target": 24, "type": "supplies"}, {"source": 4, "target": 25, "type": "supplies"}, {"source": 4, "target": 27, "type": "supplies"}, {"source": 4, "target": 32, "type": "supplies"}, {"source": 4, "target": 31, "type": "supplies"}, {"source": 4, "target": 34, "type": "supplies"}, {"source": 4, "target": 35, "type": "supplies"}, {"source": 4, "target": 37, "type": "supplies"}, {"source": 4, "target": 38, "type": "supplies"}, {"source": 4, "target": 42, "type": "supplies"}, {"source": 4, "target": 46, "type": "supplies"}, {"source": 4, "target": 48, "type": "supplies"}, {"source": 4, "target": 49, "type": "supplies"}, {"source": 4, "target": 50, "type": "supplies"}, {"source": 4, "target": 52, "type": "supplies"}, {"source": 4, "target": 53, "type": "supplies"}, {"source": 4, "target": 57, "type": "supplies"}, {"source": 4, "target": 60, "type": "supplies"}, {"source": 4, "target": 61, "type": "supplies"}, {"source": 4, "target": 62, "type": "supplies"}, {"source": 4, "target": 64, "type": "supplies"}, {"source": 4, "target": 66, "type": "supplies"}, {"source": 4, "target": 67, "type": "supplies"}, {"source": 4, "target": 71, "type": "supplies"}, {"source": 7, "target": 8, "type": "supplies"}, {"source": 9, "target": 10, "type": "supplies"}, {"source": 9, "target": 11, "type": "supplies"}, {"source": 9, "target": 12, "type": "supplies"}, {"source": 9, "target": 13, "type": "supplies"}, {"source": 14, "target": 15, "type": "supplies"}, {"source": 14, "target": 16, "type": "supplies"}, {"source": 17, "target": 18, "type": "supplies"}], "metadata": {"total_companies": 62, "total_suppliers": 12, "total_relationships": 131, "high_risk_suppliers": 3, "generated": "2026-05-23 06:32:31"}};
 
-    // 中文名称仅用于显示；图谱仍使用原始实体标识。
-    const labelsById = {
-        "Apple Inc": "苹果公司",
-        "TSMC": "台积电",
-        "Foxconn": "富士康",
-        "AbbVie Inc": "艾伯维",
-        "Samsung": "三星",
-        "Lupron": "Lupron（药品商品名）",
-        "ABBOTT LABORATORIES": "雅培",
-        "ADOBE INC": "奥多比",
-        "Microsoft": "微软",
-        "AIG Parent": "美国国际集团母公司",
-        "Fortitude Re": "Fortitude 再保险",
-        "lessors": "出租人",
-        "employees": "员工",
-        "subsidiaries": "子公司",
-        "AMGEN INC": "安进",
-        "Lilly": "礼来",
-        "contract manufacturers": "合同制造商",
-        "Broadcom Inc": "博通",
-        "ASE": "日月光",
-        "American Express Co": "美国运通",
-        "BOEING CO": "波音",
-        "BANK OF AMERICA CORP /DE/": "美国银行",
-        "Booking Holdings Inc": "缤客控股",
-        "BlackRock, Inc": "贝莱德",
-        "BRISTOL MYERS SQUIBB CO": "百时美施贵宝",
-        "Bristol Myers Squibb Co": "百时美施贵宝",
-        "COLGATE PALMOLIVE CO": "高露洁棕榄",
-        "COMCAST CORP": "康卡斯特",
-        "Capital One Financial Corp": "第一资本金融",
-        "CONOCOPHILLIPS": "康菲石油",
-        "ConocoPhillips": "康菲石油",
-        "DEERE & CO": "迪尔公司",
-        "John Deere": "约翰迪尔",
-        "Walt Disney Co": "华特迪士尼",
-        "FORD MOTOR CO": "福特汽车",
-        "General Dynamics Corp": "通用动力",
-        "GILEAD SCIENCES, INC": "吉利德科学",
-        "General Motors Co": "通用汽车",
-        "Alphabet Inc": "谷歌母公司 Alphabet",
-        "The Goldman Sachs Group, Inc": "高盛集团",
-        "Goldman Sachs Group Inc": "高盛集团",
-        "HONEYWELL INTERNATIONAL INC": "霍尼韦尔国际",
-        "Honeywell International Inc": "霍尼韦尔国际",
-        "International Business Machines Corp": "国际商业机器公司（IBM）",
-        "Intel Corp": "英特尔",
-        "JOHNSON & JOHNSON": "强生",
-        "JPMORGAN CHASE & CO": "摩根大通",
-        "Linde PLC": "林德",
-        "LOCKHEED MARTIN CORP": "洛克希德·马丁",
-        "LOWES COMPANIES INC": "劳氏",
-        "McDONALDS CORP": "麦当劳",
-        "Medtronic plc": "美敦力",
-        "METLIFE INC": "大都会人寿",
-        "Meta Platforms, Inc": "Meta 平台公司",
-        "3M CO": "3M 公司",
-        "Altria Group, Inc": "奥驰亚集团",
-        "Merck & Co., Inc": "默沙东",
-        "MORGAN STANLEY": "摩根士丹利",
-        "Microsoft Corp": "微软公司",
-        "Netflix Inc": "奈飞",
-        "NIKE, Inc": "耐克",
-        "Oracle Corp": "甲骨文",
-        "PEPSICO INC": "百事公司",
-        "Pfizer Inc": "辉瑞",
-        "Philip Morris International Inc": "菲利普莫里斯国际",
-        "PayPal Holdings, Inc": "贝宝控股",
-        "STARBUCKS CORP": "星巴克",
-        "AT&T INC": "美国电话电报公司",
-        "THERMO FISHER SCIENTIFIC INC": "赛默飞世尔科技",
-        "Tesla, Inc": "特斯拉",
-        "UNITEDHEALTH GROUP INC": "联合健康集团",
-        "UNION PACIFIC CORP": "联合太平洋公司",
-        "Union Pacific Corp": "联合太平洋公司",
-        "Walmart Inc": "沃尔玛"
-    };
-    const typeLabels = {company: "企业", supplier: "供应商"};
-    const riskLabels = {low: "低", medium: "中", high: "高"};
-
     const width = document.getElementById('graph').clientWidth;
     const height = 600;
 
@@ -211,10 +131,10 @@
         .on('mouseover', (event, d) => {
             tooltip.transition().duration(200).style('opacity', .9);
             const riskColor = d.risk_level === 'high' ? '#ef4444' : d.risk_level === 'medium' ? '#D4A84B' : '#10b981';
-            tooltip.html(`<strong>${labelsById[d.id]}</strong>（${d.id}）<br/>
-                节点类型：${typeLabels[d.type]}<br/>
-                连接数：${d.degree}<br/>
-                ${d.type === 'supplier' ? `<span style="color:${riskColor}">集中度风险：${riskLabels[d.risk_level]}</span>` : ''}`)
+            tooltip.html(`<strong>${d.id}</strong><br/>
+                Type: ${d.type}<br/>
+                Connections: ${d.degree}<br/>
+                ${d.type === 'supplier' ? `<span style="color:${riskColor}">Risk: ${d.risk_level.toUpperCase()}</span>` : ''}`)
                 .style('left', (event.pageX + 10) + 'px')
                 .style('top', (event.pageY - 10) + 'px');
         })
@@ -227,7 +147,7 @@
         .selectAll('text')
         .data(graphData.nodes.filter(d => d.group === 1 && d.degree >= 5))
         .join('text')
-        .text(d => labelsById[d.id])
+        .text(d => d.id)
         .attr('font-size', 10)
         .attr('dx', 12)
         .attr('dy', 4)
@@ -269,10 +189,89 @@
 
     // 图谱统计
     document.getElementById('stats').innerHTML =
-        `${graphData.metadata.total_companies} 家企业　｜　` +
-        `${graphData.metadata.total_suppliers} 个关键供应商节点　｜　` +
-        `${graphData.metadata.total_relationships} 条供应关系　｜　` +
-        `<strong style="color:#ef4444">${graphData.metadata.high_risk_suppliers} 个集中度风险高的节点</strong>`;
+        `${graphData.metadata.total_companies} companies | ` +
+        `${graphData.metadata.total_suppliers} critical suppliers | ` +
+        `${graphData.metadata.total_relationships} supply relationships | ` +
+        `<strong style="color:#ef4444">${graphData.metadata.high_risk_suppliers} high-risk concentration points</strong>`;
     </script>
+<details id="zh-node-guide"><summary>节点名称与悬停提示的中文对照</summary>
+<p>本图包含 62 家企业、12 个关键供应商节点和 131 条供应关系，其中有 3 个集中度风险高的节点。可按图中原名查找对应行。</p>
+<table><thead><tr><th scope="col">图中原名</th><th scope="col">中文名称</th><th scope="col">节点类型</th><th scope="col">连接数</th><th scope="col">集中度风险</th><th scope="col">原图悬停提示</th></tr></thead><tbody>
+<tr><td>Apple Inc</td><td>苹果公司</td><td>企业</td><td>2</td><td>低</td><td>主要供应商：台积电、富士康</td></tr>
+<tr><td>TSMC</td><td>台积电</td><td>供应商</td><td>61</td><td>高</td><td>向 61 家企业供货，集中度风险为高。</td></tr>
+<tr><td>Foxconn</td><td>富士康</td><td>供应商</td><td>33</td><td>高</td><td>向 33 家企业供货，集中度风险为高。</td></tr>
+<tr><td>AbbVie Inc</td><td>艾伯维</td><td>企业</td><td>4</td><td>低</td><td>主要供应商：台积电、富士康、三星、Lupron（药品商品名）</td></tr>
+<tr><td>Samsung</td><td>三星</td><td>供应商</td><td>28</td><td>高</td><td>向 28 家企业供货，集中度风险为高。</td></tr>
+<tr><td>Lupron</td><td>Lupron（药品商品名）</td><td>供应商</td><td>1</td><td>低</td><td>向 1 家企业供货，集中度风险为低。</td></tr>
+<tr><td>ABBOTT LABORATORIES</td><td>雅培</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>ADOBE INC</td><td>奥多比</td><td>企业</td><td>2</td><td>低</td><td>主要供应商：微软、台积电</td></tr>
+<tr><td>Microsoft</td><td>微软</td><td>供应商</td><td>1</td><td>低</td><td>向 1 家企业供货，集中度风险为低。</td></tr>
+<tr><td>AIG Parent</td><td>美国国际集团母公司</td><td>企业</td><td>4</td><td>低</td><td>主要供应商：Fortitude 再保险、出租人、员工、子公司</td></tr>
+<tr><td>Fortitude Re</td><td>Fortitude 再保险</td><td>供应商</td><td>1</td><td>低</td><td>向 1 家企业供货，集中度风险为低。</td></tr>
+<tr><td>lessors</td><td>出租人</td><td>供应商</td><td>1</td><td>低</td><td>向 1 家企业供货，集中度风险为低。</td></tr>
+<tr><td>employees</td><td>员工</td><td>供应商</td><td>1</td><td>低</td><td>向 1 家企业供货，集中度风险为低。</td></tr>
+<tr><td>subsidiaries</td><td>子公司</td><td>供应商</td><td>1</td><td>低</td><td>向 1 家企业供货，集中度风险为低。</td></tr>
+<tr><td>AMGEN INC</td><td>安进</td><td>企业</td><td>5</td><td>中</td><td>主要供应商：台积电、富士康、三星、礼来、合同制造商</td></tr>
+<tr><td>Lilly</td><td>礼来</td><td>供应商</td><td>1</td><td>低</td><td>向 1 家企业供货，集中度风险为低。</td></tr>
+<tr><td>contract manufacturers</td><td>合同制造商</td><td>供应商</td><td>1</td><td>低</td><td>向 1 家企业供货，集中度风险为低。</td></tr>
+<tr><td>Broadcom Inc</td><td>博通</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、日月光、富士康</td></tr>
+<tr><td>ASE</td><td>日月光</td><td>供应商</td><td>1</td><td>低</td><td>向 1 家企业供货，集中度风险为低。</td></tr>
+<tr><td>American Express Co</td><td>美国运通</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>BOEING CO</td><td>波音</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>BANK OF AMERICA CORP /DE/</td><td>美国银行</td><td>企业</td><td>2</td><td>低</td><td>主要供应商：台积电、富士康</td></tr>
+<tr><td>Booking Holdings Inc</td><td>缤客控股</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>BlackRock, Inc</td><td>贝莱德</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>BRISTOL MYERS SQUIBB CO</td><td>百时美施贵宝</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>Bristol Myers Squibb Co</td><td>百时美施贵宝</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>COLGATE PALMOLIVE CO</td><td>高露洁棕榄</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>COMCAST CORP</td><td>康卡斯特</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>Capital One Financial Corp</td><td>第一资本金融</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>CONOCOPHILLIPS</td><td>康菲石油</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>ConocoPhillips</td><td>康菲石油</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>DEERE &amp; CO</td><td>迪尔公司</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>John Deere</td><td>约翰迪尔</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、三星、富士康</td></tr>
+<tr><td>Walt Disney Co</td><td>华特迪士尼</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>FORD MOTOR CO</td><td>福特汽车</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>General Dynamics Corp</td><td>通用动力</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>GILEAD SCIENCES, INC</td><td>吉利德科学</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>General Motors Co</td><td>通用汽车</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>Alphabet Inc</td><td>谷歌母公司 Alphabet</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>The Goldman Sachs Group, Inc</td><td>高盛集团</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>Goldman Sachs Group Inc</td><td>高盛集团</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>HONEYWELL INTERNATIONAL INC</td><td>霍尼韦尔国际</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>Honeywell International Inc</td><td>霍尼韦尔国际</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>International Business Machines Corp</td><td>国际商业机器公司（IBM）</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>Intel Corp</td><td>英特尔</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>JOHNSON &amp; JOHNSON</td><td>强生</td><td>企业</td><td>2</td><td>低</td><td>主要供应商：台积电、富士康</td></tr>
+<tr><td>JPMORGAN CHASE &amp; CO</td><td>摩根大通</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>Linde PLC</td><td>林德</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>LOCKHEED MARTIN CORP</td><td>洛克希德·马丁</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>LOWES COMPANIES INC</td><td>劳氏</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>McDONALDS CORP</td><td>麦当劳</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>Medtronic plc</td><td>美敦力</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>METLIFE INC</td><td>大都会人寿</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>Meta Platforms, Inc</td><td>Meta 平台公司</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>3M CO</td><td>3M 公司</td><td>企业</td><td>2</td><td>低</td><td>主要供应商：台积电、富士康</td></tr>
+<tr><td>Altria Group, Inc</td><td>奥驰亚集团</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>Merck &amp; Co., Inc</td><td>默沙东</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>MORGAN STANLEY</td><td>摩根士丹利</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>Microsoft Corp</td><td>微软公司</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>Netflix Inc</td><td>奈飞</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>NIKE, Inc</td><td>耐克</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>Oracle Corp</td><td>甲骨文</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>PEPSICO INC</td><td>百事公司</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>Pfizer Inc</td><td>辉瑞</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>Philip Morris International Inc</td><td>菲利普莫里斯国际</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>PayPal Holdings, Inc</td><td>贝宝控股</td><td>企业</td><td>2</td><td>低</td><td>主要供应商：台积电、富士康</td></tr>
+<tr><td>STARBUCKS CORP</td><td>星巴克</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>AT&amp;T INC</td><td>美国电话电报公司</td><td>企业</td><td>3</td><td>低</td><td>主要供应商：台积电、富士康、三星</td></tr>
+<tr><td>THERMO FISHER SCIENTIFIC INC</td><td>赛默飞世尔科技</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>Tesla, Inc</td><td>特斯拉</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>UNITEDHEALTH GROUP INC</td><td>联合健康集团</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>UNION PACIFIC CORP</td><td>联合太平洋公司</td><td>企业</td><td>2</td><td>低</td><td>主要供应商：台积电、三星</td></tr>
+<tr><td>Union Pacific Corp</td><td>联合太平洋公司</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+<tr><td>Walmart Inc</td><td>沃尔玛</td><td>企业</td><td>1</td><td>低</td><td>主要供应商：台积电</td></tr>
+</tbody></table>
+</details>
 </body>
 </html>

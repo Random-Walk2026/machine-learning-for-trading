@@ -1580,7 +1580,7 @@ if HAS_INFLUXDB and benchmark_status["InfluxDB"]["tested"]:
     influx_write_time, influx_visible = time_write(write_influxdb_durable)
     assert influx_visible == total_rows, f"InfluxDB ingested {influx_visible:,} of {total_rows:,}"
     measure_row_build("InfluxDB", build_influx_points)
-    # size_bytes=0 -> recorded as empty, not as zero: InfluxDB's client API
+    # size_bytes=0 在结果中记为空值。这里受 InfluxDB 客户端 API 的限制。
     # 该接口不提供每个 bucket 的磁盘占用量，因此大小一列留空，避免误以为这个引擎存储整份面板不占空间。
     results.append(BenchmarkResult("InfluxDB", "write", influx_write_time, 0, total_rows))
 

@@ -255,8 +255,8 @@ def test_per_symbol_features_count_sessions_not_eligible_rows(
         "on a screened frame the session-keyed lookback must find nothing, not something"
     )
 
-    # `ret_252d` 按行移位计算，正是这种计算会悄然出错。
-    # 正确算法用交易日 399 的价格与缺口内交易日 147 的价格比较。错误算法中，GAPPY 有 300 行符合条件，因此交易日 399 对应合格行 299，向前移 252 行会落到合格行 47，也就是交易日 47，比所需日期早了两百个交易日。
+    # `ret_252d` 按行移位计算，这种算法会悄然给出错误结果。
+    # 正确算法用交易日 399 的价格与缺口内交易日 147 的价格比较。错误算法中，GAPPY 有 300 行符合条件的记录，因此交易日 399 对应合格行 299。向前移 252 行会落到合格行 47，即交易日 47，比所需日期早了两百个交易日。（译注：原文作“两百个交易日”，但按上述索引计算，147 − 47 = 100，实际早了 100 个交易日。）
     expected_252 = price[stamps[399]] / price[stamps[147]] - 1
     got_252 = correct.filter((pl.col("symbol") == "GAPPY") & (pl.col("timestamp") == last))[
         "ret_252d"

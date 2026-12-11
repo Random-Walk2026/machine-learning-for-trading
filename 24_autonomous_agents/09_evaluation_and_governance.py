@@ -76,7 +76,7 @@ from utils.style import show_with_alt
 
 # %% tags=["parameters"]
 # 离线模式为保留的最终概率评分，同时说明其来源记录的局限。
-# RUN_LIVE=True runs research plus aggregation on the recovered questions,
+# 设置 RUN_LIVE=True 时，会对恢复的问题开展研究并聚合预测结果，
 # 保留全部尝试。这是对历史信息污染的诊断，既未对完整流程进行消融实验，也不能确立预测能力。
 RUN_LIVE = False
 PINNED_TRACE = "09_legacy_panel_20260615T191431Z_d5030378899c.json"

@@ -1,19 +1,19 @@
 <a id="futures-positioning-cftc-commitment-of-traders"></a>
 
-# 期货持仓：CFTC 交易商持仓报告
+# 期货持仓：CFTC 交易者持仓报告
 
-这组每周持仓快照覆盖 CME、ICE 和 CBOT 的期货品种，并按交易商类别拆分。快照反映周二的持仓，于美国东部时间周五下午 3:30 发布。数据免费，属于公有领域。第 4 章笔记本 10 用它构建情绪和持仓特征，第 8 章及第 16 章将其作为期货策略的输入。
+这组每周持仓快照覆盖 CME、ICE 和 CBOT 的期货品种，按交易者类别列出持仓。快照反映周二的持仓，于美国东部时间周五下午 3:30 发布。数据免费，属于公有领域。第 4 章笔记本 10 用这些数据构建市场情绪和持仓特征，第 8 章和第 16 章将其用作期货策略的输入。
 
 <a id="dataset"></a>
 
 ## 数据集
 
-| 报告类型 | 交易商类别 | 产品 |
+| 报告类型 | 交易者类别 | 品种 |
 | --- | --- | --- |
-| TFF（金融期货交易商报告，Traders in Financial Futures） | 交易商、资产管理机构、杠杆资金 | 金融期货（ES、NQ、6E、ZN 等） |
-| 分项报告（Disaggregated） | 商业交易商、管理基金、掉期交易商 | 商品期货（CL、GC、ZC 等） |
+| TFF（金融期货交易者报告，Traders in Financial Futures） | 交易商、资产管理机构、杠杆资金 | 金融期货（ES、NQ、6E、ZN 等） |
+| 分项报告（Disaggregated） | 商业交易者、受托管理资金、掉期交易商 | 商品期货（CL、GC、ZC 等） |
 
-`ml4t.data.cot` 库负责维护产品映射，并按报告类型选择相应处理路径（`ml4t.data.cot.PRODUCT_MAPPINGS`）。本目录的下载器封装了该库，把每个产品分别写入本地数据目录中的一个 Parquet 文件。
+`ml4t.data.cot` 库维护品种映射（`ml4t.data.cot.PRODUCT_MAPPINGS`），并按报告类型选择相应的处理方式。本目录的下载器封装了该库，将每个品种的数据分别保存为本地数据目录中的一个 Parquet 文件。
 
 <a id="download"></a>
 
@@ -60,16 +60,16 @@ $ML4T_DATA_PATH/futures/positioning/cot/
 
 ## 数据字段
 
-不同类型报告的列有所不同，但都会包含：
+具体列随报告类型而异，但都包含以下列：
 
 | 列名 | 说明 |
 | --- | --- |
-| `product` | 交易所产品代码（ES、CL、GC 等） |
-| `report_type` | 产生本行数据的 CFTC 报告类型 |
+| `product` | 交易所品种代码（ES、CL、GC 等） |
+| `report_type` | 该行数据所出自的 CFTC 报告类型 |
 | `report_date` | 周二的持仓快照日期 |
-| `open_interest` | 总持仓量（未平仓合约数） |
+| `open_interest` | 未平仓合约总数 |
 
-两类报告按交易商类别分别列出多头、空头和净持仓：
+各报告按交易者类别列出多头、空头和净持仓，对应字段如下：
 
 - **金融期货（TFF）**：`dealer_long/short/net`、`asset_mgr_long/short/net`、`lev_money_long/short/net`
 - **商品期货（分项报告）**：`commercial_long/short/net`、`managed_money_long/short/net`、`swap_long/short/net`

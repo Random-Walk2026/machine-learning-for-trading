@@ -1,12 +1,7 @@
 # 中文说明
 # 测试策略分析笔记本所依赖的两个采样步骤。
 #
-# 之所以需要这两项测试，是因为测试数据即使内部一致，仍可能不满足
-# 生产注册表所满足的约定。步骤 3c 保留入选预测的完整成本/风险网格，
-# 而按 (family, stage) 分组取前 N 名会跨预测截取网格中的行。
-# 产物复制步骤则将各哈希值对应的文件放到位，供后续筛选读取。这两个步骤此前都没有测试覆盖，
-# 因此，如果收窄下游查询范围或去掉复制步骤，同一个测试数据缺陷要到下次
-# 完整重新生成数据时才会再次暴露。
+# 之所以需要这两个步骤，是因为测试数据即使内部一致，也可能不满足生产注册表所满足的约定。按 (family, stage) 分组取前 N 名会跨预测截取网格中的行，步骤 3c 则为保留的预测留下完整的成本/风险网格。产物复制步骤将各哈希值对应的文件放到位，供后续筛选读取。这两个步骤此前都没有测试覆盖，因此，如果收窄下游查询范围或去掉复制步骤，同一个测试数据缺陷要到下次完整重新生成数据时才会再次暴露。
 """Tests for the two sampling steps a strategy-analysis notebook depends on.
 
 Both exist because a fixture that is internally consistent can still fail a contract
@@ -32,11 +27,7 @@ COST_GRID = 5
 # 下面的完整性断言也能成立。
 ALLOC_GRID = 4
 
-# 各预测的基础夏普比率按降序排列。共有四个预测，因此信号分组的数量超过
-# TOP_N_PER_GROUP (3)，最弱的预测在每个阶段都排在前 N 名之外。
-# 这个最弱的预测恰好是组群的领先项，因此只能通过步骤 3c 进入样本，
-# 其完整网格也只能由步骤 3d 补齐。如果领先项本身就能进入前 N 名，
-# 即使删掉将领先项预先加入样本的代码块，下面的所有断言也都能成立。
+# 各预测的基础夏普比率按降序排列。信号分组中共有四个预测，超过了 TOP_N_PER_GROUP (3)，因此最弱的预测在每个阶段都排在前 N 名之外。这个最弱的预测恰好是组群的领先项，因此只有步骤 3c 能将它纳入样本，也只有步骤 3d 能为它补齐完整网格。如果领先项凭自身排名就能进入前 N 名，即使删掉将领先项预先加入样本的代码块，下面的所有断言也都能成立。
 BASE_SHARPE = {"P1": 1.0, "P2": 0.9, "P3": 0.8, "P_LEADER": 0.1}
 LEADER_PRED = "P_LEADER"
 LEADER_HASH = f"{LEADER_PRED}_signal_0"
@@ -93,7 +84,7 @@ def _build_source_db(path: Path, cohort_schema: str | None = COHORT_SCHEMA) -> N
         # 样本；另一个领先项的 leader_hash 从未对应过真实的 backtest_run，
         # 用来模拟采样时被丢弃的领先项。策略分析笔记本通过 leader_hash 执行 JOIN 时，
         # 必须排除后者并保留前者。
-        # stage='signal' is part of the leader query's WHERE clause, so a cohort_metrics
+        # 查询组内领先者时，WHERE 子句包含 stage='signal'。具体到 cohort_metrics
         # 表如果缺少该列，步骤 3c 就会抛出异常，无法正常运行。
         cols = cohort_schema.count(",") + 1
         row = ("stagelabel", "labelA", "signal", LEADER_HASH)[-cols:]

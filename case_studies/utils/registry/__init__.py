@@ -1,3 +1,48 @@
+# 中文说明
+# 采用内容寻址存储的统一实验注册表。
+#
+# 三级实体模型::
+#
+#     training_run → prediction_set → backtest_run
+#
+# 每一级的实体都由其规格（即确定实体身份的配置）的
+# 确定性哈希值标识。数据库充当可查询的轻量级索引，
+# 以文件系统中的 ``spec.json`` 为准。
+#
+# 用法::
+#
+#     from case_studies.utils.registry import (
+#         build_training_spec,
+#         load_preset,
+#         register_training_run,
+#         register_prediction_set,
+#         register_prediction_metrics,
+#         register_backtest_run,
+#         register_backtest_metrics,
+#         load_training_runs,
+#         load_prediction_sets,
+#         load_prediction_metrics,
+#     )
+#
+#     # 根据预设和上下文构建规格
+#     spec = build_training_spec("gbm", "leaves_15_huber", "fwd_ret_21d",
+#                                n_folds=8, max_bin=63)
+#
+#     # 注册一次训练运行
+#     training_hash = register_training_run("etfs", spec=spec)
+#
+#     # 注册某个检查点的预测结果
+#     prediction_hash = register_prediction_set(
+#         "etfs", training_hash,
+#         checkpoint_value=150, checkpoint_kind="tree_limit",
+#         predictions=predictions_df,
+#     )
+#
+#     # 注册这些预测结果的指标
+#     register_prediction_metrics("etfs", prediction_hash, {
+#         "ic_mean": 0.031,
+#         "ic_std": 0.015,
+#     })
 """Unified experiment registry with content-addressed storage.
 
 Three-level entity model::
@@ -44,7 +89,7 @@ Usage::
     })
 """
 
-# --- completeness ---
+# --- 完整性 ---
 from .completeness import (
     BacktestRunStatus,
     PredictionCoverage,
@@ -56,10 +101,10 @@ from .completeness import (
     training_run_status,
 )
 
-# --- lineage ---
+# --- 数据血缘 ---
 from .lineage import modeling_input_fingerprint
 
-# --- maintenance ---
+# --- 维护 ---
 from .maintenance import (
     DuplicateBacktest,
     TrainingIdentityMigration,
@@ -68,7 +113,7 @@ from .maintenance import (
     migrate_equivalent_training_identity,
 )
 
-# --- metrics ---
+# --- 指标 ---
 from .metrics import (
     compute_backtest_fold_metrics,
     compute_classification_metrics_from_predictions,
@@ -77,7 +122,7 @@ from .metrics import (
     compute_prediction_fold_metrics,
 )
 
-# --- queries ---
+# --- 查询 ---
 from .queries import (
     backfill_stages,
     backtest_dir,
@@ -102,7 +147,7 @@ from .queries import (
     training_dir,
 )
 
-# --- registration ---
+# --- 注册 ---
 from .registration import (
     clear_prediction_sets,
     register_backtest_fold_metrics,
@@ -117,7 +162,7 @@ from .registration import (
     register_training_run,
 )
 
-# --- specs ---
+# --- 规格 ---
 from .specs import (
     DEFAULT_SEED,
     HASH_LENGTH,
@@ -135,7 +180,7 @@ from .specs import (
     training_hash_from_spec,
 )
 
-# --- store ---
+# --- 存储 ---
 from .store import (
     REGISTRY_SCHEMA_SQL,
     VALID_STAGES,
@@ -144,13 +189,13 @@ from .store import (
 )
 
 __all__ = [
-    # causal identity. Exported because a reader that resolves "which causal row is current"
-    # by hand gets a narrower rule: supersession alone, without the identity version or the
-    # execution tier. `current_causal_identities` is the one derivation, and its own docstring
-    # records the first draft's copies disagreeing within the hour. Importing `.store` to reach
-    # it was the friction that made the hand-rolled version attractive.
+    # 因果标识。导出此函数，是因为读取数据的一方若自行判断“哪条因果记录当前有效”，
+    # 所用的规则就会更狭窄：只看记录之间的取代关系，忽略标识版本和
+    # 执行层级。`current_causal_identities` 统一实现了这套判定逻辑，其文档字符串
+    # 记载了初稿的各个副本在一小时内就出现分歧的情况。此前要使用该函数，
+    # 还得导入 `.store`，正是这点不便让人倾向于自行实现。
     "current_causal_identities",
-    # specs
+    # 规格
     "DEFAULT_SEED",
     "HASH_LENGTH",
     "IDENTITY_VERSION",
@@ -166,11 +211,11 @@ __all__ = [
     "load_preset",
     "build_training_spec",
     "modeling_input_fingerprint",
-    # store
+    # 存储
     "REGISTRY_SCHEMA_SQL",
     "VALID_STAGES",
     "get_training_dir",
-    # registration
+    # 注册
     "register_training_run",
     "clear_prediction_sets",
     "register_epoch_checkpoint",
@@ -182,7 +227,7 @@ __all__ = [
     "register_backtest_fold_metrics",
     "register_paired_metrics",
     "register_cohort_metrics",
-    # completeness
+    # 完整性
     "TrainingRunStatus",
     "BacktestRunStatus",
     "PredictionCoverage",
@@ -191,19 +236,19 @@ __all__ = [
     "backtest_run_status",
     "skip_training_if_complete",
     "skip_backtest_if_complete",
-    # metrics
+    # 指标
     "compute_prediction_fold_metrics",
     "compute_backtest_fold_metrics",
     "compute_fold_metrics_from_predictions",
     "compute_classification_metrics_from_predictions",
     "compute_cross_sectional_direction_auc",
-    # maintenance
+    # 维护
     "DuplicateBacktest",
     "TrainingIdentityMigration",
     "find_semantic_backtest_duplicates",
     "deduplicate_semantic_backtests",
     "migrate_equivalent_training_identity",
-    # queries
+    # 查询
     "load_training_runs",
     "load_prediction_sets",
     "load_prediction_metrics",

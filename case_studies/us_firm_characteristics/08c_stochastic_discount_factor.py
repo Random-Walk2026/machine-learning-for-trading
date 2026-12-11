@@ -16,30 +16,27 @@
 # %% [markdown]
 # <a id="firm-characteristics-pricing-the-cross-section-instead-of-forecasting-it"></a>
 #
-# # 公司特征：为横截面定价
+# # 公司特征：为横截面定价，而非直接预测收益
 #
-# [`08a_ipca`](08a_ipca.ipynb) 和 [`08b_conditional_autoencoder`](08b_conditional_autoencoder.ipynb) 采用两阶段结构，先估计因子表示，再应用它。**随机折现因子**（SDF）模型取消这种拆分。它依据无套利条件学习一个对象：每个公司–月份对应的权重，由此构成的横截面组合可为其他资产正确定价。没有另行交给第二阶段的因子收益历史。
+# [`08a_ipca`](08a_ipca.ipynb) 和 [`08b_conditional_autoencoder`](08b_conditional_autoencoder.ipynb) 采用相同的两阶段结构，先估计因子表示，再应用它。**随机折现因子**（SDF）模型没有这种拆分。它根据无套利条件学习一组权重，每个公司–月份对应一个权重，使由横截面资产构成的组合能为其他所有资产正确定价。训练以无套利为依据，并不直接优化预测，因此也没有因子收益历史可交给第二阶段。
 #
-# 优化条件要求，经 SDF 折现后，每种资产收益的期望应为零。写成公式即一组矩条件。模型分阶段拟合三个部分：无条件阶段确定 SDF 权重；条件阶段允许权重依赖公司特征与市场状态；矩网络则寻找当前 SDF 定价最差的测试资产。这正是对抗式拟合与普通最小二乘的区别。
+# 模型要尽量满足的条件是，每种资产的收益经 SDF 折现后，其期望值应为零。展开写就是一组矩条件。模型分阶段拟合三个部分。无条件阶段确定不随状态变化的 SDF 权重，条件阶段允许权重随各公司的特征和市场状态变化，矩网络则寻找当前 SDF 定价误差最大的测试资产。正是这项搜索使拟合成为对抗式优化，区别于普通最小二乘问题。
 #
-# **预测是定价的副产物，这正是与前两本笔记本对照的重点。** 此处的预测收益来自拟合后的定价对象所隐含的应得收益，训练没有直接要求预测准确。因此定价良好却排名较差并不矛盾，下面的 IC 衡量后者，而优化目标针对前者。
+# **预测是定价的副产物，这正是将本笔记本与前两本对照阅读的重点。** 一家公司的预测收益，是拟合后的定价对象所隐含的应得收益。训练并未直接要求模型预测准确。因此定价良好与排序较差可以同时出现。下面的 IC 衡量排序表现，训练目标优化的是定价表现。
 #
-# **本模型是族内唯一使用宏观背景的成员。** `config/setup.yaml` 在 `modeling.latent_factors.macro_series` 下声明十一条不经修订的日频利率与波动率序列，可用时间滞后一天。只允许未修订序列，因为定稿的季度数据不是决策日当时能看到的数据；滞后一天则防止用同一收盘时点才观测到的数值作出该时点的预测。
+# **在这个模型族中，只有本模型引入了宏观信息。** `config/setup.yaml` 在 `modeling.latent_factors.macro_series` 下声明了十一条不经修订的日频利率与波动率序列，可用时间滞后一天。只允许使用不经修订的序列，因为决策日无法看到事后定稿的季度数值。滞后一天则能防止在某次收盘时作出的预测使用该次收盘才观测到的数据。
 #
 # **学习目标**
 #
-# - 区分定价目标与预测目标，指出二者各自优化什么。
-# - 读懂轮次编号跨越多个训练阶段的检查点结果。
-# - 理解宏观输入满足历史时点可得性，是数据选择而非建模偏好。
+# - 区分定价目标与预测目标，说明两者各自优化什么。
+# - 读懂检查点结果，理解其中的轮次编号如何跨训练阶段累计。
+# - 理解为何宏观输入必须在相应历史时点可得，以及为何这属于数据决策，而非建模偏好。
 #
-# **书中对应内容：** 第 14 章第 14.7 节（随机折现因子与监督
-# 自编码器模型）。第 6 章第 6.7 节（搜索次数统计与运行日志）介绍本笔记本所写入的日志。
+# **书中对应内容：** 第 14 章第 14.7 节（随机折现因子与监督自编码器模型）。第 6 章第 6.7 节（搜索次数统计与运行日志）介绍本笔记本写入的运行日志。
 #
-# **前置条件：** [`03_financial_features`](03_financial_features.ipynb)、
-# [`04_evaluation`](04_evaluation.ipynb)、[`08_latent_factors`](08_latent_factors.ipynb) 和 [`08b_conditional_autoencoder`](08b_conditional_autoencoder.ipynb)。最后一项正是本模型所改变的两阶段结构。
+# **前置条件：** [`03_financial_features`](03_financial_features.ipynb)、[`04_evaluation`](04_evaluation.ipynb)、[`08_latent_factors`](08_latent_factors.ipynb) 和 [`08b_conditional_autoencoder`](08b_conditional_autoencoder.ipynb)。最后一本介绍了本模型所舍弃的两阶段结构。
 #
-# **写入内容：** 每个标签一项训练运行，每个标签和每个训练轮次检查点各一套完整验证预测，
-# 写入 `run_log/registry.db` 的 `run_log/training/` 和 `run_log/predictions/` 下，按照本模型命名的候选集合归组。这个模型族拆成四本笔记本，因此各自发布集合。[`11_backtest`](11_backtest.ipynb) 从中读取并按验证期回测夏普比率选择；**选择在下游进行**，检查点也是选择的一部分。
+# **写入内容：** 每个标签对应一次训练运行，每个标签与训练轮次检查点的组合对应一套完整的验证预测。写入位置包括数据库 `run_log/registry.db` 以及 `run_log/training/` 和 `run_log/predictions/` 两个目录，结果归入以本模型命名的候选集合。这个模型族分布在四本笔记本中，每本各自发布一个集合。[`11_backtest`](11_backtest.ipynb) 读取这些集合，依据验证期回测夏普比率进行选择。**选择在回测环节进行**，检查点也是选择的一部分。
 
 # %%
 # 中文说明
@@ -106,9 +103,9 @@ configs = load_model_configs(
 configs
 
 # %% [markdown]
-# `LABELS` 限制拟合范围，缩减后的运行与正式候选集声明的成员不同。集合写入后不可变，因此缩减版必须以单独名称发布；否则在新工作区中会以正式名称登记不完整快照，而正式集合已存在时则会被登记库拒绝。
+# `LABELS` 限定拟合范围。缩减范围后，运行所声明的成员集合也就与正式候选集合不同。候选集合一经写入便不可变，因此这类运行必须使用自己的名称发布。否则，在新工作区中，不完整的快照会登记在正式名称下。如果完整集合已经存在，登记库就会拒绝此次登记。
 #
-# 比较以本模型自身声明的行数为准，而非整个 `latent_factors` 目录。整个族分成四本笔记本，每本发布一个模型，因此完整目录是本笔记本发布量的四倍；与完整目录比较会把每次正式运行都误报成缩减版。
+# 比较时应以本模型自己声明的那些记录为准。整个 `latent_factors` 模型族分布在四本笔记本中，每本发布一个模型，因此完整目录的记录数是本笔记本发布量的四倍。若以完整目录为基准，每次正式运行都会被误报为缩减运行。
 
 # %%
 declared = load_model_configs(study, "latent_factors", config_names=[MODEL_NAME])
@@ -139,14 +136,14 @@ if device != PUBLISHED_DEVICE and not POPULATION_NAME:
 #
 # ## 2. 将声明与数据绑定
 #
-# 规划阶段读取标签与特征文件，加载并滞后所声明的宏观序列，根据 `config/setup.yaml` 的向前滚动参数计算折边界，确定各次拟合必须预测的确切行，推导所有训练与预测标识，暂不进行拟合。检查以下四点：
+# 规划阶段读取标签与特征文件，加载所声明的宏观序列并作滞后处理，根据 `config/setup.yaml` 中的向前滚动参数计算各折边界，确定每次拟合必须预测的具体数据行，并推导所有训练与预测标识。整个过程无需拟合模型。需要检查四点：
 #
-# - **各行的 `feature_count` 和 `eligible_rows` 应一致。** 不一致表示该行标签在不同于相邻标签的样本上测量。
-# - **各行的 `folds` 应相同**，并等于 [`04_evaluation`](04_evaluation.ipynb) 确定的向前滚动划分数。
-# - **`validation_start` 和 `validation_end` 界定开发样本范围**，封存的 2016 年末段应完全不可见。
-# - **`checkpoints` 是每个标签会发布预测的训练状态数**，对应上文所述的累计轮次。
+# - **各行的 `feature_count` 和 `eligible_rows` 应一致。** 如果某行不同，说明该行标签使用的样本与相邻标签不同。
+# - **各行的 `folds` 应相同**，且等于 [`04_evaluation`](04_evaluation.ipynb) 确定的向前滚动划分数。
+# - **`validation_start` 和 `validation_end` 界定开发样本的范围**，留作样本尾段的 2016 年数据应完全不可见。
+# - **`checkpoints` 表示每个标签将为多少个训练状态发布预测**，这些状态对应上文所述的跨阶段累计轮次。
 #
-# 宏观面板不出现在 `feature_count` 中。它不是个股特征，而是作为条件阶段的状态输入，允许 SDF 权重依赖该状态。训练标识中记录其摘要，因此不同版本的数据对应不同计算。
+# 宏观面板不计入 `feature_count`。它在条件阶段提供 SDF 权重可以依赖的状态，不属于各公司自身的特征。训练标识中记录了宏观面板的数据摘要，因此使用不同版本的数据就对应不同的计算。
 
 # %%
 requests = model_requests(
@@ -228,17 +225,17 @@ print(f"{len(execution.runs)} configurations, fitted or served from the registry
 print(f"population {population.name}: {len(population.members)} prediction sets")
 
 # %% [markdown]
-# 不作改动地重跑本笔记本，只需花读取数据的时间。所有标识都会根据输入重新推导；若登记库已有匹配行，运行器就直接返回已存结果。
+# 不作改动地重跑本笔记本，只需花读取数据的时间。所有标识都会根据输入重新推导，登记库中已有匹配的行，运行器会直接返回已存结果，无需再次拟合。
 #
-# **上面刻意没有列出各折计数。** [`05_linear`](05_linear.ipynb) 和 [`06_gbm`](06_gbm.ipynb) 可分别报告哪些折实际拟合、哪些从登记库取回，因为线性与 GBM 运行器在各条路径都记录 `fitted_folds` 和 `reused_folds`。潜在因子运行器两者都不记录，结果里没有诊断，只提供状态与训练哈希。若在此打印两个零，就会被解读为每一折都命中缓存，这与没有记录是不同的情况。
+# **上面没有列出折数，是因为结果中确实没有这项记录，并非漏报。** [`05_linear`](05_linear.ipynb) 和 [`06_gbm`](06_gbm.ipynb) 会打印实际拟合了多少折、从登记库复用了多少折，因为线性与 GBM 运行器在每条执行路径上都记录 `fitted_folds` 和 `reused_folds`。潜在因子运行器两个数都不记录。它返回的结果没有任何诊断信息，每次运行只有状态与训练哈希两个键。若在此打印两个零，就等于宣称每一折都来自缓存，而没有记录根本无法支持这个结论。
 #
-# [`07_tabular_dl`](07_tabular_dl.ipynb) 处于两者之间，并在运行时说明情况：拟合时记录折数，整组配置从登记库读取时不记录。因此重跑时它报告有多少次运行确实记录了折数，不会打印一个没有数据依据的分类计数。
+# [`07_tabular_dl`](07_tabular_dl.ipynb) 的情况介于两者之间，并会在运行时说明。其运行器在拟合时记录折数，从登记库取回整个配置的结果时则不记录。因此重跑时，它会报告有多少次运行记录了折数，以免在缺少数据时仍打印拟合折数与复用折数。
 #
 # <a id="running-configurations-of-your-own"></a>
 #
 # ### 运行自己的配置
 #
-# 发布的运行日志只读。要新增运行，请在工作区打开案例；工作区有自己的登记库和产物，同时读取相同的标签与特征：
+# 发布的运行日志只读。要新增运行，请指定工作区打开本案例。工作区有自己的登记库和产物，读取的标签与特征相同。
 #
 # ```python
 # study = open_study("us_firm_characteristics", workspace="~/ml4t-experiments")
@@ -248,7 +245,7 @@ print(f"population {population.name}: {len(population.members)} prediction sets"
 # execution, population = run_model_population(study, plan, population_name="my-sdf-v1")
 # ```
 #
-# 各阶段预算与检查点清单位于 `case_studies/config/sdf/sdf.yaml`，本案例通过 `config/setup.yaml` 中的 `model_kwargs.sdf` 缩减范围；宏观序列及可用滞后在旁边声明。任一项更改都会改变配置标识，结果会在旧行旁新增一行。其余内容见 [`RUN_LOG.md`](../RUN_LOG.md#running-your-own-configurations)。
+# 各阶段的训练预算和检查点清单位于 `case_studies/config/sdf/sdf.yaml`，本案例通过 `config/setup.yaml` 中的 `model_kwargs.sdf` 缩小其范围。宏观序列及其可用时间滞后也在该配置项旁声明。更改其中任一项都会改变配置标识，因此结果会登记为新的一行，旧行仍会保留。其余说明见 [`RUN_LOG.md`](../RUN_LOG.md#running-your-own-configurations)。
 
 # %% [markdown]
 # <a id="4-what-came-out"></a>

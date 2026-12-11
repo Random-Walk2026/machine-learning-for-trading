@@ -105,11 +105,11 @@ def test_the_tabular_dl_family_fits_two_models_and_the_catalog_separates_them() 
 
 def test_declaring_the_model_class_moves_no_training_identity() -> None:
     # 中文说明
-    # 目录中的这一列用于向读者说明模型，并不决定实际拟合的模型。
+    # 配置目录中的这一列向读者说明预设对应的模型。实际运行拟合了什么模型，不能以这一列为凭。
     #
-    # `computation` 整体参与哈希计算，因此只要有一个新键进入其中，所有注册表里已登记的每一条 GBM 和 TabM 记录都会获得新的标识，涉及的运行分别有 268 次和 54 次。两个运行器都只从预设中读取一组固定字段，两组字段都不含 `model_class`，因此这 268 次和 54 次运行都保留原标识。
+    # `computation` 整体参与哈希计算，因此如果这个键进入其中，所有注册表中已登记的 GBM 和 TabM 运行都会获得新的标识，分别涉及 268 次和 54 次运行。两个运行器各自从预设中读取一组固定的字段，两组都不含 `model_class`，所以这 268 次和 54 次运行都保留原有标识。
     #
-    # 这项测试防范的是字段放错层级，而非取值错误。预设中 `params` 下的所有内容都会传给估计器。`gbm.py` 将 `dict(config["params"])` 直接传给 `lgb.train`，`tabular_dl.py` 则将其展开到 `computation.model.params` 中。因此，如果将 `model_class` 的声明下移一层，既会改变标识，也会把它作为未知参数传给 LightGBM。
+    # 这项测试要防范的是字段放错层级。即使取值正确，放错层级也会出问题。预设中 `params` 下的所有内容都会传给估计器：`gbm.py` 将 `dict(config["params"])` 直接传给 `lgb.train`，`tabular_dl.py` 则将其中的参数展开到 `computation.model.params` 中。因此，如果将 `model_class` 的声明下移一层，既会改变运行标识，也会把它作为未知参数传给 LightGBM。
     """A catalog column is a statement to the reader, not a declaration of what was fitted.
 
     `computation` is hashed whole, so a key that reached it would reprice every registered GBM

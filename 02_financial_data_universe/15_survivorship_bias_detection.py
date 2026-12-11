@@ -248,7 +248,7 @@ panel = wiki.filter(
     (pl.col("timestamp").dt.date() >= window_start) & (pl.col("timestamp").dt.date() <= window_end)
 )
 
-# Universe = symbols quoted within the first month of the window.
+# 标的范围为窗口首月内有报价的证券。
 first_month = window_start + timedelta(days=30)
 universe = (
     panel.group_by("symbol")

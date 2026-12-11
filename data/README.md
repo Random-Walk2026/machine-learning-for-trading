@@ -83,23 +83,23 @@ df = load_etfs()
 ### 免费数据集（不需要 API 密钥）
 
 ```bash
-# 一次下载所有免费数据集大约需要 4.1 GB 和 12 分钟，其中
-# 公司特征数据集占 4.0 GB。若不含这份数据，整套约为 75 MB：
+# All free datasets at once: about 4.1 GB and 12 minutes, of which the
+# firm-characteristics dataset is 4.0 GB. Without it the whole set is ~75 MB:
 uv run python data/download_all.py --free-only
 uv run python data/download_all.py --free-only --skip-firm-characteristics
 
-# 单独下载各个数据集（从仓库根目录运行）
-uv run python data/etfs/market/download.py                           # 约 30 秒
-uv run python data/crypto/market/download.py                         # 约 10-15 分钟（见下方说明）
-uv run python data/factors/ff_download.py                     # 约 5 秒
-uv run python data/factors/aqr_download.py                    # 约 5 秒
-uv run python data/equities/firm_characteristics/download.py  # 约占用 4.0 GB 磁盘，是最大的免费数据集；下载并转换需要数分钟，视带宽而定
-uv run python data/futures/positioning/cot_download.py                    # 约 2-3 分钟（CFTC 交易者持仓报告）
+# Individual datasets (from repo root)
+uv run python data/etfs/market/download.py                           # ~30s
+uv run python data/crypto/market/download.py                         # ~10-15 min (see note)
+uv run python data/factors/ff_download.py                     # ~5s
+uv run python data/factors/aqr_download.py                    # ~5s
+uv run python data/equities/firm_characteristics/download.py  # ~4.0 GB on disk, largest free dataset by far; downloads + converts (minutes, bandwidth-dependent)
+uv run python data/futures/positioning/cot_download.py                    # ~2-3 min (CFTC CoT)
 ```
 
-**关于加密货币数据的下载时间。** 币安公开 API 每次请求最多返回 1,500 行，服务器响应约需 1 秒。下载 19 个标的、5 年的小时数据约需调用 API 700 次。下载器会并行发送请求（并发数 5），整个过程仍约需 10-15 分钟。这是币安服务器限制请求速率的结果。
+**关于加密货币数据的下载时间。** 币安公开 API 每次请求最多返回 1,500 行，服务器响应约需 1 秒。下载 19 个标的、5 年的小时数据约需调用 API 700 次。下载器会并行发送请求（并发数 5），整个过程仍约需 10-15 分钟。这是币安服务器限制请求速率的结果，并非程序故障。
 
-如果结果缺少某个标的，脚本会列出名称并以非零状态退出。再次运行会重新获取所有标的，并与磁盘上已有的数据合并，因此上次失败的标的有机会在第二次补全。最终状态依据合并后的数据决定，不仅看第二次请求中有哪些失败。传入 `--allow-partial` 可保留已获取的内容并以状态码 0 退出。
+如果结果缺少某个标的，脚本会列出名称并以非零状态退出。再次运行会重新获取所有标的，并与磁盘上已有的数据合并，因此上次失败的标的有机会在第二次补全。最终退出状态只取决于合并后的数据是否包含所有标的。传入 `--allow-partial` 可保留已获取的内容并以状态码 0 退出。
 
 <a id="free-api-key-required"></a>
 
@@ -238,7 +238,7 @@ from data import (
 # 所有加载器均支持筛选
 df = load_etfs(symbols=["SPY", "QQQ"], start_date="2020-01-01")
 
-# 期货使用 'products'，其他标的使用 'symbols'
+# 期货加载器的参数名是 'products'，这里不用 'symbols'。
 futures = load_cme_futures(products=["ES", "NQ"], start_date="2020-01-01")
 
 # 测试模式：限制为 N 个随机标的；固定随机种子可复现
@@ -253,7 +253,7 @@ df = load_etfs(max_symbols=15)
 
 ## API 密钥
 
-刚开始学习时不需要这些密钥。`cp .env.example .env` 和上表的免费数据集可直接下载。等相关章节要求使用需要密钥的来源时，再回到这里。
+入门时无须任何 API 密钥。运行 `cp .env.example .env` 后，即可按默认配置下载上表中的免费数据集。等读到某章需要使用带密钥的数据源时，再回到这里。
 
 <a id="no-sign-up-at-all"></a>
 

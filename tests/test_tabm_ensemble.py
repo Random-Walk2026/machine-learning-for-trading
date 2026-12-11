@@ -1,3 +1,9 @@
+# 中文说明
+# TabM 应当是集成模型，而原先发布的类在代数上等价于单个多层感知机（MLP）。
+#
+# 仓库中的两份 TabM 实现都将秩一适配器放在最后一次非线性变换**之后**，先平均输出，再针对平均值计算一项训练损失。给定共享主干的输出 ``h``，成员 ``i`` 计算 ``W_i @ (a_i * h)``，整个集成的均值因此等于 ``mean_i(W_i @ diag(a_i)) @ h + mean_i(b_i)``。也就是说，模型只有一个主干，输出等价于对该主干做一次线性读出。第 12 章描述了各成员会“向不同方向过拟合”，通过求平均来抵消各自的误差。只有一个有效成员时，这两种性质都不会出现。
+#
+# 已有的标识测试只核对参数名称、形状和数量，退化后的架构在这些方面都能满足要求。这里通过模型行为检验那些特征看不出的差异。即使将来有实现通过其他方式引入了同一缺陷，也能用这些测试判断，因为它们不依赖具体属性名称。
 """TabM has to be an ensemble, and the class that shipped was algebraically one MLP.
 
 Both copies of TabM in this repository put their rank-one adapters *after* the last
@@ -25,9 +31,7 @@ import torch
 
 from case_studies.utils.tabular_dl import TabMModel, _train_tabm_fold
 
-# n_members well above hidden_dim is what makes the rank test below decidable: a
-# collapsed ensemble's member outputs span at most hidden_dim dimensions however many
-# members it declares.
+# 令 n_members 远大于 hidden_dim，下方的秩检验才有判别力。不管退化的集成声称有多少成员，它的成员输出最多只能张成 hidden_dim 个维度。
 N_FEATURES = 6
 HIDDEN_DIM = 4
 N_MEMBERS = 12
@@ -35,6 +39,10 @@ N_INPUTS = 200
 
 
 class _CollapsedTabM(torch.nn.Module):
+    # 中文说明
+    # 在这里保留过去发布的错误架构，用以证明秩检验遇到它时确实会失败。
+    #
+    # 如果没有这个反例，下方的测试只是在断言某个整数足够大，无法证明不正确的实现会把这个数变小。
     """The architecture that shipped, kept so the rank test can be shown to fail on it.
 
     Without it, the test below would assert that some integer is large and prove nothing
@@ -60,6 +68,10 @@ class _CollapsedTabM(torch.nn.Module):
 
 
 def _member_output_rank(model: torch.nn.Module) -> tuple[int, np.ndarray]:
+    # 中文说明
+    # 对固定的一组输入样本，计算 k 个成员的输出实际张成的空间维数。
+    #
+    # 若各成员的输出都是对同一个宽度为 ``HIDDEN_DIM`` 的共享向量 ``h`` 作仿射读出，则这个矩阵的每一列都处在主干激活值的列空间中。不论 k 多大，矩阵秩最多都是 ``HIDDEN_DIM``。如果各成员代表不同的函数，这里的秩就是 k。
     """The dimension the k member outputs actually span, over a fixed input sample.
 
     If every member is an affine readout of one shared vector ``h`` of width
@@ -78,6 +90,10 @@ def _member_output_rank(model: torch.nn.Module) -> tuple[int, np.ndarray]:
 
 class TestTheEnsembleDoesNotCollapse:
     def test_the_members_are_not_affine_readouts_of_one_shared_vector(self) -> None:
+        # 中文说明
+        # 用秩来量化本文件希望防止的缺陷。
+        #
+        # 2026-10-15 实测，这里的 12 个成员对应的矩阵秩为 12；旧架构的秩为 4，而且其第四个奇异值已低至 7.9e-07。
         """The defect this file exists to prevent, as a rank.
 
         Measured 2026-10-15: rank 12 of 12 members here against rank 4 for the
@@ -99,6 +115,8 @@ class TestTheEnsembleDoesNotCollapse:
         assert rank == N_MEMBERS
 
     def test_the_architecture_that_shipped_fails_that_rank_test(self) -> None:
+        # 中文说明
+        # 反例自检，确认上面的断言确实能区分正确与错误实现。
         """The negative selftest: the assertion above is decidable, not decorative."""
         torch.manual_seed(0)
 
@@ -113,6 +131,10 @@ class TestTheEnsembleDoesNotCollapse:
 
 class TestEveryMemberIsTrained:
     def test_each_member_is_a_working_model_rather_than_a_term_in_an_average(self) -> None:
+        # 中文说明
+        # 只对平均输出计算一个损失，无法把各个成员分别训练好。
+        #
+        # 每个成员预测目标值的效果都应与集成整体大致相当，这才符合“k 个共享权重的模型”的含义。在这一折上，2026-10-15 的实测结果是：分别计算成员损失再取平均时，表现最差的成员误差约为集成误差的 1.5 倍；先平均输出再算单个损失时，该比值为 36 倍。两种方式下，集成本身的误差却十分接近，分别为 0.0357 和 0.0331，所以笔记本报告的每个主要指标都看不出模型已经退化。
         """One loss on the averaged output leaves the individual members unfit.
 
         Each member must predict the target about as well as the ensemble does, which is

@@ -1,3 +1,15 @@
+# 中文说明
+# 为测试输出目录生成最小结果夹具。
+#
+# 下游笔记本需要以下文件：
+# 1. results/*.json — 部分下游比较使用的旧格式文件
+# 2. run_log/registry.db — SQLite 注册库，case_study_insights、
+#    model_analysis 和回测笔记本通过 utils.case_study_analytics 查询该库
+# 3. results/causal_dml.json — 第 15 章的因果分析结果
+# 4. results/ch08_features.json, ch09_temporal.json — 第 08/09 章的摘要
+#
+# 所有夹具都使用符合模式要求的最小数据集。仅在相应文件尚不存在时写入
+# （上游实际运行的结果优先）。
 """Generate minimal results fixtures for test output directories.
 
 Downstream notebooks need:
@@ -26,10 +38,10 @@ from tests.fixture_registry import choose_reference_panel, panel_signature
 REPO_ROOT = Path(__file__).parent.parent.parent
 CS_ROOT = REPO_ROOT / "case_studies"
 
-# All model families in the pipeline
+# 流水线中的所有模型族
 FAMILIES = ["linear", "gbm", "tabular_dl", "deep_learning", "latent_factors", "causal_dml"]
 
-# Config names per family (representative). Linear has two so Ch26 can find lasso.
+# 各模型族的代表性配置名。线性模型族有两个配置，以便第 26 章能找到 lasso。
 FAMILY_CONFIGS = {
     "linear": ["ridge_a1.0", "lasso_a0.01"],
     "gbm": ["lgb_default_mse"],
@@ -39,14 +51,16 @@ FAMILY_CONFIGS = {
     "causal_dml": ["dml_linear"],
 }
 
-# Backtest stages (Ch16-19)
+# 回测阶段（第 16-19 章）
 BACKTEST_STAGES = ["signal", "allocation", "cost_sensitivity", "risk_overlay"]
 
-# Timestamp for all fixture entries
+# 所有夹具条目共用的时间戳
 FIXTURE_TS = "2026-01-01T00:00:00"
 
 
 def _linear_fixture(label: str) -> dict:
+    # 中文说明
+    # 最小的线性模型结果 JSON，刚好能满足下游对 `best_model` 的查询需求。
     """Minimal linear results JSON — just enough for downstream `best_model` lookups."""
     return {
         "case_study_id": "fixture",
@@ -73,6 +87,8 @@ def _linear_fixture(label: str) -> dict:
 
 
 def _gbm_fixture(label: str) -> dict:
+    # 中文说明
+    # 最小的 GBM 结果 JSON，刚好能满足下游对 `val_ic_mean` 的查询需求。
     """Minimal GBM results JSON — just enough for downstream `val_ic_mean` lookups."""
     return {
         "case_study_id": "fixture",
@@ -99,6 +115,8 @@ def _gbm_fixture(label: str) -> dict:
 
 
 def _tabular_dl_fixture(label: str) -> dict:
+    # 中文说明
+    # 最小的 TabDL 结果 JSON。
     """Minimal TabDL results JSON."""
     return {
         "case_study_id": "fixture",
@@ -120,11 +138,24 @@ def _tabular_dl_fixture(label: str) -> dict:
 
 
 def _make_hash(content: str) -> str:
+    # 中文说明
+    # 用于夹具数据的 12 字符确定性哈希值。
     """Deterministic 12-char hash for fixture data."""
     return hashlib.sha256(content.encode()).hexdigest()[:12]
 
 
 def _migrate_long_to_wide(db_path: Path) -> None:
+    # 中文说明
+    # 将 registry.db 的指标表从长格式（指标/值对）
+    # 迁移到宽格式（每个指标一列）。
+    #
+    # 旧版中间产物使用 EAV 形式的表：
+    #   fold_metrics(prediction_hash, fold_id, metric, value, computed_at)
+    #   backtest_metrics(backtest_hash, metric, value, detail_json, computed_at)
+    #
+    # 生产代码要求使用宽表：
+    #   fold_metrics(prediction_hash, fold_id, computed_at, ic, ic_std, rmse, ...)
+    #   backtest_metrics(backtest_hash, computed_at, sharpe, sortino, ...)
     """Migrate registry.db metric tables from long format (metric/value pairs)
     to wide format (one column per metric).
 
@@ -138,7 +169,7 @@ def _migrate_long_to_wide(db_path: Path) -> None:
     """
     db = sqlite3.connect(str(db_path))
 
-    # --- Migrate prediction_metrics ---
+    # --- 迁移 prediction_metrics ---
     pm_cols = {r[1] for r in db.execute("PRAGMA table_info(prediction_metrics)").fetchall()}
     if "metric" in pm_cols and "ic_mean" not in pm_cols:
         rows = db.execute(
@@ -187,7 +218,7 @@ def _migrate_long_to_wide(db_path: Path) -> None:
                 values,
             )
 
-    # --- Migrate fold_metrics ---
+    # --- 迁移 fold_metrics ---
     fm_cols = {r[1] for r in db.execute("PRAGMA table_info(fold_metrics)").fetchall()}
     if "metric" in fm_cols and "ic" not in fm_cols:
         rows = db.execute(
@@ -205,7 +236,7 @@ def _migrate_long_to_wide(db_path: Path) -> None:
                 PRIMARY KEY (prediction_hash, fold_id)
             )
         """)
-        # Pivot long → wide
+        # 透视转换：长表 → 宽表
         wide = {}
         for pred_hash, fold_id, metric, value, computed_at in rows:
             key = (pred_hash, fold_id)
@@ -237,7 +268,7 @@ def _migrate_long_to_wide(db_path: Path) -> None:
                 f"INSERT OR IGNORE INTO fold_metrics ({col_names}) VALUES ({placeholders})", values
             )
 
-    # --- Migrate backtest_metrics ---
+    # --- 迁移 backtest_metrics ---
     bm_cols = {r[1] for r in db.execute("PRAGMA table_info(backtest_metrics)").fetchall()}
     if "metric" in bm_cols and "sharpe" not in bm_cols:
         rows = db.execute(
@@ -255,7 +286,7 @@ def _migrate_long_to_wide(db_path: Path) -> None:
                 num_trades REAL, total_commission REAL, total_slippage REAL, avg_turnover REAL
             )
         """)
-        # Pivot long → wide
+        # 透视转换：长表 → 宽表
         wide = {}
         for b_hash, metric, value, computed_at in rows:
             if b_hash not in wide:
@@ -294,7 +325,7 @@ def _migrate_long_to_wide(db_path: Path) -> None:
                 values,
             )
 
-    # --- Migrate backtest_fold_metrics (if long format) ---
+    # --- 迁移 backtest_fold_metrics（如果采用长格式）---
     bfm_cols = {r[1] for r in db.execute("PRAGMA table_info(backtest_fold_metrics)").fetchall()}
     if "metric" in bfm_cols and "sharpe" not in bfm_cols:
         rows = db.execute(
@@ -317,6 +348,14 @@ def _migrate_long_to_wide(db_path: Path) -> None:
 
 
 def _add_cohort_metrics_table(db_path: Path) -> None:
+    # 中文说明
+    # 向现有的 test-data 注册库添加
+    # cohort_metrics + backtest_paired_metrics。
+    #
+    # 表结构与 case_studies/utils/registry/store.py 中的定义一致。两张表
+    # 最初都为空。读取方使用 LEFT JOIN / fetchall→pl.DataFrame，因此
+    # 空表也能满足 CI 的需要。实际数据由 scripts/backfill_cohort_metrics.py
+    # 和 01_aggregate_synthesis 中填充配对指标的程序回填。
     """Add cohort_metrics + backtest_paired_metrics to an existing test-data
     registry.
 
@@ -393,6 +432,19 @@ def _add_cohort_metrics_table(db_path: Path) -> None:
 
 
 def _upgrade_seeded_registry(cs_dir: Path) -> None:
+    # 中文说明
+    # 将从 test-data 复制的注册库升级到标准模式和当前标识版本。
+    #
+    # 生产代码使用 `_open_registry` 打开任何注册库：遇到旧库时，先迁移，
+    # 再执行 REGISTRY_SCHEMA_SQL，最后声明不确定性指标列。因此，随附注册库
+    # 缺少的表和列由实际运行时使用的同一套代码补齐，
+    # 无需另写一份可能与之偏离的代码。
+    #
+    # 模式本身无法补齐的是数据值。在引入
+    # `identity_version` 之前写入的注册库中，该列为 NULL，目录会将其识别为“旧版”，
+    # 因此始终不会判为完整，而且库中连一条覆盖记录也没有。这里仅为缺少相应数据的行
+    # 回填这两项内容，已经记录标识的行
+    # 保持原样。
     """Bring a registry copied out of test-data up to the canonical schema and identity.
 
     `_open_registry` is the function production uses to open any registry: it migrates
@@ -423,9 +475,9 @@ def _upgrade_seeded_registry(cs_dir: Path) -> None:
                GROUP BY p.prediction_hash"""
         ).fetchall()
         for p_hash, n_folds in uncovered:
-            # n_folds_expected must equal the fold_metrics rows actually present: the
-            # catalog compares the two, so a constant here would mark a row incomplete
-            # for the opposite reason.
+            # n_folds_expected 必须等于 fold_metrics 的实际行数。
+            # 目录会比较这两个数，因此在这里写死一个常量，反而会因两者不符
+            # 而把记录标为不完整。
             db.execute(
                 """INSERT OR IGNORE INTO prediction_coverage
                    (prediction_hash, expected_key_digest, actual_key_digest,
@@ -447,12 +499,12 @@ def _upgrade_seeded_registry(cs_dir: Path) -> None:
                     n_folds,
                     n_folds,
                     json.dumps({"symbol": "String", "timestamp": "Date"}),
-                    # Empty, not NULL: prediction_coverage.artifact_digest is NOT NULL, and
-                    # under INSERT OR IGNORE a NULL silently drops the whole row rather
-                    # than raising - which is how the first version of this wrote zero
-                    # coverage rows and still passed a test asserting 23 of them.
-                    # `results.py:419` guards with `if recorded_digest:`, so "" reads as
-                    # "not recorded, backfill it" until the pass below fills it in.
+                    # 这里使用空字符串，不使用 NULL：prediction_coverage.artifact_digest 受 NOT NULL 约束，
+                    # 在 INSERT OR IGNORE 下，NULL 会导致整行被静默忽略，
+                    # 不会抛出异常。因此，初版代码一条覆盖记录也没写入，
+                    # 却仍通过了断言应有 23 条覆盖记录的测试。
+                    # `results.py:419` 使用 `if recorded_digest:` 判断，因此 "" 表示
+                    # “尚未记录，需要回填”，直到下方的处理步骤将其填入。
                     "",
                     "complete",
                 ),
@@ -463,6 +515,13 @@ def _upgrade_seeded_registry(cs_dir: Path) -> None:
 
 
 def _seed_registry_db(cs_dir: Path, cs_id: str, primary_label: str) -> None:
+    # 中文说明
+    # 创建最小的 registry.db，其中包含所有模型族和阶段的条目。
+    #
+    # 模式来自生产代码使用的 `_open_registry` 函数，因此始终与
+    # 标准模式一致。
+    # 创建的条目可供 utils.case_study_analytics 和 utils.model_analysis
+    # 查询，查询时不会崩溃。
     """Create a minimal registry.db with entries for all families and stages.
 
     The schema comes from `_open_registry`, the function production uses, so it cannot
@@ -486,9 +545,9 @@ def _seed_registry_db(cs_dir: Path, cs_id: str, primary_label: str) -> None:
             }
             _db.close()
 
-            # Core schema check: training_runs must have training_hash
+            # 检查核心模式：training_runs 必须包含 training_hash
             has_core = "training_hash" in cols
-            # Wide-format metric check
+            # 检查指标是否采用宽格式
             bm_wide = "sharpe" in bm_cols
             fm_wide = "ic" in fm_cols
             pm_wide = "ic_mean" in pm_cols
@@ -499,17 +558,17 @@ def _seed_registry_db(cs_dir: Path, cs_id: str, primary_label: str) -> None:
             )
 
             if has_core and has_all_tables and bm_wide and fm_wide and pm_wide:
-                # NOT a return. "Fully current" here is five hand-picked columns, and
-                # every one of the nine registries shipped in test-data satisfies all
-                # five while missing thirteen tables and two columns. Returning on that
-                # check is why #893's first fix changed nothing: the canonical DDL below
-                # is only reached when no registry was copied in, which is not the path
-                # conftest takes. Bring the copied registry up to schema instead.
+                # 此处不能直接返回。这里所谓的“完全是最新版”只检查五个手工选定的列，
+                # 而 test-data 随附的九个注册库全部满足这五项条件，
+                # 却各缺十三张表和两列。检查一通过就返回，正是 #893 的首次修复
+                # 没有产生任何效果的原因：只有未复制注册库时才会执行下方的标准 DDL，
+                # 而 conftest 走的并非这条路径。
+                # 应先将复制来的注册库升级到标准模式。
                 _upgrade_seeded_registry(cs_dir)
                 return
 
-            # Schema present but missing cohort_metrics — add it without
-            # rebuilding the entire registry (preserves seeded rows).
+            # 已有模式，但缺少 cohort_metrics。直接添加该表，
+            # 无需重建整个注册库（保留预置行）。
             if has_core and "cohort_metrics" not in tables:
                 _add_cohort_metrics_table(db_path)
                 tables.add("cohort_metrics")
@@ -522,26 +581,26 @@ def _seed_registry_db(cs_dir: Path, cs_id: str, primary_label: str) -> None:
                     return
 
             if not has_core:
-                # Legacy schema (run_id instead of training_hash) — must rebuild
+                # 旧版模式（使用 run_id 而非 training_hash），必须重建
                 db_path.unlink()
             else:
-                # Core schema OK but metrics need migration
+                # 核心模式正常，但指标需要迁移
                 if not bm_wide or not fm_wide or not pm_wide:
                     _migrate_long_to_wide(db_path)
-                # Fall through to seed missing entries
+                # 继续向下执行，补齐缺失的条目
         except Exception:
             db_path.unlink(missing_ok=True)
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     db = _open_registry(cs_dir)
-    # The canonical schema itself, not a restatement of it. This block used to repeat
-    # nine CREATE TABLE statements under a docstring promising they matched
-    # REGISTRY_SCHEMA_SQL "exactly", with nothing checking that promise. They had
-    # drifted by thirteen tables - every research-boundary table, prediction_coverage
-    # among them - and by training_runs.identity_version, so a notebook on the research
-    # API resolved an empty catalog from a fixture that looked fully populated (#893).
+    # 直接使用标准模式本身，无需重新定义。这段代码过去重复写了
+    # 九条 CREATE TABLE 语句，文档字符串声称它们与
+    # REGISTRY_SCHEMA_SQL“完全一致”，却没有任何检查来验证这一点。实际上，
+    # 这里已经缺了十三张表，涵盖研究接口边界上的所有表，包括 prediction_coverage，
+    # 还缺少 training_runs.identity_version。因此，笔记本通过研究 API
+    # 从一个看似已填满数据的夹具中解析出的却是空目录（#893）。
 
-    # IC values per family (realistic ordering: gbm > linear > dl > others)
+    # 各模型族的 IC 值（符合实际的排序：gbm > linear > dl > 其他模型族）
     ic_values = {
         "linear": 0.018,
         "gbm": 0.025,
@@ -551,14 +610,14 @@ def _seed_registry_db(cs_dir: Path, cs_id: str, primary_label: str) -> None:
         "causal_dml": 0.012,
     }
 
-    # Insert training runs + prediction sets + metrics per family/config.
-    # Also insert for ALL labels (not just primary) so Ch26 notebooks
-    # can find specific config+label combos like lasso/fwd_ret_1d.
+    # 为每个模型族与配置的组合插入训练运行记录、预测集和指标。
+    # 为所有标签都插入记录，而不局限于主标签，以便第 26 章的笔记本
+    # 能找到 lasso/fwd_ret_1d 这样的特定配置与标签组合。
     best_pred_hash = None
     best_ic = -1.0
     all_labels = [primary_label]
 
-    # Get variant labels from setup.yaml
+    # 从 setup.yaml 获取变体标签
     setup_path = CS_ROOT / cs_id / "config" / "setup.yaml"
     if setup_path.exists():
         setup = yaml.safe_load(setup_path.read_text())
@@ -592,11 +651,11 @@ def _seed_registry_db(cs_dir: Path, cs_id: str, primary_label: str) -> None:
                         FIXTURE_TS,
                         "fixture",
                         "fixture",
-                        # Without this the catalog resolves every seeded row as "legacy"
-                        # and therefore incomplete, so a notebook that filters on the
-                        # current identity sees nothing. Reading IDENTITY_VERSION rather
-                        # than writing 3 means the fixture follows the next bump instead
-                        # of silently going legacy again the day it lands.
+                        # 缺少这个值时，目录会将所有预置行识别为“旧版”，
+                        # 进而判为不完整，因此按当前标识版本筛选的
+                        # 笔记本将查不到任何记录。这里读取 IDENTITY_VERSION，
+                        # 而不写死为 3，这样下次版本升级时夹具也会随之更新，
+                        # 不会在新版本生效当天又悄然变成旧版。
                         IDENTITY_VERSION,
                         "canonical",
                     ),
@@ -613,7 +672,7 @@ def _seed_registry_db(cs_dir: Path, cs_id: str, primary_label: str) -> None:
                        VALUES (?,?,?,?,?,?)""",
                     (p_hash, FIXTURE_TS, ic, ic * 0.3, ic / (ic * 0.3), 2),
                 )
-                # Fold metrics (2 folds) — wide format matching production schema
+                # 各折指标（2 折），采用与生产模式一致的宽格式
                 for fold_id in range(2):
                     fold_ic = ic + (0.002 if fold_id == 0 else -0.002)
                     db.execute(
@@ -632,13 +691,13 @@ def _seed_registry_db(cs_dir: Path, cs_id: str, primary_label: str) -> None:
                         ),
                     )
 
-                # `complete` is a conjunction (research/catalog.py:308-313): current
-                # identity, a coverage row saying complete, a prediction_metrics row,
-                # fold_metrics matching n_folds_expected, and the artifact on disk. The
-                # fixture supplied three of the five, so every row read as partial. The
-                # two fold_metrics rows above are what n_folds_expected must equal; the
-                # digest is filled by _backfill_all_prediction_parquets, which writes
-                # the artifact.
+                # `complete` 要求同时满足以下条件（research/catalog.py:308-313）：标识版本为当前版本，
+                # 有一条标为完整的覆盖记录，有一条 prediction_metrics 记录，
+                # fold_metrics 的行数与 n_folds_expected 一致，且磁盘上存在产物。
+                # 夹具之前只满足五项中的三项，因此每条记录都被判为部分完整。
+                # n_folds_expected 必须等于上面 fold_metrics 的行数，即两行。
+                # 摘要由写入产物的 _backfill_all_prediction_parquets
+                # 填入。
                 db.execute(
                     """INSERT OR IGNORE INTO prediction_coverage
                        (prediction_hash, expected_key_digest, actual_key_digest,
@@ -660,12 +719,12 @@ def _seed_registry_db(cs_dir: Path, cs_id: str, primary_label: str) -> None:
                         2,
                         2,
                         json.dumps({"symbol": "String", "timestamp": "Date"}),
-                        # Empty, not NULL: prediction_coverage.artifact_digest is NOT NULL, and
-                        # under INSERT OR IGNORE a NULL silently drops the whole row rather
-                        # than raising - which is how the first version of this wrote zero
-                        # coverage rows and still passed a test asserting 23 of them.
-                        # `results.py:419` guards with `if recorded_digest:`, so "" reads as
-                        # "not recorded, backfill it" until the pass below fills it in.
+                        # 这里使用空字符串，不使用 NULL：prediction_coverage.artifact_digest 受 NOT NULL 约束，
+                        # 在 INSERT OR IGNORE 下，NULL 会导致整行被静默忽略，
+                        # 不会抛出异常。因此，初版代码一条覆盖记录也没写入，
+                        # 却仍通过了断言应有 23 条覆盖记录的测试。
+                        # `results.py:419` 使用 `if recorded_digest:` 判断，因此 "" 表示
+                        # “尚未记录，需要回填”，直到下方的处理步骤将其填入。
                         "",
                         "complete",
                     ),
@@ -675,7 +734,7 @@ def _seed_registry_db(cs_dir: Path, cs_id: str, primary_label: str) -> None:
                     best_ic = ic
                     best_pred_hash = p_hash
 
-    # Insert backtest runs for each stage (using best model's prediction)
+    # 为每个阶段插入回测运行记录（使用最佳模型的预测）
     if best_pred_hash:
         sharpe_by_stage = {
             "signal": 0.8,
@@ -723,14 +782,22 @@ def _seed_registry_db(cs_dir: Path, cs_id: str, primary_label: str) -> None:
     db.commit()
     db.close()
 
-    # Create synthetic prediction parquets for ALL prediction_hashes in the
-    # registry (both fixture-generated and sampled-from-production). Uses real
-    # symbols from setup.yaml and dates spanning the holdout boundary so backtest
-    # notebooks can run (results are garbage but the pipeline completes).
+    # 为注册库中的所有 prediction_hashes 创建合成预测 Parquet 文件
+    # （包括夹具生成的和从生产环境抽样得到的）。使用 setup.yaml 中的真实
+    # 资产代码和横跨留出集边界的日期，使回测笔记本能够运行
+    # （结果没有实际意义，但流水线可以执行完毕）。
     _backfill_all_prediction_parquets(cs_dir, cs_id)
 
 
 def _backfill_all_backtest_artifacts(cs_dir: Path) -> None:
+    # 中文说明
+    # 为每条 backtest_runs 记录生成合成的 daily_returns.parquet。
+    #
+    # 创建 `run_log/backtest/{hash}/daily_returns.parquet`，其中包含一小段
+    # Float64 类型的日收益率序列。这样，解析回测哈希并读取对应日收益率产物的笔记本
+    # （如 17_portfolio_construction/01_portfolio_metrics）
+    # 就有文件可加载。序列值是有界随机噪声，CI 只要求
+    # 流水线执行完毕，无需复现生产环境的策略表现。
     """Generate synthetic daily_returns.parquet for every backtest_runs entry.
 
     Creates `run_log/backtest/{hash}/daily_returns.parquet` with a small daily
@@ -783,6 +850,26 @@ def _backfill_all_backtest_artifacts(cs_dir: Path) -> None:
 
 
 def _redescribe_backtest_digests(db_path: Path, bt_root: Path) -> None:
+    # 中文说明
+    # 让 backtest_runs 每一行的摘要映射都反映磁盘上的实际产物。
+    #
+    # 从生产环境抽样的行保留了生产代码写入的摘要映射，其中列有六个文件，
+    # 包括 `equity.parquet` 和 `weights.parquet`。夹具只含其中一个文件，
+    # 而且是合成的，因此连这个文件的内容哈希也与记录值不符。
+    # `BacktestResult.completeness` 遍历该映射，报告遇到的第一个缺失文件，
+    # 因而每个抽样得到的回测都会被判为不完整。
+    #
+    # 只有笔记本请求检查完整性时，这个问题才会暴露。此时 `_complete_only`
+    # 会剔除整组候选，`resolve_field_members` 随即报告，已声明的标签
+    # 没有可参与排名的验证集回测。运行看起来尚未完成，实际问题却是
+    # 夹具记录描述了一些夹具从未包含的产物。
+    # sp500_equity_option_analytics 的 17_costs 和 20_strategy_analysis
+    # 就是这样失败的。
+    #
+    # 因此，这里根据磁盘上的实际文件重写映射，摘要计算方式与检查程序一致。
+    # 这样，CI 仍会测试摘要验证分支，不会让所有夹具行都走旧版的 NULL 回退路径，
+    # 也遵循了这个预置程序其余部分的规则：
+    # 夹具记录应描述夹具实际包含的内容。
     """Make every backtest_runs row's digest map describe the artifacts on disk.
 
     The rows sampled from production carry the digest map production wrote - six
@@ -836,18 +923,38 @@ def _redescribe_backtest_digests(db_path: Path, bt_root: Path) -> None:
         db.close()
 
 
-# The identifier a prediction artifact names its assets with. `symbol` everywhere
-# except cme_futures, which uses `product`; the older test-data vintages also carry
-# `entity` and `ticker`. Resolved from the frame rather than declared per case study
-# so a reference panel can be read whichever convention wrote it.
+# 预测产物用来标识资产的列。除 cme_futures 使用 `product` 外，
+# 其他案例都使用 `symbol`。较早版本的 test-data 中还可见
+# `entity` 和 `ticker`。直接从数据框识别该列，无需按案例逐一声明，
+# 这样无论写入时使用哪种命名约定，都能读取参考面板。
 ENTITY_COLUMN_CANDIDATES = ("symbol", "product", "entity", "ticker")
 
-# Distinct dates a seeded artifact carries. Matches the fabricated grid's budget:
-# a reference panel is adopted for its keys, not for its length.
+# 预置产物中不同日期的数量。该数量与合成网格的日期预算一致：
+# 采用参考面板是为了复用它的键，无需沿用它的长度。
 SEEDED_DATE_BUDGET = 60
 
 
 def _reference_panels(cs_dir: Path, hash_rows: list, survives, _pl) -> dict:
+    # 中文说明
+    # 每个 (split, label) 组合使用一个键与目标值面板，取自原样保留的产物。
+    #
+    # 选择产物时，优先选取组内最多未改动产物共用的面板，
+    # 如有并列则选较大的面板，再并列则选哈希值最小的产物。每次重新生成时
+    # 都必须得到相同选择。在组内已有产物共用的面板上预置数据，
+    # 新生成的数据集才能与复制来的数据集连接，
+    # 而不只是相互连接。
+    #
+    # 面板必须来自真实数据。过去，如果某组没有真实面板，对应标签的全部数据
+    # 就会回退到 ``_weekday_grid``。它在整个窗口内生成大约六十个*日期*，
+    # 相邻日期约隔八个工作日。这样的网格无法承载 8H 标签，
+    # 13_backtest 因此在 CI 中拒绝了它，报错为“决策间隔 [9 天, 10 天, 12 天]
+    # 与预测期 8H 不符”。同一案例明明有四个使用正确的 8 小时间隔网格的真实产物，
+    # 却都没有用上。现在预置过程会保留磁盘上的每个产物，因此只要组内有自己的产物，
+    # 就能在真实面板上预置数据。
+    #
+    # 按 ``SEEDED_DATE_BUDGET`` 规定的数量对日期进行子采样。所取日期属于参考面板
+    # 自身的日期集合，而注册库已将这些日期限定在相应数据划分的窗口内，
+    # 因此合成网格所强制执行的划分边界仍然有效。
     """One key/target panel per (split, label), taken from an artifact left in place.
 
     Which artifact: the panel that the most untouched artifacts in the group already
@@ -894,6 +1001,14 @@ def _reference_panels(cs_dir: Path, hash_rows: list, survives, _pl) -> dict:
 
 
 def _intraday_split_skeleton(panels: dict, split, _pl):
+    # 中文说明
+    # 取自同一数据划分中另一标签的参考面板，仅含键和折号。
+    #
+    # 仅当该案例已有面板的时间点等间隔分布且间隔短于一天时，
+    # 才返回此面板。对于日频案例，合成的工作日网格可以作为合理的替代，
+    # 不同标签也完全可以使用不同的网格。对于日内案例，工作日网格
+    # 根本无法替代真实网格，而且决策时间由案例本身决定，
+    # 与具体标签无关。
     """A reference panel from another label of the same split, keys and folds only.
 
     Returned only when the panels this case study has are evenly spaced below a
@@ -919,6 +1034,18 @@ def _intraday_split_skeleton(panels: dict, split, _pl):
 
 
 def _subsampled_panel(frame, entity: str, _pl):
+    # 中文说明
+    # 将参考产物精简到标准预置列，并按日期预算取样。
+    #
+    # 保留参考产物自身的时间戳和标识符数据类型：预置产物必须与参考产物
+    # 精确连接，转换任意一侧连接键的类型都可能导致所有行
+    # 被静默丢弃。标识符也沿用参考产物的列名。
+    # 过去这里误以为“cme_futures 注册的是 ``product``”，
+    # 因此将标识符重命名为各案例自己的 ``entity_col``。实际情况是，
+    # 九个标准注册库中的每个预测产物都以 ``symbol`` 为键，cme_futures 也不例外。
+    # 在该案例中，这一列保存期货品种的根代码，标签则将这些代码存放在 ``product`` 列中。
+    # 重命名使夹具与 `07_conformal_position_sizing` 彼此一致，
+    # 却与所有注册库都不一致。
     """A reference artifact reduced to the canonical seeded columns and date budget.
 
     Keeps the reference's own timestamp and identifier dtypes: a seeded artifact has
@@ -932,27 +1059,27 @@ def _subsampled_panel(frame, entity: str, _pl):
     other and with no registry.
     """
     dates = frame["timestamp"].unique().sort()
-    # A stride is fine on a daily reference, whose own gaps are already uneven
-    # across weekends, and it keeps the seeded panel spanning the whole window.
-    # It is wrong on an evenly spaced INTRADAY reference: crypto_perps_funding
-    # decides every 8 hours, 1956 times, so a stride of 1956 // 60 hands the
-    # seeded sets decisions 10 days 16 hours apart and 13_backtest rejects them
-    # against a horizon of 8H. Nothing about the panel is recoverable after that
-    # - the spacing IS the thing being checked - so a sub-daily reference keeps a
-    # contiguous run at its native spacing instead. Ending at the reference's own
-    # last decision is what the stride already aimed at, and the run stays inside
-    # the split window because every date in it is the reference's own.
+    # 日频参考面板可以按固定步长取样，因为周末本来就会使时间间隔不等，
+    # 而且这种取样方式能让预置面板覆盖整个窗口。
+    # 但对等间隔的日内参考面板，这种做法是错误的：crypto_perps_funding
+    # 每 8 小时决策一次，共 1956 次，按 1956 // 60 的步长取样，
+    # 预置集中的决策间隔就变成 10 天 16 小时，13_backtest 会因其与
+    # 8H 预测期不符而拒绝这些数据。到这一步，面板已无法补救，
+    # 因为要检查的正是时间间隔。因此，对频率高于日频的参考面板，
+    # 保留一段按原始间隔排列的连续数据。让这段数据结束于参考面板的最后一次决策，
+    # 也是原先按步长取样想达到的目的。由于每个日期都来自参考面板本身，
+    # 整段数据仍位于对应划分的窗口内。
     from datetime import timedelta
 
-    # The SMALLEST gap, not the only gap: a panel already sliced per fold carries a
-    # jump between folds, and requiring a single distinct gap would reject exactly
-    # the intraday panels this exists to recognise.
+    # 取最小间隔，不要求所有间隔相同：已经按折切分的面板在折与折之间
+    # 会有时间跳跃。若要求只出现一种间隔，恰好会排除这里
+    # 要识别的日内面板。
     gaps = dates.diff().drop_nulls() if dates.len() > 1 else None
     evenly_spaced_intraday = gaps is not None and gaps.min() < timedelta(days=1)
     if evenly_spaced_intraday:
-        # Per fold, not across the panel. A flat tail lands entirely inside the
-        # last fold and the seeded set comes back with n_folds=1, which
-        # expanding-window conformal calibration refuses outright.
+        # 按折分别取尾部数据。如果直接取整个面板的尾部，所有数据都会落在
+        # 最后一折，预置集就成了 n_folds=1，
+        # 扩展窗口共形校准会直接拒绝这样的数据集。
         fold_col = next((c for c in ("fold", "fold_id") if c in frame.columns), None)
         if fold_col is None:
             kept = dates.tail(SEEDED_DATE_BUDGET)
@@ -975,8 +1102,8 @@ def _subsampled_panel(frame, entity: str, _pl):
     if "fold" in panel.columns:
         fold = _pl.col("fold")
     else:
-        # Mirrors the fabricated grid: folds partition dates, never rows, or every
-        # symbol lands in one fold and per-symbol conformal calibration breaks.
+        # 与合成网格一致：按日期划分各折，不能按行划分，否则每个资产代码
+        # 都只会出现在一折中，导致无法按资产分别进行共形校准。
         fold = (
             _pl.col("timestamp")
             .rank("dense")
@@ -991,17 +1118,35 @@ def _subsampled_panel(frame, entity: str, _pl):
         fold.alias("fold"),
         _pl.col("actual"),
     ]
-    # A reference artifact of a classification label carries the continuous
-    # evaluation target beside the class one. Dropping it here would leave the
-    # seeded sets of that group to invent a replacement for a column the group
-    # already has, and two members of one group would then disagree about what the
-    # realized return was.
+    # 分类标签的参考产物除了类别目标，还包含连续型评估目标。
+    # 如果在这里丢弃连续目标，组内的预置集就得为组内已有的一列
+    # 另造替代值，结果同一组中的两个成员
+    # 会对同一笔实际收益率给出不同的值。
     if "eval_actual" in panel.columns:
         columns.append(_pl.col("eval_actual"))
     return panel.select(columns)
 
 
 def _label_artifact_panel(cs_dir: Path, label: str, window, n_folds: int, _pl):
+    # 中文说明
+    # 从夹具自身的标签产物中提取键与目标值面板。
+    #
+    # 这是使用合成网格前的最后一个选择，对组内领先者尤其重要。
+    # `sample_registry_for_tests` 只对注册库的行抽样，不复制预测产物，因此，如果标签所在组
+    # 在磁盘上没有产物，就曾经无从提取面板，只能对占位资产代码使用
+    # `_weekday_grid`，并随机生成 `actual`。重放笔记本按哈希锁定该组领先者后，
+    # 直到下游数个阶段以外，才因与真实价格的相关性未达到 >0.99 的门槛
+    # 而失败，报错位置远离此处。
+    #
+    # 标签产物就是合适的数据源，而且夹具中已经有了。它的
+    # (entity, timestamp) 键正是每个笔记本用来连接数据的键，标签列则保存
+    # 这些笔记本要检查的实际值。该值由阶段 02 根据夹具自身的价格计算，
+    # 因此这种构造方式本身就能满足相关性要求。这正是关于缺少组内领先者的
+    # 警告注释所要求的做法。若复制生产产物，只要上游重新生成任何数据，
+    # 副本就会过时。
+    #
+    # 如果产物不存在、没有可用的键，或在相应数据划分的窗口内没有数据，
+    # 则返回 None。这些情况仍由合成网格处理。
     """A key/target panel taken from the fixture's own label artifact.
 
     The last resort before the fabricated grid, and the one that matters for a cohort
@@ -1042,39 +1187,39 @@ def _label_artifact_panel(cs_dir: Path, label: str, window, n_folds: int, _pl):
     if frame.is_empty():
         return None
 
-    # Daily or coarser only. `_subsampled_panel` keeps a contiguous run at native spacing
-    # for a sub-daily panel - it has to, because a stride hands an 8H label decisions ten
-    # days apart and `13_backtest` rejects them against its horizon. On a minute-bar label
-    # that run is sixty consecutive minutes: measured on nasdaq100_microstructure, every
-    # seeded set collapsed to 2021-06-15 14:44 through 15:43, one hour of a one-year
-    # window, and every configuration in the sweep then scored the same Sharpe -
-    # `14_backtest` failed at `hist(..., bins=30)` with "Too many bins for data range".
-    # The fabricated grid spans the window instead, which is what an intraday case study
-    # is better served by until this can subsample a sub-daily label without breaking its
-    # spacing.
+    # 仅适用于日频或更低频率。对于频率高于日频的面板，`_subsampled_panel` 必须
+    # 按原始间隔保留一段连续数据，因为按步长抽样会使 8H 标签的决策相隔十天，
+    # `13_backtest` 会因其与预测期不符而拒绝这些决策。对于分钟 K 线标签，
+    # 这段数据只有连续六十分钟。在 nasdaq100_microstructure 上实测，所有预置集
+    # 都缩减到了 2021-06-15 14:44 至 15:43，仅占一年窗口中的一小时，
+    # 于是参数扫描中的每种配置都得到相同的夏普比率，
+    # `14_backtest` 在执行 `hist(..., bins=30)` 时失败，报错为“相对于数据范围，分箱数过多”。
+    # 合成网格则覆盖整个窗口。在这里能够对日内标签进行子采样
+    # 且不破坏其时间间隔之前，使用合成网格
+    # 更适合日内案例。
     stamps = frame.get_column("timestamp").unique().sort()
     if stamps.len() > 1:
         gaps = stamps.diff().drop_nulls()
         if gaps.len() and gaps.min() < timedelta(days=1):
             return None
-    # `actual` is the label's own realized value, so nothing is redrawn: this is the
-    # target the pinning notebook expects to find, not a stand-in for it.
+    # `actual` 就是标签本身的实际值，因此无需重新抽样：这正是按哈希锁定预测的
+    # 笔记本期望找到的目标值，无需使用替代值。
     frame = frame.select(
         _pl.col(entity),
         _pl.col("timestamp"),
         _pl.col(label).alias("actual"),
     ).sort("timestamp", entity)
     panel = _subsampled_panel(frame, entity, _pl)
-    # `_subsampled_panel` defaults a frame with no fold column to two folds. The registry
-    # row says how many the run declared, and an artifact carrying fewer fails the same
-    # check a wrong fold count does, so the assignment is redone here on the dates that
-    # survived - contiguous blocks, one per fold, floored with the last absorbing the
-    # remainder, exactly as the fabricated grid does it.
+    # `_subsampled_panel` 默认将没有折号列的数据框划分为两折。注册库记录给出
+    # 该次运行声明的折数。产物的折数偏少，同样无法通过折数一致性检查，
+    # 因此这里对保留下来的日期重新分折：
+    # 按连续日期分块，每折一块，块大小向下取整，余下的日期并入最后一块，
+    # 与合成网格的做法完全一致。
     kept = panel["timestamp"].unique()
     block = max(1, kept.len() // max(1, n_folds))
-    # Ranked rather than mapped through a dict: a Python datetime round-trips as
-    # microsecond-precision and `replace_strict` refuses to match it against a
-    # millisecond column, which is what every intraday case study stores.
+    # 使用排名而不通过字典映射：Python datetime 往返转换后为微秒精度，
+    # `replace_strict` 无法将它与毫秒精度的列匹配，
+    # 而所有日内案例存储的都是毫秒精度的列。
     return panel.with_columns(
         _pl.col("timestamp")
         .rank("dense")
@@ -1087,6 +1232,38 @@ def _label_artifact_panel(cs_dir: Path, label: str, window, n_folds: int, _pl):
 
 
 def _normalize_prediction_timestamp_zone(cs_dir: Path) -> None:
+    # 中文说明
+    # 将一个案例中各预测产物的时区统一为其标签使用的时区。
+    #
+    # `_subsampled_panel` 保留每个参考产物本身的数据类型，并说明了原因：
+    # 预置集必须能与参考产物精确连接，转换任意一侧连接键的类型，
+    # 都会悄无声息地丢掉所有行。这在同一个 (split, label) *组内*是正确的，
+    # 却不能保证组间一致。因此，当夹具自身的产物类型不一致时，
+    # 同时读取两个标签的笔记本就会报错：
+    #
+    #     SchemaError: 无法确定 datetime[us] 与
+    #                  datetime[us, UTC] 的公共超类型
+    #
+    # crypto_perps_funding 随附的九个产物使用三种数据类型：四个是 `ms, UTC`，
+    # 四个是无时区的 `ms`，一个是无时区的 `us`。去掉时区后，八个验证集产物
+    # 全部落在同一张网格上，留出集产物则落在自己的网格上，
+    # 可见这三种类型只是同一批时刻的三种写法。
+    #
+    # 时区取自案例自身的标签，不按多数决定，也不使用默认值，
+    # 因为预测最终要与标签连接。加密资产案例的标签始终使用 `ms, UTC`，
+    # 如果把预测统一成无时区类型，就只是把一种冲突
+    # 换成了另一种：
+    #
+    #     连接键的数据类型不匹配：左侧 `timestamp` 的 datetime[ms]
+    #     与右侧 `timestamp` 的 datetime[ms, UTC] 不匹配
+    #
+    # 这里只调整时区。时间单位保留原样：夹具的标签与特征已经混用 `ms` 和 `us`，
+    # 并没有产生问题，为统一单位而重写产物并不能解决任何问题。
+    # 无论哪种情况，数据值均不变，因此重放笔记本对组内领先者执行的
+    # 历史目标值检查不受影响。正因如此，即使某个产物通常会在预置时原样保留，
+    # 也可以安全地为了统一时区而重写它。
+    #
+    # 如果案例的产物与标签的时区已经一致，就不作改动。
     """Put one case study's prediction artifacts in the timezone its labels use.
 
     `_subsampled_panel` preserves each reference artifact's own dtype, and says
@@ -1149,8 +1326,8 @@ def _normalize_prediction_timestamp_zone(cs_dir: Path) -> None:
             continue
         frame = _pl.read_parquet(path)
         column = _pl.col("timestamp")
-        # A naive column carries the same wall clock the zoned ones do, so it is
-        # stamped rather than shifted; a genuinely different zone is converted.
+        # 无时区列的本地钟表时间与带时区的列相同，因此只需标注时区，无需平移时间。
+        # 如果列原本使用的是另一个时区，才进行时区转换。
         if dtype.time_zone is None:
             frame = frame.with_columns(column.dt.replace_time_zone(zone))
         else:
@@ -1159,6 +1336,19 @@ def _normalize_prediction_timestamp_zone(cs_dir: Path) -> None:
 
 
 def _drop_stale_conformal_widths(cs_dir: Path) -> None:
+    # 中文说明
+    # 删除与同目录下的预测不再匹配的区间宽度产物。
+    #
+    # 如果缺少 ``conformal_widths.parquet``，``load_conformal_widths`` 会重新生成它。
+    # 对于引入 ``calibration_version`` 列之前生成的文件，该函数会拒绝读取，
+    # 以免在不报错的情况下误读数据。夹具为
+    # crypto_perps_funding/4d279db5157d 随附的恰好就是这样的旧文件，
+    # 导致 14_portfolio_management 在第十三个单元格执行失败。
+    #
+    # 如果同目录的预测刚被重写，宽度文件也会过时，因为用于校准的残差
+    # 来自已不存在的评分。因此，这两类宽度文件都会被删除，等到需要时
+    # 再重新生成。删除文件即可完成修复，
+    # 这里无需知道如何计算区间宽度。
     """Remove a widths artifact that no longer matches the predictions beside it.
 
     ``load_conformal_widths`` regenerates a missing ``conformal_widths.parquet``,
@@ -1190,6 +1380,33 @@ def _drop_stale_conformal_widths(cs_dir: Path) -> None:
 
 
 def _record_prediction_artifact_digests(cs_dir: Path) -> None:
+    # 中文说明
+    # 在产物生成后，记录其实际摘要。
+    #
+    # `PredictionResult.complete` 将 Parquet 文件的 `value_digest(...)` 与
+    # `prediction_coverage.artifact_digest` 对照验证（`research/results.py:419-423`）。这项检查
+    # 比目录中的 `complete` 列更严格，后者只读取 `coverage.status` 就结束了。
+    # 因此，从目录中可以顺利冻结一组候选，但仅隔一行代码，
+    # `require_complete` 就可能拒绝这组候选。这里遇到的正是这种情况：夹具写入了
+    # `_make_hash` 生成的 12 字符模拟值，而 `value_digest` 生成的是 16 个字符。
+    # 因此，任何预置预测都不可能匹配，执行到更严格的完整性检查时，
+    # 所有路径得到的都是 `complete=False`。
+    #
+    # 记录实际摘要比留空更好。`results.py:412-418` 将 NULL 视为
+    # “旧版数据，需要回填”，不会判定为冲突，所以用 NULL 也能通过检查。
+    # 但这样一来，夹具明明可以如实记录产物摘要，却没有留下记录，
+    # 日后如果改为强制要求摘要，就会无据可查。
+    #
+    # 此步骤在 `_backfill_all_prediction_parquets` 之后运行，因为只有文件生成后，
+    # 才能计算描述该文件的摘要。
+    #
+    # 凡是有产物的行，都要记录或更新摘要，而不只填补空值。预置程序
+    # 会在抽样后重写产物：`_backfill_all_prediction_parquets` 用合成评分覆盖
+    # 大多数产物的评分，`_normalize_prediction_timestamp_zone` 则重写其余产物的
+    # 时间戳列。因此，从生产环境带过来的摘要所描述的文件已不存在。
+    # 抽样程序还不复制 `prediction_coverage` 时，所有行到这一步时摘要都为空，
+    # 两种处理方式没有差别。一旦开始复制该表，过时的生产摘要就会保留下来，
+    # 任何读取该预测的程序都会将其判为不完整。
     """Record the digest the artifact actually has, once the artifact exists.
 
     `PredictionResult.complete` verifies `value_digest(...)` of the parquet against
@@ -1246,6 +1463,13 @@ def _record_prediction_artifact_digests(cs_dir: Path) -> None:
 
 
 def _declared_long_short(cs_id: str) -> bool:
+    # 中文说明
+    # 返回案例声明的持仓选择模式，如果无法读取，则使用仅做多模式。
+    #
+    # `get_declared_long_short` 会调用 `get_backtest_config`，后者解析的案例配置
+    # 超出了夹具的需要。如果某个案例的回测配置块加载失败，回退到仅做多模式，
+    # 即可保留预置程序原先对这类案例的处理方式，避免因一个案例出错
+    # 而导致仓库中的所有夹具都失败。
     """The case study's declared selection mode, or long-only if it cannot be read.
 
     `get_declared_long_short` goes through `get_backtest_config`, which resolves more of the
@@ -1262,6 +1486,30 @@ def _declared_long_short(cs_id: str) -> bool:
 
 
 def _seeded_panel_width(setup: dict, *, long_short: bool) -> int:
+    # 中文说明
+    # 合成预测面板需要包含多少个实体。
+    #
+    # 原先为了提高速度，将标的数量上限设为十个。这个上限也在无形中决定了 CI 能测试哪些持仓集中度。
+    # `get_top_k_values_for` 会剔除所有大于或等于可交易标的总数的 k，因为
+    # 持有全部标的得到的是等权基准，而非基于预测构建的投资组合。因此，
+    # 只有十个标的的面板会从声明的网格中删除 `top_k` 为 10 和 20 的配置，而不会运行其退化情形。
+    # 九个案例中有六个声明了大于或等于 20 的 k，这些配置却从未
+    # 在 CI 中运行过。
+    #
+    # 因此，面板宽度要足以让声明中允许持有最多标的的配置仍能限制持仓范围。
+    # 宽度下限沿用原来的十个标的，以免影响只声明了较窄配置的案例；
+    # 调用处再以案例自身标签包含的标的数为上限。
+    #
+    # 要让这一限制起作用，所需的标的数因配置而异。只做多的配置在 ``k`` 下需要 ``k + 1``
+    # 个标的，这样选出的才是真子集，而这正是过滤器检查的条件。
+    # 多空配置在多头和空头两侧各选 ``k`` 个标的，因此 ``get_top_k_values_for`` 会剔除所有
+    # 满足 ``2k > n_assets`` 的 ``k``，这种配置需要 ``2k + 1`` 个标的。如果一律按只做多来确定面板宽度，
+    # 声明了横截面空头组合的七个案例中，持仓范围最宽的配置仍会像以前一样
+    # 被过滤掉。本函数正是为修复这个问题而设。
+    #
+    # 选择模式取自 ``mapping.position_state_space``，读取时使用参数扫描本身调用的
+    # ``get_declared_long_short``。``account.allow_short_selling`` 仅表示执行层面的卖空权限，
+    # ``sp500_options`` 就拥有该权限，但只选择多头头寸。
     """How many entities a fabricated prediction panel has to carry.
 
     Ten was a speed cap, and it silently decided what CI measures about concentration.
@@ -1301,6 +1549,12 @@ def _seeded_panel_width(setup: dict, *, long_short: bool) -> int:
 
 
 def _label_files_primary_first(cs_dir: Path, primary_label: str | None) -> list[Path]:
+    # 中文说明
+    # 案例的标签 Parquet 文件，主标签文件排在首位。
+    #
+    # 其余文件保持字母顺序。因此，如果主标签没有对应的
+    # Parquet 文件，或者文件缺少键列，案例就会回退到
+    # 原先使用的那个文件。
     """The case study's label parquets, its primary label first.
 
     The rest keep their alphabetical order, so a case study whose primary label has no
@@ -1317,6 +1571,23 @@ def _label_files_primary_first(cs_dir: Path, primary_label: str | None) -> list[
 
 
 def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
+    # 中文说明
+    # 为注册库中的每个哈希值生成合成预测 Parquet 文件。
+    #
+    # 在同一个 (split, label) 组合下注册的所有哈希值都基于同一个键与目标值面板
+    # 生成测试数据，因此任意两个预测集都可以连接。如果测试夹具中已有本函数
+    # 会原样保留的产物，就由它提供面板，见
+    # ``_reference_panels``。否则，使用 setup.yaml 中的标的代码，在注册记录声明的
+    # 窗口内构建面板：``validation`` 记录使用交叉验证的验证窗口，
+    # ``holdout`` 记录使用配置的留出集窗口。这样，生成的产物就不会包含
+    # 其注册分区以外的决策。
+    # 两种情况下生成的预测值都是随机噪声。
+    #
+    # 即使已有复制过来的中间产物，加密资产案例仍会对产物做规范化处理，因为其
+    # 模型分析要求使用同一个面板。每个标签的组内领先者预测是例外：回放笔记本
+    # 按哈希值锁定该预测，并与真实历史值核对。因此，如果磁盘上已有真实产物，
+    # 就将其保留，并以它为面板生成该标签的
+    # 其余预测集。
     """Generate synthetic prediction parquets for every hash in the registry.
 
     Every hash registered under one (split, label) is seeded on one key and target
@@ -1344,19 +1615,19 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
     except ImportError:
         return
 
-    # Kept separate from the numpy/polars import above: without it every hash
-    # falls back to the holdout-relative grid, which is a weaker fixture. Folding
-    # it into that try would make an import failure skip the backfill entirely,
-    # leaving notebooks with no prediction artifacts at all.
+    # 此处与上面的 numpy/polars 分开导入。如果此项导入失败，每个哈希值
+    # 都会回退到以留出集为基准的网格，生成的测试夹具约束较弱。如果把它并入
+    # 上面的 try，一旦导入失败，就会跳过整个回填过程，
+    # 笔记本将没有任何预测产物可用。
     try:
         from case_studies.utils.cv_window import canonical_window
     except ImportError:
         canonical_window = None
 
-    # Get every prediction hash with the split and label it is registered under,
-    # so each artifact can be built inside its own window. The registry predates
-    # this join in some case studies, so a missing table or column must degrade
-    # to the old hash-only behaviour rather than abort seeding.
+    # 获取每个预测哈希值及其注册时所属的分区和标签，
+    # 以便在各自的窗口内构建产物。某些案例的注册库早于
+    # 这项连接查询，因此遇到缺表或缺列时，必须回退到原先只使用哈希值的行为，
+    # 而不能中止测试数据的生成。
     db = sqlite3.connect(str(db_path))
     try:
         hash_rows = db.execute(
@@ -1371,13 +1642,13 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
             (r[0], None, None)
             for r in db.execute("SELECT prediction_hash FROM prediction_sets").fetchall()
         ]
-    # How many folds each prediction's own training run declares. A fabricated panel that
-    # carries a different number is not a weaker fixture, it is a rejected one:
-    # `insight_chapter.load_selected_predictions` reads the declared count off the training
-    # spec and refuses an artifact whose fold column does not enumerate exactly
-    # `range(n_folds)`. Two was hard-coded here, so every notebook reaching that check saw
-    # `expected fold IDs [0..7], observed [0, 1]` for any hash the sampler happened to make
-    # selectable - which is how widening the sample took ch13 down on etfs/77ca2284b27b.
+    # 每项预测对应的训练运行声明了多少折。如果合成面板的折数与之不同，
+    # 夹具就不只是约束较弱，而是会被直接拒绝：
+    # `insight_chapter.load_selected_predictions` 从训练规格中读取声明的折数，
+    # 如果产物的折编号列未恰好列出
+    # `range(n_folds)` 的全部取值，就会拒绝该产物。这里曾将折数写死为二，因此对于采样器恰好纳入可选范围的任何哈希值，
+    # 每个执行到这项检查的笔记本都会看到 `expected fold IDs [0..7], observed [0, 1]`。
+    # 扩大采样范围后，ch13 就是这样在 etfs/77ca2284b27b 上失败的。
     declared_folds: dict[str, int] = {}
     try:
         from case_studies.utils.registry.specs import declared_fold_count
@@ -1399,16 +1670,16 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
                 declared_folds[_p_hash] = count
     except (sqlite3.OperationalError, ImportError):
         pass
-    # Cohort-leader predictions - the frozen carrier a strategy-analysis/portfolio/
-    # cost/risk notebook resolves via cohort_metrics(cohort_type='stagelabel',
-    # stage='signal') and pins by hash. Those notebooks check the carrier's real
-    # historical target against real raw prices (e.g. a >0.99 correlation gate), which
-    # synthetic noise can never satisfy - so these hashes keep whatever real artifact
-    # is already on disk instead of being swept into the generic rewrite below.
-    # A registry predating the cohort_metrics table has no leaders to exempt, and that
-    # is the only condition worth tolerating here. Catching OperationalError outright
-    # would also absorb schema drift or a typo in the query, empty the exemption set,
-    # and let the rewrite below overwrite every real carrier artifact with noise.
+    # 组内领先者的预测是已冻结的载体，策略分析、投资组合、
+    # 成本或风险笔记本通过 cohort_metrics(cohort_type='stagelabel',
+    # stage='signal')，并用哈希值锁定该预测集。这些笔记本会核验该预测集的真实
+    # 历史目标值与真实原始价格进行核对（例如要求相关系数 >0.99），而
+    # 合成噪声永远无法满足该要求。因此，这些哈希值会保留磁盘上已有的真实产物，
+    # 不参与下方的通用重写流程。
+    # 早于 cohort_metrics 表的注册库没有需要豁免的组内领先者，
+    # 这是此处唯一值得容许的情况。如果一概捕获 OperationalError，
+    # 还会掩盖表结构变化或查询中的拼写错误，使豁免集合变空，
+    # 导致下方的重写流程用噪声覆盖所有真实的预测载体。
     has_cohort_metrics = (
         db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cohort_metrics'"
@@ -1432,24 +1703,24 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
     if not hash_rows:
         return
 
-    # Read symbols from setup.yaml (fall back to generic)
+    # 从 setup.yaml 读取标的代码（必要时回退到通用代码）
     setup_path = CS_ROOT / cs_id / "config" / "setup.yaml"
     symbols = ["SYM0", "SYM1", "SYM2", "SYM3", "SYM4"]
     holdout_start = "2024-01-01"
-    # The name the case study's LABELS use for the entity. Prediction artifacts do not
-    # follow it - they are keyed `symbol` in every registry - so this is only how the
-    # fabricated grid finds the dtype and the values to borrow.
+    # 案例标签使用的实体列名。预测产物不沿用这个名称：
+    # 所有注册库中的预测产物都以 `symbol` 为键。因此，合成网格仅用该名称
+    # 查找要借用的数据类型和值。
     label_entity_col = "symbol"
-    # Labels whose predictions carry a continuous evaluation target beside the class
-    # one. `labels.classification_eval_label` in setup.yaml is where production
-    # decides this: utils.modeling.load_modeling_dataset reads it for a
-    # classification label, and every writer then persists the column as
-    # `eval_actual` (registry/store.py). The mapping holds exactly - across all nine
-    # canonical registries, every artifact of a label named here carries the column
-    # and no other artifact does - so it is also what tells this function which
-    # synthetic artifacts need it.
-    # The label whose universe the seeded panel is keyed on, and how wide that panel
-    # has to be. Both come from the case study's own configuration.
+    # 这些标签的预测除了类别目标，还带有连续的评估目标。
+    # 生产代码依据 setup.yaml 中的 `labels.classification_eval_label` 决定哪些标签需要它：
+    # utils.modeling.load_modeling_dataset 会为分类标签读取这项设置，
+    # 随后所有写入程序都将该列以
+    # `eval_actual` 的名称保存（registry/store.py）。这一映射完全吻合：在全部九个
+    # 标准注册库中，这里列出的标签所对应的每个产物都有此列，
+    # 其他产物都没有。因此，本函数也据此判断哪些
+    # 合成产物需要此列。
+    # 生成的面板以哪个标签的标的池为键，以及该面板需要多宽，
+    # 都取自案例自身的配置。
     primary_label: str | None = None
     panel_width = 10
     eval_target_labels: set = set()
@@ -1471,6 +1742,8 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
     from datetime import date, timedelta
 
     def _weekday_grid(start: date, end: date) -> list[date]:
+        # 中文说明
+        # 从 ``start`` 到 ``end``（含两端）之间选取约 60 个工作日，覆盖整个区间。
         """~60 weekdays spanning ``start`` through ``end``, inclusive."""
         days = []
         d = start
@@ -1482,18 +1755,18 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
             return days
         step = max(1, len(days) // 60)
         grid = days[::step]
-        # Keep the true end date: consumers compare the artifact's last decision
-        # against the window's last date, and subsampling can drop it.
+        # 保留实际的结束日期：下游代码会将产物的最后一个决策日期
+        # 与窗口的最后一天比较，而子采样可能遗漏该日期。
         if grid[-1] != days[-1]:
             grid.append(days[-1])
         return grid
 
-    # Fallback grids, used when a hash's window cannot be derived. They are keyed by
-    # split rather than universal: a single holdout-relative range spanning six months
-    # past the boundary hands a `validation` hash decisions inside the holdout, which
-    # is the defect this function exists to prevent. The degrade paths are ordinary
-    # (a NULL label, an absent label parquet, an older registry schema), so the
-    # contract has to hold on them too.
+    # 无法推导某个哈希值的窗口时使用的后备网格。每个分区都有自己的网格：
+    # 如果统一使用相对于留出集的日期范围，并将其延伸至边界之后六个月，
+    # `validation` 哈希值就会包含留出集内的决策，这正是本函数
+    # 要防止的问题。触发回退的情况很常见
+    # （标签为 NULL、缺少标签 Parquet 文件、注册库结构较旧），因此在这些情况下
+    # 也必须遵守分区边界。
     ho = date.fromisoformat(holdout_start)
     unknown_split_window = (ho - timedelta(days=730), ho + timedelta(days=180))
     fallback_windows = {
@@ -1502,6 +1775,14 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
     }
 
     def _window_for(split: str | None, label: str | None) -> tuple[date, date]:
+        # 中文说明
+        # 注册在 ``split`` 下的哈希值允许覆盖的日期范围。
+        #
+        # 如果生成的产物超出所属分区的窗口，夹具就不只是
+        # 约束较弱，而是数据有误：严格隔离验证集与留出集的笔记本
+        # 会读取产物的最后一个决策日期，并
+        # 拒绝该预测载体。如果无法为案例中的标签推导出窗口，
+        # 则回退到该分区自身以留出集为基准的网格。
         """The date range a hash registered under ``split`` is allowed to cover.
 
         A seeded artifact that reaches past its own split's window is not a
@@ -1519,32 +1800,24 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
             return fallback
         if not window:
             return fallback
-        # A window that holds no weekday yields an empty grid and therefore an empty
-        # artifact. Degrading to this split's own fallback keeps the boundary; the
-        # global one used to be reached here and crossed it.
+        # 不含工作日的窗口会生成空网格，产物也就为空。
+        # 回退到本分区自己的后备网格可以守住边界；以前这里
+        # 会回退到全局网格，因而越界。
         return window if _weekday_grid(*window) else fallback
 
-    # The keys a fabricated panel has to meet. Production writes a prediction on the same
-    # (entity, timestamp) types its labels carry, and a notebook joins the two; a panel keyed
-    # on strings and dates when the labels carry UInt32 and Datetime does not fail here, it
-    # fails several stages downstream on a polars join:
+    # 合成面板必须匹配的键。生产代码写入预测时，(entity, timestamp) 的类型与标签中
+    # 对应键的类型相同，笔记本据此连接两者。如果面板的键是字符串和日期，
+    # 而标签的键是 UInt32 和 Datetime，此处不会报错，
+    # 直到下游几个阶段之后执行 polars 连接时才会失败：
     #
-    #   symbol: str on left does not match symbol: u32 on right      (us_firm_characteristics)
-    #   timestamp: date on left does not match timestamp: datetime[us]  (nasdaq100_microstructure)
+    # 左侧的 symbol: str 与右侧的 symbol: u32 不匹配      (us_firm_characteristics)
+    # 左侧的 timestamp: date 与右侧的 timestamp: datetime[us] 不匹配  (nasdaq100_microstructure)
     #
-    # So both the entity values and the two key dtypes come from the case study's own labels
-    # where it has them, and fall back to setup.yaml's symbol list otherwise. Only the fabricated
-    # grid needs this: a panel borrowed from a copied artifact already carries production's types.
+    # 因此，只要案例自身有相应标签，就从标签中取得实体值和两个键的数据类型；
+    # 否则回退到 setup.yaml 的标的代码列表。只有合成网格需要这样处理：
+    # 从已复制产物中借用的面板已经具备生产环境的数据类型。
     #
-    # Which label file, and not simply the first one on disk. The panel these artifacts
-    # are keyed on is what every downstream join meets the case study's labels and
-    # features on, so it has to be the label the predictions were fitted for. Taking the
-    # first parquet alphabetically was that label in eight case studies and was not in
-    # sp500_options, whose `fwd_ret_10d` is a diagnostic-only label carrying the full
-    # 621-name production universe while the modelled `ret_to_expiry` carries 22. Every
-    # seeded prediction there was keyed on the alphabetical head of the wrong universe -
-    # A, AAP, ABBV, ABC, ABMD, ABT, ACN, ADBE - of which two names, AAL and AAPL, are in
-    # the label the case study actually trades.
+    # 这里必须选对标签文件。下游笔记本都通过预测产物的面板键与案例的标签和特征连接，因此应选择拟合预测模型时使用的标签。按字母顺序取第一个 Parquet 文件，在八个案例中恰好能选中该标签，在 sp500_options 中却会选错。该案例的 `fwd_ret_10d` 仅用于诊断，覆盖生产环境标的池中的全部 621 个标的，而用于建模的 `ret_to_expiry` 只覆盖 22 个。该案例中的每个预置预测集都以错误标的池中按字母顺序靠前的标的为键——A、AAP、ABBV、ABC、ABMD、ABT、ACN、ADBE——原文称其中有两个标的 AAL 和 AAPL 也出现在案例实际交易所用的标签中。〔译注：上述八个代码中并无 AAL 或 AAPL。仅凭原文无法确定实际重合的标的。〕
     entity_dtype = None
     timestamp_dtype = None
     for label_file in _label_files_primary_first(cs_dir, primary_label):
@@ -1575,6 +1848,8 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
     templates: dict[tuple[tuple[date, date], int], tuple[object, int]] = {}
 
     def _template_for(window: tuple[date, date], n_folds: int = 2):
+        # 中文说明
+        # 每个（窗口，折数）组合共用一个数据框，预测得分按哈希值分别添加。
         """One reusable frame per (window, fold count); scores are added per hash."""
         cached = templates.get((window, n_folds))
         if cached is not None:
@@ -1584,20 +1859,20 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
         n = n_symbols * n_dates
         rows_symbol = [s for _ in dates for s in symbols]
         rows_date = [d for d in dates for _ in range(n_symbols)]
-        # Canonical production schema: prediction / actual / fold (NOT y_score / y_true / fold_id).
-        # Notebooks read these columns by name; using non-canonical names here would silently
-        # break downstream notebooks that resolve hashes from the registry.
+        # 生产环境的标准列名为 prediction / actual / fold（不是 y_score / y_true / fold_id）。
+        # 笔记本按名称读取这些列。此处使用非标准名称，会在没有提示的情况下
+        # 导致从注册库解析哈希值的下游笔记本失效。
         #
-        # Fold assignment must mirror walk-forward CV: every symbol is present in every
-        # fold for the dates in that fold's window. Assigning fold by row index (e.g.,
-        # i % 2) silently partitions symbols across folds and breaks per-symbol
-        # conformal calibration (each symbol ends up in one fold only). Partition by
-        # date instead so all symbols share the same fold on each date.
-        # Contiguous date blocks, one per fold, so the grid mirrors walk-forward CV and
-        # every declared fold id appears. The block is floored and the last one absorbs the
-        # remainder: a ceiling would leave the highest folds empty whenever the grid holds
-        # only slightly more dates than folds, and an absent fold id fails the same check
-        # a wrong fold count does.
+        # 折的划分必须与前向滚动交叉验证一致：在每一折窗口内的各日期，
+        # 都应包含所有标的。按行索引分配折（例如使用
+        # i % 2）会在没有提示的情况下把标的分散到不同折中，导致逐标的
+        # 保形校准失效（每个标的最终只出现在一折中）。应改为按日期划分，
+        # 让同一日期的所有标的都属于同一折。
+        # 将日期划成连续的区块，每折一块，使网格与前向滚动交叉验证一致，
+        # 且每个声明的折编号都会出现。每块的日期数向下取整，剩余日期归入最后一块。
+        # 如果向上取整，只要网格中的日期数略多于折数，编号最大的几折就会为空；
+        # 缺少折编号和折数错误一样，都会导致
+        # 同一项检查失败。
         block = max(1, n_dates // max(1, n_folds))
         rows_fold = [
             min(_di // block, n_folds - 1) for _di in range(n_dates) for _ in range(n_symbols)
@@ -1612,11 +1887,11 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
                 "actual": target_rng.normal(0, 0.01, n).tolist(),
             }
         )
-        # This function drew `actual` itself and knows it is a continuous return, so
-        # a classification set on this panel can evaluate against it directly.
-        # Carried on every window rather than only the classification ones: it costs
-        # one column and keeps the panel a single object, so which labels need it is
-        # decided at write time.
+        # `actual` 由本函数自行抽样生成，已知它是连续的收益率，
+        # 因此基于此面板的分类预测集可以直接用它评估。
+        # 每个窗口都保留它，包括非分类窗口：这样只需增加
+        # 一列，面板仍是单个对象，哪些标签需要这一列可以
+        # 到写入时再决定。
         frame = frame.with_columns(_pl.col("actual").alias("eval_actual"))
         templates[(window, n_folds)] = (frame, n)
         return templates[(window, n_folds)]
@@ -1628,6 +1903,25 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
     )
 
     def _survives(p_hash: str) -> bool:
+        # 中文说明
+        # 如果下方循环会原样保留此产物，则为 True。
+        #
+        # 夹具中已有的产物正是其注册记录描述的产物，
+        # 替换它会使夹具自相矛盾：注册记录仍会报告一个磁盘上已不存在的
+        # 预测集的覆盖情况和 IC。遵循 `rules/notebook-standards.md` C9 的笔记本
+        # 必须验证读取的产物就是注册库所描述的产物，
+        # 因此无法在 CI 中通过检查。
+        # `16_strategy_simulation/08_signal_method_comparison`
+        # 就遇到了这个问题，不得不放宽检查。
+        #
+        # crypto_perps_funding 过去是例外，原因是一次批量发布提交（70924077）引入了
+        # `rewrite_existing = cs_id == "crypto_perps_funding"` 这一行。
+        # 当时没有单独说明理由，此后也没有在任何地方
+        # 留下说明。检查随附的整个夹具后发现，只有这行代码会
+        # 重写夹具自带的产物，共五个，全部属于加密资产案例。它会重新抽取
+        # 这些产物的预测得分，而相应的注册记录仍描述旧得分。
+        # 其他八个案例本来就会保留已有产物，因此删除这个例外只是让
+        # 加密资产案例与其他案例保持一致，并未引入新规则。
         """True when the loop below leaves this artifact exactly as it is.
 
         An artifact the fixture already carries is the one its registry row
@@ -1650,22 +1944,27 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
         pred_file = cs_dir / "run_log" / "predictions" / p_hash / "predictions.parquet"
         return pred_file.is_file()
 
-    # Two prediction sets of one (split, label) have to be joinable on
-    # (timestamp, entity), or a notebook that pairs them measures nothing:
-    # 14_latent_factors/09_case_study_insights ranks a latent and a supervised
-    # configuration against their common target and read "Aligned targets disagree:
-    # maximum gap None" - max() over an empty join - because the latent set was a
-    # fabricated weekday grid over SYM0..SYM4 and the supervised set was an artifact
-    # copied from production. Placeholder symbols cannot meet real ones on any key,
-    # so where the fixture already carries an artifact, the seeded sets take its
-    # keys, folds and realized targets and synthesize only the score - preferring
-    # one that survives, and otherwise using one that will be rewritten onto its
-    # own keys. Only a group with no artifact at all keeps the fabricated grid.
+    # 同一 (split, label) 组合的两个预测集必须能按
+    # (timestamp, entity) 连接，否则将两者配对的笔记本就没有数据可供衡量。
+    # 14_latent_factors/09_case_study_insights 根据共同的目标值给一个潜在因子配置和一个监督学习
+    # 配置排名，却得到“对齐后的目标值不一致：
+    # 最大差值为 None”。这是对空连接结果求 max() 的结果：潜在因子预测集使用
+    # 基于 SYM0..SYM4 合成的工作日网格，而监督学习预测集是从生产环境
+    # 复制的产物。占位标的代码无法与真实代码匹配任何键，
+    # 因此，夹具中已有产物时，预填充的预测集会采用该产物的
+    # 键、折和已实现的目标值，只合成预测得分。优先选用会原样
+    # 保留的产物，否则选用会按自身键重写的产物。
+    # 只有完全没有产物的组才继续使用合成网格。
     reference_panels = _reference_panels(cs_dir, hash_rows, _survives, _pl)
     label_panels: dict = {}
     fabricated_leaders: list = []
 
     def _label_panel(split, label, n_folds):
+        # 中文说明
+        # 以夹具自身的标签产物作为面板，每个键只计算一次。
+        #
+        # 与 `_template_for` 一样，键也包含折数：同一标签的两次运行
+        # 可能声明不同的折数，每个产物都必须包含各自声明的折数。
         """The fixture's own label artifact as a panel, computed once per key.
 
         Keyed on the fold count as well, the way `_template_for` is: two runs of one
@@ -1686,24 +1985,24 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
         reference = reference_panels.get((split, label))
         borrowed = False
         if reference is None:
-            # A label with no artifact of its own borrows the decision grid of
-            # another label in the same split, but only where the panels this
-            # case study does have are evenly spaced and sub-daily - which is
-            # exactly where the fabricated weekday grid cannot represent the
-            # decisions at all. crypto_perps_funding decides every 8 hours for
-            # every label, and `fwd_dir_8h` is the direction cut of the same
-            # return as `fwd_ret_8h`, so its keys are that label's keys.
+            # 没有自身产物的标签可以借用同一分区内另一个标签的决策网格，
+            # 但仅限于该案例已有面板的决策时间
+            # 等间隔且间隔短于一天的情况。恰恰在这种情况下，
+            # 合成的工作日网格完全无法表示实际的
+            # 决策时点。crypto_perps_funding 的所有标签都是每 8 小时决策一次，
+            # 而 `fwd_dir_8h` 只是按方向对 `fwd_ret_8h` 所表示的同一收益率
+            # 进行分类，因此两者的键相同。
             #
-            # Only the keys and folds are borrowed. `actual` is redrawn below,
-            # because the lending label's realized value is not this label's -
-            # a direction label's target is a class, not a return.
+            # 仅借用键和折。下文会重新抽取 `actual`，
+            # 因为借出网格的标签与当前标签的实际目标值不同：
+            # 方向标签的目标是类别，而非收益率。
             reference = _intraday_split_skeleton(reference_panels, split, _pl)
             borrowed = reference is not None
         if reference is None:
-            # Nothing in this group and nothing to borrow: build the panel from the
-            # fixture's own label artifact rather than fabricating one. `borrowed` stays
-            # False - the target here IS this label's realized value, so it must not be
-            # redrawn below.
+            # 本组没有产物，也没有可借用的面板，此时使用
+            # 夹具自身的标签产物构建面板，而不凭空合成。`borrowed` 保持为
+            # False：这里的目标正是该标签的实际值，因此下文不能
+            # 重新抽样。
             reference = _label_panel(split, label, declared_folds.get(p_hash, 2))
         if reference is not None:
             template, n = reference, reference.height
@@ -1721,13 +2020,13 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
                 _pl.Series("actual", np.random.default_rng(actual_seed).normal(0, 0.01, n).tolist())
             )
         if label in eval_target_labels and "eval_actual" not in frame.columns:
-            # The panel is a copied artifact that does not carry the column. Its
-            # `actual` cannot stand in: on a classification set that is the class
-            # label, and a rank correlation against it measures class separation
-            # rather than a ranking against returns - the substitution
-            # 07_case_study_insights refuses to make. Draw a continuous target
-            # instead, per (split, label)
-            # so every set of the group agrees on what the realized return was.
+            # 此面板是复制来的产物，不含该列。它的
+            # `actual` 不能代替这一列：在分类预测集中，`actual` 是类别
+            # 标签，与它的秩相关性衡量的是类别的区分程度，
+            # 而非预测排序与收益率排序的一致性。
+            # 07_case_study_insights 不接受这种替代。应为每个 (split, label) 组合
+            # 抽取一个连续目标，
+            # 使同组各预测集的已实现收益率一致。
             group_seed = int(hashlib.sha256(f"{split}/{label}".encode()).hexdigest()[:16], 16)
             frame = frame.with_columns(
                 _pl.Series(
@@ -1736,32 +2035,32 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
                 )
             )
         if label not in eval_target_labels and "eval_actual" in frame.columns:
-            # A regression set never carries it in production, and the panel it was
-            # seeded onto may be a classification artifact that does.
+            # 生产环境中的回归预测集从不包含此列，但生成该预测集时使用的面板
+            # 可能来自含有此列的分类产物。
             frame = frame.drop("eval_actual")
         frame.write_parquet(str(pred_file))
         if p_hash in missing_leaders and reference is None:
             fabricated_leaders.append(p_hash)
 
     if fabricated_leaders:
-        # The exemption above can only preserve an artifact that exists, so a cohort
-        # leader with none falls through to this loop. Where it lands on a real panel -
-        # another artifact of its group, a borrowed intraday skeleton, or the fixture's
-        # own label artifact - it carries the keys and the realized target a replay
-        # notebook pins it for, and there is nothing to report. This is what is left:
-        # a leader seeded onto a fabricated entity grid with a drawn target, whose
-        # >0.99 correlation gate against real prices fails several stages downstream,
-        # nowhere near this function.
+        # 上面的豁免只能保留已有的产物，因此缺少产物的组内领先者
+        # 会进入这个循环。如果能使用真实面板——同组的另一个产物、
+        # 借来的日内网格骨架，或夹具自身的标签产物——
+        # 它就具备了回放笔记本锁定该预测所需的键和已实现目标值，
+        # 无需报告。剩下需要报告的就是这种情况：
+        # 领先者的预测基于合成的实体网格生成，目标值也来自随机抽样，
+        # 因此到了下游几个阶段之后，它与真实价格的相关系数无法通过 >0.99 的检查，
+        # 而报错的位置离本函数已经很远。
         #
-        # Reported rather than raised: a fixture that genuinely has no label artifact for
-        # the group cannot be fixed from here, and raising would stop every regeneration
-        # on a gap this function did not introduce.
+        # 这里只报告问题，不抛出异常：如果夹具确实缺少该组的标签产物，
+        # 就无法在此处修复。抛出异常会让每次重新生成数据的操作
+        # 都因一个并非由本函数造成的缺失而中止。
         #
-        # Do NOT close it by copying the production artifact in. A copied fixture is
-        # stale the moment anything upstream is regenerated, and every case study is
-        # being retrained end to end. What the gate needs is a panel whose entities and
-        # timestamps are the fixture's own and whose target is the one its labels carry,
-        # which is what `_label_artifact_panel` builds.
+        # 切勿通过复制生产环境的产物来填补这个缺口。只要重新生成任何上游数据，
+        # 复制来的夹具就会过时，而每个案例都在进行端到端的重新训练。
+        # 要通过这项检查，面板的实体和时间戳必须来自夹具自身，
+        # 目标值也必须来自夹具的标签。
+        # `_label_artifact_panel` 构建的正是这样的面板。
         warnings.warn(
             f"{cs_id}: cohort-leader prediction(s) "
             f"{', '.join(sorted(fabricated_leaders))} have no artifact on disk and no "
@@ -1776,6 +2075,8 @@ def _backfill_all_prediction_parquets(cs_dir: Path, cs_id: str) -> None:
 
 
 def _seed_causal_json(results_dir: Path, cs_id: str, label: str) -> None:
+    # 中文说明
+    # 为第 15 章的因果分析预填充 results/causal_dml.json。
     """Seed results/causal_dml.json for Ch15 insights."""
     path = results_dir / "causal_dml.json"
     if path.exists():
@@ -1799,6 +2100,8 @@ def _seed_causal_json(results_dir: Path, cs_id: str, label: str) -> None:
 
 
 def _seed_feature_json(results_dir: Path, cs_id: str) -> None:
+    # 中文说明
+    # 为第 08 章的特征汇总预填充 results/ch08_features.json。
     """Seed results/ch08_features.json for Ch08 feature summary."""
     path = results_dir / "ch08_features.json"
     if path.exists():
@@ -1824,6 +2127,8 @@ def _seed_feature_json(results_dir: Path, cs_id: str) -> None:
 
 
 def _seed_temporal_json(results_dir: Path, cs_id: str) -> None:
+    # 中文说明
+    # 为第 09 章的时间序列分析汇总预填充 results/ch09_temporal.json。
     """Seed results/ch09_temporal.json for Ch09 temporal summary."""
     path = results_dir / "ch09_temporal.json"
     if path.exists():
@@ -1843,6 +2148,18 @@ def _seed_temporal_json(results_dir: Path, cs_id: str) -> None:
 
 
 def _drop_legacy_conformal_widths(cs_dir: Path) -> None:
+    # 中文说明
+    # 删除在引入 `calibration_version` 列之前预填充的保形区间宽度文件。
+    #
+    # `case_studies/utils/conformal.py` 会拒绝缺少该列的宽度文件：无法确定文件记录的
+    # 校准版本，也就无法将基于该文件做出的仓位大小决策
+    # 追溯到具体版本。文件缺失时，该模块还会重新生成它，因此
+    # 删除旧文件恰好符合拒绝提示中“保留并重新生成”的要求。
+    #
+    # 测试夹具中自带了一些这样的文件：ml4t/third-edition-test-data 包含 2026-08-25 写入、
+    # 尚无该列的宽度文件。第一个使用 `conformal_weighted` 确定仓位大小的笔记本
+    # 会因为这些文件而失败，原因并不在笔记本自身的操作。在此处删除它们，
+    # 两个仓库就不必为了代码能够重建的一列而同步更新。
     """Remove seeded conformal widths that predate the `calibration_version` column.
 
     `case_studies/utils/conformal.py` refuses a widths artifact without that column - the
@@ -1863,13 +2180,19 @@ def _drop_legacy_conformal_widths(cs_dir: Path) -> None:
     for path in widths.glob("*/conformal_widths.parquet"):
         try:
             columns = _pl.read_parquet(path).columns
-        except Exception:  # unreadable is handled downstream as "no prior widths"
+        except Exception:  # 下游将无法读取的文件视为“没有既有的区间宽度数据”
             continue
         if "calibration_version" not in columns:
             path.unlink()
 
 
 def _seed_demo_predictions(cs_dir: Path, cs_id: str, primary_label: str) -> None:
+    # 中文说明
+    # 为实时模拟笔记本（第 25 章）预填充演示用的预测 Parquet 文件。
+    #
+    # 第 25 章的笔记本首先检查 CASE_DIR / "models" / "predictions_reg_{horizon}d.parquet"
+    # 这个路径。CASE_DIR = get_case_study_dir()，测试时该函数会将路径重定向到 ML4T_OUTPUT_DIR。
+    # 我们在该位置预填充单个扁平的预测文件，使第一次检查即可通过。
     """Seed demo prediction parquets for live-simulation notebooks (Ch25).
 
     Ch25 notebooks check CASE_DIR / "models" / "predictions_reg_{horizon}d.parquet"
@@ -1932,6 +2255,8 @@ def _seed_demo_predictions(cs_dir: Path, cs_id: str, primary_label: str) -> None
 
 
 def _write_if_missing(path: Path, data: dict) -> None:
+    # 中文说明
+    # 仅在 JSON 文件尚不存在时写入。
     """Write JSON file only if it doesn't already exist."""
     if path.exists():
         return
@@ -1939,6 +2264,17 @@ def _write_if_missing(path: Path, data: dict) -> None:
 
 
 def seed_results(output_dir: Path, case_study_ids: list[str]) -> None:
+    # 中文说明
+    # 将最小化的测试夹具结果写入测试输出目录。
+    #
+    # 创建以下文件：
+    # 1. results/*.json — 供下游比较使用的旧格式文件
+    # 2. run_log/registry.db — 供 case_study_insights 和 model_analysis 使用的 SQLite 注册库
+    # 3. results/causal_dml.json — 第 15 章的因果分析结果
+    # 4. results/ch08_features.json, ch09_temporal.json — 第 08/09 章的汇总结果
+    #
+    # 仅写入尚不存在的文件（上游笔记本可能已在
+    # 同一次测试会话中生成了真实结果）。
     """Write minimal fixture results into test output directories.
 
     Creates:
@@ -1960,7 +2296,7 @@ def seed_results(output_dir: Path, case_study_ids: list[str]) -> None:
         if not primary_label:
             continue
 
-        # Get all label configs for this case study
+        # 获取此案例的所有标签配置
         labels = [primary_label]
         variants = setup.get("labels", {}).get("variants", [])
         if isinstance(variants, list):
@@ -1974,45 +2310,45 @@ def seed_results(output_dir: Path, case_study_ids: list[str]) -> None:
             if not label:
                 continue
 
-            # Linear fixture
+            # 线性模型测试夹具
             linear_path = results_dir / f"linear_{label}.json"
             if not linear_path.exists():
                 linear_path.write_text(json.dumps(_linear_fixture(label), indent=2))
 
-            # GBM fixture
+            # GBM 测试夹具
             gbm_path = results_dir / f"gbm_{label}.json"
             if not gbm_path.exists():
                 gbm_path.write_text(json.dumps(_gbm_fixture(label), indent=2))
 
-            # TabDL fixture
+            # TabDL 测试夹具
             tabdl_path = results_dir / f"tabular_dl_{label}.json"
             if not tabdl_path.exists():
                 tabdl_path.write_text(json.dumps(_tabular_dl_fixture(label), indent=2))
 
-        # Registry DB — the primary data source for insights + analysis notebooks
+        # 注册数据库——案例解读与模型分析笔记本的主要数据源
         _seed_registry_db(cs_dir, cs_id, primary_label)
 
-        # Backfill prediction parquets for ALL hashes in registry
-        # (must run AFTER _seed_registry_db, and also when registry was pre-seeded)
+        # 为注册库中的所有哈希值回填预测 Parquet 文件
+        # （必须在 _seed_registry_db 之后执行，即使注册库已预填充也要执行）
         _backfill_all_prediction_parquets(cs_dir, cs_id)
         _drop_stale_conformal_widths(cs_dir)
         _normalize_prediction_timestamp_zone(cs_dir)
         _record_prediction_artifact_digests(cs_dir)
         _drop_legacy_conformal_widths(cs_dir)
 
-        # Backfill daily_returns.parquet for ALL backtest hashes in registry
-        # so downstream notebooks (e.g., 17/01_portfolio_metrics) that resolve a
-        # backtest hash and read its daily-returns artifact have a file to load.
-        # Must run from outer loop because _seed_registry_db early-returns when
-        # the schema is already current, skipping any post-commit work.
+        # 为注册库中的所有回测哈希值回填 daily_returns.parquet，
+        # 以便下游笔记本（如 17/01_portfolio_metrics）解析出
+        # 回测哈希值后，有相应的日收益率文件可供加载。
+        # 必须在外层循环中执行，因为当数据库结构已是最新版本时，_seed_registry_db
+        # 会提前返回，跳过数据库提交后的所有操作。
         _backfill_all_backtest_artifacts(cs_dir)
 
-        # Ch15 causal insights
+        # 第 15 章的因果分析
         _seed_causal_json(results_dir, cs_id, primary_label)
 
-        # Ch08/09 feature + temporal summaries
+        # 第 08/09 章的特征与时间序列分析汇总
         _seed_feature_json(results_dir, cs_id)
         _seed_temporal_json(results_dir, cs_id)
 
-        # Ch25 live-simulation demo predictions
+        # 第 25 章实时模拟的演示预测
         _seed_demo_predictions(cs_dir, cs_id, primary_label)

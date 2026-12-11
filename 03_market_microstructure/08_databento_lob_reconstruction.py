@@ -432,7 +432,7 @@ class BookSide:
         # 按价格优先级排序。
         prices = sorted(self.levels.keys(), reverse=self.is_bid)[:n]
 
-        # order_count=0 indicates we don't track per-level order counts
+        # order_count=0 表示不跟踪各档位的订单数
         # （需要维护订单到价位的映射，此处未实现。）
         return [PriceLevel(price=p, size=self.levels[p], order_count=0) for p in prices]
 

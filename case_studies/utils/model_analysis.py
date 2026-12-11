@@ -1,3 +1,19 @@
+# 中文说明
+# 供各案例研究的模型分析笔记本共用的工具。
+#
+# 从注册库加载所有预测，计算横截面信息系数（IC）和学习曲线，
+# 进行逐折诊断，评估预测一致性和分桶单调性，
+# 并按市场状态进行条件分析。
+#
+# 用法：
+#     from case_studies.utils.model_analysis import (
+#         load_predictions,
+#         model_summary_table,
+#         fold_performance_matrix,
+#         prediction_bucket_monotonicity,
+#         prediction_correlation_matrix,
+#         regime_conditional_ic,
+#     )
 """Shared utilities for per-case-study model analysis notebooks.
 
 Loads all predictions from the registry, computes cross-sectional IC,
@@ -21,23 +37,23 @@ import sqlite3
 import warnings
 from typing import Any
 
-# Import lightgbm before ml4t.diagnostic, which transitively loads
-# scikit-learn. Both ship their own OpenMP runtime and the first one loaded
-# wins for the whole process; on macOS ARM64 the loser's first multithreaded
-# fit dies inside `__kmp_suspend_initialize_thread`, taking the kernel with it
-# and printing no traceback. `learning_curve_data` re-imports it locally for
-# reading; this one exists only to lose no race. `import x` sorts ahead of
-# `from x import y`, so isort keeps it here.
+# 在 ml4t.diagnostic 之前导入 lightgbm，因为 ml4t.diagnostic 会间接加载
+# scikit-learn。lightgbm 和 scikit-learn 各自附带 OpenMP 运行时，整个进程
+# 使用最先加载的那个。在 macOS ARM64 上，另一方首次进行多线程拟合时
+# 会在 `__kmp_suspend_initialize_thread` 内崩溃，连同笔记本内核一起退出，
+# 且不输出回溯信息。`learning_curve_data` 会在函数内部再次导入 lightgbm 以读取数据；
+# 此处导入仅为确保它先加载。`import x` 排在
+# `from x import y` 之前，所以 isort 会保留这里的导入顺序。
 import lightgbm  # noqa: F401
 import numpy as np
 import polars as pl
 
-# Import torch before ml4t.diagnostic. ml4t.diagnostic transitively loads the
-# `cuda` Python package, which dlopens the older system `libcudart.so.12`
-# (12.0.146) and wins the symbol resolution; subsequent torch imports then
-# fail with `undefined symbol: cudaGetDriverEntryPointByVersion`. Loading
-# torch first ensures its bundled CUDA runtime wins. Same pattern as in
-# `case_studies/utils/latent_factors/__init__.py`.
+# 在 ml4t.diagnostic 之前导入 torch。ml4t.diagnostic 会间接加载
+# Python 包 `cuda`，该包通过 dlopen 加载系统中较旧的 `libcudart.so.12`
+# (12.0.146)，使符号优先解析到该库。随后导入 torch 时就会失败，
+# 并报错 `undefined symbol: cudaGetDriverEntryPointByVersion`。先加载
+# torch 可确保优先使用它附带的 CUDA 运行时。这里的做法与
+# `case_studies/utils/latent_factors/__init__.py` 相同。
 import torch  # noqa: F401
 from ml4t.diagnostic.metrics import cross_sectional_ic
 
@@ -49,7 +65,7 @@ from .gbm_importance import top_features_by_gain
 from .notebook_contracts import defined_ic, degenerate_prediction_sql
 
 # ---------------------------------------------------------------------------
-# Fast metrics from registry (no raw prediction loading needed)
+# 从注册库快速获取指标（无需加载原始预测）
 # ---------------------------------------------------------------------------
 
 
@@ -60,6 +76,25 @@ def load_metrics_from_registry(
     *,
     include_retired: bool = False,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 直接从注册库加载预先计算的 IC 指标。
+    #
+    # 这种方式比加载原始预测快得多，因为它直接查询 prediction_metrics
+    # 表，其中存有训练运行期间计算的 ic_mean/ic_std。
+    #
+    # 当前生效版本的每个预测集返回一行，包含该预测集确切的训练哈希值和预测哈希值，
+    # 以及模型标识和指标。
+    #
+    # 注册库保留历代版本，而版本替代关系记录在上一层的
+    # ``official_populations`` 中，因此连接 ``training_runs`` 和
+    # ``prediction_metrics`` 的查询也会查出已退役的版本。对于按查询结果
+    # 排名的调用方，这会造成有方向性的偏差：重新拟合通常是因为旧版本
+    # 覆盖的时段太短或范围太窄，而较窄的样本更容易取得高分，因此旧记录
+    # 往往排名靠前。2026-09-18 的测量显示，``cme_futures`` 中一个
+    # 已退役的深度学习版本只覆盖了其声明的（实体，交易时段）组合的 71.4%，
+    # 排名却高于取代它的完整重拟合版本。本书表 14.3 中也有两个单元格的
+    # 数据取自已退役的记录。这里默认排除已退役的版本；如需专门查看历史记录，
+    # 请传入 ``include_retired=True``。
     """Load pre-computed IC metrics directly from the registry.
 
     Much faster than loading raw predictions - queries prediction_metrics
@@ -86,8 +121,8 @@ def load_metrics_from_registry(
 
     db = sqlite3.connect(str(db_path))
 
-    # Probe which uncertainty columns exist (older registries may predate the
-    # daily-uncertainty backfill).
+    # 检查现有哪些不确定性指标列（较旧的注册库可能建于
+    # 回填逐日不确定性指标之前）。
     pm_cols = {row[1] for row in db.execute("PRAGMA table_info(prediction_metrics)").fetchall()}
     unc_cols = [
         c
@@ -112,11 +147,11 @@ def load_metrics_from_registry(
     ]
     extra_cols = "".join(f", pm.{c}" for c in unc_cols)
 
-    # Keep rows that have either the daily-pooled IC (post-backfill) or the
-    # legacy fold-aggregated `ic_mean` (pre-backfill or partial migration).
-    # ``ic_mean_daily`` may be present as a column but null on un-backfilled
-    # rows; the disjunction surfaces both flavors so a partial backfill does
-    # not silently drop rows from the leaderboard.
+    # 保留具有逐日汇总 IC（回填后）或旧版按折汇总的
+    # `ic_mean`（回填前或仅部分迁移）的行。
+    # ``ic_mean_daily`` 列可能已存在，但尚未回填的行中其值仍为 null；
+    # 使用逻辑或可同时选出这两类记录，避免部分回填时
+    # 排行榜悄然漏掉某些行。
     has_daily = "ic_mean_daily" in pm_cols
     primary_filter = (
         "(pm.ic_mean_daily IS NOT NULL OR pm.ic_mean IS NOT NULL)"
@@ -189,6 +224,11 @@ def load_fold_metrics_from_registry(
     label: str | None = None,
     families: list[str] | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 从注册库的 fold_metrics 表加载每折的 IC 指标。
+    #
+    # 返回的 DataFrame 包含确切的训练哈希值和预测哈希值，以及
+    # 模型族、配置、标签、检查点、折编号和该折的指标。
     """Load per-fold IC metrics from the fold_metrics registry table.
 
     Returns DataFrame with the exact training and prediction hashes plus
@@ -201,7 +241,7 @@ def load_fold_metrics_from_registry(
 
     db = sqlite3.connect(str(db_path))
 
-    # Check if fold_metrics table exists
+    # 检查 fold_metrics 表是否存在
     tables = db.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='fold_metrics'"
     ).fetchall()
@@ -209,9 +249,9 @@ def load_fold_metrics_from_registry(
         db.close()
         return pl.DataFrame()
 
-    # Only select columns that exist on `fold_metrics` per the live schema
-    # (prediction-side fold_metrics has no n_periods / n_obs - those live on
-    # backtest_fold_metrics). Older callers selected them and crashed.
+    # 按照当前表结构，仅选择 `fold_metrics` 中实际存在的列
+    # （预测侧的 fold_metrics 没有 n_periods / n_obs，这两列位于
+    # backtest_fold_metrics 中）。旧版调用方曾因选择这两列而崩溃。
     query = """
         SELECT
             t.training_hash,
@@ -266,8 +306,8 @@ def load_fold_metrics_from_registry(
         orient="row",
     )
 
-    # The registry key is (prediction_hash, fold_id). Preserve prediction
-    # identity so downstream joins cannot combine separate executions.
+    # 注册库的键为 (prediction_hash, fold_id)。保留预测标识，
+    # 避免下游连接将不同运行的记录合并。
     df = df.unique(
         subset=["prediction_hash", "fold_id"],
         keep="last",
@@ -280,6 +320,10 @@ def load_all_metrics(
     case_study_id: str,
     label: str | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 从注册库加载预先计算的 IC 指标。
+    #
+    # 为排行榜和学习曲线提供快速读取路径，无需加载原始预测。
     """Load pre-computed IC metrics from the registry.
 
     Fast path for leaderboard and learning curves - no raw prediction loading.
@@ -298,6 +342,26 @@ def best_model_per_family_fast(
     coverage_col: str = "ic_n_days",
     require_full_coverage: bool = True,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 根据已存储的指标，为每个模型族选出代表性的（配置，检查点）组合。
+    #
+    # 在后续的每项比较中，该组合都代表整个模型族，因此
+    # 它的评分必须与比较对象的评分覆盖同一时段。
+    # 即使某个预测集只完成了一部分就失败，注册库中仍会留下记录，
+    # 而其得分只取已完成决策日的平均值，没有覆盖原本要求的
+    # 全部决策日。这类得分往往最高，因为在较短的窗口内
+    # 更容易取得高分。
+    #
+    # 因此，先在每个 ``(family, label)`` 组内仅保留 ``coverage_col``
+    # 达到该组观测最大值的行，再选取得分最高的行。对每个标签单独设定
+    # 覆盖要求，而不使用全局要求，可让历史覆盖期确实不同的标签
+    # 各自在内部保持可比性。
+    #
+    # 当 ``ic_col`` 完全相同时，按 ``prediction_hash`` 决定取舍，确保对同一注册库
+    # 在任何机器上重复运行时，选出的代表组合都相同。
+    #
+    # 设置 ``require_full_coverage=False`` 可查看所有已评分行以供诊断，
+    # 但该结果不能用作模型族之间的比较依据。
     """Find the representative (config, checkpoint) per family from stored metrics.
 
     The representative stands in for its family in every comparison downstream, so
@@ -339,13 +403,13 @@ def best_model_per_family_fast(
             & (pl.col(coverage_col) == pl.col(coverage_col).max().over(group_keys))
         )
 
-        # A group whose rows all carry a null coverage count cannot be shown to
-        # span the same days as any other, and the filter above removes it
-        # entirely. Checking at the granularity the filter groups on matters: a
-        # family with one label backfilled and another not would survive a
-        # family-level check while the unbacked label vanished, and because the
-        # representative is taken across labels that silent drop can change which
-        # configuration represents the family.
+        # 如果一组中所有行的覆盖天数均为 null，就无法确认该组与其他组
+        # 覆盖相同的日期，上面的筛选会将整组移除。
+        # 检查时必须采用与筛选相同的分组粒度：如果某个模型族中
+        # 一个标签已回填，另一个尚未回填，按模型族检查仍会通过，
+        # 而未回填的标签已经消失。由于代表配置是跨标签选出的，
+        # 这种没有提示的遗漏可能改变最终由哪个配置
+        # 代表该模型族。
         def _groups(frame: pl.DataFrame) -> set[tuple]:
             return set(map(tuple, frame.select(group_keys).unique().rows()))
 
@@ -370,7 +434,7 @@ def best_model_per_family_fast(
 
 
 # ---------------------------------------------------------------------------
-# Load predictions from registry
+# 从注册库加载预测
 # ---------------------------------------------------------------------------
 
 
@@ -384,6 +448,35 @@ def load_predictions(
     checkpoint_value: int | None = None,
     split: str = "validation",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 从注册库加载预测。
+    #
+    # 连接 prediction_sets 和 training_runs 进行查询，再读取
+    # 匹配的预测 Parquet 文件。尽量缩小筛选范围，
+    # 避免加载不必要的数据。
+    #
+    # 参数
+    # ----------
+    # family : str, 可选
+    #     模型族（例如 'linear'、'gbm'）。强烈建议指定。
+    # prediction_hash : str, 可选
+    #     精确标识注册库中的一条预测记录。提供该参数时，其他筛选条件仍用于
+    #     检查一致性，不能代替记录标识。
+    # label : str, 可选
+    #     目标标签（例如 'fwd_ret_21d'）。
+    # config_name : str, 可选
+    #     指定配置（例如 'ridge_a10000000.0'）。
+    # checkpoint_value : int, 可选
+    #     指定检查点对应的训练轮次或树的数量。
+    # split : str
+    #     'validation' 或 'holdout'。
+    #
+    # 返回值
+    # -------
+    # pl.DataFrame，包含以下列：
+    #     timestamp, symbol, y_true, y_score, fold_id,
+    #     family, config_name, label, checkpoint_value, checkpoint_kind,
+    #     training_hash, prediction_hash
     """Load predictions from the registry.
 
     Queries prediction_sets joined with training_runs, then reads the
@@ -469,7 +562,7 @@ def load_predictions(
 
         df = pl.read_parquet(parquet_path)
 
-        # Normalize legacy column names to canonical schema
+        # 将旧版列名统一为标准表结构中的列名
         renames = {}
         if "actual" in df.columns and "y_true" not in df.columns:
             renames["actual"] = "y_true"
@@ -480,15 +573,15 @@ def load_predictions(
         if renames:
             df = df.rename(renames)
 
-        # Normalize timestamp dtype: registries hold a mix of tz-naive and
-        # tz-aware (UTC) Datetime[ms]. Cast to tz-naive ms so diagonal_relaxed
-        # concat can determine a single supertype.
+        # 统一时间戳的数据类型：注册库中的 Datetime[ms] 既有不带时区的，
+        # 也有带时区（UTC）的。统一转换为不带时区的毫秒类型，以便 diagonal_relaxed
+        # 拼接操作确定唯一的公共超类型。
         if "timestamp" in df.columns:
             ts_dtype = df.schema["timestamp"]
             if isinstance(ts_dtype, pl.Datetime) and ts_dtype.time_zone is not None:
                 df = df.with_columns(pl.col("timestamp").dt.replace_time_zone(None))
 
-        # Add metadata columns
+        # 添加元数据列
         df = df.with_columns(
             pl.lit(fam).alias("family"),
             pl.lit(config).alias("config_name"),
@@ -507,7 +600,7 @@ def load_predictions(
 
 
 # ---------------------------------------------------------------------------
-# Model summary table
+# 模型汇总表
 # ---------------------------------------------------------------------------
 
 
@@ -518,6 +611,22 @@ def model_summary_table(
     horizon: int = 1,
     n_boot: int = 1000,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 构建比较所有模型的汇总表，使用汇集的逐日数据估计不确定性。
+    #
+    # 按 (family, config_name, checkpoint_value) 分组，报告跨折汇总的逐日
+    # 横截面 IC，以及 :func:`compute_ic_uncertainty` 给出的朴素法、HAC 和
+    # 分块自助法置信区间。为保持向后兼容，仍输出折级指标
+    # `ic_mean` / `ic_std`，但不应将其用作
+    # 不确定性的主要估计，因为 N≈8-16 折的样本量
+    # 太小。
+    #
+    # 参数
+    # ----------
+    # horizon : int
+    #     远期收益率的期限（以标签步长为单位）。用于设定 HAC 的滞后阶数和
+    #     自助法的块长度。默认为 1；传入实际期限（例如 fwd_ret_21d 对应 21），
+    #     即可得到考虑自相关的标准误。
     """Build summary table comparing all models with daily-pooled uncertainty.
 
     Groups by (family, config_name, checkpoint_value) and reports the daily
@@ -569,7 +678,7 @@ def model_summary_table(
             min_obs=5,
         )
 
-        # Daily-pooled IC + uncertainty (HAC + block bootstrap).
+        # 逐日汇总的 IC + 不确定性（HAC + 分块自助法）。
         daily_ic = cross_sectional_ic_series(
             subset,
             subset,
@@ -623,12 +732,12 @@ def model_summary_table(
 
 
 # ---------------------------------------------------------------------------
-# Learning curve data
+# 学习曲线数据
 # ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
-# Best model selection
+# 最佳模型选择
 # ---------------------------------------------------------------------------
 
 
@@ -636,6 +745,10 @@ def select_best_checkpoint(
     all_preds: pl.DataFrame,
     date_col: str = "timestamp",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 为每个 (family, config) 组合选出平均 IC 最高的检查点。
+    #
+    # 返回的 DataFrame 包含每个配置的最佳检查点及其 IC 统计量。
     """For each (family, config), find the best checkpoint by mean IC.
 
     Returns DataFrame with best checkpoint per config, with IC stats.
@@ -644,7 +757,7 @@ def select_best_checkpoint(
     if summary.height == 0:
         return summary
 
-    # For each (family, config_name, label), keep the checkpoint with highest IC
+    # 为每个 (family, config_name, label) 组合保留 IC 最高的检查点
     best = (
         summary.sort("ic_mean", descending=True)
         .group_by(["family", "config_name", "label"])
@@ -658,6 +771,10 @@ def select_best_per_family(
     all_preds: pl.DataFrame,
     date_col: str = "timestamp",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 为每个模型族选出唯一最佳的（配置，检查点）组合。
+    #
+    # 每个模型族返回一行，按 IC 排序。
     """For each family, find the single best (config, checkpoint).
 
     Returns one row per family, sorted by IC.
@@ -674,7 +791,7 @@ def select_best_per_family(
 
 
 # ---------------------------------------------------------------------------
-# Fold-level performance matrix (Visual #2 from spec)
+# 逐折表现矩阵（规范中的图 #2）
 # ---------------------------------------------------------------------------
 
 
@@ -683,6 +800,18 @@ def fold_performance_matrix(
     models: list[dict] | None = None,
     date_col: str = "timestamp",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 构建折 × 模型的表现矩阵。
+    #
+    # 参数
+    # ----------
+    # models : list[dict], 可选
+    #     字典列表，每个字典包含 'family'、'config_name' 和 'checkpoint' 键。
+    #     若为 None，则使用每个 (family, config) 组合的最佳检查点。
+    #
+    # 返回值
+    # -------
+    # pl.DataFrame，包含以下列：model_label, fold_id, ic_mean
     """Build fold × model performance matrix.
 
     Parameters
@@ -740,7 +869,7 @@ def fold_performance_matrix(
 
 
 # ---------------------------------------------------------------------------
-# Prediction bucket monotonicity (Visual #4 from spec)
+# 预测分桶的单调性（规范中的图 #4）
 # ---------------------------------------------------------------------------
 
 
@@ -749,6 +878,14 @@ def prediction_bucket_monotonicity(
     n_buckets: int = 10,
     date_col: str = "timestamp",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 按预测得分分桶，计算各桶的平均已实现收益率。
+    #
+    # 在每个日期按预测得分排序并划分分位数桶，再将各桶的日均
+    # 已实现收益率在所有日期上取平均。如果从低分桶到高分桶的
+    # 平均收益率单调递增，说明模型具备排序能力。
+    #
+    # 返回的 DataFrame 包含以下列：bucket, mean_return, mean_score, n_obs。
     """Compute mean realized return by prediction score bucket.
 
     For each date, ranks predictions into quantile buckets, then averages
@@ -770,8 +907,8 @@ def prediction_bucket_monotonicity(
             continue
 
         s, r = scores[valid], returns[valid]
-        # Rank into buckets
-        ranks = np.argsort(np.argsort(s))  # 0..n-1
+        # 按排名分桶
+        ranks = np.argsort(np.argsort(s))  # 秩次为 0..n-1，包含两端。
         buckets = np.minimum(ranks * n_buckets // len(s), n_buckets - 1)
 
         for b in range(n_buckets):
@@ -796,7 +933,7 @@ def prediction_bucket_monotonicity(
 
 
 # ---------------------------------------------------------------------------
-# Prediction correlation matrix (Visual #6 from spec)
+# 预测相关矩阵（规范中的图 #6）
 # ---------------------------------------------------------------------------
 
 
@@ -806,6 +943,13 @@ def prediction_correlation_matrix(
     date_col: str = "timestamp",
     entity_col: str = "symbol",
 ) -> tuple[np.ndarray, list[str]]:
+    # 中文说明
+    # 计算各模型预测值两两之间的 Spearman 相关系数。
+    #
+    # 按（日期，实体）对齐预测值并计算秩相关系数。
+    # 仅使用所有模型均有预测值的日期。
+    #
+    # 返回 (correlation_matrix, model_labels)。
     """Compute pairwise Spearman correlation between model predictions.
 
     Aligns predictions by (date, entity) and computes rank correlation.
@@ -820,7 +964,7 @@ def prediction_correlation_matrix(
             for r in best.iter_rows(named=True)
         ]
 
-    # Extract predictions per model, keyed by (date, entity)
+    # 提取各模型的预测值，以（日期，实体）为键
     model_preds = {}
     labels = []
 
@@ -834,7 +978,7 @@ def prediction_correlation_matrix(
             continue
 
         label = f"{m['family']}/{m['config_name']}"
-        # Create a key for merge
+        # 创建用于合并的键
         keyed = subset.select([date_col, entity_col, "y_score"]).rename({"y_score": label})
         model_preds[label] = keyed
         labels.append(label)
@@ -842,13 +986,13 @@ def prediction_correlation_matrix(
     if len(labels) < 2:
         return np.array([]), labels
 
-    # Merge all on (date, entity)
+    # 按（日期，实体）合并所有预测
     merged = model_preds[labels[0]]
     for lbl in labels[1:]:
         merged = merged.join(model_preds[lbl], on=[date_col, entity_col], how="inner")
 
-    # Rank within each decision time, correlate cross-sectionally, then give
-    # each decision time equal weight in the reported mean correlation.
+    # 在每个决策时点内排序并计算横截面相关系数，再对各决策时点
+    # 等权平均，得到最终报告的平均相关系数。
     n = len(labels)
     corr = np.eye(n)
     for i in range(n):
@@ -865,7 +1009,7 @@ def prediction_correlation_matrix(
 
 
 # ---------------------------------------------------------------------------
-# Regime-conditional IC (Visual #8 from spec)
+# 按市场状态计算的条件 IC（规范中的图 #8）
 # ---------------------------------------------------------------------------
 
 
@@ -875,6 +1019,13 @@ def regime_conditional_ic(
     regime_values: list | None = None,
     date_col: str = "timestamp",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 以市场状态变量为条件计算 IC。
+    #
+    # 如果预测数据中没有 regime_col，则尝试从 y_true 计算该变量
+    # （例如，根据横截面收益率的滚动标准差确定波动状态）。
+    #
+    # 返回的 DataFrame 包含以下列：regime, ic_mean, ic_std, ic_t, n_periods。
     """Compute IC conditioned on a regime variable.
 
     If regime_col is not in the predictions, tries to compute it from y_true
@@ -883,7 +1034,7 @@ def regime_conditional_ic(
     Returns DataFrame with columns: regime, ic_mean, ic_std, ic_t, n_periods.
     """
     if regime_col not in preds.columns:
-        # Auto-compute volatility regime from cross-sectional return dispersion
+        # 根据横截面收益率的离散程度自动判定波动状态
         daily_std = (
             preds.group_by(date_col).agg(pl.col("y_true").std().alias("cs_std")).sort(date_col)
         )
@@ -919,7 +1070,7 @@ def regime_conditional_ic(
 
 
 # ---------------------------------------------------------------------------
-# Feature importance loading (Visual #7 from spec)
+# 加载特征重要性（规范中的图 #7）
 # ---------------------------------------------------------------------------
 
 
@@ -928,6 +1079,14 @@ def load_gbm_feature_importance(
     label: str | None = None,
     top_n: int = 15,
 ) -> pl.DataFrame | None:
+    # 中文说明
+    # 从已保存的提升模型文件中加载 GBM 特征重要性。
+    #
+    # 训练阶段将提升模型写入该次运行自己的模型目录
+    # run_log/training/{hash}/models/boosters/。从中提取每折基于增益的特征重要性。
+    #
+    # 返回的 DataFrame 包含以下列：config_name, fold_id, feature, importance。
+    # 若未找到提升模型文件，则返回 None。
     """Load GBM feature importance from saved booster files.
 
     The training stage writes boosters under the run's own models directory,
@@ -966,7 +1125,7 @@ def load_gbm_feature_importance(
             continue
 
         for booster_file in sorted(run_booster_dir.glob("*.txt")):
-            # Extract fold from filename: fold_0.txt or {config}_fold0.txt
+            # 从文件名提取折编号：fold_0.txt 或 {config}_fold0.txt
             name = booster_file.stem
             fold_str = name.split("fold")[-1].lstrip("_") if "fold" in name else "0"
             try:
@@ -993,28 +1152,28 @@ def load_gbm_feature_importance(
 
     df = pl.DataFrame(results)
 
-    # A (config, fold) whose booster made no split at all has a maximum gain of zero, so
-    # normalising by it divides zero by zero and gives NaN for every feature of that fold.
-    # NaN then propagates through the mean the ranking rule takes, and because polars
-    # answers True to `NaN > 0` and sorts NaN above every float, one dead fold would make
-    # the whole figure an alphabetical list presented as a gain ranking. It is dropped
-    # here rather than refused: this loader pools every gbm configuration in the case
-    # study, so one dead fold among many still leaves the others worth ranking, whereas
-    # `insight_chapter`'s loader reads a single configuration and raises instead.
-    # Measured 2026-09-19: no (config, fold) in the four case studies this serves has a
-    # zero maximum, across 331 groups, so nothing published today reaches this.
+    # 如果某个（配置，折）组合的提升模型从未进行分裂，其最大增益就是零，
+    # 用它归一化会导致零除以零，使该折所有特征的归一化增益都变为 NaN。
+    # NaN 随后会传播到排名规则所计算的均值中。由于 polars 对
+    # `NaN > 0` 返回 True，且将 NaN 排在所有浮点数之上，只需一个这样的折，
+    # 整张图就会看似按增益排名，实际却只是按字母顺序排列的列表。
+    # 这里会剔除这样的折并继续处理：此加载器汇集案例研究中的所有 gbm 配置，
+    # 即便其中一折没有分裂，其余各折仍值得用于排名；
+    # `insight_chapter` 的加载器只读取一个配置，遇到这种情况会抛出异常。
+    # 2026-09-19 的测量显示：此加载器服务的四个案例研究共有 331 个（配置，折）组合，
+    # 没有一组的最大增益为零，因此当日已发布的结果均未触及这种情形。
     df = df.with_columns(fold_max=pl.col("importance").max().over(["config_name", "fold_id"]))
     df = df.filter(pl.col("fold_max") > 0)
     if df.is_empty():
         return None
 
-    # Normalize per (config, fold) to [0, 1]
+    # 在每个（配置，折）组合内归一化至 [0, 1]
     df = df.with_columns(importance_norm=pl.col("importance") / pl.col("fold_max")).drop("fold_max")
 
-    # Ranked and cut by the shared rule, which drops never-split features and breaks
-    # ties on the name. This loader pools every gbm configuration in the case study,
-    # so it is the mean over (configuration, fold) rather than over folds alone; the
-    # rule is the same either way and its docstring says what pooling changes.
+    # 按共用规则排序并截取排名靠前的特征：剔除从未用于分裂的特征，
+    # 得分相同则按名称排序。此加载器汇集案例研究中的所有 gbm 配置，
+    # 因此均值取自各个（配置，折）组合，而非仅对各折取平均。
+    # 两种情况下排名规则相同，其文档字符串说明了汇集方式对结果的影响。
     return df.filter(pl.col("feature").is_in(top_features_by_gain(df, top_n)))
 
 
@@ -1023,6 +1182,11 @@ def load_linear_coefficients(
     label: str | None = None,
     top_n: int = 15,
 ) -> pl.DataFrame | None:
+    # 中文说明
+    # 从注册库的训练目录加载线性模型系数。
+    #
+    # 返回的 DataFrame 包含以下列：config_name, fold, feature, coefficient。
+    # 若未找到系数文件，则返回 None。
     """Load linear model coefficients from registry training dirs.
 
     Returns DataFrame with columns: config_name, fold, feature, coefficient.
@@ -1064,7 +1228,7 @@ def load_linear_coefficients(
 
     result = pl.concat(frames)
 
-    # Filter to top_n features by mean |coefficient| across folds (exclude intercept)
+    # 按各折的平均 |coefficient| 选取前 top_n 个特征（不计截距）
     top_features = (
         result.filter(pl.col("feature") != "_intercept_")
         .group_by("feature")
@@ -1083,6 +1247,11 @@ def load_gbm_learning_curves(
     case_study_id: str,
     label: str | None = None,
 ) -> pl.DataFrame | None:
+    # 中文说明
+    # 从注册库的训练目录加载 GBM 学习曲线。
+    #
+    # 返回的 DataFrame 包含以下列：config, iteration, ic_mean, ic_std。
+    # 若未找到学习曲线文件，则返回 None。
     """Load GBM learning curves from registry training dirs.
 
     Returns DataFrame with columns: config, iteration, ic_mean, ic_std.
@@ -1129,6 +1298,14 @@ def load_gbm_fold_metrics(
     case_study_id: str,
     label: str | None = None,
 ) -> pl.DataFrame | None:
+    # 中文说明
+    # 从注册库的 fold_metrics 表加载 GBM 每折的 IC 指标。
+    #
+    # 首先检查数据库中的 fold_metrics 表（所有案例研究均在训练期间填充此表）。
+    # 若表为空，则改从训练目录中的 Parquet 文件读取。
+    #
+    # 返回的 DataFrame 包含以下列：config_name, fold_id, ic_mean。
+    # 若未找到逐折指标，则返回 None。
     """Load GBM per-fold IC metrics from the registry fold_metrics table.
 
     First checks the fold_metrics DB table (populated during training for all CS).
@@ -1144,7 +1321,7 @@ def load_gbm_fold_metrics(
 
     db = sqlite3.connect(str(db_path))
 
-    # Primary source: fold_metrics table in registry DB
+    # 首选数据源：注册库数据库中的 fold_metrics 表
     try:
         query = """
             SELECT t.config_name, fm.fold_id, fm.ic AS ic_mean
@@ -1178,7 +1355,7 @@ def load_gbm_fold_metrics(
         df = df.with_columns(pl.lit(case_study_id).alias("dataset"))
         return df
 
-    # Fallback: parquet files in training dirs
+    # 备用数据源：训练目录中的 Parquet 文件
     db = sqlite3.connect(str(db_path))
     t_query = "SELECT training_hash, config_name FROM training_runs WHERE family = 'gbm'"
     t_params: list = []
@@ -1211,7 +1388,7 @@ def load_gbm_fold_metrics(
 
 
 # ---------------------------------------------------------------------------
-# Daily-IC time series + indistinguishable-config detection
+# 逐日 IC 时间序列 + 识别统计上无法区分的配置
 # ---------------------------------------------------------------------------
 
 
@@ -1219,6 +1396,13 @@ def load_daily_metrics_series(
     case_study_id: str,
     prediction_hash: str,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 加载或计算单个预测集每一折的逐日 IC 序列。
+    #
+    # 优先使用已有的 `daily_metrics.parquet`。较早注册的预测
+    # 可能缺少这一派生文件，此时根据原始验证集预测计算相同的
+    # 序列，不写入注册库。只有在两种数据文件均不可用时
+    # 才返回空数据框。
     """Load or compute the per-fold daily IC series for one prediction set.
 
     Prefer `daily_metrics.parquet` when present. Older registered predictions
@@ -1229,8 +1413,8 @@ def load_daily_metrics_series(
     case_dir = get_case_study_dir(case_study_id)
     path = case_dir / "run_log" / "predictions" / prediction_hash / "daily_metrics.parquet"
     if path.exists():
-        # Files written before ml4t-diagnostic 0.1.2 store an undefined date as
-        # NaN, not null; normalise here so every consumer sees one convention.
+        # ml4t-diagnostic 0.1.2 之前写入的文件将某日未定义的 IC 记为
+        # NaN，而非 null。在此统一表示方式，使所有调用方遵循同一约定。
         return pl.read_parquet(path).with_columns(
             pl.when(pl.col("ic").is_finite()).then(pl.col("ic")).otherwise(None).alias("ic")
         )
@@ -1276,6 +1460,15 @@ def indistinguishable_groups(
     lo_col: str = "ic_ci_lo",
     hi_col: str = "ic_ci_hi",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 将 HAC 置信区间重叠的行归入统计上无法区分的组。
+    #
+    # 按 IC 点估计值顺序扫描，为每行分配一个整数 ``group``：
+    # 当且仅当某行的置信区间与扫描过程中维护的上界相交时，
+    # 才将其归入当前组。可用于在排行榜上注明“在此置信水平下，
+    # 第 N 组内的配置在统计上无法区分”。
+    #
+    # 返回在输入数据框中增加了 ``group`` 列的数据框。
     """Cluster rows whose HAC CIs overlap into indistinguishable groups.
 
     A simple sweep on the IC point estimate that emits a ``group`` integer per
@@ -1316,6 +1509,22 @@ def indistinguishable_groups(
 
 
 def _align_date_dtype(keyed: dict[str, pl.DataFrame], date_col: str) -> dict[str, pl.DataFrame]:
+    # 中文说明
+    # 统一 *keyed* 中 ``date_col`` 的数据类型，以便通过连接求交集。
+    #
+    # 同一个注册库可能用两种方式表示同一个交易日：etfs 的预测文件中，
+    # 有 277 个将 ``timestamp`` 存为 ``Date``，另有 123 个存为零点的 ``Datetime``，
+    # 因为注册这些模型族所用的笔记本编写时间相隔数月。
+    # 连接键的数据类型不匹配时，连接操作会抛出 ``SchemaError``，而非返回空结果，
+    # 因此跨模型族的比较会直接失败。
+    #
+    # 将 ``Date`` 扩展为 ``Datetime`` 不会损失信息：日期转换为当天零点，
+    # 与已有日期时间类型的记录一致。因此，两种类型同时出现时，
+    # 一律按此方向转换。反向转换会截掉实际的日内时间，因此从不采用：
+    # 如果案例研究包含真正的日内时间戳，就予以保留。若它还包含日期类型的行，
+    # 交集就会为空，这如实反映了
+    # 两个集合没有共同键。遇到这两种类型以外的数据类型则保留原样，
+    # 交由连接操作拒绝，因为擅自猜测转换方式会造出没有依据的数据。
     """*keyed* with ``date_col`` brought to one dtype, so the intersection join can run.
 
     One registry can hold both conventions for the same trading day: etfs stores
@@ -1354,6 +1563,34 @@ def common_sample_daily_ic(
     score_col: str = "y_score",
     target_col: str = "y_true",
 ) -> tuple[dict[str, float], int, int]:
+    # 中文说明
+    # 在多个预测集共有的行上计算各预测集的逐日秩 IC。
+    #
+    # 即使两个模型族评分所覆盖的验证日期*数量*相同，它们仍可能
+    # 不可比：序列模型会丢弃预热期的行，而非序列模型会保留这些行，因此同一天
+    # 两个模型族的横截面样本也可能不同。此时比较已存储的 IC，反映的既是模型差异，
+    # 也是样本差异。
+    #
+    # 这里按完全匹配的 ``(entity, date)`` 键取交集，再用保留下来的行
+    # 重新计算逐日横截面 Spearman 相关系数。
+    #
+    # **仅对键取交集还不够，还需对日期再取一次交集。** 如果某个模型在某一天
+    # 给出的得分完全相同，则该模型当天的横截面秩相关系数
+    # 未定义，并非为零，而其他模型当天仍可能有确定的相关系数。如果各模型
+    # 分别剔除这些日期，各自的均值就会基于不同的日期集合，
+    # 本函数要消除的样本差异便会在下一步重新出现。因此，先计算每个模型的
+    # 逐日 IC，再对各模型 IC 有定义的日期取交集，仅保留**所有**模型的 IC 均有定义的日期，
+    # 并在这一集合上计算每个均值。若某天的实体少于两个，则所有模型当天的 IC
+    # 都未定义，该日期也会从同一交集中剔除。
+    #
+    # 返回的计数也对应这一集合。如果改为报告键交集的计数，就会夸大比较覆盖的日期数，
+    # 多报的天数恰好等于第二次取交集时剔除的天数，而读者要判断这项比较，
+    # 恰恰需要知道这个数。
+    #
+    # 列名默认采用 :func:`load_predictions` 返回的列名（``y_score``、``y_true``），
+    # 该函数是这些数据框唯一受支持的来源。
+    #
+    # 返回 ``({name: mean_daily_ic}, n_dates, n_rows_per_set)``。
     """Daily rank IC for several prediction sets over the rows all of them share.
 
     Two families can be scored over the same *number* of validation dates and still not be
@@ -1411,10 +1648,10 @@ def common_sample_daily_ic(
                 ).alias("ic"),
                 pl.len().alias("n"),
             )
-            # Both spellings of undefined. `pl.corr` returns NaN, not null, when one side has
-            # no variance - a date whose scores are all equal - and `is_not_null()` is true of
-            # NaN, so filtering on nullity alone let those dates through and carried the NaN
-            # into the mean.
+            # 同时处理未定义值的两种表示。当一侧的方差为零时，例如某天的得分全部相等，
+            # `pl.corr` 返回 NaN 而非 null。`is_not_null()` 对
+            # NaN 返回真，因此仅按是否为 null 进行筛选曾让这些日期通过，
+            # 导致 NaN 进入均值。
             .filter((pl.col("n") >= 2) & pl.col("ic").is_not_null() & pl.col("ic").is_not_nan())
             .select(date_col, "ic")
         )
@@ -1436,6 +1673,28 @@ def common_sample_daily_ic(
 def align_join_clock(
     frame: pl.DataFrame, dtype: pl.Datetime, column: str = "timestamp"
 ) -> pl.DataFrame:
+    # 中文说明
+    # 将时间戳列转换为 `dtype`，避免按该列连接时因类型差异而悄然匹配不到任何行。
+    #
+    # 预测文件与面板数据文件的时间单位不同，有时时区也不同。
+    # 序列模型的处理流程会将数据框转入 pandas 再转回，pandas 的 ``datetime64[ns]`` 转回后
+    # 单位为 ``us``，与面板写入时的单位不同；时区信息也可能在这一过程中丢失。
+    # 这些时间戳表示的时刻完全相同。
+    #
+    # **这种差异是有意保留的，不得在源头统一。**
+    # ``artifact_digest.value_digest`` 对时间单位敏感，且
+    # ``computation.expected_prediction_keys.digest`` 根据该列计算，因此改写存储的
+    # 时间单位会改变每次已注册序列模型运行的 ``training_hash``。为了消除表示形式的
+    # 差异而更改整个注册库的键，是这里代价最高的错误。
+    #
+    # 因此，应在每个执行连接的位置统一类型，这正是本函数的用途。原本表示 UTC 却不带
+    # 时区的值会被标记为 UTC，而非一律移除时区。先设置时区再转换类型，
+    # 因为直接将不带时区的列转换为带时区的类型，会对时间值执行转换，
+    # 而非仅为其标记时区。
+    #
+    # `crypto_perps_funding/13_backtest.py::on_clock_dtype` 针对该笔记本自身的时间基准实现了相同功能。
+    # 它编写在先，暂时保留原处，因为修改代码单元需要重新执行笔记本。
+    # 下次运行该笔记本时，再将该函数并入本函数。
     """Put one timestamp column on `dtype`, so a join on it cannot silently match nothing.
 
     Prediction artifacts and panel artifacts disagree on the time unit, and sometimes on the

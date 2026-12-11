@@ -384,7 +384,7 @@ def _contiguous_runs(
     gap_tolerance: str | pd.Timedelta | None,
 ) -> list[slice]:
     # 中文说明
-    # 对单个实体按时间排序的决策时点，在相邻间隔超过容差处切分。
+    # 对于单个实体已排好时间顺序的决策时点，在相邻间隔超过容差处切分。
     """Split one entity's ordered decision times wherever the gap exceeds the tolerance."""
     n = len(group_arr)
     if expected_step is None or n <= 1:
@@ -776,7 +776,7 @@ def manual_dml_timeseries(
             # 而会返回一个仅处于舍入误差量级的方差。在 `origin/main` 上对
             # 本函数进行端到端实测，60 行数据，n_periods = 1，结果如下：
             # se_iid = 0.1237, se_hac = 3.69e-16, t_stat_hac = 2.28e15,
-            # p_value_hac = 2.80e-16, covariance_type = "driscoll_kraay", and
+            # p_value_hac = 2.80e-16, covariance_type = "driscoll_kraay"，而且
             # 这些结果全部通过了 `register_causal_run` 的有限值检查。上方的
             # `n_valid >= 50` 检查无法防止这种情况，因为六十个实体
             # 共用一个时间戳也能满足条件。至少有两个周期，
@@ -1157,7 +1157,7 @@ def classify_refutation(empirical_p: float, n_successful: int | None = None) -> 
     # 第三种结果是 "Underpowered"。只要成功抽样次数少到不可能得到 "Passes"，
     # 这就是如实反映检验能力的答案。加一校正使报告的 p 值下限为
     # ``1 / (n + 1)``。因此，成功抽样次数为 19 或更少时，检验能给出的最小
-    # p 值也已达到或超过 5 %。此时无论数据如何都会报告 "Fails"，
+    # p 值也已达到或超过 5 %。若此时仍只允许通过和未通过两种结论，无论数据如何都会报告 "Fails"，
     # 这一结论从计算方式上就站不住脚，与另一端的 ``p = 0.000`` 同理。
     # 预览模式抽样十次，因此这种情况在预览中很常见，
     # 并非特例。
@@ -1326,7 +1326,7 @@ def run_dml_analysis(
         refutation_class), p_value_hac, hac_maxlags, and n_obs.
     """
     # 除 manual_dml_timeseries 内部外，此处也限制线程数。下方用于比较的朴素 OLS
-    # 会在该调用返回后运行 np.linalg.lstsq，而当设计矩阵的行数远多于列数时，LAPACK 的 dgelsd 会调用
+    # 会在该调用返回后运行 np.linalg.lstsq，而当设计矩阵的行数多于列数时，LAPACK 的 dgelsd 会调用
     # 多线程 BLAS。因此，若不在此处限制线程数，naive_effect 以及根据它与固定线程数下所得 theta 的差值
     # 计算的 confounding_bias_pct 都会随当前线程池大小而变化，尽管规格中记录的是
     # deterministic_reduction: True。内层上下文可以安全嵌套，
@@ -1927,10 +1927,7 @@ def resolve_causal_request(study: Study, request: dict[str, Any]):
     # 只在观测连续的面板上才一致，因此以往检查过的那些面板
     # 都没有暴露出这个问题。
     #
-    # 因此，必须在确定截点之前测量观测间隔，并且只能使用
-    # 留出集之前的观测。`_observed_cadence` 取相邻观测间隔的众数，如果面板
-    # 在留出集边界前后的观测间隔发生变化，否则就会用分析根本没有用到的行
-    # 来确定缓冲期和隔离期的长度。
+    # 因此，必须在确定截点之前测量观测间隔，并且只使用留出期之前的观测。`_observed_cadence` 取相邻观测间隔的众数。如果把留出期内的观测也纳入计算，那么当面板的观测间隔在留出期边界前后发生变化时，原本不参与分析的数据行就会影响缓冲期和隔离期长度的确定。
     entity_col = mds.entity_cols[0]
     populated = mds.dataset.select(columns).drop_nulls()
     pre_holdout = populated.filter(
@@ -2176,8 +2173,8 @@ def resolve_causal_request(study: Study, request: dict[str, Any]):
         # 块大小取缓冲期与处理变量构造窗口中较长的一个；
         # 带宽则依据结果期限确定。分块是为了保留置换时必须维持的
         # 依赖关系，这种依赖有两个来源：
-        # 交叉验证的分折通过留出间隔将重叠标签隔开，该间隔由缓冲期
-        # 度量；处理变量自身的滚动窗口也会在整个窗口跨度内引入
+        # 标签覆盖的时段相互重叠，各折因此用缓冲期隔开训练数据与验证标签；
+        # 缓冲长度衡量的就是这一间隔。处理变量自身的滚动窗口也会在整个窗口跨度内引入
         # 依赖。带宽用于校正结果重叠的影响，
         # 而单个结果延伸多远正是由结果期限决定的。Newey-West 估计值
         # 并不随带宽单调变化，因此若依据错误的量确定带宽，
@@ -2228,7 +2225,7 @@ def _placebo_draws_json(refutation: dict) -> str | None:
     # 于是绘图条件未满足，图中一片空白，正文却仍在描述这幅图。
     #
     # 这些抽样结果是证伪检验结论的依据，而非诊断过程中附带产生的数据。
-    # 单凭 p 值无法判断，给定抽样次数是否有可能拒绝原假设。
+    # 单凭 p 值无法判断这些置换抽样值究竟能否支持拒绝原假设。
     # 置换分布则让读者看到，实际观测到的效应与噪声产生的效应相比处于什么位置。
     """Serialize the placebo draws behind ``refutation_p``, or None when there are none.
 

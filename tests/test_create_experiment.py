@@ -1,3 +1,5 @@
+# 中文说明
+# 案例独立实验环境的建立测试。
 """Tests for isolated case-study experiment setup."""
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ def _load_module():
 
 
 def _seed_source(tmp_path: Path) -> Path:
+    # 中文说明
+    # 构建最小的 etfs 源目录树，包括注册表、特征和配置。
     """Build a minimal etfs source tree (registry + features + config)."""
     source = tmp_path / "repo/case_studies/etfs"
     registry = source / "run_log/registry.db"
@@ -29,12 +33,12 @@ def _seed_source(tmp_path: Path) -> Path:
     features = source / "features/features.parquet"
     features.parent.mkdir()
     features.write_bytes(b"features")
-    # Per-case-study config (input the reader edits to define the experiment).
+    # 案例自己的配置，是读者为定义实验而编辑的输入。
     config = source / "config"
     (config / "training").mkdir(parents=True)
     (config / "setup.yaml").write_text("modeling:\n  gbm:\n    device: cpu\n")
     (config / "training/fwd_ret_21d.yaml").write_text("gbm:\n- default_mse\n")
-    # Shared model presets resolved at {ML4T_OUTPUT_DIR}/config/{model_type}/.
+    # 共享模型预设从 {ML4T_OUTPUT_DIR}/config/{model_type}/ 解析。
     shared = tmp_path / "repo/case_studies/config/lgb"
     shared.mkdir(parents=True)
     (shared / "default_mse.yaml").write_text("params: {objective: regression}\n")
@@ -65,6 +69,8 @@ def test_create_experiment_copies_baseline_without_mutating_source(tmp_path: Pat
 
 
 def test_create_experiment_seeds_editable_config_and_shared_presets(tmp_path: Path) -> None:
+    # 中文说明
+    # 文档中的工作流通过 ML4T_OUTPUT_DIR 读取配置，因此实验必须同时具备自己的逐案例配置和共享预设目录树，且二者均可写，读者才能编辑。这是对 D7 配置崩溃问题的回归测试。
     """The documented workflow reads config through ML4T_OUTPUT_DIR, so the
     experiment must carry its own per-CS config and the shared preset tree, both
     writable so the reader can edit them (regression for the D7 config crash)."""
@@ -74,18 +80,17 @@ def test_create_experiment_seeds_editable_config_and_shared_presets(tmp_path: Pa
     output_root = tmp_path / "experiments/etf-test"
     result = module.create_experiment("etfs", output_root, repo_root=tmp_path / "repo")
 
-    # Per-CS config copied under the experiment's case-study dir.
+    # 将案例配置复制到实验自己的案例目录下。
     setup = result / "config/setup.yaml"
     training = result / "config/training/fwd_ret_21d.yaml"
     assert setup.exists() and training.exists()
-    # Shared presets seeded at the output root so load_configs() resolves them at
-    # {case_dir.parent}/config/{model_type}/.
+    # 在输出根目录预先写入共享预设，使 load_configs() 能在 {case_dir.parent}/config/{model_type}/ 找到它们。
     preset = output_root / "config/lgb/default_mse.yaml"
     assert preset.exists()
-    # All copied config is writable (the reader edits it in place).
+    # 所有复制的配置都可写，读者可就地编辑。
     assert setup.stat().st_mode & stat.S_IWUSR
     assert preset.stat().st_mode & stat.S_IWUSR
-    # Source config is untouched by the experiment run.
+    # 执行实验不会改动源配置。
     assert (tmp_path / "repo/case_studies/etfs/config/setup.yaml").exists()
 
 
@@ -114,6 +119,8 @@ def test_create_experiment_without_baseline_accepts_a_linked_release_run_log(
 
 
 def test_create_experiment_requires_config_tree(tmp_path: Path) -> None:
+    # 中文说明
+    # 若案例只有产物而没有 config/，就无法建立可运行的实验。
     """A case study with artifacts but no config/ cannot form a runnable experiment."""
     module = _load_module()
     source = tmp_path / "repo/case_studies/etfs"

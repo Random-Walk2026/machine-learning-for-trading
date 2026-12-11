@@ -131,7 +131,7 @@ from utils.style import COLORS, ml4t_palette, show_plotly_with_alt
 
 # %% tags=["parameters"]
 # 正式运行的默认值；持续集成测试由 Papermill 覆盖
-MAX_SYMBOLS = 0  # 0 = all
+MAX_SYMBOLS = 0  # 0 表示全部
 SEED = 42
 TRAIN_END = "2021-12-31"
 TRADING_DAYS = 252

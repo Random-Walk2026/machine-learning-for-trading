@@ -53,7 +53,7 @@ TRAIN_C, VAL_C, HOLDOUT_C = COLORS["slate"], COLORS["amber"], COLORS["silver_mut
 
 # %% tags=["parameters"]
 # 正式运行的默认值；持续集成（CI）时由 Papermill 注入覆盖参数。
-MAX_SYMBOLS = 0  # 0 = all
+MAX_SYMBOLS = 0  # 0 表示全部
 
 # %%
 CASE_STUDIES_DIR = REPO_ROOT / "case_studies"

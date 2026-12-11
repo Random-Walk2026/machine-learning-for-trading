@@ -1,3 +1,18 @@
+# 中文说明
+# 用于回测的信号转换与权重构建。
+#
+# 将机器学习模型的预测结果（概率或评分）转换为交易信号
+# 和投资组合权重。第 16-20 章的笔记本使用本模块。
+#
+# 信号转换方法：
+# 1. 固定阈值：评分超过给定阈值时产生信号
+# 2. 滚动百分位数：评分超过近期评分分布的指定分位数时产生信号
+# 3. 横截面百分位数：每次调仓时，对评分排名前 N% 的资产产生信号
+#
+# 权重构建方法：
+# - 前 K 名等权：按评分排名，选取前 K 名并平均分配权重
+# - 前 K 名按评分加权：按评分排名，选取前 K 名并按评分比例分配权重
+# - 波动率倒数加权：暂以等权分配作为占位实现（完整实现见第 17 章）
 """Signal conversion and weight construction for backtesting.
 
 Converts ML model predictions (probabilities or scores) into trading signals
@@ -21,7 +36,7 @@ from typing import Literal
 import polars as pl
 
 # ---------------------------------------------------------------------------
-# Signal conversion
+# 信号转换
 # ---------------------------------------------------------------------------
 
 
@@ -31,6 +46,21 @@ def fixed_threshold_signal(
     score_col: str = "y_score",
     signal_type: Literal["long_only", "long_short"] = "long_only",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 使用固定阈值将预测结果转换为信号。
+    #
+    # 对于分类预测，评分通常是取值在 [0, 1] 范围内的概率。
+    # 对于回归预测，可能需要先对评分进行归一化。
+    #
+    # 参数：
+    #     predictions: 至少包含 [timestamp, symbol, y_score] 列的 DataFrame
+    #     threshold: 触发入场信号的评分阈值
+    #     score_col: 预测评分列
+    #     signal_type: "long_only"（评分高于阈值时 signal=1）或
+    #                  "long_short"（评分高于阈值时 signal=1，低于对称阈值时 signal=-1）
+    #
+    # 返回值：
+    #     新增 'signal' 列的 DataFrame（该列取值为 -1、0 或 1）
     """Convert predictions to signals using a fixed threshold.
 
     For classification predictions, the score is typically a probability [0, 1].
@@ -71,6 +101,23 @@ def rolling_percentile_signal(
     asset_col: str = "symbol",
     signal_type: Literal["long_only", "long_short"] = "long_only",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 使用滚动百分位数阈值将预测结果转换为信号。
+    #
+    # 分别计算每项资产近期评分的滚动百分位数，
+    # 当该资产的当前评分超过这一自适应阈值时，产生入场信号。
+    #
+    # 参数：
+    #     predictions: 至少包含 [timestamp, symbol, y_score] 列的 DataFrame
+    #     window: 滚动窗口大小（例如，63 对应约 3 个月的日频数据）
+    #     percentile: 百分位数阈值（例如，90 对应评分前 10%）
+    #     score_col: 预测评分列
+    #     time_col: 时间戳列
+    #     asset_col: 资产标识符列
+    #     signal_type: "long_only" 或 "long_short"
+    #
+    # 返回值：
+    #     新增 'signal' 列和 'rolling_threshold' 列的 DataFrame
     """Convert predictions to signals using rolling percentile threshold.
 
     Computes a rolling percentile of recent scores per asset and generates
@@ -129,6 +176,21 @@ def cross_sectional_percentile_signal(
     time_col: str = "timestamp",
     signal_type: Literal["long_only", "long_short"] = "long_only",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 使用横截面百分位数将预测结果转换为信号。
+    #
+    # 在每个时间戳选取评分排名前 N% 的资产。这样可以控制持仓数量，
+    # 不受评分绝对水平的影响。
+    #
+    # 参数：
+    #     predictions: 至少包含 [timestamp, symbol, y_score] 列的 DataFrame
+    #     percentile: 百分位数阈值（例如，90 表示选取评分排名前 10% 的资产）
+    #     score_col: 预测评分列
+    #     time_col: 时间戳列
+    #     signal_type: "long_only" 或 "long_short"
+    #
+    # 返回值：
+    #     新增 'signal' 列和 'cs_threshold' 列的 DataFrame
     """Convert predictions to signals using cross-sectional percentile.
 
     At each timestamp, selects assets in the top N% by score. Controls
@@ -173,7 +235,7 @@ def cross_sectional_percentile_signal(
 
 
 # ---------------------------------------------------------------------------
-# Weight construction
+# 权重构建
 # ---------------------------------------------------------------------------
 
 
@@ -190,6 +252,20 @@ def build_target_weights(
     time_col: str = "timestamp",
     asset_col: str = "symbol",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 将预测结果转换为投资组合的目标权重。
+    #
+    # 参数：
+    #     predictions: 至少包含 [timestamp, asset, y_score] 列的 DataFrame
+    #     method: 权重构建方法
+    #     top_k: 每次调仓选取的资产数量
+    #     long_short: 若为 True，则做多 top_k，做空 bottom_k
+    #     score_col: 预测评分列
+    #     time_col: 时间戳列
+    #     asset_col: 资产标识符列
+    #
+    # 返回值：
+    #     包含 [timestamp, asset, weight] 列的 DataFrame — 每个时间戳的权重之和约为 1.0
     """Convert predictions to portfolio target weights.
 
     Args:
@@ -206,14 +282,14 @@ def build_target_weights(
     """
     df = predictions.sort(time_col)
 
-    # Rank assets cross-sectionally at each timestamp
+    # 在每个时间戳对资产进行横截面排名
     df = df.with_columns(
         cs_rank=pl.col(score_col).rank(method="ordinal", descending=True).over(time_col),
         n_assets=pl.col(score_col).count().over(time_col),
     )
 
-    # Long and short selections must remain disjoint. With an odd universe,
-    # leave the median asset unselected when top_k reaches half the panel.
+    # 多头和空头选取的资产必须互不重叠。当资产池中的资产数量为奇数，
+    # 且 top_k 达到该横截面资产数量的一半时，不选取排名居中的资产。
     max_side = pl.col("n_assets") // 2 if long_short else pl.col("n_assets")
     df = df.with_columns(
         eff_k=pl.min_horizontal(pl.lit(top_k), max_side),
@@ -236,10 +312,10 @@ def build_target_weights(
             )
 
     elif method == "score_weighted_top_k":
-        # When the top-K absolute-score sum is 0 at a timestamp (all top-K
-        # predictions exactly zero), score-proportional weighting would
-        # divide by zero. Fall back to equal-weight within the top-K for
-        # those timestamps so the rebalance is well-defined.
+        # 如果某个时间戳排名前 K 的资产的评分绝对值之和为 0（即前 K 项
+        # 预测值全都恰好为零），按评分比例加权就会
+        # 出现除以零的情况。对于这些时间戳，改为在前 K 项资产中
+        # 平均分配权重，使调仓时仍有明确的权重。
         if long_short:
             top = df.filter(pl.col("cs_rank") <= pl.col("eff_k"))
             bottom = df.filter(pl.col("cs_rank") > pl.col("n_assets") - pl.col("eff_k"))
@@ -274,20 +350,20 @@ def build_target_weights(
             df = pl.concat([top, rest], how="diagonal_relaxed")
 
     elif method == "inverse_vol":
-        # Placeholder — requires historical returns; full impl in Ch17
+        # 占位实现 — 此方法需要历史收益率，完整实现见第 17 章
         df = df.with_columns(
             weight=pl.when(pl.col("cs_rank") <= pl.col("eff_k"))
             .then(1.0 / pl.col("eff_k"))
             .otherwise(0.0)
         )
 
-    # Clean up helper columns
+    # 移除辅助列
     result = df.select([time_col, asset_col, "weight"]).filter(pl.col("weight") != 0.0)
     return result.sort(time_col, asset_col)
 
 
 # ---------------------------------------------------------------------------
-# Config-driven dispatcher
+# 配置驱动的分派器
 # ---------------------------------------------------------------------------
 
 
@@ -296,11 +372,15 @@ def _signals_to_equal_weights(
     time_col: str = "timestamp",
     asset_col: str = "symbol",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 将信号列（{-1, 0, 1}）转换为组内等权权重。
+    #
+    # 每个多头信号的权重为 +1/N_long，每个空头信号的权重为 -1/N_short，零信号不参与分配。
     """Convert a signal column ({-1, 0, 1}) to equal weights within each group.
 
     Long signals get +1/N_long, short signals get -1/N_short, zero signals excluded.
     """
-    # Count longs and shorts per timestamp
+    # 在每个时间戳分别统计多头和空头信号的数量
     df = df.with_columns(
         n_long=pl.col("signal").filter(pl.col("signal") > 0).count().over(time_col),
         n_short=pl.col("signal").filter(pl.col("signal") < 0).count().over(time_col),
@@ -332,6 +412,35 @@ def per_symbol_rolling_percentile_signal(
     signal_type: Literal["long_only", "long_short"] = "long_only",
     stay_q: float | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 按标的使用时间序列滚动百分位数确定入场时机 — 在各标的自身的历史评分中排名。
+    #
+    # 在每个交易时段的第一根 K 线处，为每个标的计算 `y_score` 的滚动分位数，
+    # 窗口覆盖过去 `lookback_days × bars_per_day` 行
+    # （为保证因果性，先将评分滞后 1 行，再进行滚动计算）。在 (symbol, date) 组内向前填充，
+    # 使当日阈值在该交易时段的后续 K 线上保持不变。
+    #
+    # 当某根 K 线的 `y_score` 越过该标的在本交易时段的阈值时触发入场：
+    #   long_only: 若 y_score > p_long，则 signal=+1
+    #   long_short: 若 y_score > p_long，则 signal=+1，若 y_score < (1 - long_q)，则取 -1
+    #
+    # 空头使用与 `long_q` 对称的下尾分位水平（因此，当 `long_q=0.85` 时，
+    # `p_short` 取 0.15 分位数）。函数要求 `long_q > 0.5`
+    # 在 `long_short` 模式下成立，以保证 `p_long > p_short`。
+    #
+    # 预热期：`min_samples=W // 2` 表示，对于每个标的，最初约 `lookback_days / 2`
+    # 个交易时段的滚动分位数为空，因此阈值也为空。
+    # 这些 K 线的信号统一设为 0（不入场）。
+    #
+    # 若提供 ``stay_q``（必须 < ``long_q``），则在这一较低的分位水平上
+    # 使用相同的滚动窗口和每日锚定方式计算第二个滚动分位数，
+    # 并通过输出中的 ``stay_thresh`` 列提供该值。
+    # ``slot_strategy.build_persistent_slot_weights_hybrid`` 使用这一持仓阈值，
+    # 根据信号决定何时退出持仓槽位。入场信号列保持不变。
+    #
+    # 此处的实现与以下位置的 Polars 聚合函数一致：
+    # `agents/.agents/work/nasdaq100_v3/scripts/sweep_daily_thresh_v2.py::add_daily_pct`，
+    # 该函数是 nasdaq100 v3 策略的标准参考实现。
     """Per-symbol time-series rolling-percentile entry — ranks within own history.
 
     At the first bar of each session, computes the trailing rolling quantile
@@ -467,6 +576,18 @@ def _decile_long_short(
     time_col: str = "timestamp",
     asset_col: str = "symbol",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 学术研究中的因子投资组合：做多最高十分位组，做空最低十分位组。
+    #
+    # 参数：
+    #     predictions: 包含 [timestamp, asset, y_score] 列的 DataFrame
+    #     n_quantiles: 分位组数（10=十分位分组，5=五分位分组）
+    #     score_col: 评分列
+    #     time_col: 时间戳列
+    #     asset_col: 资产列
+    #
+    # 返回值：
+    #     包含 [timestamp, asset, weight] 列的 DataFrame
     """Academic factor portfolio: long top decile, short bottom decile.
 
     Args:
@@ -481,18 +602,18 @@ def _decile_long_short(
     """
     df = predictions.sort(time_col)
 
-    # Cross-sectional quantile rank per timestamp
+    # 在每个时间戳计算资产的横截面排名，用于分位分组
     df = df.with_columns(
         cs_rank=pl.col(score_col).rank(method="ordinal", descending=True).over(time_col),
         n_assets=pl.col(score_col).count().over(time_col),
     )
 
-    # Determine top and bottom quantile thresholds
+    # 确定最高和最低分位组的排名阈值
     df = df.with_columns(
         top_cutoff=(pl.col("n_assets") / n_quantiles).floor().cast(pl.Int64).clip(lower_bound=1),
     )
 
-    # Top quantile = long, bottom quantile = short
+    # 最高分位组 = 做多，最低分位组 = 做空
     df = df.with_columns(
         signal=pl.when(pl.col("cs_rank") <= pl.col("top_cutoff"))
         .then(pl.lit(1).cast(pl.Int8))
@@ -511,6 +632,29 @@ def build_target_weights_from_config(
     time_col: str = "timestamp",
     asset_col: str = "symbol",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 根据配置字典分派信号转换与权重构建方法。
+    #
+    # 根据 config["method"] 调用相应的现有方法：
+    # - "equal_weight_top_k": 选取排名前 top_k 的资产，等权分配
+    # - "score_weighted_top_k": 选取排名前 top_k 的资产，按评分比例分配权重
+    # - "cross_sectional_percentile": 按百分位数选取资产，等权分配
+    # - "per_symbol_rolling_percentile": 分别计算各标的时间序列的滚动分位数，
+    #     每日锚定阈值；long_q + lookback_days + bars_per_day
+    # - "fixed_threshold": 按阈值选取资产，等权分配
+    # - "decile_long_short": 做多最高十分位组，做空最低十分位组，各组内等权分配（学术研究中的因子）
+    # - "quintile_long_short": 做多最高五分位组，做空最低五分位组，各组内等权分配
+    #
+    # 配置字典的键：
+    #     method (str): 上述方法之一
+    #     top_k (int): 用于选取前 k 名的方法
+    #     long_short (bool): 用于选取前 k 名的方法
+    #     percentile (float): 用于横截面百分位数法（例如 90.0）
+    #     threshold (float): 用于固定阈值法
+    #     n_quantiles (int): 用于十分位或五分位分组法（默认值为 10）
+    #
+    # 返回值：
+    #     包含 [timestamp, asset, weight] 列的 DataFrame
     """Config-dict dispatcher for signal conversion and weight construction.
 
     Dispatches to existing methods based on config["method"]:

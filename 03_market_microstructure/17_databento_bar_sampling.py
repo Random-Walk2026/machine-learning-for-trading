@@ -79,7 +79,7 @@ from utils.style import show_with_alt
 # %% tags=["parameters"]
 # 正常运行的默认值；持续集成测试通过 Papermill 注入覆盖参数。
 N_DAYS = 10  # 要分析的交易日数。
-MAX_ROWS_PER_DAY = 0  # 0 = all rows
+MAX_ROWS_PER_DAY = 0  # 0 表示全部数据行
 
 # %%
 # 样式配置。

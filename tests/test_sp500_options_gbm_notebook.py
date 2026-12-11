@@ -32,9 +32,7 @@ NOTEBOOK = Path("case_studies/sp500_options/07_gbm.py")
 # T6：“目标为 15-30 行，硬性上限为 40 行。”超过上限的单元格应在步骤的自然分界处拆分。
 MAX_CELL_LINES = 40
 
-# 这些说法各自断言的结果都与运行后生成的图不符。Huber 损失曲线与绝对误差曲线完全没有分开，
-# 两组曲线交错在一起，而且有两种 Huber 配置的最终值低于零。
-# 在训练过程的前五分之一达到峰值的配置有十种，而非十二种。
+# 这些说法所断言的结果都与实际运行生成的图不符。采用 Huber 损失的配置与采用绝对误差的配置在图中交错分布，两组完全没有分开，而且有两种 Huber 配置的最终值低于零。在训练过程的前五分之一达到峰值的配置有十种，而非十二种。
 STALE_CLAIMS = (
     "in the predicted order, and almost without overlap",
     "Every Huber configuration\n# ends on the right side of it",

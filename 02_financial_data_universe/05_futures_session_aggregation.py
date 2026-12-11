@@ -155,7 +155,7 @@ def assign_cme_session_date(ts: datetime) -> datetime:
     if ts_ct.hour >= SESSION_END_HOUR_CT:
         candidate = ts_ct.date() + timedelta(days=1)
         # 星期五中部时间下午 4 点之后仍归星期五（星期六没有交易时段）
-        # isoweekday: Mon=1, Fri=5, Sat=6
+        # isoweekday：周一=1，周五=5，周六=6
         if candidate.isoweekday() == 6:  # 星期六
             candidate = ts_ct.date()  # 仍归星期五
         session_date = candidate
@@ -255,7 +255,7 @@ def add_session_date(df: pl.DataFrame) -> pl.DataFrame:
         .with_columns(
             pl.col("ts_ct").dt.date().alias("_ct_date"),
             (pl.col("ts_ct").dt.hour() >= SESSION_END_HOUR_CT).alias("_after_close"),
-            # isoweekday: Mon=1 ... Fri=5, Sat=6, Sun=7
+            # isoweekday：周一=1 ... 周五=5，周六=6，周日=7
             (pl.col("ts_ct").dt.weekday() == 5).alias("_is_friday"),
         )
         .with_columns(

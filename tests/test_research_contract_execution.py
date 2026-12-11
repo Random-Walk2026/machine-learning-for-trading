@@ -1253,9 +1253,9 @@ def test_backtest_catalog_carries_the_registered_sharpe_interval(tmp_path: Path)
 
 def test_a_workspace_resolves_the_released_canonical_causal_result(tmp_path: Path) -> None:
     # 中文说明
-    # 在发布版本上打开的工作区初始 run_log 为空；底层发布版本仍应参与查找。
+    # 在发布版基础上打开工作区时，run_log 起初为空，但查询仍须考虑底层发布版。
     #
-    # `11_model_analysis` 在各层都读取正式预测集合，故也在各层请求正式因果产物。预测与回测目录都会在工作区上叠加发布数据，而因果查询过去只读取 `study.root`，因此在工作区没有找到结果。
+    # `11_model_analysis` 在每一层都读取正式预测集合，因此也在每一层查找正式因果产物。预测目录和回测目录都将工作区记录叠加在发布版之上。因果查询过去只读取 `study.root`，因此在这样的工作区中查不到结果。
     """A workspace opened over a release starts with an empty run_log; the release still counts.
 
     `11_model_analysis` reads canonical prediction populations at every tier, so it asks for the
@@ -1405,7 +1405,7 @@ def test_reproducing_a_published_population_is_a_no_op_whatever_it_says_it_super
     tmp_path: Path,
 ) -> None:
     # 中文说明
-    # 笔记本必须可以自我复现。`supersedes` 既有独立列，也纳入快照哈希，所以第二代哈希取决于它替换哪一代。发布者没有记录这一事实，例如六个具有多代的 ETF 集合都由声明 `SUPERSEDES_POPULATION = ""` 的笔记本生成。若重跑时根据相同成员算出不同哈希，名称检查就会误判集合已改变。准确复现已发布名单应直接返回原快照。
+    # 笔记本必须能够重跑。`supersedes` 既存放在独立列中，也包含在参与哈希计算的快照里，因此第二代的哈希取决于它替换了哪一代。发布第二代的笔记本没有记录它替换了哪一代。全部六个有多个代次的 ETF 集合都由声明 `SUPERSEDES_POPULATION = ""` 的笔记本生成，因此重跑其中任何一本，都会重新得到相同的成员，却算出不同的哈希，名称检查随即会以集合已变更为由拒绝该结果。复现已发布的名单不构成变更，此时必须返回已发布的快照。
     """A notebook must be able to re-run itself. `supersedes` sits inside the hashed
     snapshot as well as in its own column, so a second generation's hash depends on which
     generation it replaced. The notebook that published it holds no record of that - all six

@@ -58,7 +58,7 @@ CREATE TABLE prediction_metrics (
 CREATE TABLE fold_metrics (prediction_hash TEXT, fold INTEGER, ic REAL);
 """
 
-# (prediction_hash, 模型族, config_name, 信息系数, ic_n_days)
+# (prediction_hash, family, config_name, ic, ic_n_days)，依次表示预测哈希、模型家族、配置名、信息系数、可计算信息系数的天数。
 _ROWS = [
     ("lin_hi", "linear", "ridge_hi", 0.05, 1000),
     ("lin_lo", "linear", "ridge_lo", 0.04, 1000),

@@ -103,14 +103,7 @@ if tier is ExecutionTier.CANONICAL and reductions:
     raise ValueError(f"canonical execution cannot carry reductions: {sorted(reductions)}")
 study = open_study(CASE_STUDY_ID, execution_tier=tier, workspace=WORKSPACE or None)
 
-# 本笔记本针对哪些标签拟合模型，由训练菜单决定，不能只看扫描列表。
-# `setup.yaml` 说明本案例研究包含哪些标签，各标签的菜单说明要拟合哪些模型。
-# 如果某个扫描标签的菜单没有声明 `deep_learning:` 节，本笔记本就无需为该标签拟合模型。
-# 在本案例研究中，两者目前恰好一致，所以照搬扫描列表只是碰巧得到了正确答案；
-# 即使菜单发生变化，这种写法仍会悄无声息地给出原来的答案。标签顺序沿用
-# `setup.yaml` 中的顺序，而不采用 `declared_labels` 读取菜单文件的顺序，因为预测集合按标签命名，
-# 其哈希值按有序成员列表计算。改变顺序就会赋予已发布的集合集合标识之外的新标识，
-# 即使拟合的是相同的模型，也必须指明此次运行取代哪个集合。
+# 本笔记本针对哪些标签拟合模型，由训练菜单决定。`setup.yaml` 列出案例研究包含的标签，每个标签的菜单指定要为它拟合哪些模型。如果扫描列表中某个标签的菜单没有声明 `deep_learning:` 节，本笔记本就无需为它拟合模型。目前本案例的训练菜单与扫描列表恰好一致，因此照搬扫描列表也碰巧得到了正确结果。即使菜单后来发生变化，这种写法仍会给出原来的结果，而且不会提示。标签顺序沿用 `setup.yaml` 的顺序，而不采用 `declared_labels` 的菜单文件顺序，因为预测集合按标签命名，其哈希值按有序成员列表计算。重排成员就会改变已发布集合的标识，因此即使拟合的模型完全相同，也必须指明此次运行取代哪个集合。
 declared = declared_labels(study, "deep_learning")
 labels = (
     [PRIMARY_LABEL]

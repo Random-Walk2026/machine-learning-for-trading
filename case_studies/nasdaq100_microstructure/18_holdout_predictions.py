@@ -164,7 +164,7 @@ print(f"  label buffer: {holdout_spec['computation']['cv']['request']['label_buf
 # 以时间戳而非字符串比较。两边由不同代码格式化：`_boundary_iso` 将午夜边界写成只有日期的字符串，折的 `val_end` 则含时分秒。所以 `"2021-06-30 15:43:00" < "2021-07-01"` 目前成立，只是因为空格的排序在数字之前，任意一方改变格式就可能失效。先把两者放在面板自己的同一套无时区本地时钟上，因为推导时声明的窗口会本地化到面板时区，而验证折边界也来自该面板。
 validation_folds = validation_spec["computation"]["cv"]["folds"]
 latest_validation_end = max(str(entry["val_end"]) for entry in validation_folds)
-# 显示文字：验证折：`{len(validation_folds)}`；最晚评估结束日 `{latest_validation_end}`
+# 显示文字：验证折数：`{len(validation_folds)}`，最晚的评估结束时间：`{latest_validation_end}`
 print(f"Validation folds: {len(validation_folds)}, latest evaluation end {latest_validation_end}")
 # 显示文字：留出折训练期结束于 `{fold['train_end']}`，留出窗口开启于 `{fold['val_start']}`
 print(f"Holdout training ends {fold['train_end']}, holdout opens {fold['val_start']}")

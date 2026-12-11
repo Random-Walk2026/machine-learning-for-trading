@@ -729,7 +729,7 @@ def compute_paired_uncertainty(
     # 调用约定：传入前两条序列已按时间戳对齐，位置 i 必须代表同一交易日。若未对齐，此处无法恢复；将两侧截到较短长度会导致跨日期误比，因此拒绝。
     if c_raw.size != b_raw.size:
         return {}
-    # 一次处理这对序列，不再各自预处理。`_coerce_returns` 会剥去各序列前段连续零收益，而这恰是风险叠加规则可能产生的表现：基础策略交易的日子，叠加策略选择空仓。两数组若因此错位，上面的长度检查就会拒绝 `17_risk_management` 的每项叠加比较。
+    # 两条序列一起预处理。`_coerce_returns` 会分别裁去每条序列开头连续的零收益，而风险叠加策略恰好会产生这样的记录：基础策略交易时，叠加策略选择空仓。分别裁剪后，两个数组便失去了对齐关系，因此上面的长度检查当时拒绝了 `17_risk_management` 中的每一项风险叠加比较。
     c, b = joint_returns(c_raw, b_raw, challenger_overlays_baseline=challenger_overlays_baseline)
     if c.size < 4:
         return {}
@@ -1157,7 +1157,7 @@ def _as_return_array(x: np.ndarray | pl.Series | pl.DataFrame) -> np.ndarray:
 def _coerce_returns(x: np.ndarray | pl.Series | pl.DataFrame) -> np.ndarray:
     arr = _as_return_array(x)
     arr = arr[np.isfinite(arr)]
-    # 引擎模式的 parquet 常保留首个信号之前行情柱带来的前导零行。将其混入会低估方差、高估有效样本量，从而扭曲不确定性的估计。
+    # 引擎模式生成的 parquet 文件通常含有前导零收益行，对应首个信号出现前的行情柱。将这些行计入样本会低估方差、高估有效样本量，从而放大不确定性。〔译注：原文此处用 dilates（放大），但按其列出的机制，较低的估计方差和较大的估计有效样本量通常会使估计标准误偏小。〕
     if arr.size > 0:
         nonzero = np.flatnonzero(arr != 0.0)
         if nonzero.size > 0:
@@ -1534,7 +1534,7 @@ def compute_cohort_metrics(
     leader_hash = names[leader_idx]
     leader_arr = matrix[:, leader_idx]
 
-    # 以下每项选择修正都基于不同结果数，而非提交的配置数：达到饱和的网格会提交多个配置却只得到一条序列，修正针对的是真正尝试过多少次。`k_variants` 和 `member_digest` 仍描述组别的成员资格，读者据此核实已保存的修正覆盖了哪些成员。
+    # 下文的每项选择偏差修正都使用去重后的结果序列。参数网格达到饱和时，提交的多个配置会产生同一条序列，而修正要考虑的是选择过程中有多少次机会碰巧得到高夏普比率。`k_variants` 和 `member_digest` 仍用于描述组别的成员构成，读者据此核对已保存的修正是否适用于手头的组别。
     trial_matrix, trial_names = _distinct_trials(matrix, names, keep=leader_idx)
     k_trials = trial_matrix.shape[1]
     if k_trials < 2:

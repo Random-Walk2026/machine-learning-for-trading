@@ -1,9 +1,7 @@
 # 中文说明
 # 值摘要必须能反映数据值的变化，同时不受其他因素影响。
 #
-# 如果调整行序就会改变摘要，那么每次重新运行都可能触发警报。如果数据值变了，
-# 摘要却不变，那它作为数据血缘记录就毫无价值。这两种故障都不会自行报错，
-# 因此都需要测试。
+# 如果调整行序就会改变摘要，那么每次重新运行都会触发警报。如果数据值变了，摘要却不变，它作为数据血缘记录就毫无价值。这两种故障都不会自行报错，因此都需要测试。
 """The value digest has to be sensitive to values and blind to everything else.
 
 A digest that changed when rows were reordered would fire on every re-run; one that

@@ -116,7 +116,7 @@ def logodds_extremize(p: float, a: float) -> float:
 
 # 以下各模型的校准参数 d 值仅供调参时作为起点，并非出自
 # AIA Forecaster 论文。该论文（Alur et al. 2025）建议统一采用
-# d = sqrt(3) for all forecasters (Neyman & Roughgarden 2022) and deliberately
+# d = sqrt(3)，适用于所有预测者（Neyman & Roughgarden 2022），并刻意
 # 避免逐个模型调参，以防止过拟合。对于你自己的预测，可在实际结果已知后
 # 使用 find_optimal_d 调整这些值。生产流程使用 find_optimal_d 或 DEFAULT_D。
 MODEL_CALIBRATION_D: dict[str, float] = {

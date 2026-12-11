@@ -1075,13 +1075,9 @@ def verify_artifact_sidecars(
 
 def feature_storage_dtype(case_study_id: str) -> pl.DataType:
     # 中文说明
-    # 案例研究存储特征矩阵并用其拟合模型时采用的浮点类型。
+    # 案例研究存储特征矩阵和使用该矩阵拟合模型时采用的浮点类型。
     #
-    # 除非案例研究的 ``setup.yaml`` 中通过 ``features.storage_dtype`` 另行指定，否则使用 ``float64``。
-    # 按案例研究分别声明，是因为只有大型面板才需要较窄的类型：
-    # ``nasdaq100_microstructure`` 有 16,098,877 行 x 88 个特征，其建模数据集使用双精度时占 10.9 GB，
-    # 使用单精度时占 5.6 GB。小型案例研究采用任一精度都能轻松完成拟合，
-    # 降低精度只会改变数值结果，并无收益。
+    # 默认使用 ``float64``，除非案例研究的 ``setup.yaml`` 通过 ``features.storage_dtype`` 另行指定。按案例研究分别声明，是因为只有大型面板才需要占用空间更小的类型。``nasdaq100_microstructure`` 有 16,098,877 行、88 个特征，其建模数据集使用双精度时占 10.9 GB，使用单精度时占 5.6 GB。小型案例研究的数据采用任一精度都能轻松装入内存，降低精度只会改变数值，并无收益。
     """The float type a case study stores and fits its feature matrices in.
 
     ``float64`` unless ``features.storage_dtype`` in the case study's ``setup.yaml`` says
@@ -1627,16 +1623,7 @@ def load_modeling_dataset(
         input_artifacts["model_based"] = temporal_path
     if eval_label_path is not None:
         input_artifacts["eval_label"] = eval_label_path
-    # 检查分为两个深度，标志位只决定检查到哪一层，
-    # 两种设置都会执行检查。比较行数只需读取 parquet 元数据，无须读取任何列，因此每次都执行。
-    # write_artifact 先写 parquet 文件，再写配套的摘要文件，
-    # 所以重新生成过程一旦中断，新数据就会与旧记录并存，
-    # 两者的行数几乎总是不同。要发现行数不变但数值发生变化的情况，
-    # 就需要比较内容摘要，这意味着要对每一行计算哈希。
-    # 对于 us_equities_panel，每次加载都要读取数 GB 数据，再对 68M 个行哈希值
-    # 排序。scripts/verify_artifact_sidecars.py 在数据重新生成后
-    # 会对全部产物统一执行一次同样的检查。
-    # 批量运行时，这项开销应在那一次统一检查中承担。
+    # 检查有两个深度，标志位决定检查到哪一层。行数比对只需读取 parquet 元数据，无须读取任何列，因此每次加载都会执行。write_artifact 先写 parquet 文件，再写摘要伴随文件，所以重新生成产物时一旦中断，新数据就会与旧记录并存，而新数据的行数几乎总是与旧记录不同。要发现行数未变的数值改动，需要比对内容摘要，为此必须对每一行计算哈希。对于 us_equities_panel，每次启用这项比对的加载都要读取数 GB 数据，再对 68M 个行哈希值排序。scripts/verify_artifact_sidecars.py 会在重新生成产物后对全部产物统一执行一次相同的检查。批量运行时，这项开销应在那次统一检查中承担。
     verify_artifact_sidecars(
         input_artifacts,
         require_sidecar=verify_input_digests,

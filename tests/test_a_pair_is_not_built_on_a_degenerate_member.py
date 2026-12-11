@@ -1,19 +1,10 @@
 # 中文说明
 # 筛选时被排除的预测集也不能进入最终发布的配对结果。
 #
-# ``degenerate_prediction_sql`` 规定了筛选规则：如果 LASSO 或 ElasticNet 在某一折上拟合时将所有
-# 系数都收缩为零，那么它在该折上的预测就是常数，无法对样本排序。
-# 将该折纳入计算得到的汇总 IC 存在偏差，不能视为模型的结果。这条规则涵盖两种情形：
-# 当一折的所有预测值都相等时，存储的 IC 为 NULL；当预测值仅在显示精度下相等时，
-# 存储的 IC 则有定义，但数值异常微小。
-# ``selectable_validation_candidates`` 应用了这条规则，因此按此流程发布的配对主记录
-# 不可能来自这类预测集。
+# ``degenerate_prediction_sql`` 规定了筛选规则。如果 LASSO 或 ElasticNet 在某一折上拟合时将所有系数都收缩为零，该折的所有预测值就都相同，无法据此对样本排序。将该折纳入计算会使汇总 IC 产生偏差，所得数值不能视为模型结果。这条规则涵盖两种情形。如果一折的所有预测值完全相等，存储的 IC 为 NULL。如果预测值仅在显示精度下相等，存储的 IC 则有定义，但其值为极接近零的次正规浮点数。
+# ``selectable_validation_candidates`` 应用了这条规则，因此经由这条路径发布的主记录不可能来自这类退化预测集。
 #
-# 第 20 章的配对结果是另一条发布路径，此前没有应用这一筛选条件。遍历回测覆盖
-# 声明的全部候选项，而非仅覆盖入围项，因此注册表中确实有基于退化预测集的回测。
-# 2026-09-14 在 us_equities_panel 上实测发现了四个这样的回测。
-# ``paired_metrics`` 中的每项排名都会对注册表中现有的记录
-# 按 ``sharpe`` 排序。
+# 第 20 章生成配对结果是另一条发布路径，此前没有应用这项筛选。扫描时会对声明的全部候选项逐一回测，而非只回测入围项，因此注册表中确实有基于退化预测集的回测。2026-09-14 在 us_equities_panel 上实测发现了四个这样的回测。``paired_metrics`` 中的每项排名都会对注册表中现有的记录按 ``sharpe`` 排序。
 """A prediction set that selection refuses cannot reach a published pair either.
 
 ``degenerate_prediction_sql`` states the rule: a LASSO or ElasticNet fit that shrinks every

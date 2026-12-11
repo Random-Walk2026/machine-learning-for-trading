@@ -1,3 +1,5 @@
+# 中文说明
+# 将已锁定的潜在因子训练规格从验证折切换到留出集折，并重新计算相应的键。
 """Re-key a locked latent-factor training spec from the validation folds to the holdout fold."""
 
 from __future__ import annotations
@@ -21,6 +23,39 @@ def rekey_holdout_spec(
     *,
     validation_spec: dict[str, Any],
 ) -> None:
+    # 中文说明
+    # 锁定前，根据留出集折就地重新计算由数据折派生的字段。
+    #
+    # 这是 ``case_studies.research.holdout._rekey_holdout_spec`` 分派调用的钩子中处理潜在因子的部分。
+    # 它与线性模型钩子存在的原因相同：传入 ``spec`` 时，其中的交叉验证设置
+    # 已替换为派生出的留出集折，而 ``expected_prediction_keys`` 描述的仍是
+    # 验证折。原样保留该字段，锁定后的清单会被 ``validate_locked_run``
+    # 拒绝；删除该字段，锁定后的清单则会因另一原因被拒绝。在这个钩子实现之前，
+    # 每次尝试锁定潜在因子模型的留出集都会抛出 ``NotImplementedError``，因此
+    # sp500_equity_option_analytics 无法完成最后一步，因为其选定的配置是 ``sae``。
+    #
+    # 需要重新计算两个字段，其中第二个字段仅适用于 ``sdf``：
+    #
+    # * ``expected_prediction_keys`` 是合格预测键的清单。重新计算时，对留出集折自身的数据行
+    #   运行验证时使用的同一个 ``_prepare_expected_keys``。
+    #   这里必须重新计算，不能按比例换算，因为符合条件的标的会随时间变化：
+    #   各标的的数据窗口长短不一，窗口内观测数过少的标的会被剔除，
+    #   而被剔除的标的因折而异。
+    # * ``macro_context.resolved_fold_digest`` 是 ``sdf`` 根据宏观面板计算的摘要。
+    #   计算时只使用当前拟合折的面板数据，因此验证折的摘要对应的是另一个
+    #   面板切片。
+    #
+    # 这个钩子是必要的，但仅靠它还不够。底层的窗口推导逻辑和特征生成逻辑
+    # 对留出集训练区间的定义不一致：``build_holdout_cv`` 请求的区间为
+    # 2017-01-05..2020-12-16，而第 04 阶段中负责覆盖该区间的折始于 2019-01-02，只覆盖了 495 个
+    # 训练日期，总计有 977 个。因此，钩子拒绝锁定，以免使用近半数日期上为空的特征进行拟合。
+    # 下文的 :func:`holdout_training_floor` 以特征产物自身的起始日期作为派生窗口的下界，
+    # 解决了这个问题。现在，只有确实存在覆盖缺口时才会拒绝锁定。
+    #
+    # 这里未使用 ``validation_spec``。线性模型钩子需要用它在先前记录的折上复算由数据确定的惩罚项，
+    # 核对后才能采用预设值。潜在因子模型没有任何参数需要根据某一折自身的训练行来确定，
+    # 因此无需做这类核验。函数签名保留了这个参数，
+    # 因为分派逻辑会将它传给每个模型族。
     """Recompute the fold-derived fields against the holdout fold, in place, before a lock.
 
     This is the latent-factor half of the hook ``case_studies.research.holdout._rekey_holdout_spec``
@@ -91,6 +126,14 @@ def rekey_holdout_spec(
 
 
 def _require_holdout_temporal_features(case: Any, split: dict[str, Any]) -> None:
+    # 中文说明
+    # 如果模型生成的特征产物未覆盖留出集折，则拒绝锁定。
+    #
+    # 特征按 ``(entity, date)`` 连接，因此，如果留出集折超出产物中数据行的覆盖范围，
+    # 连接时就会取到其他折的数据，或者找不到匹配行。这样，留出集评估的就不再是
+    # 配置选择阶段参与排名的配置。也不能简单地重新生成产物，把该折纳入其中：
+    # 锁定时会用整个文件的 sha256 固定该产物，因此写入该折会改变选择配置时所依据的
+    # 摘要。能够满足的要求是现有产物通过覆盖范围检查。
     """Refuse a lock whose holdout fold the model-based feature artifact does not cover.
 
     The features are joined by ``(entity, date)``, so a holdout fold outside the artifact's rows
@@ -113,6 +156,25 @@ def _require_holdout_temporal_features(case: Any, split: dict[str, Any]) -> None
 
 
 def holdout_training_floor(study: Study, *, validation_spec: dict[str, Any]) -> Any | None:
+    # 中文说明
+    # 此配置中按折生成的特征实际覆盖的最早日期。
+    #
+    # ``build_holdout_cv`` 将最早一个验证折的起始日期作为留出集训练窗口的
+    # 起点，以便最终拟合能使用最长的历史记录。对于潜在因子配置，
+    # 这条规则本身是对的，但用来确定起点的依据有误：模型生成的特征按折划分，
+    # 第 04 阶段按滚动窗口输出每一折，因此在与留出集连接的那一折开始之前，
+    # 没有该折的历史特征数据。对于 sp500_equity_option_analytics，推导逻辑请求的起始日期
+    # 为 2017-01-05，而产物中的留出集折始于 2019-01-02。如果把两者之间的时段也纳入训练，
+    # 就意味着 977 个日期中有 482 个日期的特征列为空，却仍用于拟合。这与配置选择阶段
+    # 参与排名的配置不符，因为每个验证折使用的窗口都有完整的特征数据。
+    #
+    # 因此，此处返回特征产物中留出集所用折的起始日期，
+    # ``build_holdout_cv`` 再从两个起始日期中取较晚者。返回 ``None`` 会保留原有的
+    # 推导结果。只要配置中没有按折生成的特征，就应返回这个值。
+    #
+    # 此处会加载案例研究的上下文，:func:`rekey_holdout_spec` 中也会再次加载。这是
+    # 有意为之：每个案例研究只需推导一次锁定规格，在分派位置不同的两个钩子之间传递
+    # 缓存没有收益，还会使二者产生耦合。
     """The earliest date this configuration's fold-scoped features actually reach.
 
     ``build_holdout_cv`` starts the holdout training window at the earliest validation fold's
@@ -143,7 +205,7 @@ def holdout_training_floor(study: Study, *, validation_spec: dict[str, Any]) -> 
     folds = ((computation.get("cv") or {}).get("folds")) or []
     if not folds:
         return None
-    # The fold id build_holdout_cv is about to mint, derived the same way it derives it.
+    # 按 build_holdout_cv 自身的推导方式，算出它即将生成的折 ID。
     fold_id = max(int(entry["fold"]) for entry in folds) + 1
 
     case = load_case_study_context(
@@ -163,6 +225,6 @@ def holdout_training_floor(study: Study, *, validation_spec: dict[str, Any]) -> 
     elif not isinstance(frame, pl.DataFrame):
         frame = pl.from_pandas(frame.loc[:, ["fold", case.date_col]])
     dates = frame.filter(pl.col("fold") == fold_id).get_column(case.date_col)
-    # An absent fold is not this hook's refusal to make. `require_fold_scoped_temporal_holdout
-    # _coverage` says so with the numbers; returning None here lets it.
+    # 折缺失时，拒绝锁定的决定不由这个钩子作出。`require_fold_scoped_temporal_holdout
+    # _coverage` 会用具体数字报告缺失情况；这里返回 None，让它完成这项检查。
     return None if dates.is_empty() else dates.min()

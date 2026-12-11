@@ -139,7 +139,7 @@ def positional_encoding(pe, learn_pe, q_len, d_model):
     if pe == None:
         W_pos = torch.empty(
             (q_len, d_model)
-        )  # pe = None and learn_pe = False can be used to measure impact of pe
+        )  # 同时设置 pe = None 和 learn_pe = False 可用于衡量位置编码（pe）的影响
         nn.init.uniform_(W_pos, -0.02, 0.02)
         learn_pe = False
     elif pe == "zero":

@@ -127,7 +127,7 @@ def download_crypto_ohlcv(
     config = yaml.safe_load(config_path.read_text())
     crypto_config = config["crypto"]
 
-    # 将分组列出的证券代码展开为一个列表。
+    # 将各组的交易代码合并为一个列表。
     if symbols is None:
         symbols = []
         for category_info in crypto_config["symbols"].values():
@@ -227,7 +227,7 @@ def download_crypto_premium(
     config = yaml.safe_load(config_path.read_text())
     crypto_config = config["crypto"]
 
-    # 将分组列出的证券代码展开为一个列表。
+    # 将嵌套的合约代码列表展开为一维列表。
     if symbols is None:
         symbols = []
         for category_info in crypto_config["symbols"].values():
@@ -436,7 +436,7 @@ for dataset, filename in [
 # 加载函数支持按交易标的和日期范围筛选：
 
 # %%
-# 指定证券代码。
+# 指定合约代码。
 btc_eth = load_crypto_perps(symbols=["BTCUSDT", "ETHUSDT"])
 # 显示文字：仅 BTC 和 ETH：`{btc_eth.shape}`
 print(f"BTC + ETH only: {btc_eth.shape}")

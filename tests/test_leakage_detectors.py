@@ -177,7 +177,7 @@ _HMM_CONSTRUCTORS = {
 }
 _SMOOTHED_ATTRS = {"smoothed_marginal_probabilities", "smoothed_state", "smoothed_probabilities"}
 
-# key = (notebook relpath, receiver expression, method | smoothed-attr); value = reason.
+# 键 = (笔记本相对路径, 接收者表达式, 方法名 | 平滑结果属性名)，值 = 原因。
 DECODER_ALLOWLIST: dict[tuple[str, str, str], str] = {
     (
         "05_synthetic_data/05_diffusion_ts.py",
@@ -291,7 +291,7 @@ def test_no_unallowlisted_global_decoder_features() -> None:
 _RANDOM_SPLITTERS = {"train_test_split", "ShuffleSplit", "StratifiedShuffleSplit"}
 _KFOLD_SPLITTERS = {"KFold", "StratifiedKFold"}
 
-# key = notebook relpath; value = justification (the whole notebook is reviewed for this
+# 键是笔记本的相对路径，值是列入允许列表的理由（整本笔记本都要接受审查，以排查这
 # 类问题，因此在笔记本内移动代码行无须反复修改允许列表）。
 RANDOM_SPLIT_ALLOWLIST: dict[str, str] = {
     "06_strategy_definition/02_cv_foundations.py": "Ch06 teaching: KFold(shuffle=True) on "

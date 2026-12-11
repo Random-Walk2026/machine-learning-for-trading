@@ -444,9 +444,9 @@ def test_reader_plan_accepts_flat_family_spec(tmp_path: Path) -> None:
 
 def test_model_request_catalog_rejects_each_unknown_requested_config(seeded_output_dir) -> None:
     # 中文说明
-    # `seeded_output_dir` 将训练菜单放入重定向后的根目录。
+    # `seeded_output_dir` 将训练菜单放在重定向后的根目录下。
     #
-    # `model_request_catalog` 通过在 ML4T_OUTPUT_DIR 下解析的 `get_case_study_dir` 读取 `config/training/<label>.yaml`。若无夹具，会在检查未知配置名之前就因菜单缺失抛出 `ConfigError`。此前只有当上一测试碰巧留下指向已预置目录的变量时，测试才能检测预期行为。
+    # `model_request_catalog` 通过 `get_case_study_dir` 读取 `config/training/<label>.yaml`，该函数在 ML4T_OUTPUT_DIR 下解析案例目录。缺少这个夹具时，调用还没检查到未知的配置名，就会因菜单缺失而抛出 `ConfigError`。因此，只有此前某个测试碰巧让该变量一直指向已预置菜单的目录，这项测试才会通过。
     """`seeded_output_dir` is what puts the training menus under the redirected root.
 
     `model_request_catalog` reads `config/training/<label>.yaml` through
@@ -650,7 +650,7 @@ def test_the_two_feature_artifact_recording_shapes_normalize_to_one_reading() ->
         "label": "bb" * 32,
         "model_based": "cc" * 32,
     }
-    # `setup` 是仅潜在因子适配器记录的配置摘要，并非特征输入，不应使两种表示在比较时显得不同。
+    # `setup` 是一个配置摘要，只有潜在因子适配器会记录它。它不属于特征输入，必须将其排除在比较之外，以免两种表示因此被判为不一致。
     assert "setup" not in latent
 
 
@@ -1435,8 +1435,7 @@ def test_preview_never_carries_a_supersedes_hash(tmp_path: Path):
 
     # 正式层级仍应访问登记库，避免一种在所有层级都不传声明的实现也能通过。
     #
-    # 无须额外调用 `activate` 来与上述预览区分。在 #637 中只从 `ML4T_OUTPUT_DIR` 读取层级，`activate` 会在进程级全局标记它，因此打开预览也抑制了正式层测试，只能在两次之间重新标记。
-    # #639 将研究对象传给 `_preview_is_active`，并用对象自身的 `output_root` 与标记的父目录比较，两种情况不再冲突。
+    # 现在无须调用 `activate`，就能将这里的正式运行与上面的预览区分开来。#637 仅从 `ML4T_OUTPUT_DIR` 读取层级，而 `activate` 在整个进程中设置这个标记。因此，打开预览后，正式层级的调用也会省略哈希，测试只得在两次调用之间重新设置标记。#639 将研究对象传给 `_preview_is_active`，并将标记路径的父目录与该研究对象的 `output_root` 比较，两次调用因而不再相互干扰。
     assert supersedes_declaration("canonical", first.hash) == first.hash
     assert (
         population_supersedes(
@@ -1448,11 +1447,11 @@ def test_preview_never_carries_a_supersedes_hash(tmp_path: Path):
 
 def test_sdf_checkpoints_chosen_on_validation_never_reach_the_selection_pool() -> None:
     # 中文说明
-    # 四个拟合状态别名必须排除在 13_backtest 的可选范围之外。
+    # 13_backtest 的可选范围不包括这四个拟合状态别名。
     #
-    # 随机折现因子在两个训练阶段各保留按验证划分选出的两个检查点：验证损失最低、验证夏普比率最高。下游同样按验证期夏普比率排名，把这些状态当作普通成员发布，就会让一个检查点在选择它的同一批数据上赢得竞赛。
+    # 随机折现因子模型保留四个检查点。库根据验证集，在两个训练阶段各选出验证损失最低和验证夏普比率最高的检查点。下游筛选按验证夏普比率排名。如果把这些检查点作为普通成员发布，某个检查点就可能凭借当初用于选中它的同一批数据，在候选集合中胜出。
     #
-    # 与库命名的检查点对照验证排除项。`_sdf_checkpoint_label` 将两个阶段映射到同一整数轴上，因此发布值的正负号仅为编码细节。
+    # 测试依据库中具名的检查点断言它们已被排除。`_sdf_checkpoint_label` 将两个阶段编码到同一条整数轴上，因此发布值的正负号只是编码方式的结果，不能作为排除检查点的约定。
     """The four fitted-state aliases are excluded from what 13_backtest can select.
 
     The stochastic discount factor keeps four checkpoints the library picked by reading the
@@ -1577,7 +1576,7 @@ def test_a_preview_run_is_refused_an_official_population(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # 中文说明
-    # 预览下提供正式集合名称必须报错，防止发布预览快照。
+    # 在预览运行中，只要指定集合名称就必须报错，防止发布预览快照。
     """Naming a population under preview must fail rather than publish a preview snapshot."""
     prices = _product_prices()
     path = FuturesPricePath(

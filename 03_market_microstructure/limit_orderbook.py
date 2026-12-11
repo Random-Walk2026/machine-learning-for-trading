@@ -643,7 +643,7 @@ def _numba_reconstruct_lob(
     n_messages = len(timestamps)
 
     # 订单状态：order_ref -> (side, price_int, shares)
-    # price_int = price * 10000 (to avoid float keys)
+    # price_int = price * 10000（避免使用浮点数作为字典键）
     order_sides = NumbaDict.empty(key_type=int64, value_type=int64)
     order_prices = NumbaDict.empty(key_type=int64, value_type=int64)
     order_shares = NumbaDict.empty(key_type=int64, value_type=int64)

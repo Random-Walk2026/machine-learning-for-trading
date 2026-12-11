@@ -236,7 +236,7 @@ def test_fred_reachable():
 
     provider = FREDProvider()
     try:
-        # DGS10 = 10-Year Treasury constant maturity, a stable free series.
+        # DGS10 = 美国 10 年期固定期限国债收益率，是一个稳定的免费数据序列。
         df = provider.fetch_ohlcv("DGS10", _START, _END, "daily")
     finally:
         provider.close()

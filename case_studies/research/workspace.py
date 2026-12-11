@@ -414,7 +414,7 @@ class Study:
         global _ACTIVE_OUTPUT_ROOT
         tier = self.execution_tier if execution_tier is None else ExecutionTier(execution_tier)
         if self.read_only:
-            # 保留该变量，让路径辅助函数指向本研究所用的根目录。`get_case_study_dir` 读取 `ML4T_OUTPUT_DIR`，变量不存在时会回退到仓库自身的 `case_studies/`。因此，移除该变量曾使进程余下的所有查找都离开调用方已解析出的目录，转向仓库，包括 `LabelCatalog.get` 对标签产物的查找。输出根目录被重定向时，仓库中的那个目录是空的，因此故障表现为产物缺失，看不出是根目录发生了变化。sp500_equity_option_analytics 的 20_strategy_analysis 就曾在执行潜在因子留出集钩子时因此失败。
+            # 通过设置环境变量，让路径辅助函数指向当前研究对应的根目录。`get_case_study_dir` 读取 `ML4T_OUTPUT_DIR`，变量缺失时会回退到仓库自身的 `case_studies/`。过去清除该变量后，在进程余下的运行期间，所有路径查找都会从调用方已解析出的目录转向仓库，包括 `LabelCatalog.get` 对标签产物的查找。输出根目录被重定向时，仓库中的那个目录是空的，因此程序报的是产物缺失，根目录已经改变这一原因却看不出来。sp500_equity_option_analytics 的 20_strategy_analysis 就曾在执行潜在因子留出集钩子时因此失败。
             #
             # `get_case_study_dir` 按 `ML4T_OUTPUT_DIR / case_study` 拼接路径，因此只有当根目录确实以案例研究命名时，才将该变量设为根目录的父目录。如果名称不符，就保留变量的当前值：调用方设置的值总比回退到仓库更接近正确位置。
             if self.root.name == self.case_study:

@@ -640,13 +640,9 @@ def build_backtest_spec(
             "label=; "
             "pass the label this spec is being built for."
         )
-    # 对于调仓步长，同样拒绝缺少标签的调用，原因更为直接：下方代码只有在能根据标签确定步长时
-    # 才会写入步长，而 `run_backtest` 会把已声明的步长写入它收到的任何规格。
-    # 因此，在此处不传标签并非只是让规格落在错误的时间网格上，
-    # 而是会使规格的哈希值对应一个从未有回测登记过的标识。如果调用方
-    # 预先计算该哈希值来判断哪些回测可以跳过，就会查不到任何已登记的记录。
-    # 在 us_firm_characteristics 上实测，2,276 条已登记的基线记录中，有 2,276 条
-    # 未被 `11_backtest` 自身的跳过检查识别。
+    # 对于调仓步长，也要拒绝缺少标签的调用，原因更为直接。下方代码只有在能根据标签确定步长时才写入步长，而 `run_backtest` 会把已声明的步长写入它收到的任何规格。
+    # 因此，在此处不传标签不会使规格落在错误的时间网格上。问题出在标识上：该规格经哈希计算得到的标识不会被任何回测登记。调用方若预先计算该哈希值来判断哪些回测可以跳过，就会查不到任何已登记的记录。
+    # 在 us_firm_characteristics 上实测，2,276 条已登记的基线记录中，有 2,276 条未被 `11_backtest` 自身的跳过检查识别。
     if declares_rebalance_step(case_study) and not label:
         raise ValueError(
             f"{case_study} declares labels.rebalance_step, which is part of the backtest "

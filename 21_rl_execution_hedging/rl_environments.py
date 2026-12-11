@@ -43,7 +43,7 @@ class MarketState:
     spread: float
     depth: float  # 可用流动性
     volatility: float
-    regime: int  # 0=normal, 1=stressed
+    regime: int  # 0 表示正常状态，1 表示压力状态
 
 
 def save_figure(

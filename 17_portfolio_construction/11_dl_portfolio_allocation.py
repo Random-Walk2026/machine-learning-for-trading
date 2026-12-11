@@ -66,7 +66,7 @@ from utils.style import COLORS, show_with_alt
 
 # %% tags=["parameters"]
 # 生产配置默认值；在持续集成测试中由 Papermill 覆盖
-MAX_SYMBOLS = 0  # 0 = all (uses full ETF universe below)
+MAX_SYMBOLS = 0  # 0 = 全部（使用下方列出的完整 ETF 投资范围）
 N_EPOCHS = 200
 SEQ_LEN = 63  # 约回看 3 个月
 HIDDEN_DIM = 64

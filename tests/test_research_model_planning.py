@@ -296,7 +296,7 @@ def _plan_of(study, config_names, monkeypatch):
 
 def test_planned_model_plan_reads_the_table_out_of_the_plan(monkeypatch) -> None:
     # 中文说明
-    # 在不完整解析请求的情况下生成笔记本计划表；大面板无法承担全部预解析。
+    # 生成笔记本中的计划表时跳过请求解析，因为大面板承担不起这一步的开销。
     """The notebook's table without resolving, which is what a large panel cannot afford."""
     from case_studies.research.configs import planned_model_plan
 

@@ -357,7 +357,7 @@ def test_substitute_continuous_return_dedupe_assertion(
     # `backtest_runner.py` 导入 `_case_dir` 处的注释。因此，如果只修改模块常量，
     # 一旦有代码设置了该变量，两次读取就会指向不同目录。
     # 只要有一个测试请求 `tests/conftest.py` 中的会话级输出夹具，该夹具就会设置此变量，
-    # 且设置在后续运行中一直有效。因此，该测试单独运行时通过，在整个测试集中运行时却失败。
+    # 且该设置会一直有效到本次测试运行结束。因此，该测试单独运行时通过，在整个测试集中运行时却失败。
     monkeypatch.setenv("ML4T_OUTPUT_DIR", str(tmp_path))
 
     with pytest.raises(ValueError, match=r"duplicate \(timestamp, symbol\)"):
@@ -413,7 +413,7 @@ def test_substitute_continuous_return_max_null_rate_param(
     # `backtest_runner.py` 导入 `_case_dir` 处的注释。因此，如果只修改模块常量，
     # 一旦有代码设置了该变量，两次读取就会指向不同目录。
     # 只要有一个测试请求 `tests/conftest.py` 中的会话级输出夹具，该夹具就会设置此变量，
-    # 且设置在后续运行中一直有效。因此，该测试单独运行时通过，在整个测试集中运行时却失败。
+    # 且该设置一直有效到本次测试运行结束。因此，该测试单独运行时通过，在整个测试集中运行时却失败。
     monkeypatch.setenv("ML4T_OUTPUT_DIR", str(tmp_path))
 
     # 空值率为 3/4 = 75%，超过默认上限 (10%)，会抛出异常。

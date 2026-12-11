@@ -70,11 +70,11 @@ $ML4T_DATA_PATH/equities/positioning/
 ```text
 $ML4T_DATA_PATH/equities/positioning/
 ├── 13f/
-│   ├── institutional_holdings.parquet       # 按 CIK 存放：原始持仓（选定的 10 家投资管理机构）
-│   ├── institution_stock_edges.parquet      # 按 CIK 存放：从机构指向股票的持股关系边
-│   ├── stock_features.parquet               # 按 CIK 存放：股票层面的特征
-│   ├── coownership_matrix.npy               # 按 CIK 存放：股票之间两两相似度
-│   ├── coownership_stocks.txt               # 按 CIK 存放：矩阵行列对应的 CUSIP 证券标识符
+│   ├── institutional_holdings.parquet       # 按机构的 CIK 获取申报：原始持仓（选定的 10 家投资管理机构）
+│   ├── institution_stock_edges.parquet      # 按机构的 CIK 获取申报：从机构指向股票的持股关系边
+│   ├── stock_features.parquet               # 按机构的 CIK 获取申报：股票层面的特征
+│   ├── coownership_matrix.npy               # 按机构的 CIK 获取申报：股票之间两两相似度
+│   ├── coownership_stocks.txt               # 按机构的 CIK 获取申报：矩阵行列对应的 CUSIP 证券标识符
 │   └── bulk/
 │       └── {YYYYQN}/
 │           ├── institutional_holdings.parquet   # 批量模式：整个申报窗口中的全部标的（约 3M 行）

@@ -54,7 +54,7 @@ if not ENV_FILE.exists():
         )
 
 # 从 .env 加载环境变量
-# override=False means environment variables take precedence over .env file
+# override=False 表示已有环境变量的值优先于 .env 文件中的值
 load_dotenv(ENV_FILE, override=False)
 
 # ============================================================================

@@ -1,3 +1,5 @@
+# 中文说明
+# 验证案例研究预测数据夹具一致性的回归测试。
 """Regression tests for coherent case-study prediction fixtures."""
 
 import sqlite3
@@ -14,10 +16,10 @@ def test_crypto_prediction_hashes_share_keys_and_targets(tmp_path):
     cs_dir = tmp_path / "crypto_perps_funding"
     run_log = cs_dir / "run_log"
     run_log.mkdir(parents=True)
-    # Registered with training_hash/split, so the shared-panel invariant is checked
-    # on the same window-resolution path production takes. A registry carrying only
-    # prediction_hash makes the join raise and exercises the degrade path instead,
-    # which is not where the invariant has to hold.
+    # 登记时包含 training_hash/split，因此，共享面板这一不变量是在
+    # 与生产环境相同的窗口解析路径上检查的。如果注册库只包含
+    # prediction_hash，连接操作就会抛出异常，测试转而走降级路径，
+    # 而该不变量需要成立的是生产环境所走的路径。
     with sqlite3.connect(run_log / "registry.db") as connection:
         connection.execute(
             "CREATE TABLE prediction_sets "
@@ -57,12 +59,18 @@ def test_crypto_prediction_hashes_share_keys_and_targets(tmp_path):
         .equals(frames[1].select("timestamp", "symbol", "actual"))
     )
     assert not frames[0]["prediction"].equals(frames[1]["prediction"])
-    # The group is seeded onto the panel the fixture already carries, rather than the
-    # artifact being replaced by a fabricated one: hash_a comes back untouched.
+    # 使用夹具已有的面板为组内填充数据，不用合成产物替换已有产物：
+    # 处理完成后，hash_a 原样保留。
     assert frames[0].equals(reference)
 
 
 def test_a_seeded_hash_joins_the_copied_artifact_it_shares_a_label_with(tmp_path):
+    # 中文说明
+    # 14/09_case_study_insights 使用共有的 (timestamp, entity) 键，将同一案例研究的
+    # 潜因子模型预测集与监督模型预测集配对。如果潜因子模型预测集是在
+    # 用占位证券代码构造的网格上生成的，而监督模型预测集是从生产环境复制的产物，
+    # 连接结果就会为空。笔记本曾将这种情况报告为
+    # “对齐后的目标值不一致：最大差值为 None”，即对零行数据调用了 max()。
     """14/09_case_study_insights pairs a latent and a supervised prediction set of one
     case study on their common (timestamp, entity) keys. Seeding the latent one onto a
     fabricated grid of placeholder symbols while the supervised one is an artifact
@@ -113,6 +121,13 @@ def test_a_seeded_hash_joins_the_copied_artifact_it_shares_a_label_with(tmp_path
 
 
 def test_seeded_predictions_stay_inside_the_split_they_are_registered_under(tmp_path, monkeypatch):
+    # 中文说明
+    # ``validation`` 哈希对应的预测集不得包含留出集时段的决策。
+    #
+    # 生成器曾根据 ``holdout_start`` 推导每份产物的日期网格，
+    # 因此，登记为验证集的数据行所带的时间戳越过了留出集的隔离边界
+    # 数月之久。严格检查这条边界的笔记本随后拒绝读取该预测文件，
+    # 使夹具本身的缺陷看起来像是流水线故障。
     """A ``validation`` hash must not be handed decisions from the holdout period.
 
     The generator once derived every artifact's date grid from ``holdout_start``,
@@ -159,6 +174,13 @@ def test_seeded_predictions_stay_inside_the_split_they_are_registered_under(tmp_
 
 
 def test_an_underivable_window_still_respects_the_split_boundary(tmp_path):
+    # 中文说明
+    # 回退路径最容易丢失时间边界，这里的越界也最难察觉。
+    #
+    # 在常规数据填充过程中，标签为 NULL、缺少标签 Parquet 文件或注册库采用旧版结构，都会触发回退。
+    # 因此，如果两个数据划分共用一个相对于留出集的时间范围，
+    # 上述每条路径都会悄然重新引入这一缺陷。此测试使用真正的
+    # ``canonical_window``，它无法为不存在的标签解析时间窗口。
     """The fallback is where the boundary is easiest to lose and hardest to notice.
 
     A NULL label, an absent label parquet and an older registry schema all reach it
@@ -185,7 +207,7 @@ def test_an_underivable_window_still_respects_the_split_boundary(tmp_path):
 
     _backfill_all_prediction_parquets(cs_dir, "cme_futures")
 
-    # case_studies/cme_futures/config/setup.yaml::evaluation.holdout_start
+    # 留出期起点见配置项 case_studies/cme_futures/config/setup.yaml::evaluation.holdout_start
     holdout_start = date(2024, 1, 1)
     validation = pl.read_parquet(run_log / "predictions" / "hash_val" / "predictions.parquet")
     holdout = pl.read_parquet(run_log / "predictions" / "hash_ho" / "predictions.parquet")
@@ -194,15 +216,15 @@ def test_an_underivable_window_still_respects_the_split_boundary(tmp_path):
     assert holdout["timestamp"].min() >= holdout_start
 
 
-# --- Cohort-leader handling -------------------------------------------------
+# --- 组内领先成员的处理 -------------------------------------------------
 #
-# A label's cohort leader is the frozen carrier a strategy-analysis/portfolio/cost/
-# risk notebook resolves by hash and checks against real historical values. It is one
-# case of the general rule these tests pin: an artifact the fixture already carries is
-# the one its registry row describes, so the seeder never replaces it. These use
-# crypto_perps_funding because it was the one case study exempted from that rule, by a
-# line with no recorded rationale; a leader with no artifact at all is the remaining
-# case, and it is reported rather than silently synthesized.
+# 对于给定标签，策略分析、投资组合、成本或风险笔记本会按哈希找到其组内领先成员的
+# 冻结预测文件，并用真实历史值核验。这里体现了这些测试所确立的通则：
+# 夹具中已有的产物就是注册库对应记录所描述的产物，
+# 所以填充程序绝不会替换它。这些测试使用
+# crypto_perps_funding，因为它曾是唯一不受该规则约束的案例研究，而设置例外的那行代码
+# 没有留下理由。剩下的情形是领先成员完全没有产物，
+# 此时程序会报告这一情况，而不会悄然合成产物。
 
 LEADER_PRED = "hash_leader"
 LEADER_BT = "bt_leader_signal"
@@ -216,6 +238,8 @@ _COHORT_DDL_NO_STAGE = (
 
 
 def _crypto_registry(run_log, cohort_ddl):
+    # 中文说明
+    # 包含一个领先成员预测集和一个普通成员预测集的注册库。
     """Registry with one leader prediction and one ordinary one."""
     run_log.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(run_log / "registry.db") as connection:
@@ -270,6 +294,17 @@ def _write_carrier(run_log, prediction_hash, marker):
 
 
 def test_no_artifact_the_fixture_already_carries_is_replaced(tmp_path):
+    # 中文说明
+    # 注册库记录描述的是磁盘上的产物，而且必须始终与该产物相符。
+    #
+    # 一旦替换产物，记录中报告的覆盖范围和 IC 就仍属于一个
+    # 已经不存在的预测集。这个矛盾由夹具自身造成：遵守 C9 的笔记本
+    # 必须核验所读产物确实是注册库所描述的那一份，
+    # 因而无法在 CI 中通过。`16_strategy_simulation/08_signal_method_comparison`
+    # 就曾因此不得不放宽检查。
+    #
+    # 测试会同时检查领先成员和普通成员的产物，
+    # 因为 crypto_perps_funding 过去对领先成员以外的所有成员都豁免了这项要求。
     """The registry row describes the artifact on disk, and it has to keep doing so.
 
     Replacing one leaves the row reporting the coverage and IC of a prediction set that
@@ -296,6 +331,8 @@ def test_no_artifact_the_fixture_already_carries_is_replaced(tmp_path):
 
 
 def test_a_hash_with_no_artifact_is_still_seeded(tmp_path):
+    # 中文说明
+    # 这是上一个测试的对照：保留现有产物的同时，仍须为缺少产物的哈希填充数据。
     """The control on the test above: leaving artifacts alone is not doing nothing."""
     cs_dir = tmp_path / "crypto_perps_funding"
     run_log = cs_dir / "run_log"
@@ -310,6 +347,11 @@ def test_a_hash_with_no_artifact_is_still_seeded(tmp_path):
 
 
 def test_a_leader_with_no_artifact_takes_its_group_panel(tmp_path):
+    # 中文说明
+    # 如果领先成员没有产物，但组内有真实面板，就在该面板上为它生成预测。
+    #
+    # 该面板含有指定使用这一预测集的笔记本所核验的实体、时间戳和实际目标值，
+    # 因此无需报告异常。
     """A leader with no artifact is seeded onto a real panel where its group has one.
 
     That panel carries the entities, timestamps and realized target the pinning notebook
@@ -330,6 +372,12 @@ def test_a_leader_with_no_artifact_takes_its_group_panel(tmp_path):
 
 
 def test_a_leader_with_no_artifact_takes_the_fixture_label_panel(tmp_path):
+    # 中文说明
+    # 如果组内没有任何产物，就使用夹具自身的标签产物作为面板。
+    #
+    # `sample_registry_for_tests` 不复制任何预测产物，因此，在九个夹具中，有七个通常
+    # 都是这种情况：组内没有产物，标签 Parquet 文件是键的唯一真实来源，
+    # 也是指定使用该预测集的笔记本所核验的实际值的唯一真实来源。
     """With nothing in the group, the fixture's own label artifact is the panel.
 
     `sample_registry_for_tests` copies no prediction artifacts, so this is the ordinary
@@ -344,7 +392,7 @@ def test_a_leader_with_no_artifact_takes_the_fixture_label_panel(tmp_path):
     pl.DataFrame(
         {
             "symbol": ["BTC", "ETH"] * 30,
-            # Inside the default validation window (holdout_start 2024-01-01).
+            # 位于默认验证窗口内（holdout_start 为 2024-01-01）。
             "timestamp": [date(2022, 3, 1) + timedelta(days=i) for i in range(30) for _ in (0, 1)],
             "funding_next_8h": [i / 1000 for i in range(60)],
         }
@@ -357,7 +405,7 @@ def test_a_leader_with_no_artifact_takes_the_fixture_label_panel(tmp_path):
     assert not [w for w in caught if "cohort-leader" in str(w.message)]
     leader = pl.read_parquet(run_log / "predictions" / LEADER_PRED / "predictions.parquet")
     assert sorted(leader["symbol"].unique().to_list()) == ["BTC", "ETH"]
-    # The realized value is the label's own, not a drawn one.
+    # 实际值取自标签本身，并非随机抽取。
     truth = pl.read_parquet(labels_dir / "funding_next_8h.parquet")
     joined = leader.join(
         truth.rename({"funding_next_8h": "truth"}), on=["symbol", "timestamp"], how="inner"
@@ -367,6 +415,11 @@ def test_a_leader_with_no_artifact_takes_the_fixture_label_panel(tmp_path):
 
 
 def test_a_leader_with_no_panel_at_all_is_named(tmp_path):
+    # 中文说明
+    # 既没有组内产物，也没有标签 Parquet 文件，没有可供填充预测的面板。按哈希报告这一情况。
+    #
+    # 这样，在重新生成夹具时就会发现数据缺失，无需等到下游
+    # 又运行了几个笔记本后，才以相关性检查失败的形式暴露。
     """Nothing left to seed onto: no group artifact, no label parquet. Report it by hash.
 
     The gap surfaces here at regeneration time rather than as a correlation failure
@@ -381,6 +434,9 @@ def test_a_leader_with_no_panel_at_all_is_named(tmp_path):
 
 
 def test_a_cohort_metrics_table_missing_stage_is_not_swallowed(tmp_path):
+    # 中文说明
+    # 危险的是领先成员集合被清空，而不是集合不存在：一旦集合被清空，每份真实的
+    # 预测产物都会再次被合成数据覆写，而程序却会报告成功。
     """An emptied leader set is the dangerous outcome, not a missing one: every real
     carrier artifact then goes back through the synthetic rewrite, reported as success.
     """
@@ -394,6 +450,8 @@ def test_a_cohort_metrics_table_missing_stage_is_not_swallowed(tmp_path):
 
 
 def test_a_registry_without_cohort_metrics_still_seeds(tmp_path):
+    # 中文说明
+    # 这是表存在性检查唯一允许放行的情形。
     """The one condition the existence guard tolerates."""
     cs_dir = tmp_path / "crypto_perps_funding"
     run_log = cs_dir / "run_log"
@@ -406,6 +464,16 @@ def test_a_registry_without_cohort_metrics_still_seeds(tmp_path):
 
 
 def test_a_sub_daily_label_keeps_the_fabricated_grid(tmp_path):
+    # 中文说明
+    # 采样间隔短于一天时，`_subsampled_panel` 会按原始间隔保留一段连续观测。
+    #
+    # 必须这样做：按步长抽样会给 8H 标签分配相隔十天的决策，13_backtest 会因这些决策
+    # 不符合标签的预测期限而拒绝它们。对于分钟 K 线标签，这段连续观测覆盖六十分钟。
+    # 在 nasdaq100_microstructure 上实测时，每个填充出的预测集都只覆盖
+    # 一年窗口中的一小时，参数扫描中的每项配置都得到了相同的夏普比率，
+    # 14_backtest 则在 `hist(..., bins=30)` 处报错：“相对于数据范围，分箱数过多”。
+    # 构造的网格横跨整个窗口，更符合日内案例研究的需要，
+    # 因此，采样间隔短于一天时不采用标签面板。
     """`_subsampled_panel` keeps a contiguous run at native spacing below a day.
 
     It has to: a stride hands an 8H label decisions ten days apart and 13_backtest rejects
@@ -434,8 +502,8 @@ def test_a_sub_daily_label_keeps_the_fabricated_grid(tmp_path):
         _backfill_all_prediction_parquets(cs_dir, "crypto_perps_funding")
 
     leader = pl.read_parquet(run_log / "predictions" / LEADER_PRED / "predictions.parquet")
-    # The fabricated weekday grid, not the label's ten hours: the warning above already
-    # says the label panel declined, and the spacing is what the notebook depends on.
+    # 这里使用构造的工作日网格，并非标签所覆盖的十小时：上面的警告已经
+    # 说明未采用标签面板，而笔记本依赖的正是这些时间点的间隔。
     stamps = leader["timestamp"].unique().sort()
     assert stamps.len() > 1
     assert stamps.diff().drop_nulls().min() >= timedelta(days=1)

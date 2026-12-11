@@ -119,9 +119,9 @@ def declared_labels(study: Study, family: str) -> tuple[str, ...]:
 
 def narrows_declared_catalog(study: Study, family: str, configs: pl.DataFrame) -> bool:
     # 中文说明
-    # 判断 ``configs`` 是否将成员范围缩小到完整已声明 ``family`` 目录的一部分。
+    # 判断 ``configs`` 的成员集合是否与 ``family`` 已声明的完整目录中的成员集合不同。
     #
-    # 若本次运行缩小了成员范围，声明的便是不同于正式集合的新集合，必须用自己的名称发布。只比较行数远远不够：``sp500_options`` 保留了四份扫描范围之外的菜单，它们与正式菜单一样，都含 28 组线性配置和 15 组 GBM 配置。因此 ``LABELS=["fwd_ret_5d"]`` 的行数可能相同，声明的却是另一群成员。这里实际比较的是 ``(label, config_name)`` 配对。
+    # 如果一次运行缩小了成员范围，它所声明的模型总体就与正式总体不同，必须以自己的名称发布。仅比较行数不足以判断成员是否相同。``sp500_options`` 保留了四份扫描范围之外的菜单，每份都包含与正式菜单完全相同的 28 个线性模型配置和 15 个 GBM 配置。因此，使用 ``LABELS=["fwd_ret_5d"]`` 时，行数会与正式菜单相同，所声明的成员却完全不同。为此，实际比较的是 ``(label, config_name)`` 配对的集合。
     """Whether ``configs`` is less than the complete declared ``family`` catalog.
 
     A run that narrows the member set declares a different population from the canonical one and

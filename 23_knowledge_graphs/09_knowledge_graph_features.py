@@ -71,7 +71,7 @@ getLogger("matplotlib.font_manager").setLevel("ERROR")
 
 # %% tags=["parameters"]
 # 正式运行的默认值，测试时由 Papermill 覆盖
-N_COMPANIES = 0  # 0 = all available
+N_COMPANIES = 0  # 0 表示全部可用的
 # 按历史时点计算持仓特征的截止日期。留空时从下方数据中读取最新完整 13F 报告期的全部申报已经公开的日期。允许手动指定更早的日期；晚于该日则缺少数据支持。
 CUTOFF_DATE = ""
 # 02_supply_chain_kg_construction 使用这个名称记录它写出的图。

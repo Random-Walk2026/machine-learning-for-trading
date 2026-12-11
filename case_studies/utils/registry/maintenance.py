@@ -1,3 +1,5 @@
+# 中文说明
+# 对语义重复的回测执行可审计的幂等维护操作。
 """Auditable, idempotent maintenance for semantically duplicate backtests."""
 
 from __future__ import annotations
@@ -300,6 +302,22 @@ def migrate_equivalent_training_identity(
     *,
     migrated_fields: tuple[str, ...] = ("computation.source_identity",),
 ) -> TrainingIdentityMigration:
+    # 中文说明
+    # 在无需重新拟合的情况下，为已证实等价的训练标识生成相应的记录和产物。
+    #
+    # **仅适用于训练记录。因果运行记录没有迁移途径，必须重新拟合。** 因果运行由
+    # ``register_causal_run`` 注册到 ``causal_runs`` 中，其标识的计算用到了
+    # ``CAUSAL_RUNNER_VERSION``，因此提升声明的版本号会改变每个案例研究中的所有因果运行标识，
+    # 就像改变训练标识一样，而此函数不会处理这些因果运行。
+    # 要支持因果运行，仅扩大类型范围还不够。本函数依赖 ``TrainingResult``、
+    # 预测标识映射，以及 ``training_identity_migrations`` 中以源训练哈希和目标训练哈希
+    # 为键的证明记录。因果运行要实现等价迁移，需要自己的迁移记录、自己的
+    # 标识规范化方法，以及与 ``_validate_fitted_state`` 对应的因果运行验证函数。
+    #
+    # 这里特意说明这一点，是因为会话中会依据此函数估算重跑成本。如果看到“已有
+    # 迁移脚本”就断定提升版本号的成本很低，就会漏算所有因果分析工作完整重新拟合一次的成本，
+    # 而这项遗漏要等到给出估算后
+    # 才会被发现。
     """Materialize a proven equivalent training identity without fitting again.
 
     **Training rows only. Causal rows have no migration path and refit.** Causal runs are
@@ -516,6 +534,14 @@ def migrate_equivalent_training_identity(
 def _referencing_tables(
     db: sqlite3.Connection, parent: str, parent_key: str
 ) -> list[tuple[str, str]]:
+    # 中文说明
+    # 返回数据库模式中所有指向 ``parent(parent_key)`` 的（表，列）组合。
+    #
+    # 这些组合直接从 ``PRAGMA foreign_key_list`` 读取，无需逐项列出，因此以后向数据库模式中
+    # 添加表时，也无需记得在此补录。手工维护清单造成的缺陷正是本函数要解决的问题：
+    # `cohort_metrics.leader_hash` 引用了
+    # `backtest_runs`，却未列入清单。遗漏这项引用原本会悄然留下孤立记录，
+    # 启用外键后则会引发 IntegrityError，使删除操作中止。
     """Every (table, column) in the schema that points at ``parent(parent_key)``.
 
     Read from ``PRAGMA foreign_key_list`` rather than written down, so a table added to the
@@ -530,40 +556,40 @@ def _referencing_tables(
         if table == parent:
             continue
         for fk in db.execute(f"PRAGMA foreign_key_list({table})"):
-            # (id, seq, table, from, to, on_update, on_delete, match)
+            # (id, seq, table, from, to, on_update, on_delete, match)，依次为外键标识、列序号、被引用表、引用列、被引用列、更新时的动作、删除时的动作和匹配规则。
             if fk[2] == parent and (fk[4] or parent_key) == parent_key:
                 found.append((table, fk[3]))
     return found
 
 
-# References the schema declares in prose but not as a foreign key, so
-# `PRAGMA foreign_key_list` cannot find them. Each is here with the reason it carries no key.
+# 数据库模式仅以文字说明这些引用，并未将其声明为外键，因此
+# `PRAGMA foreign_key_list` 无法找到它们。这里逐项列出这些引用，并说明各自未设外键的原因。
 #
-# `backtest_paired_metrics.benchmark_hash` holds a synthetic benchmark as often as a registered
-# one - the equal-weight universe a strategy is compared against is not a backtest_runs row - so
-# a foreign key would refuse the common case. `challenger_hash` next to it does have one.
+# `backtest_paired_metrics.benchmark_hash` 既存储合成基准，也存储已注册的基准，两种情况同样常见。
+# 例如，用来与策略比较的等权投资标的池在 backtest_runs 中没有对应记录，
+# 因此设置外键会使这种常见情况无法入库。相邻的 `challenger_hash` 列则设有外键。
 #
-# `holdout_evaluations` and `holdout_staging` are keyed on the research lock, and their three
-# hash columns record what the lock resolved to rather than pointing into those tables.
+# `holdout_evaluations` 和 `holdout_staging` 都以研究锁为键，两表各自的三个
+# 哈希列记录的是该锁的解析结果，并不指向相应表中的记录。
 #
-# The pragma and this list are complementary and neither replaces the other: the pragma covers a
-# table added later that declares its key, this covers the ones that deliberately do not, and
-# `test_delete_prediction_generation` pins both against `REGISTRY_SCHEMA_SQL` so a new
-# unenforced reference fails rather than being silently missed.
+# 这条 PRAGMA 指令与这份清单互为补充，缺一不可。该指令涵盖以后新增且声明了外键的表，
+# 清单则涵盖有意不声明外键的表。
+# `test_delete_prediction_generation` 以 `REGISTRY_SCHEMA_SQL` 为准核对两者，因此新增未受外键约束的引用时，
+# 如果遗漏了它，测试就会失败。
 _UNENFORCED_BACKTEST_REFERENCES = (("backtest_paired_metrics", "benchmark_hash"),)
-# One entry per legacy table, on the prediction hash. Both of these rows name a whole
-# generation - training, prediction and backtest hashes together - so listing the backtest
-# column as well deletes the same row twice, and the two entries then mask each other: a typo in
-# either passes because the other still removes the row. A declaration a test cannot fail on is
-# not a safety net.
+# 每张旧表只列一项，使用预测哈希列。两张表中的这两行各自标识一整代结果，
+# 同时记录训练、预测和回测哈希。因此，如果也列出回测哈希列，
+# 就会对同一行执行两次删除，两项也会相互掩盖错误：即使其中一项拼错，
+# 另一项仍会删除该行，测试照样通过。如果一项声明写错了也无法使测试失败，
+# 它就起不到保护作用。
 _UNENFORCED_PREDICTION_REFERENCES = (
     ("holdout_evaluations", "holdout_prediction_hash"),
     ("holdout_staging", "holdout_prediction_hash"),
 )
-# The same two rows, reached from the backtest, for `delete_backtest` alone. A row names one
-# generation, so when that generation's backtest goes and its prediction set stays, the row
-# records an evaluation whose backtest no longer exists. `delete_prediction_generation` keeps to
-# the prediction column for the masking reason above.
+# 仅供 `delete_backtest` 使用，从回测一侧找到同样的两行。每行标识一代结果，
+# 因此，如果删除了这一代的回测却保留其预测集，留下的这一行
+# 就会记录一项对应回测已不存在的评估。为避免上述错误被掩盖，`delete_prediction_generation`
+# 只使用预测哈希列。
 _UNENFORCED_GENERATION_BACKTEST_REFERENCES = (
     ("holdout_evaluations", "holdout_backtest_hash"),
     ("holdout_staging", "holdout_backtest_hash"),
@@ -578,6 +604,8 @@ def _existing(db: sqlite3.Connection, refs: tuple[tuple[str, str], ...]) -> list
 def _delete_backtest_rows(
     db: sqlite3.Connection, backtest_hashes: list[str], counts: dict[str, int]
 ) -> None:
+    # 中文说明
+    # 对每次回测，先删除引用它的行，再删除它在 ``backtest_runs`` 中的行，并将各表删除的行数计入 ``counts``。
     """Delete each backtest's referencing rows, then its ``backtest_runs`` row, into ``counts``."""
     backtest_refs = _referencing_tables(db, "backtest_runs", "backtest_hash") + _existing(
         db, _UNENFORCED_BACKTEST_REFERENCES
@@ -591,6 +619,12 @@ def _delete_backtest_rows(
 
 
 def delete_backtest(db_path: Path, backtest_hash: str) -> dict[str, int]:
+    # 中文说明
+    # 删除一次回测、引用它的所有行及其产物目录。
+    #
+    # 采用与 `delete_prediction_generation` 相同的级联删除方式，根据数据库模式确定关联表，适用于需要
+    # 保留预测集的情况：对同一组留出集预测换用另一种策略进行回测，
+    # 以取代原来的留出集回测。返回每张表删除的行数。
     """Delete one backtest, every row that references it, and its artifact directory.
 
     The same schema-derived cascade as `delete_prediction_generation`, for a backtest whose
@@ -612,6 +646,19 @@ def delete_backtest(db_path: Path, backtest_hash: str) -> dict[str, int]:
 
 
 def delete_prediction_generation(db_path: Path, prediction_hash: str) -> dict[str, int]:
+    # 中文说明
+    # 删除一个预测集、基于该预测集的所有回测，以及引用该预测集或这些回测的所有行。
+    #
+    # 返回每张表删除的行数，以便调用方具体说明删除了哪些内容，
+    # 而不仅仅是声称删除成功。
+    #
+    # 子表从数据库模式中推导，无需逐一列出。只删除两类父记录却留下子记录，
+    # 比保留整代结果更糟：父记录已不存在，因此不会有任何报告指出这些孤立记录，
+    # 但从子表一侧进行连接查询时仍能找到它们。
+    #
+    # 此连接启用了外键。SQLite 默认对每个连接关闭外键，因此数据库模式中的
+    # REFERENCES 子句默认不起约束作用。即使遗漏了某个子表，删除操作也会悄然成功，
+    # 不会抛出异常。最初发布的版本恰好就有这个问题。
     """Delete one prediction set, every backtest on it, and every row that references either.
 
     Returns the row count deleted per table, so a caller can say what it removed rather than
@@ -659,6 +706,8 @@ def delete_prediction_generation(db_path: Path, prediction_hash: str) -> dict[st
 
 
 def find_semantic_backtest_duplicates(db_path: Path) -> list[DuplicateBacktest]:
+    # 中文说明
+    # 查找仅在规格默认值上有差异的行，这些默认值经规范化后不影响回测标识。
     """Find rows differing only by normalized, identity-neutral spec defaults."""
     with closing(sqlite3.connect(str(db_path))) as db:
         rows = db.execute(
@@ -678,14 +727,14 @@ def find_semantic_backtest_duplicates(db_path: Path) -> list[DuplicateBacktest]:
         if len(hashes) < 2:
             continue
         ordered = sorted(hashes)
-        # Keep the row the current code can still address. A group holds one row
-        # per spelling the spec has had, and only one of them is what
-        # ``backtest_hash_from_parts`` returns today: drop that one and the next
-        # sweep finds nothing at the address it computes, re-runs the
-        # configuration and registers it again, while the surviving row answers
-        # to an address nothing asks for. Hex order decides nothing here - it is
-        # only the tie-break for a group in which no stored hash is the current
-        # one, which is every group whose spelling has moved twice.
+        # 保留当前代码仍能通过哈希找到的那一行。规格每有一种写法，组内就有一行对应的记录，
+        # 其中只有一行的哈希与当前
+        # ``backtest_hash_from_parts`` 返回的值一致。如果删除这一行，下一轮
+        # 扫描就无法按计算出的哈希找到记录，于是会重新运行该配置，
+        # 并再次注册结果。而保留下来的行对应的哈希
+        # 却没有任何代码会查询。十六进制排序不决定当前应保留哪一行，
+        # 只有当组内存储的哈希都与当前哈希不符时，才用它来打破平局。
+        # 规格写法变过两次的组都属于这种情况。
         keep = semantic_hash if semantic_hash in hashes else ordered[0]
         duplicates.append(DuplicateBacktest(keep, tuple(h for h in ordered if h != keep)))
     return sorted(duplicates, key=lambda item: item.keep_hash)
@@ -694,6 +743,8 @@ def find_semantic_backtest_duplicates(db_path: Path) -> list[DuplicateBacktest]:
 def deduplicate_semantic_backtests(
     db_path: Path, *, apply: bool = False
 ) -> list[DuplicateBacktest]:
+    # 中文说明
+    # 删除未被引用的语义重复记录；除非 ``apply`` 为真，否则仅模拟执行。
     """Remove unreferenced semantic duplicates; dry-run unless ``apply`` is true."""
     duplicates = find_semantic_backtest_duplicates(db_path)
     if not apply or not duplicates:
@@ -736,8 +787,10 @@ def main() -> None:
     args = parser.parse_args()
     groups = deduplicate_semantic_backtests(args.registry, apply=args.apply)
     mode = "applied" if args.apply else "dry-run"
+    # 显示文字：`{mode}`：`{sum((len(group.drop_hashes) for group in groups))}` 行重复记录
     print(f"{mode}: {sum(len(group.drop_hashes) for group in groups)} duplicate rows")
     for group in groups:
+        # 显示文字：保留=`{group.keep_hash}` 删除=`{','.join(group.drop_hashes)}`
         print(f"keep={group.keep_hash} drop={','.join(group.drop_hashes)}")
 
 

@@ -82,7 +82,7 @@ from utils.style import COLORS, show_with_alt
 
 # %% tags=["parameters"]
 SYMBOL = "NVDA"
-MAX_ROWS = 0  # 0 = all rows per file
+MAX_ROWS = 0  # 0 表示读取每个文件的全部数据行
 MAX_VALIDATION_DAYS = 5  # 多日验证的天数。
 
 # %%

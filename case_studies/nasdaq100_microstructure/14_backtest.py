@@ -226,7 +226,7 @@ try:
         # 显示文字：警告：随机信号产生了正夏普比率 — 请检查回测流程
         print("WARNING: Random signal produces positive Sharpe — investigate pipeline", flush=True)
     elif random_sharpe < -1.5:
-        # 显示文字：提示：随机信号的夏普比率显著为负，反映了按报价计入成本时换手对收益的拖累
+        # 显示文字：提示：随机信号的夏普比率远低于零，反映了按报价计入交易成本时，换手对收益的拖累。
         print(
             "NOTE: Strongly negative random Sharpe reflects turnover drag under quote-aware costs",
             flush=True,
@@ -422,7 +422,7 @@ else:
         raise KeyError(msg)
     _baseline_names = [n for n in _passes["baseline_schemes"] if n in _by_name]
     if not _baseline_names:
-        # 所有已声明的基准持股数量都超出了本次运行可供排序的股票数。第 1 轮将不会扫描或排序任何内容，却仍会报告运行完成。此前上面的检查只是碰巧能发现这个问题。
+        # 本次运行的横截面宽度不足以实现任何一个已声明的基准持股档位。这样一来，第 1 轮会在没有扫描任何方案、也没有对任何预测排名的情况下报告运行完成。此前上面的检查只是碰巧能发现这个问题。
         msg = (
             f"none of backtest.sweep.signal_passes.baseline_schemes "
             f"{_passes['baseline_schemes']} is feasible for {LABEL} on this run: "
@@ -658,7 +658,7 @@ baseline_results = run_arms(pred_index, baseline_arms, "Pass 1 (baseline)")
 # 这种做法也继承了第 1 轮选择基准时的任意性：在三种持仓集中度下等权配置，只是依据预测进行交易的一种方式。适合持仓槽位机制却不适合等权配置的预测进不了第 2 轮。这是两轮设计本身的特点，并非这个网格独有，也是省去全组合回测的代价。
 
 # %%
-# 夏普比率取自注册表，而非 `baseline_results`，尽管两处的数据都来自刚刚完成的第 1 轮。已登记标识的网格单元会被跳过，无须重跑，因此扫描可以断点续跑，但本次调用也就拿不到为这些单元新计算的指标。如果仅按本次调用计算的结果排名，排名范围就取决于第 1 轮还剩多少工作：首次运行时涵盖整轮，中断后续跑时只涵盖一部分，已完成的扫描再次运行时则一项也没有。这样一来，入选名单就会悄然改变，甚至变空。无论哪种情况，注册表都保留着第 1 轮的全部单元。
+# 虽然刚结束的第 1 轮会把新算出的结果写入注册表，同时生成 `baseline_results`，但排名所用的夏普比率取自注册表。标识已登记的网格单元会被跳过，因此扫描可以断点续跑。对于这些单元，本次调用不会重新计算指标。如果只按本次调用算出的指标排名，排名范围就取决于第 1 轮还剩哪些单元要算：首次运行时涵盖整轮，中断后续跑时只涵盖其中一部分，重新运行已完成的扫描时则一个单元也没有。这样一来，入选名单就可能在没有任何提示的情况下改变，甚至变空。无论是否续跑，注册表都保存着第 1 轮全部单元的结果。
 #
 # 按显式指定的模式，仅用两个哈希字段构建数据框，无须使用整条记录。`pl.DataFrame` 根据前 100 行推断模式，而被跳过记录的指标列全为空值。如果先跳过前一百个单元，再计算一个单元，就会向推断为 Null 类型的列传入浮点数，导致数据框构建失败，连丢弃这些列的 `.select` 都来不及执行。长时间扫描中断后续跑时，记录恰好会按这种顺序出现。
 _cells = pl.DataFrame(

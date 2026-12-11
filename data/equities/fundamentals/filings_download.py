@@ -518,7 +518,7 @@ def main():
     if cache_dir:
         cache_dir.mkdir(parents=True, exist_ok=True)
 
-    # 0 = all filings in the year window; matches user expectation of
+    # 0 表示获取指定年份范围内的全部申报文件。这也符合用户的预期：
     # “下载 SP100”意味着下载所有 SP100 申报文件，不对单只股票的申报文件数量设限。
     max_filings = args.max_filings
 

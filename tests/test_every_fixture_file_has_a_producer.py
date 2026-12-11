@@ -184,11 +184,7 @@ def test_the_producers_are_what_cover_the_rest(on_disk: set[str], produced: set[
     # 中文说明
     # 反向自检。
     #
-    # 只要 UNPRODUCED 恰好列出了夹具中的所有文件，即使 `produced` 没有解析到任何文件，
-    # 上面三项测试也会通过。即使 `Dataset.owns` 展开时没有匹配到任何文件，
-    # 又没有报错，这三项测试照样能通过，而按路径前缀匹配就容易出现
-    # 这种问题。这两种情形都会让检查形同虚设。因此，凡是 UNPRODUCED 未列出的
-    # 夹具文件，都必须由生成器负责，一个也不能漏。
+    # 只要 UNPRODUCED 恰好列出了夹具中的所有文件，即使 `produced` 没有解析到任何文件，上面三项测试也会通过。即使展开 `Dataset.owns` 时没有匹配到任何文件，也没有报错，这三项测试照样可能通过。按路径前缀匹配就容易出现这种问题。这两种情形都会让检查形同虚设。因此，在夹具的所有文件中，生成器负责的必须恰好是 UNPRODUCED 未列出的那些文件。
     """Negative selftest.
 
     The three tests above would pass on a `produced` that resolved to nothing, as

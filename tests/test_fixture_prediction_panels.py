@@ -1,3 +1,11 @@
+# 中文说明
+# 对于同一个（数据划分，标签）组合，两个预测产物应对照同一组实际结果评分。
+#
+# `us_equities_panel` 的 `(validation, fwd_ret_1d)` 随库提供七个产物，分为两组。四个 `gbm` 产物覆盖 8 个标的，以 `Float32` 保存目标值。三个 `linear` 产物覆盖 56 个标的，以 `Float64` 保存目标值。在两组共有的 5,212 个键上，它们记录的实际目标值相差 2.6e-08，是 `14_latent_factors/09_case_study_insights::paired_daily_ic` 拒绝配对时所用阈值 1e-10 的 260 倍。
+#
+# 要使这一差异不影响评分，必须同时满足两个条件，此前只有一个被明确写出。第一，同组各产物在相同键上记录的实际目标值必须完全一致，否则即使覆盖广度和键的检查全部通过，相同键上的两条预测流也会对照不同的实际结果评分。第二，笔记本按指标排名选出的产物必须属于 `tests/fixtures/seed_results.py` 用来生成合成数据集的那一组，否则监督学习一侧和潜在因子一侧比较的就是不同的横截面。
+#
+# 目前第二个条件成立，是因为四个 gbm 产物的排名都高于三个 linear 产物。这取决于指标的实际取值，没有任何显式声明保证这一顺序。这里直接检查第二个条件，一旦它失效，这项测试就会报错，无须等到 `ch14-15` 失败时才看到一条对上述两个条件都只字未提的报错信息。
 """Two prediction artifacts of one (split, label) are scored against one outcome.
 
 `us_equities_panel` `(validation, fwd_ret_1d)` ships seven artifacts in two clusters:
@@ -45,6 +53,8 @@ def _case_studies(intermediates_dir: Path | None) -> list[Path]:
 
 
 def test_artifacts_on_one_panel_agree_on_the_realized_target(intermediates_dir):
+    # 中文说明
+    # 要求完全相同。它们使用相同的键，所以任何差距都意味着实际结果有两个版本。
     """Exactly, not nearly. They carry the same keys, so any gap is two outcomes."""
     disagreements = []
     for case_dir in _case_studies(intermediates_dir):
@@ -64,6 +74,10 @@ def test_artifacts_on_one_panel_agree_on_the_realized_target(intermediates_dir):
 
 
 def test_the_top_ranked_artifact_sits_on_the_panel_the_seeder_aligns_to(intermediates_dir):
+    # 中文说明
+    # 如果某组测试数据包含两个横截面，最终选中的应当是用来生成合成数据的那个。
+    #
+    # `09_case_study_insights` 根据 `ic_mean_daily` 的排名选择监督模型一侧的面板，再与预先生成的潜在因子面板连接。`_reference_panels` 以最多产物共用的那一组面板为基础。如果排名第一的产物落在另一组，双方的实际目标值会有 2.6e-08 的差距，笔记本就会拒绝继续。
     """Where a group ships two cross-sections, the selected one is the seeded one.
 
     `09_case_study_insights` picks its supervised side by `ic_mean_daily` rank and joins
@@ -109,10 +123,9 @@ def test_the_top_ranked_artifact_sits_on_the_panel_the_seeder_aligns_to(intermed
     )
 
 
-# --- the mechanism, on a fixture built to break it -------------------------------
+# --- 使用刻意构造的不合规测试数据检验上述机制 ---
 #
-# Both checks above pass against the committed fixture, so on their own they do not
-# show they can fail. These build the two states they exist to catch.
+# 以上两项检查对仓库已提交的测试数据都能通过，单凭这一点无法证明它们真能检测问题。下面分别构造它们应当拦截的两种状态。
 
 SCHEMA = """
 CREATE TABLE training_runs (training_hash TEXT PRIMARY KEY, family TEXT, label TEXT);
@@ -122,6 +135,10 @@ CREATE TABLE prediction_metrics (prediction_hash TEXT PRIMARY KEY, ic_mean_daily
 
 
 def _panelled_case(tmp_path, artifacts):
+    # 中文说明
+    # 这个案例研究分发的*产物*由 (hash, family, symbols, targets, ic) 描述，依次为哈希、模型家族、标的、目标值和信息系数。
+    #
+    # 案例数据位于独立的中间产物根目录下，不直接放在 ``tmp_path`` 中。遍历整份测试数据的检查会从传入的根目录开始访问其中每个案例研究，而 ``tmp_path.parent`` 是整次会话中所有 pytest 测试共用的临时目录。过去将该目录作为根目录，使本测试会读到其他测试刚写的任意文件。在 CI 上，它碰巧读到了 ``test_fixture_registry_prune.py`` 刻意截断的 parquet 文件，因而在这里抛出 `ComputeError`。
     """A case study shipping *artifacts*: (hash, family, symbols, targets, ic).
 
     Under an intermediates root of its own, not directly under ``tmp_path``. The
@@ -178,6 +195,8 @@ def test_the_within_panel_check_catches_two_outcomes_on_one_cross_section(tmp_pa
 
 
 def test_the_alignment_check_catches_a_rank_leader_off_the_seeded_panel(tmp_path):
+    # 中文说明
+    # 两个产物共用一张面板，另一个使用另一张面板，恰好是这个单独的产物排在首位。
     """Two artifacts on one panel, one on another, and the outlier ranks first."""
     case_dir = _panelled_case(
         tmp_path,
@@ -192,6 +211,10 @@ def test_the_alignment_check_catches_a_rank_leader_off_the_seeded_panel(tmp_path
 
 
 def test_the_seeder_and_the_check_read_one_panel_rule(tmp_path):
+    # 中文说明
+    # `seed_results` 必须选中本文件称作参考面板的那张面板。
+    #
+    # 如果把“先选产物数最多的组，再选面板最大的组，最后选哈希最小的组”实现两遍，两套实现终会出现分歧。而且这种分歧不易察觉，只会表现为预先生成的数据集再也无法与复制的数据集连接。
     """`seed_results` must pick the same panel this file calls the reference one.
 
     Two implementations of "most artifacts, then largest, then lowest hash" would drift,

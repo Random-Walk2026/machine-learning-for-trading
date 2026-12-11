@@ -107,7 +107,7 @@ def test_a_corrupt_checkpoint_disqualifies_its_fold(tmp_path: Path) -> None:
 
 def test_a_foreign_architecture_disqualifies_its_fold(tmp_path: Path) -> None:
     # 中文说明
-    # 其他架构的检查点即使存在且可以加载，在这里也无法使用。
+    # 其他架构的检查点确实存在，也可以加载，但本次恢复运行无法复用它们。
     """Checkpoints from another architecture are present, loadable and useless here."""
     _write_fold(tmp_path, 0)
     write_deep_checkpoint(

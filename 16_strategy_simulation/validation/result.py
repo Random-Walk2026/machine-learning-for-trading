@@ -15,7 +15,7 @@ class BacktestResult:
 
     framework: str
     equity_curve: pd.Series  # DatetimeIndex → 投资组合净值
-    trades: pd.DataFrame  # （时间戳、资产、买卖方向、数量、价格、佣金）
+    trades: pd.DataFrame  # (timestamp, asset, side, quantity, price, commission)，依次表示时间戳、资产、买卖方向、数量、价格、佣金。
     positions: pd.DataFrame  # （时间戳、资产、数量、价值），也可能为空
     metrics: dict = field(default_factory=dict)
 

@@ -1548,7 +1548,7 @@ print(json.dumps(scorecard, indent=2))
 # - **混淆矩阵**：在选定阈值下统计 TP、FP、TN、FN。
 
 # %%
-# Positive = return > 0, negative = return <= 0.
+# 正类对应 return > 0，负类对应 return <= 0。
 binary_df = eval_df.with_columns(
     pl.when(pl.col("fwd_21d") > 0).then(1).otherwise(0).alias("binary_label")
 )

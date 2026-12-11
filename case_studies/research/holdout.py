@@ -239,8 +239,8 @@ def build_holdout_cv(
     if within_close and within_close[-1] > holdout_close:
         holdout_close = within_close[-1]
 
-    # 按**观测数**计数，沿面板实际包含的日期向前回退。`utils/cv_splits.py` 已经记录过直接按日历相减的错误：若把“21D”当作 pd.Timedelta，它大约只含 15 个交易日，并非 21 个交易日。这样一来，最后一个训练标签的结果仍会落到留出期内。间隔偏短，程序又不会报错，表面很难看出来。`generate_cv_splits` 正因如此将按 D 声明的缓冲期换算为交易日；因果模型的解析器也因此直接数观测。这里是在第三处构造同一条隔离边界，必须与前两处一致。
-    # 缓冲期依据面板自身的观测频率衡量。如果没有observed_step，embargo_from_buffer会默认使用日频网格，将“1M”解释成 21 次观测。这在日频面板上成立，但在us_firm_characteristics的月频面板上，一个月就是一条观测，这样会长出 21 倍。AGENTS.md 还记录了方向相反的错误：“在八小时面板上，把 24H 当作一个周期”。
+    # 缓冲期按**观测数**计算，沿面板自身的观测日期回退，不能直接减去一段日历时间。`utils/cv_splits.py` 已记录过这个错误：将 "21D" 解释为 pd.Timedelta，得到的是约 15 个交易日，而非 21 个。按日历时间相减会使最后一个训练标签的结果在留出期内才确定。这样算出的间隔偏短，既不报错，表面上又看不出问题。`generate_cv_splits` 正因如此将以 D 表示的缓冲期换算为交易日，因果解析器也出于同一原因按观测数计数。这里是第三处构造同一隔离边界的地方，结果必须与前两处一致。
+    # 换算依据是面板自身的观测频率。未提供 observed_step 时，embargo_from_buffer 默认采用日频网格，将 "1M" 解释为 21 条观测。这对日频面板是正确的，但在 us_firm_characteristics 的月频面板上，一个月就是一条观测，算出的缓冲期是正确长度的 21 倍。AGENTS.md 记录了方向相反的错误：“在八小时面板上把 24H 算作一个周期”。
     cadence = observation_step(pd.DataFrame({"timestamp": observations}))
     # 每个月的长度不同，不能用单次观测的时间步长去除，embargo_from_buffer遇到这种情况会拒绝换算。它的另一条分支接受periods_per_year，这里依据同一条实际时间线将其数出来。如果退回到各单位的默认频率，就会把月频面板上的“1M”换算为 21 条观测，而实际上只有一条。
     span_years = (observations[-1] - observations[0]).days / 365.25

@@ -81,7 +81,7 @@ from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, FIGSIZE, add_message_title, format_pct_axis, show_with_alt
 
 # %% tags=["parameters"]
-MAX_SYMBOLS = 0  # 0 = all symbols
+MAX_SYMBOLS = 0  # 0 表示全部标的
 CONFORMAL_ALPHA = 0.10  # 90% 预测区间
 SEED = 42
 NUM_THREADS = 4

@@ -346,8 +346,8 @@ for ax, (column, color, reference, ylabel) in zip(axes, panels, strict=True):
     ax.axhline(reference, color=COLORS["neutral"], ls="--", lw=1.1)
     ax.set_ylabel(ylabel)
     ax.yaxis.set_major_formatter(PercentFormatter(1.0))
-# 根据下图实际绘制的序列，以均分点为中心对称设定纵轴范围。
-# 这样可以直接从图上的距离读出偏离均衡的幅度；如果按月度数据的范围设定边界，图中大部分区域就会留白，年度序列的起伏也会显得平坦。
+# 下半幅子图的纵轴以类别占比各半处为中心，根据该子图实际绘制的年度序列对称设置上下限。
+# 这样，曲线到中心线的距离就表示类别占比偏离均分的幅度。如果用月度序列的取值范围设置上下限，下半幅子图的大部分区域就会留白，年度序列的起伏也会显得平坦。
 reach = (annual["upper_share"] - 0.5).abs().max() * 1.3
 # 显示文字：年份
 axes[1].set(ylim=(0.5 - reach, 0.5 + reach), xlabel="Year")

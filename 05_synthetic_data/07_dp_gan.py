@@ -121,7 +121,7 @@ from utils.style import COLORS, plot_fidelity_comparison, show_plotly_with_alt, 
 HIDDEN_DIM = 128  # 生成器和判别器的隐藏层维数。
 LATENT_DIM = 32  # 噪声向量维数。
 EPOCHS = 20  # 训练轮数。
-# 0 = use default list; >0 limits symbol count
+# 0 = 使用默认列表；>0 时，该值限定 ETF 代码的最大数量
 MAX_SYMBOLS = 0
 SEED = 42
 

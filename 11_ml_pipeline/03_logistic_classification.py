@@ -1248,7 +1248,7 @@ y_ret_train = return_array[tr_last]
 y_ret_test = return_array[te_last]
 
 tercile_edges = np.quantile(y_ret_train, [1 / 3, 2 / 3])
-y_tern_train = np.digitize(y_ret_train, tercile_edges)  # 0=bottom, 1=mid, 2=top
+y_tern_train = np.digitize(y_ret_train, tercile_edges)  # 0=收益率最低组，1=收益率中间组，2=收益率最高组
 y_tern_test = np.digitize(y_ret_test, tercile_edges)
 
 scaler_mn = StandardScaler()

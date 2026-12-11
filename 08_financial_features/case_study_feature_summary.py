@@ -328,7 +328,7 @@ if evaluated:
         all_families.update(evaluated[cs]["family_counts"].keys())
 
     if all_families:
-        # Breadth = number of case studies each family appears in; total count is
+        # 按特征族的广度和特征总数排序：
         # 广度表示某个特征族出现于多少案例。广度相同时按特征总数排序，让覆盖广、成员多的特征族排在热力图顶部。
         breadth = {
             fam: sum(1 for cs in cs_list if evaluated[cs]["family_counts"].get(fam, 0) > 0)
@@ -547,7 +547,7 @@ else:
 # %%
 # 绘制广度与 IC 的关系
 if evaluated and "breadth_data" in dir() and breadth_data:
-    # sizemode="area" is what makes the area proportional to the value. Plotly's default
+    # 此处设置 sizemode="area"。
     # 使用面积模式使圆的面积与数值成比例。Plotly 默认将 `size` 解释为直径，直接传入比率会使面积与比率的平方成比例，从而按平方关系夸大案例间的差距。
     MAX_MARKER_DIAMETER = 60
     _irs = [brow["estimated_ir"] for brow in breadth_data]

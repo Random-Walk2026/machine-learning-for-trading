@@ -78,7 +78,7 @@ from agent_tools import (
 )
 
 # %% tags=["parameters"]
-# RUN_LIVE=False (the default) replays the pinned 2026-06-09 trace named below:
+# 使用默认设置 RUN_LIVE=False 时，会回放下方指定的 2026-06-09 运行轨迹：
 # 笔记本重新加载已保存的运行记录，不发出 API 调用，因此智能体输出稳定且与章节一致。将 RUN_LIVE=True 并提供 API 密钥，可在线预测当前问题，这条路径会产生不同的数值。
 RUN_LIVE = False
 PINNED_TRACE = "04_research_agent_20260609T141730Z_b694ab4d0453.json"

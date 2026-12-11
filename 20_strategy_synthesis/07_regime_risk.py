@@ -54,7 +54,7 @@ from case_studies.utils.strategy_analysis import rank_one
 from utils.style import show_with_alt
 
 # %% tags=["parameters"]
-# 0 = all
+# 0 表示全部
 MAX_CASE_STUDIES = 0
 
 # %%

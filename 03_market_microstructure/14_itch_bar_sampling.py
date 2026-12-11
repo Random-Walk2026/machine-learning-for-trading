@@ -86,7 +86,7 @@ from utils.style import COLORS, add_message_title, show_with_alt
 # %% tags=["parameters"]
 SYMBOL = "AAPL"
 TRADING_DATE = "2020-01-30"
-MAX_TRADES = 0  # 0 = all trades
+MAX_TRADES = 0  # 0 表示全部成交
 
 # %%
 # 统一 MAX_TRADES 参数，0 表示不限。

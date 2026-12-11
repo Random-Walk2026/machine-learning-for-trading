@@ -109,13 +109,13 @@ def test_overlapping_windows_shrink_the_effective_count_toward_n_over_h() -> Non
 @pytest.mark.parametrize(
     ("n", "horizon", "expected"),
     [
-        # h=1: each label occupies one return interval and no two coincide, so every
+        # h=1：每个标签占用一个收益区间，任意两个标签占用的区间都不重合，因此每个
         # 权重均为 1。
         (3, 1, 3.0),
-        # n=4, h=2: intervals [0,1], [1,2], [2,3], [3,4] over bars 0..4, so
+        # n=4, h=2：区间 [0,1]、[1,2]、[2,3]、[3,4] 覆盖编号为 0..4 的 K 线，因此
         # 各区间的并发标签数为 (1, 2, 2, 2, 1)，各标签的权重为 (3/4, 1/2, 1/2, 3/4)。
         (4, 2, 2.5),
-        # n=5, h=3: weights (11/18, 7/18, 1/3, 7/18, 11/18).
+        # n=5, h=3：权重为 (11/18, 7/18, 1/3, 7/18, 11/18)。
         (5, 3, 7 / 3),
     ],
 )

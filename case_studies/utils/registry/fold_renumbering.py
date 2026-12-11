@@ -1,3 +1,27 @@
+# 中文说明
+# 重新标记登记库中拟合记录使用的折编号，无须重新拟合。
+#
+# 从 ``ml4t-diagnostic`` 0.1.4 开始，前向滚动窗口按时间先后输出，折 0 从最近窗口变成了最早窗口。窗口本身没有移动，库自带的测试保证变更前后 ``(train_start, train_end, val_start, val_end)`` 元组完全一致，拟合值也没有改变。变化的只有各窗口所附的整数编号。因此，在该版本发布前登记的所有内容都带旧编号；由于 ``computation`` 整体参与哈希，使用旧编号拟合的所有训练标识，都与相同配置现在解析出的标识不同。
+#
+# 为恢复一次重编号而重新拟合，就是 ``AGENTS.md`` 第 6 条指出的高成本错误。本模块直接重编号，并以复现保障安全：凡是要改写的派生值，都先从存储内容重算，再与已存结果核对。无法复现旧标识的迁移，没有依据写入新标识，因此任何一项检查不通过都会拒绝继续。
+#
+# 共有五类影响标识的位置包含折编号：
+#
+# ``computation.cv.folds``
+#     折编号本身。
+# ``computation.cv.identity``
+#     对各折记录计算的 :func:`value_digest`，因此整数编号位于参与哈希的内容中。
+# ``computation.expected_prediction_keys.digest``
+#     对符合条件的验证行的 ``(symbol, timestamp, fold)`` 计算的 :func:`value_digest`。重算它需要这个数据框，所以制定迁移计划时要读取预测产物。
+# ``computation.input_data_spec.splits``
+#     窗口的第二份副本，折编号以字符串表示，保存它的载荷还有一个 ``fingerprint``。
+# ``computation.model.effective_params_by_fold`` 与
+# ``computation.task.imbalance.effective_class_weights_by_fold``
+#     两个以折编号为键的字典。
+#
+# 出于同一原因，``case_studies/utils/strategy_analysis.py`` 独立列出了前四项，作为留出期重新拟合允许改变的内容。
+#
+# 标识的连带变化不止于训练。预测标识由训练哈希派生，回测标识由预测哈希派生，官方总体的哈希又来自其成员的摘要。因此，折重编号会改变上述所有标识。任何仍保留旧标识的地方都会形成悬空引用，问题已超出标签过时。最后的完整性核查因此会扫描登记库的每个文本列，寻找对已迁移标识的残余引用；如果只维护待更新表的清单，日后新增的表很容易遗漏。
 """Relabel the fold ids a registry was fitted under, without fitting again.
 
 ``ml4t-diagnostic`` 0.1.4 emits walk-forward windows chronologically, so fold 0 became the
@@ -71,26 +95,26 @@ from .specs import (
     training_hash_from_spec,
 )
 
-# A fold-indexed path component, as every producer writes it: ``fold_3``, ``fold_08``,
-# ``fold_3.parquet``. The padding width is captured because it varies between producers
-# within one registry - ``models/fold_3.joblib`` beside ``models/<candidate>/fold_08/`` -
-# and a rename that normalizes it would break the reader that globbed for the old shape.
+# 各生成端都会写入按折编号的路径组成部分，例如 ``fold_3``、``fold_08``、``fold_3.parquet``。这里会捕获补零宽度，因为同一登记库内不同生成端使用不同宽度，比如 ``models/fold_3.joblib`` 与 ``models/<candidate>/fold_08/`` 并存。重命名时若统一宽度，仍按原格式做通配查找的读取方就会找不到文件。
 _FOLD_COMPONENT = re.compile(r"^fold_(\d+)((?:\.[^.]+)*)$")
 
-# Keys whose integer value *is* a fold id, wherever they appear in a registry-written JSON
-# document. Established by scanning every JSON file under one registry's training tree
-# rather than by reading the producers: `fold_extras.json` uses `fold_id`, the per-fold
-# sidecars and the deep-checkpoint metadata use `fold`.
+# 这些键的整数值*就是*折编号，适用于登记库写入的 JSON 文档中的任何位置。依据来自对一座登记库训练目录下每个 JSON 文件的扫描，而非仅读取生成端代码：`fold_extras.json` 使用 `fold_id`，逐折伴随文件和深度模型检查点元数据使用 `fold`。
 _FOLD_VALUE_KEYS = frozenset({"fold", "fold_id"})
 
 _SPLIT_FIELDS = ("fold", "train_start", "train_end", "val_start", "val_end")
 
 
 class FoldRenumberRefusal(Exception):
+    # 中文说明
+    # 表示碰到迁移程序无法可靠判断、因而拒绝猜测的记录、文件或表。
     """A row, file or table the migration will not guess at."""
 
 
 class IncompleteTrainingRun(FoldRenumberRefusal):
+    # 中文说明
+    # 已登记的训练运行，没有需要在迁移中带过去的结果。
+    #
+    # 它有别于拒绝迁移，因为此处并不是迁移程序无法理解登记库。若一条运行没有已登记的预测集，就没有需要保留的拟合结果。让标识留在旧编号上，下次执行该配置时便不会命中这一行，从而重新拟合；对于从未完成的运行，这正是应有行为。会报告该状态，而非静默跳过。
     """A registered training run holding no results for the migration to carry over.
 
     Distinguished from a refusal because it is not a defect in the migration's understanding
@@ -102,11 +126,13 @@ class IncompleteTrainingRun(FoldRenumberRefusal):
 
 
 # ---------------------------------------------------------------------------
-# The permutation
+# 折编号的置换。
 # ---------------------------------------------------------------------------
 
 
 def _boundary(value: Any) -> datetime:
+    # 中文说明
+    # 解析各生成端采用的不同格式的已存窗口边界。
     """Parse a stored window boundary in any of the shapes producers write it in."""
     if isinstance(value, datetime):
         return value.replace(tzinfo=None)
@@ -133,6 +159,12 @@ def _window(fold: Mapping[str, Any]) -> tuple[datetime, datetime, datetime, date
 
 
 def derive_fold_permutation(folds: Sequence[Mapping[str, Any]]) -> dict[int, int]:
+    # 中文说明
+    # 将已存折编号映射为同一窗口在 0.1.4 下的新编号。
+    #
+    # 根据记录本身存储的窗口推导，不读取配置文件，使每条迁移记录都有自己的依据，也不会受后来改写的配置影响。新编号取窗口在时间顺序中的位置，这正是 ``generate_cv_splits`` 返回之前断言的约定。
+    #
+    # 若窗口重复、已存编号集合不是 ``0..n-1``（只选择部分折的预览不能被重新排为连续编号），或按验证起点得到的顺序与按训练起点得到的顺序不同，就拒绝迁移。最后一种情况意味着这些窗口的“时间先后”没有唯一解释。
     """Map each stored fold id to the id the same window carries under 0.1.4.
 
     Derived from the row's own stored windows rather than from a config file, so every
@@ -163,12 +195,7 @@ def derive_fold_permutation(folds: Sequence[Mapping[str, Any]]) -> dict[int, int
     return {by_window[window]: rank for rank, window in enumerate(by_validation)}
 
 
-#: Fold ids that do not name a walk-forward fold, and so are carried through a renumber
-#: unchanged. ``-1`` is written by `case_studies/utils/conformal.py:720` to mean "holdout, no
-#: fold partition"; permuting it would turn a statement that a row belongs to no fold into a
-#: claim that it belongs to one. Sentinels are honoured in stored data - a parquet column, a
-#: fold_extras entry - and not in a specification's `cv.folds`, where one would be a defect
-#: rather than a convention.
+# : 这些折编号并不指代某个前向滚动折，重编号时原样保留。`case_studies/utils/conformal.py:720` 写入 ``-1``，表示“留出集，不按折划分”。若对它置换，就会把“不属于任何折”改成“属于某一折”。已存数据中允许哨兵值，例如 Parquet 中的一列或 fold_extras 条目；但若在规格的 `cv.folds` 中出现，则视为缺陷。
 _NON_FOLD_SENTINELS = frozenset({-1})
 
 
@@ -181,6 +208,8 @@ def _permute(permutation: Mapping[int, int], fold: Any, *, where: str) -> int:
 
 
 def _permute_data(permutation: Mapping[int, int], fold: Any, *, where: str) -> int:
+    # 中文说明
+    # 置换结果旁记录的折编号，允许已声明的哨兵值原样通过。
     """Permute a fold id recorded beside a result, letting a declared sentinel through."""
     if isinstance(fold, int) and not isinstance(fold, bool) and fold in _NON_FOLD_SENTINELS:
         return fold
@@ -188,7 +217,7 @@ def _permute_data(permutation: Mapping[int, int], fold: Any, *, where: str) -> i
 
 
 # ---------------------------------------------------------------------------
-# Documents and paths
+# 文档与路径。
 # ---------------------------------------------------------------------------
 
 
@@ -199,6 +228,14 @@ def remap_json_document(
     identity_renames: Mapping[str, str] | None = None,
     where: str = "$",
 ) -> Any:
+    # 中文说明
+    # 重写登记库生成的 JSON 文档中的折编号。
+    #
+    # 两种形式都会重写：以 ``fold``/``fold_id`` 为键、整数编号为值，以及命名逐折文件的 ``fold_<n>`` 键。其他内容原样复制，因此以训练轮次或检查点值为键的字典不会受到影响。
+    #
+    # ``identity_renames`` 还会改写与已迁移标识完全相同的字符串。产物会在自己的伴随文件里记录训练哈希，例如深度模型检查点元数据中的 ``config_name``、逐折汇总中的 ``config``。如果只重命名目录，而其中的伴随文件仍指向旧标识，文件声明的位置就会与实际位置矛盾。
+    #
+    # 规格*不*由本函数重新映射。其按折索引的字典使用裸编号为键（``"0"``、``"1"``），一般规则无法区分它们与碰巧使用较小整数为键的其他字典。:func:`remap_training_spec` 会明确列出那些位置。
     """Rewrite the fold ids in a registry-written JSON document.
 
     Two shapes carry them and both are rewritten: a ``fold``/``fold_id`` key whose value is
@@ -259,6 +296,10 @@ def remap_relative_path(
     permutation: Mapping[int, int],
     identity_renames: Mapping[str, str] | None = None,
 ) -> PurePosixPath:
+    # 中文说明
+    # 重写产物路径中的每个 ``fold_<n>`` 路径段，保留折编号原有的补零宽度。
+    #
+    # 同一登记库内的不同生成端使用不同的补零宽度，例如 ``models/fold_3.joblib`` 与 ``models/<candidate>/fold_08/`` 并存。若重命名时统一宽度，按原有格式进行通配查找的读取方就会找不到改了格式的路径。
     """Rewrite every ``fold_<n>`` component of an artifact path, keeping its zero padding.
 
     Padding is preserved rather than normalized because it differs between producers inside
@@ -270,12 +311,7 @@ def remap_relative_path(
     for part in relative.parts:
         match = _FOLD_COMPONENT.match(part)
         if match is None:
-            # An identity names a path in two shapes. A directory is the hash alone -
-            # `predictions/<prediction_hash>/`, and inside a training tree the candidate
-            # directory `models/<training_hash>/fold_08/`. A snapshot file leads with it
-            # instead: `_snapshots/<date>-<name>/<prediction_hash>.conformal_widths.parquet`.
-            # Matching only whole components leaves the second shape carrying a retired
-            # identity in its name.
+            # 标识以两种形式进入路径。一种以单独目录名出现，例如 `predictions/<prediction_hash>/`，以及训练目录树中以训练哈希命名的候选模型目录 `models/<training_hash>/fold_08/`。另一种作为快照文件名开头的一部分，例如 `_snapshots/<date>-<name>/<prediction_hash>.conformal_widths.parquet`。若只匹配完整路径段，后一种形式的名称仍会带有已退役的标识。
             if part in renames:
                 parts.append(renames[part])
                 continue
@@ -287,7 +323,7 @@ def remap_relative_path(
 
 
 # ---------------------------------------------------------------------------
-# The training specification
+# 训练规格。
 # ---------------------------------------------------------------------------
 
 
@@ -307,6 +343,10 @@ def _expected_keys_digest(frame: pl.DataFrame) -> str:
 
 
 def _strip_fold_bearing(spec: Mapping[str, Any]) -> dict[str, Any]:
+    # 中文说明
+    # 返回已移除所有受折编号影响之处的规格。
+    #
+    # 源与目标剩下的内容必须逐字节相同。比较剩余部分，才让“我只重写了折编号”成为可以验证、也可能失败的断言。其他任何位置有差异，都表明是另一项计算，因此拒绝迁移。
     """The specification with every place a fold id reaches removed.
 
     What is left has to be byte-identical between the source and the target. Comparing the
@@ -351,6 +391,10 @@ def remap_training_spec(
     *,
     eligible_keys: pl.DataFrame,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 返回已按新折编号重标记的 *spec*。
+    #
+    # ``eligible_keys`` 是该运行按*已存*编号生成的验证预测数据框。它是必要输入：``expected_prediction_keys.digest`` 的摘要覆盖折编号列，单凭规格无法推导新摘要；同时要从这个数据框复现旧摘要，才能证明它确实就是当初计算摘要所依据的数据框。
     """Return *spec* relabeled onto the new fold numbering.
 
     ``eligible_keys`` is the run's validation prediction frame under the *stored* ids. It is
@@ -406,8 +450,7 @@ def remap_training_spec(
         for split in input_data_spec["splits"]:
             stored_fold = int(split["fold"])
             new_fold = _permute(permutation, stored_fold, where="input_data_spec.splits")
-            # The producer writes this copy's fold as a string; keeping the stored type
-            # matters because the fingerprint is a canonical dump of the payload.
+            # 生成端在这份副本中以字符串写入折编号。必须保留已存类型，因为指纹是根据载荷的规范化序列化表示计算的。
             splits.append(
                 {
                     **dict(split),
@@ -447,6 +490,10 @@ def remap_training_spec(
 
 
 def remaining_fold_references(document: Any, permutation: Mapping[int, int]) -> list[str]:
+    # 中文说明
+    # 找出 *document* 中仍保存会被本次置换改动的折编号的路径。
+    #
+    # 在已迁移规格上用作完整性检查，弥补单靠字段清单无法提供的保障。如果将来规格加入了新的含折编号字段，这项检查会发现它，避免其悄然沿用旧编号。
     """Paths in *document* that still hold a fold id the permutation would have moved.
 
     Applied to a migrated spec as the completeness check the field list cannot provide: a
@@ -473,11 +520,15 @@ def remaining_fold_references(document: Any, permutation: Mapping[int, int]) -> 
 
 
 # ---------------------------------------------------------------------------
-# Identities downstream of the training run
+# 训练运行下游的标识。
 # ---------------------------------------------------------------------------
 
 
 def remap_backtest_spec(spec: Mapping[str, Any], prediction_map: Mapping[str, str]) -> dict:
+    # 中文说明
+    # 重写已存策略规格在其元数据中记录的预测标识。
+    #
+    # ``backtest_config.metadata.prediction_hash`` 包含在参与哈希的策略规格内。因此一个预测标识发生改变的回测有两处需要更新，二者都参与新回测哈希的计算。
     """Rewrite the prediction identity a stored strategy spec records in its metadata.
 
     ``backtest_config.metadata.prediction_hash`` is inside the hashed strategy spec, so a
@@ -496,16 +547,15 @@ def remap_backtest_spec(spec: Mapping[str, Any], prediction_map: Mapping[str, st
 def remap_population_snapshot(
     snapshot: Mapping[str, Any], member_map: Mapping[str, str]
 ) -> tuple[dict[str, Any], str]:
+    # 中文说明
+    # 返回已重标记成员的快照及其新的哈希。
     """Return the snapshot with its members relabeled, and the hash it now has."""
     target = copy.deepcopy(dict(snapshot))
     members = target.get("members")
     if not isinstance(members, list):
         raise FoldRenumberRefusal("population snapshot has no member list")
     target["members"] = [member_map.get(str(member), str(member)) for member in members]
-    # `supersedes` names the generation this one retires, and it is inside the hashed snapshot.
-    # Leaving it while `official_populations.supersedes_hash` moves gives one population two
-    # answers about its own lineage, and the hash it is stored under is computed over the
-    # stale one.
+    # `supersedes` 指明本代取代哪一代，并且包含在计算哈希的快照中。若 `official_populations.supersedes_hash` 改动而该值保留原样，同一总体就对自己的传承关系给出了两种答案，存储它时使用的哈希还会依据已过期的那一种。
     superseded = target.get("supersedes")
     if isinstance(superseded, str):
         target["supersedes"] = member_map.get(superseded, superseded)
@@ -513,6 +563,10 @@ def remap_population_snapshot(
 
 
 def cohort_member_digest(hashes: Iterable[str]) -> str:
+    # 中文说明
+    # ``cohort_metrics.member_digest`` 所保存的摘要，由一组成员哈希计算。
+    #
+    # 这里复制了 ``case_studies.utils.uncertainty`` 中的实现，因为导入该模块会连带引入整套不确定性计算依赖，而维护登记库的路径不应依赖它们。``tests/test_fold_renumbering.py`` 会对比两个实现，保证副本不偏离原实现。
     """The digest ``cohort_metrics.member_digest`` holds, over a set of member hashes.
 
     Duplicated from ``case_studies.utils.uncertainty`` rather than imported: that module
@@ -525,12 +579,14 @@ def cohort_member_digest(hashes: Iterable[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Plans
+# 迁移计划。
 # ---------------------------------------------------------------------------
 
 
 @dataclass
 class TrainingRemap:
+    # 中文说明
+    # 单次训练运行的重编号方案，以及由该运行派生的全部变更。
     """One training run's relabeling, with everything derived from it."""
 
     source_hash: str
@@ -552,6 +608,8 @@ class TrainingRemap:
 
 @dataclass
 class RenumberPlan:
+    # 中文说明
+    # 一次迁移将做哪些更改，以及哪些情形会被拒绝。
     """What a migration will do, and what it refuses to do."""
 
     case_study: str
@@ -598,14 +656,10 @@ class RenumberPlan:
 
 
 # ---------------------------------------------------------------------------
-# Planning
+# 制定迁移计划。
 # ---------------------------------------------------------------------------
 
-# Where a fold id is allowed to appear in a stored training specification. The scan below
-# reports every place one *does* appear; a path outside this set means the specification has
-# grown a fold-bearing field this module does not rewrite, and the run is refused rather than
-# migrated onto a partly-renumbered identity. This is the check a list of fields cannot be:
-# the list says what to rewrite, the scan says whether the list is still complete.
+# 定义已存训练规格允许出现折编号的位置。下方扫描会报告编号*实际*出现的每个位置。若出现集合之外的路径，表示规格新增了本模块尚不会改写的含折编号字段，于是拒绝该运行，避免迁移到仅部分完成重编号的标识。单凭字段清单不能完成此检查：清单说明要改哪些位置，扫描验证清单是否仍完整。
 _KNOWN_SPEC_FOLD_PATHS = frozenset(
     {
         "$.computation.cv.folds[].fold",
@@ -617,6 +671,10 @@ _KNOWN_SPEC_FOLD_PATHS = frozenset(
 
 
 def spec_fold_reference_paths(spec: Mapping[str, Any], fold_ids: Sequence[int]) -> set[str]:
+    # 中文说明
+    # 返回 *spec* 中所有包含折编号的路径，并将列表下标归并表示。
+    #
+    # 识别三种形式，第三种恰是按名称搜索会漏掉的：``fold`` 或 ``fold_id`` 键、``fold_<n>`` 键，或键集合恰好等于该运行各折编号的字典。``computation.task.imbalance.effective_class_weights_by_fold`` 就是第三条规则发现的。
     """Every path in *spec* that carries a fold id, with list indices collapsed.
 
     Three shapes count, and the third is the one a name-based search misses: a ``fold`` or
@@ -645,6 +703,8 @@ def spec_fold_reference_paths(spec: Mapping[str, Any], fold_ids: Sequence[int]) 
 
 
 def _eligible_keys(run_log: Path, db: sqlite3.Connection, training_hash: str) -> pl.DataFrame:
+    # 中文说明
+    # 当初计算 ``expected_prediction_keys`` 时使用的 ``(symbol, timestamp, fold)`` 数据框。
     """The ``(symbol, timestamp, fold)`` frame ``expected_prediction_keys`` was taken over."""
     rows = db.execute(
         "SELECT prediction_hash FROM prediction_sets WHERE training_hash = ? AND split = ? "
@@ -664,6 +724,10 @@ def _eligible_keys(run_log: Path, db: sqlite3.Connection, training_hash: str) ->
 
 
 def plan_fold_renumbering(case_dir: Path) -> RenumberPlan:
+    # 中文说明
+    # 在不写入任何数据的情况下规划整个重编号过程。
+    #
+    # 对所有将被改写的派生值，先在这里重算并与已存值核对。如果登记库中有无法解释的内容，结果会是拒绝原因，而不是迁移计划。
     """Work out the whole relabeling without writing anything.
 
     Every derived value the migration will rewrite is reproduced here first and checked
@@ -708,8 +772,7 @@ def _plan_training_run(
         raise FoldRenumberRefusal("no computation.cv.folds to renumber")
     fold_ids = [int(fold["fold"]) for fold in folds]
     if len(folds) == 1:
-        # A holdout refit carries one derived window whose id sits outside the walk-forward
-        # numbering. Nothing about it moves, and inventing a permutation for it would.
+        # 留出期重拟合只有一个派生窗口，其编号不属于前向滚动的编号范围。该窗口无须更改，反而是为它编造置换才会将其改动。
         return None
     permutation = derive_fold_permutation(folds)
     if all(stored == new for stored, new in permutation.items()):
@@ -747,10 +810,7 @@ def _plan_training_run(
     ):
         stored = str(backtest["backtest_hash"])
         strategy = json.loads(backtest["spec_json"])
-        # `backtest_hash_from_parts` reads the version off the strategy spec itself. A stored
-        # spec carrying `version: 2` is the strategy schema version, not an identity version,
-        # and passing it here would hash the backtest down the versioned path a legacy row was
-        # never hashed under.
+        # `backtest_hash_from_parts` 自己会从策略规格读取版本。已存规格上的 `version: 2` 表示策略模式版本，不表示标识版本。若把它传入此处，就会让旧记录按从未使用过的带版本路径计算回测哈希。
         version = strategy.get("identity_version")
         if (
             backtest_hash_from_parts(
@@ -769,6 +829,8 @@ def _plan_training_run(
 
 
 def _plan_downstream(db: sqlite3.Connection, plan: RenumberPlan) -> None:
+    # 中文说明
+    # 总体与分组摘要，二者均按待迁移标识的集合计算。
     """Populations and cohort digests, which are taken over sets of migrating identities."""
     prediction_map = plan.prediction_map
     backtest_map = plan.backtest_map
@@ -784,9 +846,7 @@ def _plan_downstream(db: sqlite3.Connection, plan: RenumberPlan) -> None:
             plan.refusals.append(f"population {stored}: snapshot does not reproduce its hash")
             continue
         members = prediction_map if population["member_kind"] == "prediction" else backtest_map
-        # A snapshot names the generation it retires, so a population whose ancestor moved
-        # has to be remapped after that ancestor. The rows are read in creation order, which
-        # is the order they were chained in.
+        # 快照指明它取代哪一代，因此若某总体的前代已经变化，应在迁移前代后再重映射该总体。各行按创建顺序读取，这也是它们连成更替链的顺序。
         chained = dict(members)
         chained.update(plan.population_map)
         _, target = remap_population_snapshot(snapshot, chained)
@@ -810,14 +870,7 @@ def _plan_downstream(db: sqlite3.Connection, plan: RenumberPlan) -> None:
         )
 
 
-# How a cohort is scoped, tried in order and accepted only where the digest it produces equals
-# the one stored beside the row. Nothing here is trusted for being plausible: a scoping that does
-# not reproduce the stored digest is not this cohort, and the row goes to `unresolved_cohorts`
-# for its stage-20 cell to recompute. `cohort_type` says which axes are held: a `family` cohort
-# fixes family and label, `stagelabel` fixes the label at one stage, `label` fixes the label
-# alone. `BacktestExplorer.best` then applies coverage and tradeless-backtest rules that the
-# registry does not record, which is why the cohorts whose stored size is well below their scope
-# cannot be reassembled from it.
+# 依次尝试各个分组范围，只有算出的摘要与该行存储的摘要完全一致时才接受。这里不凭“看上去合理”作判断：无法复现所存摘要的范围就不是这个分组，对应记录将进入 `unresolved_cohorts`，留给阶段 20 的单元重算。`cohort_type` 说明固定哪些维度：`family` 组固定模型族和标签，`stagelabel` 固定某一阶段的标签，`label` 只固定标签。接下来 `BacktestExplorer.best` 还应用了登记库未记录的覆盖范围和无交易回测规则。因此，若某些组的已存成员数远小于其范围内的数量，就无法仅凭登记库重建。
 
 
 def _reproduce_cohort_members(db: sqlite3.Connection, cohort: sqlite3.Row) -> list[str] | None:
@@ -845,13 +898,10 @@ def _reproduce_cohort_members(db: sqlite3.Connection, cohort: sqlite3.Row) -> li
 
 
 # ---------------------------------------------------------------------------
-# Applying
+# 执行迁移。
 # ---------------------------------------------------------------------------
 
-#: Every column holding an identity that a fold renumber moves, by the map that moves it.
-#: The list is what the migration updates; it is not what proves the update complete. That is
-#: :func:`surviving_identity_references`, which reads the schema rather than this tuple, so a
-#: table added later fails the migration instead of being quietly skipped.
+# : 列出含有会因折重编号而改变的标识的每一列，以及对应的映射。清单决定迁移更新哪些位置，但不能据此证明更新完整。完整性由 :func:`surviving_identity_references` 核对；它读取数据库模式而非这个元组。因此将来增加新表时，如果未正确处理就会使迁移失败，而不会被静默跳过。
 _IDENTITY_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("training", "training_runs", "training_hash"),
     ("training", "prediction_sets", "training_hash"),
@@ -876,20 +926,17 @@ _IDENTITY_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("population", "official_population_members", "population_hash"),
 )
 
-#: Fold-id columns, and the identity that says which permutation applies to each row.
+# : 保存折编号的列，以及用于判断各行应采用哪种置换的标识。
 _FOLD_ID_COLUMNS: tuple[tuple[str, str], ...] = (
     ("candidate_fold_completions", "training_hash"),
     ("fold_metrics", "prediction_hash"),
     ("backtest_fold_metrics", "backtest_hash"),
 )
 
-#: Added to a fold id before it is written to its final value. A permutation is a bijection,
-#: so writing one row at a time collides with a row that has not moved yet - 0 -> 9 while 9 is
-#: still there - and the primary keys on these tables refuse it. The offset is a value no fold
-#: id can take, so the intermediate state is unambiguous rather than merely unlikely.
+# : 在把折编号写成最终值之前，先加上该偏移量。置换是双射，逐行直接写入会与尚未移动的行冲突，例如将 0 改成 9 时原来的 9 仍存在，这些表的主键会拒绝。偏移值不可能成为合法折编号，因此中间状态有明确含义，而非仅仅“不太可能冲突”。
 _FOLD_ID_OFFSET = 1_000_000
 
-#: A permutation that moves nothing, for a tree whose owning run is not being renumbered.
+# : 恒等置换，用于所属运行并未重编号的目录树。
 _IDENTITY_PERMUTATION: dict[int, int] = {fold: fold for fold in range(1024)}
 
 
@@ -904,11 +951,7 @@ def _tables(db: sqlite3.Connection) -> list[str]:
     ]
 
 
-#: Columns that record a retired identity on purpose. `training_identity_migrations` exists to
-#: say which identity a migrated result used to have, so its provenance columns naming one is the
-#: table working. Its `target_training_hash` is deliberately not exempt: a row whose *target* is a
-#: retired identity means an earlier migration's result was migrated again without its record
-#: being carried forward, which is a real defect and should fail.
+# : 这些列有意记录已退役的标识。`training_identity_migrations` 的用途正是说明迁移后的结果原来使用哪个标识，因此其来源列引用旧标识是正常行为。它的 `target_training_hash` 则有意不列为例外：若某行的*目标*是已退役标识，意味着之前的迁移结果再次迁移时没有把自己的来源记录同步带过去。这是真正的缺陷，应使检查失败。
 _RETIRED_IDENTITY_IS_EXPECTED: frozenset[tuple[str, str]] = frozenset(
     {
         ("training_identity_migrations", "source_training_hash"),
@@ -921,6 +964,10 @@ _RETIRED_IDENTITY_IS_EXPECTED: frozenset[tuple[str, str]] = frozenset(
 def surviving_identity_references(
     db: sqlite3.Connection, retired: Iterable[str]
 ) -> list[tuple[str, str, str]]:
+    # 中文说明
+    # 找出所有仍指向本次迁移已退役标识的 ``(table, column, value)``。
+    #
+    # 这里读取数据库模式，因此本模块写好之后才引入的表也会被检查。它能使只完成了一部分的迁移失败：若有某行的键仍指向退役标识，就出现了悬空引用。只查询那些*已完成*迁移的表，无从发现这种情况。
     """Every ``(table, column, value)`` still naming an identity the migration retired.
 
     Reads the schema rather than a written-down column list, so a table introduced after this
@@ -951,6 +998,8 @@ def surviving_identity_references(
 
 
 def _remap_parquet(source: Path, target: Path, permutation: Mapping[int, int]) -> bool:
+    # 中文说明
+    # 将 *source* 重写到 *target* 并重标其折编号列；若无该列则返回 False。
     """Rewrite *source* into *target* with its fold column relabeled; False if it has none."""
     columns = set(pl.read_parquet_schema(source))
     fold_column = next((name for name in ("fold", "fold_id") if name in columns), None)
@@ -964,9 +1013,7 @@ def _remap_parquet(source: Path, target: Path, permutation: Mapping[int, int]) -
         raise FoldRenumberRefusal(f"{source}: fold ids {unknown} are outside the permutation")
     mapping = {**{sentinel: sentinel for sentinel in _NON_FOLD_SENTINELS}, **dict(permutation)}
     frame = frame.with_columns(
-        # `default=None` carries a null fold through as a null rather than failing on it.
-        # A value the permutation does not cover is refused above, so nothing else can reach
-        # the default and be silently blanked.
+        # `default=None` 会将空的折编号原样保留为 null，避免因此失败。任何未被置换覆盖的实际值都会在上方遭拒，故不可能有其他值走到默认分支被悄然清空。
         pl.col(fold_column).cast(pl.Int64).replace_strict(mapping, default=None).cast(dtype)
     )
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -982,6 +1029,10 @@ def _copy_artifact_tree(
     spec_override: Mapping[str, Any] | None = None,
     identity_renames: Mapping[str, str] | None = None,
 ) -> None:
+    # 中文说明
+    # 按新折编号将 *source_dir* 的目录树落实到 *target_dir*。
+    #
+    # 内容不变的文件采用硬链接，因此新路径下的拟合产物与先前是同一个文件，共用同一 inode，不是一个碰巧比较相等的副本。只有明确包含折编号的文档才会重写。
     """Materialize *source_dir* at *target_dir* under the new fold numbering.
 
     A file whose content does not change is hard-linked rather than copied, so the fitted
@@ -1012,6 +1063,10 @@ def _copy_artifact_tree(
 
 
 def _under(run_log: Path, stored: str) -> Path:
+    # 中文说明
+    # 解析登记库记录的相对案例根目录路径。
+    #
+    # 记录的形式为 ``run_log/training/...``。迁移时需要相对于暂存目录的文件树解析，而非旁边正在使用的 ``run_log``。
     """Resolve a registry-recorded path, which is relative to the case study root.
 
     Recorded as ``run_log/training/...``, and during a migration the tree it has to resolve
@@ -1024,6 +1079,8 @@ def _under(run_log: Path, stored: str) -> Path:
 
 
 def _identity_owners(plan: RenumberPlan) -> dict[str, tuple[str, dict[int, int]]]:
+    # 中文说明
+    # 列出所有待迁移标识，并给出各自的新标识和使它移动的置换。
     """Every migrating identity, with the new one and the permutation that moved it."""
     owners: dict[str, tuple[str, dict[int, int]]] = {}
     for remap in plan.remaps:
@@ -1038,6 +1095,10 @@ def _identity_owners(plan: RenumberPlan) -> dict[str, tuple[str, dict[int, int]]
 def _permutation_for_path(
     relative: PurePosixPath, owners: Mapping[str, tuple[str, dict[int, int]]]
 ) -> dict[int, int]:
+    # 中文说明
+    # 返回路径所指运行标识对应的置换；若未指向特定标识，返回恒等映射。
+    #
+    # 位于三类标识目录树以外的文件，会把所属运行的哈希写入路径，因此可由路径识别应应用于其内容的置换，无须逐层传递。
     """The permutation belonging to whichever identity names this path, else the identity map.
 
     A file outside the three identity trees says which run it belongs to by carrying that
@@ -1057,6 +1118,8 @@ def _write_migrated_file(
     permutation: Mapping[int, int],
     renames: Mapping[str, str],
 ) -> None:
+    # 中文说明
+    # 在新路径生成单个文件；仅当它提及折或运行时改写其内容。
     """Materialize one file at its new path, rewriting it only if it names a fold or a run."""
     if source.suffix == ".parquet" and _remap_parquet(source, target, permutation):
         return
@@ -1082,6 +1145,10 @@ def _sha256_file(path: Path) -> str:
 
 
 def _rename_identities(db: sqlite3.Connection, kind: str, mapping: Mapping[str, str]) -> None:
+    # 中文说明
+    # 改写某类标识的所有存储位置，避免产生临时冲突。
+    #
+    # 通过一个保留前缀分两轮写入。对标识进行置换时，一个既有值的新位置可能仍被另一个未改写的值占据；若一轮完成更新，要么触发主键冲突，要么更糟，同一行被重写两次。
     """Rewrite one kind of identity everywhere it is stored, without a transient collision.
 
     Written in two passes through a reserved prefix. A permutation of identities can map one
@@ -1111,6 +1178,8 @@ def _rename_identities(db: sqlite3.Connection, kind: str, mapping: Mapping[str, 
 
 
 def _renumber_fold_ids(db: sqlite3.Connection, plan: RenumberPlan) -> None:
+    # 中文说明
+    # 根据生成对应记录的运行所用的置换，重标每个已存的 ``fold_id``。
     """Relabel every stored ``fold_id``, in the permutation of the run that produced it."""
     permutation_by_training = {remap.source_hash: remap.permutation for remap in plan.remaps}
     prediction_owner = {
@@ -1142,10 +1211,7 @@ def _renumber_fold_ids(db: sqlite3.Connection, plan: RenumberPlan) -> None:
                 continue
             permutation = permutation_by_training[resolve[table](str(key))]
             moved = _permute_data(permutation, int(fold_id), where=table)
-            # A fold id that maps to itself - a declared sentinel, or a permutation's fixed
-            # point - is left alone rather than sent through the offset. The offset is added
-            # unconditionally and removed only from values at or above it, so a negative
-            # sentinel would come back as its offset image instead of itself.
+            # 映射到自身的折编号保持不动，不经过偏移。这包括已声明的哨兵值或置换的不动点。偏移量会无条件加上，但只会从大于或等于该偏移量的值中减去，因此负数哨兵若经此过程，最后会停留在偏移后的值。
             if moved != int(fold_id):
                 updates.append((moved, int(rowid)))
         if not updates:
@@ -1160,6 +1226,8 @@ def _renumber_fold_ids(db: sqlite3.Connection, plan: RenumberPlan) -> None:
 
 
 def _rewrite_documents(db: sqlite3.Connection, plan: RenumberPlan, run_log: Path) -> None:
+    # 中文说明
+    # 重写已存 JSON，以及包含折编号或运行标识的产物路径。
     """Rewrite the stored JSON and the artifact paths that name a fold or an identity."""
     training_map = plan.training_map
     prediction_map = plan.prediction_map
@@ -1241,6 +1309,8 @@ def _rewrite_documents(db: sqlite3.Connection, plan: RenumberPlan, run_log: Path
 
 
 def _record_migrations(db: sqlite3.Connection, plan: RenumberPlan) -> None:
+    # 中文说明
+    # 把审计轨迹存放在对应记录旁边，使用登记库已有的专用表。
     """Leave the audit trail beside the rows, in the table the registry already has for it."""
     if "training_identity_migrations" not in _tables(db):
         return
@@ -1274,6 +1344,8 @@ def _record_migrations(db: sqlite3.Connection, plan: RenumberPlan) -> None:
 
 
 def _foreign_key_violations(db: sqlite3.Connection) -> dict[str, int]:
+    # 中文说明
+    # 按 ``"child -> parent"`` 给出各组悬空引用，与 ``PRAGMA foreign_key_check`` 的检查结果一致。
     """Dangling references per ``"child -> parent"``, as ``PRAGMA foreign_key_check`` sees them."""
     counted: dict[str, int] = {}
     for row in db.execute("PRAGMA foreign_key_check"):
@@ -1297,18 +1369,13 @@ def _build_staging_tree(run_log: Path, staging: Path, plan: RenumberPlan) -> Non
     for entry in sorted(run_log.iterdir()):
         if entry.name in moved:
             continue
-        # The backups beside the live database are snapshots of the registry as it was, and
-        # they stay with the tree this replaces rather than being carried into a migrated one,
-        # where they would read as recoverable state under the new numbering.
+        # 实际数据库旁的备份是登记库先前状态的快照，所以应随被替换的旧目录树一同保留。若移入新树，会被误解为可以按新编号恢复的状态。
         if entry.name.startswith("registry.db"):
             continue
         if entry.is_file():
             os.link(entry, staging / entry.name)
             continue
-        # Anything else under `run_log` is migrated the same way as the identity trees rather
-        # than hard-linked whole. `_snapshots` holds one conformal-width file per prediction,
-        # named by the prediction hash and carrying a `fold_id` column, so copying it
-        # unchanged would leave a retired identity in a filename and old ids in the data.
+        # `run_log` 中的其他内容也按标识目录树的方式逐项迁移。`_snapshots` 为每份预测保存一个保形区间宽度文件，名称取自预测哈希，且包含 `fold_id` 列。若整体原样硬链接，文件名仍含已退役标识，数据中也会残留旧编号。
         for source in sorted(entry.rglob("*")):
             if not source.is_file():
                 continue
@@ -1317,9 +1384,7 @@ def _build_staging_tree(run_log: Path, staging: Path, plan: RenumberPlan) -> Non
             target = staging / remap_relative_path(relative, permutation, renames)
             target.parent.mkdir(parents=True, exist_ok=True)
             _write_migrated_file(source, target, permutation, renames)
-    # A consistent copy of the registry, taken through SQLite rather than off the filesystem:
-    # the live database has a write-ahead log beside it, so copying the file alone can produce
-    # a database missing its most recent commits.
+    # 使用 SQLite 而非直接复制文件系统中的文件，取得登记库的一致副本。实际数据库旁有预写日志，只复制主文件可能遗漏最近的提交。
     with (
         closing(sqlite3.connect(run_log / "registry.db")) as source_db,
         closing(sqlite3.connect(staging / "registry.db")) as target_db,
@@ -1360,10 +1425,7 @@ def _build_staging_tree(run_log: Path, staging: Path, plan: RenumberPlan) -> Non
                 permutation = permutation_by_source.get(owner or "", _IDENTITY_PERMUTATION)
                 override = None
             else:
-                # A backtest's `spec.json` carries `backtest_config.metadata.prediction_hash`,
-                # which is both inside the hashed strategy and compared against the row. Copying
-                # the tree unchanged leaves the file disagreeing with the registry about which
-                # prediction the backtest ran on.
+                # 回测的 `spec.json` 中带有 `backtest_config.metadata.prediction_hash`，它既属于参与哈希的策略，又要与记录行核对。若原样复制目录树，对于回测究竟使用了哪份预测，文件与登记库就会说法不一。
                 permutation = _IDENTITY_PERMUTATION
                 override = None
                 renames = dict(prediction_map)
@@ -1377,6 +1439,10 @@ def _build_staging_tree(run_log: Path, staging: Path, plan: RenumberPlan) -> Non
 
 
 def _prediction_key_frame(frame: pl.DataFrame, *, legacy: bool) -> pl.DataFrame:
+    # 中文说明
+    # 以最初计算摘要使用的表示方式，输出预测数据框的键列。
+    #
+    # `completeness._canonical_key_column` 会在输出前将时间键标准化为微秒精度 UTC，否则代表同一时刻的 `Date` 和 `Datetime("ms")` 会生成不同字符串，始终无法联接。此规范化引入前的已登记记录使用直接转成字符串的结果计算摘要。若迁移时一律用当下格式重算，就会在重编号的同时悄然改变表示方式，“摘要改变”便有两个原因。这里提供两种表示，先辨明哪一种能复现旧摘要，再用同一种计算新摘要。
     """The key columns of a prediction frame, rendered the way its digest was taken.
 
     `completeness._canonical_key_column` normalizes a temporal key to microsecond UTC before
@@ -1407,6 +1473,12 @@ def _prediction_key_frame(frame: pl.DataFrame, *, legacy: bool) -> pl.DataFrame:
 def _rewrite_prediction_coverage(
     db: sqlite3.Connection, plan: RenumberPlan, staging: Path, original: Path
 ) -> dict[str, int]:
+    # 中文说明
+    # 重算描述已改写预测数据框的覆盖证据。
+    #
+    # `prediction_coverage` 保存预测产物本身的摘要以及键列的摘要，而键列包含折编号。给数据框重编号会令三项摘要都改变，且 `PredictionResult.completeness` 会把实际产物与它记录的摘要比较。因此若只迁移标识而保留旧证据，每个已迁移预测都会被报告为不完整，而锁定回测恰会读取这一状态。
+    #
+    # 改写前先从当初用于写入该行的数据框复现该行。产物摘要须完全一致；键摘要要用两种表示中当初实际采用的那一种。若某行状态不是 `complete`，或任何一种表示都无法使它复现，就拒绝，不直接重算覆盖。
     """Recompute the coverage evidence that describes a rewritten prediction frame.
 
     `prediction_coverage` holds a digest of the prediction artifact and digests of its key
@@ -1488,6 +1560,10 @@ def _rewrite_staged_registry(staging: Path, original: Path, plan: RenumberPlan) 
 
 
 def verify_fold_renumbering(staging: Path, retired: Path, plan: RenumberPlan) -> dict[str, Any]:
+    # 中文说明
+    # 将迁移后的目录树与它所替换的旧树核对，发现任何不一致就拒绝迁移。
+    #
+    # 仅凭新树中的记录相互吻合，还不足以通过核验。要根据新规格重新计算新标识，确认已退役的标识都已消失，并核实拟合产物仍是原来的文件。最后一项要检查 inode 是否相同，只检查文件是否存在并不够。之所以需要这项检查，是因为训练运行会直接使用磁盘上的产物进行拟合，不会核验其标识（问题 #987）。如果某一折的拟合状态被悄然替换成另一折拟合状态的副本，下游流程就无从察觉。
     """Check the migrated tree against the one it replaces, and refuse on any disagreement.
 
     Reproduction rather than self-agreement: the new identities are recomputed from the new
@@ -1498,10 +1574,7 @@ def verify_fold_renumbering(staging: Path, retired: Path, plan: RenumberPlan) ->
     that had been silently replaced by a copy of the wrong fold's.
     """
     report: dict[str, Any] = {}
-    # The registry this runs against already carries orphans - `us_firm_characteristics` has
-    # six, left by a stale-holdout delete - so requiring zero would refuse a correct migration
-    # for a defect it did not cause. What the migration must not do is add one, which is what
-    # comparing the counts per (table, parent) says.
+    # 本迁移要处理的登记库原先已有孤立记录：`us_firm_characteristics` 有六条，是删除过时留出结果时遗留的。要求孤立数为零，会让正确的迁移因并非它造成的缺陷遭拒。真正的要求是不得增加孤立记录，因此按（表，父表）比较数量。
     with closing(sqlite3.connect(retired / "registry.db")) as before_db:
         baseline = _foreign_key_violations(before_db)
     with closing(sqlite3.connect(staging / "registry.db")) as db:
@@ -1547,8 +1620,7 @@ def verify_fold_renumbering(staging: Path, retired: Path, plan: RenumberPlan) ->
     with closing(sqlite3.connect(retired / "registry.db")) as before_db:
         report["table_counts_before"] = _table_counts(before_db)
 
-    # Every table holds what it held: a relabeling moves identities, it does not add or drop
-    # results. The one table that grows is the audit trail, which gains a row per migrated run.
+    # 每张表都应保留先前的内容。重编号只移动标识，不增删结果。唯一会增长的是审计表，每迁移一次运行会多一行。
     differing = {
         table: (report["table_counts_before"].get(table), count)
         for table, count in report["table_counts"].items()
@@ -1580,9 +1652,7 @@ def verify_fold_renumbering(staging: Path, retired: Path, plan: RenumberPlan) ->
             same_file += 1
     report["fitted_artifacts_unmoved"] = same_file
 
-    # The database scan cannot see a filename. `_snapshots` names its files by the prediction
-    # hash they belong to, so a tree copied whole would keep a retired identity in a path while
-    # every table read clean - which is what this catches.
+    # 扫描数据库看不到文件名。`_snapshots` 以所属预测哈希命名文件，若整体原样复制，即使所有表都通过检查，路径中仍可能留下退役标识。本检查用于发现这种情况。
     stale_paths = [
         str(path.relative_to(staging))
         for path in staging.rglob("*")
@@ -1603,6 +1673,10 @@ def _path_names_a_retired_identity(relative: Path, retired: Iterable[str]) -> bo
 
 
 def apply_fold_renumbering(case_dir: Path, plan: RenumberPlan) -> dict[str, Any]:
+    # 中文说明
+    # 就地给登记库重编号；未能完成则维持原状。
+    #
+    # 在旧树旁构建并核验新树，两者在此之前均不被替换。因此直至交换前发生任何失败，都不会改变登记库。交换本身通过同一目录下的两次重命名完成，被替换的树会保留。函数返回时，恢复登记库需要的所有内容仍在磁盘上。
     """Relabel a registry in place, or leave it exactly as it was.
 
     The new tree is built beside the old one and verified before either is touched, so a
@@ -1614,10 +1688,7 @@ def apply_fold_renumbering(case_dir: Path, plan: RenumberPlan) -> dict[str, Any]
         raise FoldRenumberRefusal(f"plan holds {len(plan.refusals)} refusals; nothing applied")
     if not plan.remaps:
         raise FoldRenumberRefusal("plan renumbers nothing")
-    # A worktree's case-study directory reaches the registry through a `run_log` symlink into
-    # the canonical artifact store. Swapping the symlink would leave a migrated tree inside the
-    # worktree and the canonical store untouched, so the swap happens where the data is and the
-    # symlink is left pointing at it.
+    # 工作树内的案例目录通过 `run_log` 符号链接，访问标准产物库中的登记库。若替换符号链接，会使迁移后的树出现在工作树内，而标准产物库没有变动。因此应在数据实际所在位置完成交换，只让符号链接继续指向该位置。
     run_log = (case_dir / "run_log").resolve()
     store_dir = run_log.parent
     retired = store_dir / "run_log.pre-fold-renumber"

@@ -65,7 +65,7 @@ MIN_SYMBOLS_PER_DATE = 10
 if EXECUTION_TIER != "preview":
     raise ValueError("the IC mechanism diagnostic is excluded from canonical execution")
 set_global_seeds(SEED)
-# 输入是已定稿的特征和标签，`get_case_study_dir` 负责定位它们。若设置了 ML4T_OUTPUT_DIR，就解析到该目录；测试时第 01-05 阶段产物放在那里。否则解析到仓库自身的案例目录，维护者的工作副本在那里存放产物。在测试中直接读取仓库相对路径，两种情况都找不到文件：`features/` 和 `labels/` 受 gitignore 规则排除，普通检出副本没有这些文件。本笔记本未声明 WORKSPACE 参数，所以测试框架不会注入参数，也没有机制可为它传入单独的预览根目录。
+# 输入是已定稿的特征和标签，由 `get_case_study_dir` 定位。若设置了 ML4T_OUTPUT_DIR，该函数就解析到该目录，测试时第 01-05 阶段的产物存放在那里。否则，它解析到仓库自身的案例目录，维护者的工作副本将产物存放在那里。测试时若直接按仓库相对路径读取，特征和标签都找不到：`features/` 和 `labels/` 均被 Git 忽略，普通检出副本中没有这些文件。该笔记本未声明 WORKSPACE 参数，测试框架也就不会注入该参数，因此无法向它传入独立的预览根目录供其解析路径。
 case_dir = get_case_study_dir(CASE_STUDY)
 financial = pl.read_parquet(case_dir / "features" / "financial.parquet")
 diagnostic_label = pl.read_parquet(case_dir / "labels" / f"{DIAGNOSTIC_LABEL}.parquet")
@@ -294,7 +294,7 @@ ablation
 # %% [markdown]
 # <a id="iv-lag-decay"></a>
 #
-# ## 隐含波动率（IV）随滞后期的衰减
+# ## 隐含波动率（IV）信号的预测能力随滞后期的衰减
 
 # %%
 validation = pl.concat(

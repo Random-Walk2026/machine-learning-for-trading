@@ -22,7 +22,7 @@ _METRIC_COLUMNS = (
     # 这里是两种不同的统计量，差别好比用十个数与用一百个数进行估计。`ic_t` 根据各折的平均 IC 计算；十折运行就只有十个这样的值，`registry/metrics.py` 也明确把它称为诊断量。用于统计推断的是 `ic_t_hac`：它对按日期计算的 IC 序列做 Newey–West 调整，这才是读者通常所说的 IC 的 t 统计量。目录此前已经提供 `auc_t_hac`，却没有提供与之对应的 IC 指标。笔记本要做统计推断时便只能取到诊断量，并容易把它误称为 Newey–West 统计量。新增该列就是为了区分两者。
     "ic_t",
     "ic_t_hac",
-    # 记录能够计算截面 IC 的验证日期数。若某个配置在若干折上的预测几乎都相同，相应日期便无法得到有效 IC，因此ic_mean的计算只覆盖较少的日期，不能与全覆盖配置直接比较。排名时忽略这一列，就有可能把局部覆盖造成的表面高分误报为第一名。
+    # 记录能够算出有效截面 IC 的验证日期数。如果某个配置在部分折上的预测值几乎成了常数，相应日期就算不出 IC。其 ic_mean 因而只基于较少的日期，无法与覆盖全部日期的配置直接比较。排名时忽略这一列，就会把因日期覆盖不全而得分虚高的配置列为第一。
     "ic_n_days",
     "n_folds",
     "pct_positive",
@@ -579,7 +579,7 @@ def _backtest_registry_rows(
             "artifact_available": returns_artifact.is_file(),
             "signal_method": signal.get("method"),
             "allocation_method": allocation.get("method"),
-            # 风控声明使用 `strategy.risk.name` 下的 `name`。信号和资产配置采用的是 `method`。过去这里误读了 `method`，导致所有登记过的回测这一列均为 NULL。通过目录查询时，就无法区分叠加过风控的组合与完全没有保护的组合。
+            # 风控配置使用的字段是 `name`，完整路径为 `strategy.risk.name`。信号和资产配置使用的字段则是 `method`。过去在这里读取 `method`，导致所有已登记回测的这一列都是 NULL，因此通过目录查询无法区分采用了风控叠加规则的组合和未受保护的组合。
             "risk_method": risk.get("name"),
             "decision_artifact_hash": decision.get("hash"),
             **{metric: record[f"bm_{metric}"] for metric in _BACKTEST_METRIC_COLUMNS},

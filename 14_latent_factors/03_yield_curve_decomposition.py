@@ -242,7 +242,7 @@ changes_scaled = scaler.fit_transform(changes_np)
 # 有了八个期限，我们预期前三个主成分能够重现 Litterman–Scheinkman（1991）经典的水平 / 斜率 / 曲率模式。
 
 # %%
-# svd_solver='full' is default for small matrices; explicit for clarity
+# 对于小矩阵，svd_solver='full' 是默认设置，这里显式指定以便阅读。
 pca = PCA(svd_solver="full")
 pca.fit(changes_scaled)
 

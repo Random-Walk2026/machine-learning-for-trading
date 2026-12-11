@@ -1196,7 +1196,7 @@ def resolve_rebalance_timestamps(
         # 案例研究中其他各处对决策时间的说明都不一致。
         return _on_the_clock(ts, interval)
 
-    # 对于日频和未指定间隔的更低频率，每个时间戳都是有效的决策时间点。
+    # 对于未指定间隔的日频及更低频率，每个时间戳都是有效的决策时间点。
     return ts
 
 
@@ -1732,8 +1732,8 @@ def compute_dsr_table(
             warnings.warn(f"DSR computation failed for {name}: {exc}", stacklevel=2)
             per_variant_psr[name] = None
 
-    # 汇总所有变体的收益率以计算 DSR（校正从 K 个变体中择优产生的选择偏差）
-    # 滤除方差为零的收益率序列（例如测试数据中恒定或全为零的收益率）
+    # 综合所有变体的试验结果计算 DSR（校正从 K 个变体中选出最优者所产生的选择偏差）
+    # 滤除方差为零的收益率序列（例如测试数据中收益率恒定或全为零的序列）
     valid_returns = [r for r in all_returns if np.std(r, ddof=1) > 1e-10]
     if not valid_returns:
         return pl.DataFrame(

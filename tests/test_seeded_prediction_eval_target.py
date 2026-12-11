@@ -126,9 +126,9 @@ def test_a_reference_artifacts_own_eval_target_survives_seeding(cs_dir):
     seeded = _read(cs_dir, "seeded")
     reference = _read(cs_dir, "keeper")
     assert "eval_actual" in seeded.columns
-    # 按键逐行比较，不能只检查集合包含关系：无论是打乱顺序的列，还是只取一个常数的列，只要其值取自
-    # from the same values would pass containment while pairing every score with the
-    # 错误的已实现收益率配对，而这正是本测试要发现的错误。
+    # 要按键逐行核对，仅检查集合包含关系是不够的。即使把这些值打乱顺序，或取其中一个值填满整列，
+    # 也能通过包含关系检查，却可能让每个评分都对应到错误的已实现收益率。
+    # 这正是本测试要发现的错误。
     joined = seeded.join(
         reference.select("symbol", "timestamp", "eval_actual"),
         on=["symbol", "timestamp"],

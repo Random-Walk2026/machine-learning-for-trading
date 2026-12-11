@@ -93,12 +93,12 @@ GBM = {"lightgbm", "xgboost", "catboost"}
 # 并且都已标注为忽略 F401 警告。
 GBM_VIA = ("case_studies.utils.gbm", "case_studies.utils.model_analysis")
 
-# 这些导入会加载 scikit-learn 的 OpenMP 运行时，因此不能排在
-# 最前面。`sklearn` 显然属于这一类，另外两个之所以列在这里，是因为它们
-# import it transitively, which is invisible at the call site and is what the
-# 这项检查的初版所遗漏的情况。这份列表来自实测。要重新验证，
-# 可以在新启动的解释器中导入一个候选包，然后检查
-# 是否加载了 OpenMP 运行时：
+# 以下导入会加载 scikit-learn 的 OpenMP 运行时，因此不能排在最前面。
+# `sklearn` 显然在列。另外两个包也列在这里，因为它们会间接导入 scikit-learn。
+# 在调用处看不出这种间接依赖，第一版检查漏掉的正是这种情况。
+# 这份列表来自实测，并非猜测。
+# 要复核这份列表，可以在新启动的解释器中导入候选包，
+# 然后检查是否加载了 OpenMP 运行时：
 #
 #     python -c "import <pkg>, re; \
 # print([l for l in open('/proc/self/maps') if re.search(r'lib(omp|gomp|iomp5)', l)])"
@@ -113,11 +113,7 @@ SKIP_PARTS = {".venv", ".git", ".ipynb_checkpoints", "_reference", "node_modules
 
 # 这些文件也受影响，但修复它们还面临导入顺序以外的障碍。
 #
-# 每个条目都说明了一个调整导入顺序也无法消除的障碍：笔记本即使在
-# 完整环境中也无法运行，或者是否重新运行本身就需要从内容角度决定，
-# 不能作为修复导入顺序的附带步骤。仅仅想避免
-# 重新运行并不构成障碍。如果某个条目只有这一个理由，
-# 就应当直接修复相应的文件。
+# 每个条目都说明一个调整导入顺序也无法消除的障碍：无法在完整环境中执行该笔记本，或者是否重新执行本身就需要从内容角度决定，不能当作修复导入顺序的附带步骤。仅仅想避免重新执行并不构成障碍。如果某个条目只有这一个理由，就应直接修复相应文件。
 #
 # 每次运行都会打印所有条目。如果某个条目对应的文件已不再违反导入顺序要求，
 # 检查就会失败，以免问题被悄悄搁置在这份列表里。

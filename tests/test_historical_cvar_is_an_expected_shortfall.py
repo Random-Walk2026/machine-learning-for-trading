@@ -62,12 +62,9 @@ def test_historical_cvar_is_subadditive():
 
 def test_historical_cvar_averages_the_tail_mass_not_the_whole_sample():
     # 中文说明
-    # 如果阈值处有概率质量点，计算时可能会把所有观测值都悄然纳入尾部。
+    # 阈值处的概率质量点会使计算在不知不觉中将所有观测值都纳入尾部。
     #
-    # 一百天中最差的五天包括三个亏损 10% 的交易日和两个持平日，
-    # 因此 95% 置信水平下的预期损失恰好为 6%。如果按
-    # `returns <= 0.0` 取条件均值，就会对全部一百天取平均，得到 0.3%，只有正确值的二十分之一。
-    # 读者若直接用这个函数处理亏损日很少的序列，也会得到这样的错误结果。
+    # 一百天中最差的五天包括三个各亏损 10% 的交易日和两个持平日，因此 95% 置信水平下的预期短缺（ES）恰好为 6%。按 `returns <= 0.0` 取条件均值会对全部一百天取平均，得到 0.3%，只有正确值的二十分之一。读者若直接用这个函数处理亏损日很少的序列，也会得到这样的错误结果。
     """An atom at the threshold silently widens the tail to every observation.
 
     The worst five days of a hundred are three losses of 10% and two flat days,

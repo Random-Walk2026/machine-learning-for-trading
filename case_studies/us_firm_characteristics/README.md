@@ -27,28 +27,28 @@
 ## 研究流程
 
 | 阶段 | 笔记本 | 章节 | 说明 | 写入内容 |
-| ------- | ---------- | --------- | ------------- | -------- |
-| 可行性 | [`01_feasibility_analysis`](01_feasibility_analysis.ipynb) | 第 6 章 | 对照 `config/setup.yaml` 检查横截面广度、价格变动相对假定往返成本的幅度、排名持续性与滚动前推划分 | 无 |
-| 标签 | [`02_labels`](02_labels.ipynb) | 第 7 章 | 未来 1 个月的收益率，包括缩尾后的回归标签，以及按中位数切分的分类标签 | `labels/prices.parquet`, `labels/fwd_ret_1m.parquet`, `labels/fwd_ret_1m_win.parquet`, `labels/fwd_class_1m.parquet`, `config/cv_config.json` |
-| 特征 | [`03_financial_features`](03_financial_features.ipynb) | 第 8 章 | 57 项公司特征，分属价值、质量、动量、风险与投资等家族 | `features/financial.parquet`, `features/feature_doc.json` |
-| 评估 | [`04_evaluation`](04_evaluation.ipynb) | 第 7–9 章 | 对整个特征面板计算经 HAC 调整的特征 IC，并控制错误发现率（FDR） | `evaluation/triage_ledger.parquet`, `evaluation/ic_timeseries.parquet` |
-| 线性模型 | [`05_linear`](05_linear.ipynb) | 第 11 章 | 在公司特征矩阵上建立岭回归、LASSO、ElasticNet 和逻辑回归基线 | 训练运行记录和预测集登记在 `run_log/registry.db`，系数保存在 `run_log/training/{hash}/`，评分保存在 `run_log/predictions/{hash}/` |
-| GBM | [`06_gbm`](06_gbm.ipynb) | 第 12 章 | 用 LightGBM 检验价值、质量与动量之间的非线性交互 | 训练运行记录与预测集，提升树模型、`learning_curves.parquet` 和 `fold_metrics.parquet` 保存在 `run_log/training/{hash}/` |
-| 表格深度学习 | [`07_tabular_dl`](07_tabular_dl.ipynb) | 第 12 章 | 在扁平的公司特征矩阵上训练采用秩 1 适配器的 TabM 多层感知机集成 | 训练运行记录与预测集，检查点保存在 `run_log/training/tabular_dl/` |
-| 潜在因子（索引） | [`08_latent_factors`](08_latent_factors.ipynb) | 第 14 章 | 以下四本潜在因子笔记本的索引 | 无，只读取注册表 |
-| IPCA | [`08a_ipca`](08a_ipca.ipynb) | 第 14 章 | 使用工具变量主成分分析（IPCA），因子载荷以公司特征为条件 | 训练运行记录与预测集 |
-| 条件自编码器 | [`08b_conditional_autoencoder`](08b_conditional_autoencoder.ipynb) | 第 14 章 | 在公司特征面板上估计非线性条件因子敞口 | 训练运行记录与预测集 |
-| SDF | [`08c_stochastic_discount_factor`](08c_stochastic_discount_factor.ipynb) | 第 14 章 | 在同一面板上估计神经网络随机贴现因子 | 训练运行记录与预测集 |
-| 监督式自编码器 | [`08d_supervised_autoencoder`](08d_supervised_autoencoder.ipynb) | 第 14 章 | 以收益率为监督信号学习潜在因子 | 训练运行记录与预测集 |
-| 因果双重机器学习 | [`09_causal_dml`](09_causal_dml.ipynb) | 第 15 章 | 在控制 FF5 五因子混杂变量后，12 个月动量对未来收益还有因果作用吗？ | 注册表的 `causal_runs` 表中新增一行 |
-| 模型分析 | [`10_model_analysis`](10_model_analysis.ipynb) | 不适用 | 跨模型家族比较 IC，检查保形预测区间覆盖率与不同验证折的稳定性 | 无，只读取注册表 |
-| 回测 | [`11_backtest`](11_backtest.ipynb) | 第 16 章 | 在各个候选预测信号上模拟十分位组多空策略 | 每组预测集与建仓方案对应一项回测，`daily_returns.parquet`、`weights.parquet` 和 `spec.json` 位于 `run_log/backtest/{hash}/`（向量化流程不生成交易或成交明细账） |
-| 投资组合 | [`12_portfolio_management`](12_portfolio_management.ipynb) | 第 17 章 | 在广覆盖的横截面上比较配置方法与集中度设置 | 每种配置方法产生一项回测记录，文件布局同上 |
-| 风险 | [`13_risk_management`](13_risk_management.ipynb) | 第 19 章 | 按月比较仓位层面与组合层面的风控叠加 | 无，向量化流程不进入个别仓位的风控循环，又用断言确认组合风控清单为空，因此没有登记风控变体 |
-| 成本 | [`14_costs`](14_costs.ipynb) | 第 18 章 | 遍历随历史时期变化的成本网格，覆盖十进制定价之前与之后 | 每档成本产生一项回测记录，文件布局同上 |
-| 留出集预测 | [`15_holdout_predictions`](15_holdout_predictions.ipynb) | 第 20 章 | 使用留出窗口之前的历史数据重新拟合选定配置 | 一项训练记录和一组预测，均以推导出的留出折为键 |
-| 留出集回测 | [`16_holdout_backtest`](16_holdout_backtest.ipynb) | 第 20 章 | 按案例最终确定的仓位规模与成本假设交易留出集预测 | 一项标记为 `stage='holdout'` 的回测记录 |
-| 策略分析 | [`17_strategy_analysis`](17_strategy_analysis.ipynb) | 第 20 章 | 用考虑不确定性的指标评估端到端策略 | 无，绩效报告需要 `trades.parquet`，而向量化回测器不会输出它，因此本阶段走“无交易”的处理分支 |
+|-------|----------|---------|-------------|--------|
+| 可行性 | [`01_feasibility_analysis`](01_feasibility_analysis.ipynb) | 第 6 章 | 对照 `config/setup.yaml` 检查横截面广度、价格变动幅度相对于假定往返交易成本的大小、排名持续性和滚动前推验证的各折划分 | 无 |
+| 标签 | [`02_labels`](02_labels.ipynb) | 第 7 章 | 未来 1 个月收益率，以及缩尾处理的回归标签和按中位数切分的分类标签两个变体 | `labels/prices.parquet`、`labels/fwd_ret_1m.parquet`、`labels/fwd_ret_1m_win.parquet`、`labels/fwd_class_1m.parquet`、`config/cv_config.json` |
+| 特征 | [`03_financial_features`](03_financial_features.ipynb) | 第 8 章 | 57 项公司特征，涵盖价值、质量、动量、风险和投资五类 | `features/financial.parquet`、`features/feature_doc.json` |
+| 评估 | [`04_evaluation`](04_evaluation.ipynb) | 第 7–9 章 | 对特征 IC 进行 HAC 调整，并在整个特征面板上控制错误发现率（FDR） | `evaluation/triage_ledger.parquet`、`evaluation/ic_timeseries.parquet` |
+| 线性模型 | [`05_linear`](05_linear.ipynb) | 第 11 章 | 在公司特征矩阵上建立岭回归、LASSO、ElasticNet 和逻辑回归基线 | 训练运行记录和预测集登记在 `run_log/registry.db`，系数保存在 `run_log/training/{hash}/`，预测得分保存在 `run_log/predictions/{hash}/` |
+| GBM | [`06_gbm`](06_gbm.ipynb) | 第 12 章 | 用 LightGBM 检验价值、质量和动量之间的非线性交互作用 | 训练运行记录和预测集，提升树模型、`learning_curves.parquet` 和 `fold_metrics.parquet` 保存在 `run_log/training/{hash}/` |
+| 表格深度学习 | [`07_tabular_dl`](07_tabular_dl.ipynb) | 第 12 章 | 在扁平的公司特征矩阵上训练采用秩 1 适配器的 TabM 多层感知机集成 | 训练运行记录和预测集，检查点保存在 `run_log/training/tabular_dl/` |
+| 潜在因子（索引） | [`08_latent_factors`](08_latent_factors.ipynb) | 第 14 章 | 以下四个潜在因子笔记本的索引 | 无，只读取注册表 |
+| IPCA | [`08a_ipca`](08a_ipca.ipynb) | 第 14 章 | 工具变量主成分分析，因子载荷以公司特征为条件 | 训练运行记录和预测集 |
+| 条件自编码器 | [`08b_conditional_autoencoder`](08b_conditional_autoencoder.ipynb) | 第 14 章 | 在公司特征面板上估计非线性条件因子敞口 | 训练运行记录和预测集 |
+| SDF | [`08c_stochastic_discount_factor`](08c_stochastic_discount_factor.ipynb) | 第 14 章 | 在同一面板上用神经网络估计随机贴现因子 | 训练运行记录和预测集 |
+| 监督式自编码器 | [`08d_supervised_autoencoder`](08d_supervised_autoencoder.ipynb) | 第 14 章 | 以收益率为监督信号学习潜在因子 | 训练运行记录和预测集 |
+| 因果双重机器学习 | [`09_causal_dml`](09_causal_dml.ipynb) | 第 15 章 | 控制 FF5 混杂因子后，12 个月动量对未来收益有因果作用吗？ | 注册表的 `causal_runs` 中新增一行 |
+| 模型分析 | [`10_model_analysis`](10_model_analysis.ipynb) | 不适用 | 跨模型家族比较 IC，检查保形预测覆盖率和跨折稳定性 | 无，只读取注册表 |
+| 回测 | [`11_backtest`](11_backtest.ipynb) | 第 16 章 | 遍历候选预测信号，模拟十分位组多空策略 | 每种预测集与建仓方案的组合对应一项回测，`daily_returns.parquet`、`weights.parquet` 和 `spec.json` 保存在 `run_log/backtest/{hash}/`（向量化流程不生成交易或成交明细账） |
+| 投资组合 | [`12_portfolio_management`](12_portfolio_management.ipynb) | 第 17 章 | 在覆盖众多股票的横截面上遍历配置方法和集中度设置 | 每种配置方法对应一项回测，文件布局同上 |
+| 风险 | [`13_risk_management`](13_risk_management.ipynb) | 第 19 章 | 仓位层面和组合层面的月频风险控制 | 无，向量化流程关闭了仓位风控循环，并通过断言确认组合风控清单为空，因此没有登记风控变体 |
+| 成本 | [`14_costs`](14_costs.ipynb) | 第 18 章 | 随时期变化的成本网格，覆盖十进制定价前后两个时期 | 每档成本对应一项回测，文件布局同上 |
+| 留出集预测 | [`15_holdout_predictions`](15_holdout_predictions.ipynb) | 第 20 章 | 用留出窗口之前的历史数据重新拟合选定配置 | 一项训练运行记录和一组预测，均以推导出的留出折为键 |
+| 留出集回测 | [`16_holdout_backtest`](16_holdout_backtest.ipynb) | 第 20 章 | 按本案例最终确定的仓位配置和成本假设，根据留出期预测交易 | 一项标记为 `stage='holdout'` 的回测 |
+| 策略分析 | [`17_strategy_analysis`](17_strategy_analysis.ipynb) | 第 20 章 | 用考虑不确定性的指标对策略进行端到端评估 | 无，绩效报告需要 `trades.parquet`，向量化回测器不生成该文件，因此本阶段进入无交易记录的处理分支 |
 
 <a id="running"></a>
 

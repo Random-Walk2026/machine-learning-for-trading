@@ -1,3 +1,11 @@
+# 中文说明
+# 覆盖范围摘要应记录计算该摘要时使用的键表示方式。
+#
+# `_canonical_key_column` 决定每个键列在计算摘要前转换成什么形式。该规则曾变过一次：在加入时间列规范化之前，代码直接将其转换为 String。因此同一时点的 `Date` 表示为 `2016-01-29`，而 `Datetime("ms")` 表示为 `2016-01-29 00:00:00.000`。`value_digest` 根据转换后的数据框计算，同一组键便会得到两个不同摘要，而记录里并没有说明差异缘由。
+#
+# 这种差异会影响下游。`sp500_options/11_model_analysis` 按 `expected_key_digest` 给预测分组，判断哪些检查点是在完全相同的数据行上评分，可以相互比较。最初发现问题时，将各登记库按已有摘要分组的结果，与统一键表示后的分组结果比较，发现 sp500_options 中有一组被拆分，另有 us_firm_characteristics 中一组、cme_futures 中两组也被拆分。整个过程却未报错，因为组内检查只会拒绝在 `n_expected`、`n_actual` 或 `n_folds` 上不一致的成员，而被拆开的两部分在三项上全部相同。
+#
+# 预期中的重新运行完成后，于 2026-09-07 再次测量：4,469 条覆盖记录中有 4,303 条可以用现行规则重现，另外 166 条可以用旧规则重现。这 166 条全部来自 `us_equities_panel`，与此前预期残留的部分完全一致。**现在每个登记库内部都只使用一种键表示方式**，先前的错误拆分已消失，此检查不会拒绝目前实际存在的这批登记库。修复针对的是错误机制：下一次表示规则改变时，程序会报错，并指出原因。
 """A coverage digest records the rendering that produced it.
 
 `_canonical_key_column` decides how each key column is rendered before it is digested, and it
@@ -71,6 +79,10 @@ def test_a_digest_names_the_rendering_that_produced_it() -> None:
 
 
 def test_an_unprefixed_digest_names_no_rendering_on_its_own() -> None:
+    # 中文说明
+    # 没有前缀的摘要只说明它写于引入版本标记之前，而每条已存记录的摘要都没有前缀。
+    #
+    # 2026-09-07 对整批登记库的实测表明，4,469 个已存摘要中，有 4,303 个可按现行表示规则复现，另有 166 个可按 `k1` 复现，这 166 个全部来自 `us_equities_panel`。全部 4,469 个摘要在存储时都没有前缀。把无前缀直接解释为 `k1`，就会误报那 4,303 条记录的表示规则发生了变化，导致随后针对其中任一条记录登记的下一个检查点遭到拒绝。
     """A bare digest says only that it predates the stamp, and every stored row is bare.
 
     Measured across the fleet 2026-09-07: 4,303 of the 4,469 stored digests reproduce under
@@ -82,6 +94,8 @@ def test_an_unprefixed_digest_names_no_rendering_on_its_own() -> None:
 
 
 def test_a_bare_digest_is_identified_by_recomputing_it() -> None:
+    # 中文说明
+    # 用实际测量取代假设：按两种规则分别对键计算摘要，再比较结果。
     """The measurement that replaces the assumption: digest the keys both ways and see."""
     keys = _keys(pl.Date)
     current = key_digest_value(coverage_key_digest(keys))
@@ -92,11 +106,17 @@ def test_a_bare_digest_is_identified_by_recomputing_it() -> None:
 
 
 def test_a_bare_digest_of_other_keys_stays_unidentified() -> None:
+    # 中文说明
+    # 两种规则都无法重现该摘要，说明它包含的键本来就不同，这是另一类问题。
     """Neither rendering reproduces it, so it holds different keys - a different question."""
     assert key_digest_rendering("0adbebe7d4b67c11", expected_keys=_keys(pl.Date)) is None
 
 
 def test_the_same_keys_digest_alike_across_temporal_dtypes() -> None:
+    # 中文说明
+    # 验证引入这套表示规则所需的规范化仍在发挥作用。
+    #
+    # 表示同一时点的 `Date` 和 `Datetime("ms")` 应当属于同一个键集。`_canonical_key_column` 在类型转换前先规范化，正是因为它们在早期实现中会得到不同摘要。
     """The normalization the rendering exists for, still doing its job.
 
     A `Date` and a `Datetime("ms")` of the same instant are one key set, and the whole reason
@@ -114,15 +134,21 @@ class TestComparingAcrossRenderingsIsAnError:
         require_comparable_key_digests(["k2:aaaa", "k2:bbbb"], what="a population")
 
     def test_a_mix_is_refused(self) -> None:
+        # 中文说明
+        # 检查此前悄然出现的不相等，现在应将它报告为错误。
         """The silent inequality this converts into an error."""
         with pytest.raises(ValueError, match=r"spans coverage-key renderings \['k1', 'k2'\]"):
             require_comparable_key_digests(["k2:aaaa", "k1:bbbb"], what="a population")
 
     def test_a_bare_digest_alone_makes_no_claim(self) -> None:
+        # 中文说明
+        # 如果没有原始键，就无法进行实际核验，依靠猜测会让现有整批登记库遭到拒绝。
         """Without the keys there is nothing to measure, and guessing refuses the fleet."""
         require_comparable_key_digests(["k2:aaaa", "0adbebe7d4b67c11"], what="a population")
 
     def test_a_bare_digest_is_refused_once_the_keys_identify_it(self) -> None:
+        # 中文说明
+        # 有了原始键，就能确认同样的两个摘要确实反映表示规则发生了变化，并给出相应提示。
         """With the keys in hand the same pair is a genuine rendering change, and says so."""
         keys = _keys(pl.Date)
         legacy = key_digest_value(coverage_key_digest(keys, rendering=LEGACY_KEY_DIGEST_RENDERING))
@@ -132,6 +158,8 @@ class TestComparingAcrossRenderingsIsAnError:
             )
 
     def test_a_bare_digest_of_the_current_rendering_compares_fine(self) -> None:
+        # 中文说明
+        # 回归情形：实际运行的登记库有 4,303 条这样的记录，其中没有一条发生过表示规则变化。
         """The regression: 4,303 fleet rows are this, and none of them is a rendering change."""
         keys = _keys(pl.Date)
         require_comparable_key_digests(
@@ -141,11 +169,17 @@ class TestComparingAcrossRenderingsIsAnError:
         )
 
     def test_nulls_and_blanks_are_not_a_rendering(self) -> None:
+        # 中文说明
+        # 缺少摘要应另行报告，本项检查不应因此抛出异常。
         """A row with no digest is a different complaint, and one this must not raise for."""
         require_comparable_key_digests(["k2:aaaa", None, ""], what="a population")
 
 
 def test_a_rendering_change_within_a_training_run_is_refused(tmp_path: Path) -> None:
+    # 中文说明
+    # 此处的错误拆分危害最大：同一次训练的两个检查点本应遵循同一份约定。
+    #
+    # 如果下游按评估资格给一次训练的检查点分组，原本同一份约定会被误认为两份。由于被拆出的两组在每个维度上都相同，分别对每组进行维度检查也发现不了问题。
     """Where the split would do the most damage: two checkpoints of one run, one contract.
 
     A consumer grouping a training run's checkpoints by eligibility would see two contracts
@@ -179,10 +213,9 @@ def test_a_rendering_change_within_a_training_run_is_refused(tmp_path: Path) -> 
         )
 
     publish(1)
-    publish(2)  # a second checkpoint under the same rendering is ordinary
+    publish(2)  # 按相同表示规则登记第二个检查点属于正常行为。
 
-    # Now rewrite the stored digests as the previous rendering of these same keys, which is
-    # exactly what a rendering change leaves behind, and register a third checkpoint.
+    # 将已存储的摘要改写成同一批键采用旧规则时的摘要，再登记第三个检查点。这正好复现了表示规则发生变化后原有记录留下的状态。
     _rewrite_stored_digests(
         tmp_path,
         training_hash,
@@ -195,6 +228,10 @@ def test_a_rendering_change_within_a_training_run_is_refused(tmp_path: Path) -> 
 
 
 def test_a_checkpoint_joins_siblings_written_before_the_stamp(tmp_path: Path) -> None:
+    # 中文说明
+    # 从整批登记库的实际情况复现这项保护检查曾经引入的回归。
+    #
+    # 九个登记库中的全部 4,469 条覆盖记录都写在加入表示版本标记之前，所以全都没有前缀，其中 4,303 条本来就使用今天的规则。若把无前缀误判为规则已改变，随后针对其中任意一条登记检查点都将被拒绝，这会影响每一次重跑和每一次恢复的参数扫描。
     """The regression this guard caused, as the fleet meets it.
 
     Every one of the 4,469 coverage rows in the nine registries was written before the

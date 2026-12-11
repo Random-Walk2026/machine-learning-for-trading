@@ -165,7 +165,7 @@ def test_the_continuous_return_decides_a_classification_prediction_set(tmp_path:
             "prediction": [r["prediction"] for r in rows],
             # 这两天的目标类别在各自的横截面上都有变化 ...
             "actual": [float(i % 2) for i in range(len(rows))],
-            # ... while the return the IC is taken against is flat on the 2nd.
+            # ... 而在 2 日，各标的用于计算 IC 的收益率都相同。
             "eval_actual": [0.0 if r["timestamp"].day == 2 else r["actual"] for r in rows],
         }
     ).write_parquet(out / "predictions.parquet")

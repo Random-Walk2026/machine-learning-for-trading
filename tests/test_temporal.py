@@ -1,3 +1,9 @@
+# 中文说明
+# case_studies/utils/temporal.py 的测试。
+#
+# 本模块把已有实现抽取为公共代码，行为应保持一致。因此，最重要的测试会分别运行第 04 阶段各笔记本现用的实现和公共实现，并断言结果完全相同。下方 `_notebook_*` 函数逐字复制自笔记本；这些测试中只要有一项失败，就表示抽取操作改变了某个拟合特征。
+#
+# 这里还检验采用前向递推的理由。`predict_proba` 给出平滑估计，所以当 t 之后的观测到来时，它对 t 时刻给出的值会改变；滤波值则必须保持不变。
 """Tests for case_studies/utils/temporal.py.
 
 This module is an extraction, not a new behaviour, so the tests that matter run the
@@ -41,11 +47,13 @@ from case_studies.utils.temporal import (
 )
 
 # ---------------------------------------------------------------------------
-# Verbatim copies of what the notebooks run today.
+# 逐字复制笔记本当前实际运行的实现。
 # ---------------------------------------------------------------------------
 
 
 def _notebook_compute_filtered_probs(model, X):
+    # 中文说明
+    # 来自 case_studies/etfs 与 cme_futures 的 04_model_based_features，保持原样。
     """case_studies/etfs and cme_futures 04_model_based_features, unchanged."""
     framelogprob = model._compute_log_likelihood(X)
     n_samples = X.shape[0]
@@ -64,25 +72,31 @@ def _notebook_compute_filtered_probs(model, X):
 
 
 def _notebook_sort_states_by_variance(model):
+    # 中文说明
+    # 来自 case_studies/etfs 与 crypto_perps_funding，保持原样；fx_pairs 将这一实现直接写在调用处。
     """case_studies/etfs and crypto_perps_funding, unchanged; fx_pairs inlines it."""
     variances = np.array([np.trace(model.covars_[k]) for k in range(model.n_components)])
     return np.argsort(variances)
 
 
 def _notebook_sort_states_by_carry(model):
+    # 中文说明
+    # 来自 case_studies/cme_futures，保持原样。
     """case_studies/cme_futures, unchanged."""
     means = np.array([float(model.means_[k][0]) for k in range(model.n_components)])
     return np.argsort(means)
 
 
 def _notebook_relabel_states(states, probs, order):
+    # 中文说明
+    # 来自 case_studies/etfs，保持原样。
     """case_studies/etfs, unchanged."""
     inv_order = np.argsort(order)
     return inv_order[states], probs[:, order]
 
 
 # ---------------------------------------------------------------------------
-# Fixtures: a two-regime series, and a model fitted on it.
+# 测试夹具：一个含两种状态的序列，以及用它拟合的模型。
 # ---------------------------------------------------------------------------
 
 
@@ -122,6 +136,8 @@ def test_filtered_state_probs_rows_are_a_distribution(fitted) -> None:
 
 
 def test_filtered_state_probs_does_not_move_when_later_observations_arrive(fitted) -> None:
+    # 中文说明
+    # 采用递推要保证的性质：任何时点的值都不依赖其未来观测。
     """The property the recursion exists for: no value depends on its own future."""
     model, X = fitted
     prefix = filtered_state_probs(model, X[:200])
@@ -130,6 +146,8 @@ def test_filtered_state_probs_does_not_move_when_later_observations_arrive(fitte
 
 
 def test_predict_proba_does_move_when_later_observations_arrive(fitted) -> None:
+    # 中文说明
+    # `predict_proba` 不能用作特征的原因。
     """The reason `predict_proba` may not be used as the feature."""
     model, X = fitted
     prefix = model.predict_proba(X[:200])
@@ -138,7 +156,7 @@ def test_predict_proba_does_move_when_later_observations_arrive(fitted) -> None:
 
 
 # ---------------------------------------------------------------------------
-# State ordering
+# 状态排序
 # ---------------------------------------------------------------------------
 
 
@@ -188,6 +206,10 @@ def test_relabel_states_is_the_identity_under_an_ordering_that_changes_nothing(f
 
 @pytest.mark.parametrize("n_features", [1, 3])
 def test_kmeans_covariance_widening_reproduces_both_notebook_expressions(n_features) -> None:
+    # 中文说明
+    # 两份笔记本实现中唯一不同的一行。
+    #
+    # etfs 写作 ``np.cov(cluster.T)``，cme_futures 写作 ``np.cov(cluster.T).reshape(1, 1)``，因为对只有一个特征的簇调用 np.cov 会得到 0 维数组。``np.atleast_2d`` 在各自场景下都能给出与原实现相同的结果，一个辅助函数因此就能兼顾两者。
     """The one line the two notebook copies differ on.
 
     etfs writes ``np.cov(cluster.T)`` and cme_futures writes ``np.cov(cluster.T).reshape(1, 1)``,
@@ -215,6 +237,10 @@ def test_fit_hmm_kmeans_init_returns_a_fitted_model_of_the_right_shape(n_feature
 
 @pytest.mark.parametrize("n_features", [1, 3])
 def test_fit_hmm_kmeans_init_survives_a_one_observation_cluster(n_features) -> None:
+    # 中文说明
+    # 对仅有一个成员的簇调用 np.cov 时，自由度为零，除法返回 NaN。
+    #
+    # 加上 1e-6 的岭项无法修复 NaN。如果没有后备处理，拟合过程就会收到值为 NaN 的协方差。这里放入一个相距很远的离群点，使 k-means 产生这样的簇。
     """np.cov of a single member divides by zero degrees of freedom and returns NaN.
 
     The 1e-6 ridge does not repair a NaN, so without a fallback the fit is handed a
@@ -240,6 +266,12 @@ def test_cluster_covariance_falls_back_rather_than_returning_nan() -> None:
 
 
 def test_fit_hmm_kmeans_init_is_the_same_model_at_every_thread_count() -> None:
+    # 中文说明
+    # 仅仅固定随机种子仍不能得到相同的模型，还要把拟合限定为单线程。
+    #
+    # 浮点加法不满足结合律，并行归约的求和次序取决于各线程完成的先后。未限制线程数时，用五种线程数调用此函数，得到了五种不同的对数似然和五个不同的转移矩阵。EM 又把第十五位数字的差异带入了拟合模型。因此，第 04 阶段有三份产物在不同次运行中的哈希值各不相同。
+    #
+    # 这里改变*外层*线程池，才真正构成了回归测试。``fit_hmm_kmeans_init`` 内部的线程数限制必须覆盖外层设置。所以移除该限制后，两次拟合会产生不同的结果，这条断言也会失败。
     """A fixed seed did not give a fixed model until the fit was pinned to one thread.
 
     Floating-point addition is not associative, so a parallel reduction sums in whatever
@@ -274,8 +306,7 @@ def test_fit_hmm_kmeans_init_separates_the_two_regimes() -> None:
 
 # --- write_model_based -------------------------------------------------------------------
 #
-# Each guard gets a frame that violates exactly one thing, so a test that passes because the
-# helper rejected the frame for an unrelated reason would still fail on the message.
+# 给每项校验构造一个只违反一条规则的数据框。即使辅助函数碰巧因其他问题拒绝了数据框，错误消息也对不上，测试仍会失败。
 
 
 def _emit_frame(n_symbols: int = 3, n_days: int = 6, folds: tuple[int, ...] = (0, 1)):
@@ -305,6 +336,10 @@ WRITE_KW = dict(
 
 
 def _geometry(folds: tuple[int, ...] = (0, 1)) -> list[dict]:
+    # 中文说明
+    # 按交叉验证折写出产物时必须提供的声明。
+    #
+    # 数据框给出了有哪些折 ID，却没有说明各折的边界。因此，若按折生成的产物未声明各折的区间结构，`write_model_based` 就会拒绝它。此处的边界是任意选取并依序排列的；这些测试都不会读取它们。
     """The declaration a fold-scoped write must carry.
 
     The frame states which fold ids exist and never states what bounded them, so
@@ -348,8 +383,7 @@ def test_write_model_based_records_where_each_feature_starts(tmp_path: Path) -> 
         frame, tmp_path / "m.parquet", metadata={"fold_geometry": _geometry()}, **WRITE_KW
     )
     geometry = {(g["fold"], g["feature"]): g for g in record["fold_feature_geometry"]}
-    # The warm-up is visible in the sidecar rather than only in the values, which is the
-    # whole point: the defect it stands for left no trace anywhere before this.
+    # 预热期除了体现在数值中，也记录在配套元数据文件中。这正是要验证的地方：此前，它所代表的缺陷在任何地方都没有留下痕迹。
     assert geometry[(0, "garch_sigma")]["first_valid"].startswith("2020-01-03")
     assert geometry[(0, "vol_state")]["first_valid"].startswith("2020-01-01")
     assert geometry[(0, "garch_sigma")]["n_null"] == 6
@@ -363,7 +397,7 @@ def test_write_model_based_rejects_a_duplicated_row_within_a_fold(tmp_path: Path
 
 
 def test_write_model_based_allows_the_same_key_in_two_folds(tmp_path: Path) -> None:
-    # The identity is key + fold, not key: every fold re-emits the same panel rows.
+    # 每一折都会再次输出相同的面板行，因此要用“键 + 折”共同标识记录，单靠键无法区分它们。
     record = write_model_based(
         _emit_frame(folds=(0, 1, 2)),
         tmp_path / "m.parquet",
@@ -410,7 +444,7 @@ def test_write_model_based_writes_nothing_when_a_guard_fires(tmp_path: Path) -> 
     assert not out.exists()
 
 
-# --- the fold-free artifact a refit schedule produces ------------------------------------
+# --- 按计划重新拟合所生成的不分折产物 ------------------------------------
 
 
 def _fold_free_frame() -> pl.DataFrame:
@@ -422,7 +456,7 @@ def test_write_model_based_writes_a_frame_that_carries_no_fold_column(tmp_path: 
     record = write_model_based(_fold_free_frame(), out, fold_column=None, **WRITE_KW)
     assert "fold" not in pl.read_parquet(out).columns
     assert record["n_rows"] == 18
-    # One geometry record per feature, not per fold and feature.
+    # 每个特征有一条区间结构记录，无须为每个折和特征的组合单独记录。
     assert {(g["fold"], g["feature"]) for g in record["fold_feature_geometry"]} == {
         (None, "vol_state"),
         (None, "garch_sigma"),
@@ -452,11 +486,9 @@ def test_an_all_null_feature_is_still_refused_without_a_fold_column(tmp_path: Pa
 
 
 # ---------------------------------------------------------------------------
-# The GARCH(1,1) recursion.
+# GARCH(1,1) 递推。
 #
-# The property is the same one the schedule exists for, one level down: a value must not move
-# when observations after it are appended. `arch`'s own result object fails it, which is why
-# there is a recursion here at all.
+# 在下一个层次上，这与采用重拟合计划要保证的性质相同：追加后续观测后，已有的数值必须保持不变。`arch` 自带的结果对象不满足这一性质，因此这里才需要自己实现递推。
 # ---------------------------------------------------------------------------
 
 GARCH_PARAMS = dict(mu=0.05, omega=0.02, alpha=0.08, beta=0.90, backcast=1.5)
@@ -478,8 +510,7 @@ def test_the_garch_recursion_does_not_move_when_later_returns_arrive() -> None:
 
 
 def test_the_gjr_recursion_does_not_move_when_later_returns_arrive() -> None:
-    # Same property with the asymmetry term on, because gamma enters through the sign of the
-    # PREVIOUS residual and a prefix ends one observation earlier.
+    # 开启非对称项后也要满足相同条件。gamma 根据*前一项*残差的符号进入递推，而前缀恰好提前一个观测结束。
     returns = _garch_returns()
     short = garch11_conditional_volatility(returns[:500], **GJR_PARAMS)
     full = garch11_conditional_volatility(returns, **GJR_PARAMS)
@@ -487,6 +518,14 @@ def test_the_gjr_recursion_does_not_move_when_later_returns_arrive() -> None:
 
 
 def test_arch_moves_earlier_values_when_the_sample_is_extended() -> None:
+    # 中文说明
+    # 负对照：确认上面的前缀稳定性断言确实能够检出问题。
+    #
+    # 任何恰好按顺序处理观测的实现，都可能轻易通过前缀稳定性断言，单凭这一结果说明不了什么。这里对 `arch` 自带的固定参数结果对象执行完全相同的断言。辅助函数正是为了替代这个对象，测试要求它一定*不能*通过该断言。
+    #
+    # 原因在 `ARCHModel.fix` 的一行代码中。它先取 `resids = self.resids( self.starting_values())`，即按传入数组自身的*估计均值*计算残差，再用这些残差初始化回推值。在 `mean="Constant"` 时，扩大样本会改变估计均值，初值也随之变化。
+    #
+    # 如果有一天 `arch` 改变了这种行为，测试就会失败。届时必须重新验证辅助函数存在的理由。
     """The negative control: the prefix-stability assertions above are not vacuous.
 
     A prefix-stability assertion passes trivially against any implementation that happens to
@@ -525,8 +564,7 @@ def test_arch_moves_earlier_values_when_the_sample_is_extended() -> None:
         "contradicts the measurement this helper was written for. Re-derive the reason before "
         "deleting the helper."
     )
-    # Pin the shape, so a crash or an all-nan path cannot satisfy the assertion above. The
-    # disagreement is a seeding effect: largest at the start, decaying to nothing.
+    # 同时约束差异的形态，避免程序崩溃或整条路径全为 NaN 也满足上面的断言。差异应来自初值：起点最大，随后衰减至零。
     relative = np.abs(short - full) / np.maximum(np.abs(full), 1e-12)
     assert np.isfinite(relative).all()
     assert relative.max() > 1e-6
@@ -534,6 +572,10 @@ def test_arch_moves_earlier_values_when_the_sample_is_extended() -> None:
 
 
 def test_the_arch_seed_is_taken_at_the_estimated_mean_not_the_fixed_one(monkeypatch) -> None:
+    # 中文说明
+    # 明确检测具体机制，防止上述对照因无关原因通过。
+    #
+    # 缺少这一步，哪怕 `fix` 在不同样本上的差异是由其他原因造成，负对照也可能继续通过，原有解释却已失效。断言必须针对 `fix` *实际*传给 `backcast` 的值，另起计算来推测传入值并不够，因此这里会截取调用时的数组。
     """Name the mechanism, so the control above cannot pass for an unrelated reason.
 
     Without this, `fix` could start disagreeing with itself for some other cause and the
@@ -568,12 +610,12 @@ def test_the_arch_seed_is_taken_at_the_estimated_mean_not_the_fixed_one(monkeypa
     assert len(seen) == 2, "fix should seed the recursion exactly once per call"
     short_resids, full_resids = seen
 
-    # What fix passed is the sample centred at its OWN estimated mean, not at the mu given.
+    # fix 传入的是按样本*自身估计均值*中心化后的数据，所用均值与给定的 mu 不同。
     np.testing.assert_allclose(short_resids, returns[:1500] - returns[:1500].mean(), rtol=1e-12)
     np.testing.assert_allclose(full_resids, returns - returns.mean(), rtol=1e-12)
     assert not np.allclose(short_resids, returns[:1500] - GARCH_PARAMS["mu"])
 
-    # And that is what makes the seed move: the same residuals taken at the fixed mu would not.
+    # 这就是初值随样本扩展而变化的原因。若改用固定的 mu 计算同一组观测的残差，回推初值就会保持不变。
     garch = volatility.GARCH(p=1, q=1)
     assert original(garch, short_resids) != original(garch, full_resids[:1500])
     assert original(garch, returns[:1500] - GARCH_PARAMS["mu"]) == original(
@@ -582,6 +624,10 @@ def test_the_arch_seed_is_taken_at_the_estimated_mean_not_the_fixed_one(monkeypa
 
 
 def test_arch_is_prefix_stable_under_a_zero_mean_until_the_bounds_bind() -> None:
+    # 中文说明
+    # 当 `mean="Zero"` 时，影响传入的渠道变窄，但仍未完全关闭。
+    #
+    # crypto_perps_funding 拟合的是零均值模型，均值无需估计，初值因此固定。仍会变化的是 `variance_bounds`：它用两个基于*全部样本*的数值给每行设置界限，下界为 `np.var(resids) / 1e8`，上界为 `1e7 * (1 + max(resids**2))`。两者相距六个数量级，只有当方差碰到其中一个界限时才会改变输出值，而退化的拟合恰会出现这种情况。
     """The channel is narrower under `mean="Zero"`, and does not close.
 
     crypto_perps_funding fits a zero-mean model, where nothing is estimated and the seed
@@ -592,8 +638,7 @@ def test_arch_is_prefix_stable_under_a_zero_mean_until_the_bounds_bind() -> None
     """
     arch_model = pytest.importorskip("arch").arch_model
     rng = np.random.default_rng(5)
-    # A quiet series, then a crash 500 observations past the cut. The crash is what moves
-    # np.var(resids), and with it the lower clamp under every row that came before it.
+    # 先生成平静的序列，再在截点之后第 500 个观测处加入一次暴跌。暴跌会改变 np.var(resids)，同时改变此前每一行共同适用的下限。
     quiet = rng.normal(0.0, 0.5, 1500)
     tail = rng.normal(0.0, 0.5, 500)
     tail[250] = 400.0
@@ -608,8 +653,7 @@ def test_arch_is_prefix_stable_under_a_zero_mean_until_the_bounds_bind() -> None
         zero_mean_path(returns[:1500], healthy), zero_mean_path(returns, healthy)[:1500]
     )
 
-    # alpha + gamma < 0: a down day REDUCES the variance, so the recursion is driven onto the
-    # lower clamp. arch returns this shape without complaint.
+    # alpha + gamma < 0 时，下跌日会*降低*方差，递推因而会触及下限。arch 返回这种形式的结果时不会报错。
     degenerate = pd.Series({"omega": 1e-8, "alpha[1]": 0.02, "gamma[1]": -0.30, "beta[1]": 0.90})
     short = zero_mean_path(returns[:1500], degenerate)
     full = zero_mean_path(returns, degenerate)[:1500]
@@ -617,7 +661,7 @@ def test_arch_is_prefix_stable_under_a_zero_mean_until_the_bounds_bind() -> None
     assert (relative > 1e-9).sum() > 1000
     assert relative.max() > 0.1
 
-    # The helper does not clip that fit silently - it refuses it.
+    # 辅助函数会拒绝这种拟合结果，避免悄悄把数值截到边界。
     with pytest.raises(ValueError, match=r"alpha \+ gamma"):
         garch11_conditional_volatility(
             returns, mu=0.0, omega=1e-8, alpha=0.02, beta=0.90, gamma=-0.30, backcast=0.25
@@ -660,13 +704,11 @@ def test_a_zero_gamma_is_the_symmetric_model() -> None:
 
 
 def test_the_asymmetry_raises_variance_only_after_a_negative_return() -> None:
-    # gamma has to attach to the sign of the residual it multiplies, not to the current row.
-    # A sign error here is invisible to every aggregate and to the definition test above if
-    # that test repeats the same mistake, so it is stated directly against constructed input.
+    # gamma 必须与它所乘残差的符号对应，不能取当前行的符号。符号错误在所有汇总统计中都看不出来；如果上面的定义检验也犯同样错误，它也检验不出。因此这里直接构造输入来检验。
     returns = np.array([0.05, 0.05 - 1.0, 0.05 + 1.0, 0.05, 0.05])
     sym = garch11_conditional_volatility(returns, **GARCH_PARAMS)
     asym = garch11_conditional_volatility(returns, **{**GARCH_PARAMS, "gamma": 0.07})
-    # Row 2 follows the -1.0 residual and must be lifted; row 3 follows the +1.0 and must not.
+    # 第 2 行之前的残差为 -1.0，方差必须上调；第 3 行之前为 +1.0，则不能上调。
     assert asym[2] > sym[2]
     assert asym[3] == pytest.approx(
         sym[3] + GARCH_PARAMS["beta"] * (asym[2] ** 2 - sym[2] ** 2) / (asym[3] + sym[3]), rel=1e-6
@@ -674,6 +716,10 @@ def test_the_asymmetry_raises_variance_only_after_a_negative_return() -> None:
 
 
 def test_a_degenerate_fit_raises_rather_than_emitting_nan() -> None:
+    # 中文说明
+    # arch 可以直接返回 alpha + gamma < 0，其平方根为 NaN。
+    #
+    # NaN 不能作为特征值。在 sp500_equity_option_analytics 上实测，有 19% 的首个数据块得到负的净冲击系数，而旧的计算路径照样把它们输出了。
     """arch returns alpha + gamma < 0 without complaint, and sqrt of it is nan.
 
     A nan is not a feature value. Measured on sp500_equity_option_analytics: 19% of first
@@ -707,6 +753,10 @@ def test_bounds_clip_the_recursion_instead_of_raising() -> None:
 
 
 def test_an_integrated_fit_no_longer_seeds_from_the_parameters() -> None:
+    # 中文说明
+    # 持续性系数为 1.0 时不存在长期方差，初值改从数据中取得。
+    #
+    # 在抽取的 25 只 sp500_equity_option_analytics 证券中，有两只拟合出的持续性为 1.0000。此时 omega/(1 - persistence) 为无穷大，截断会使初值变成 omega × 1e6，而 beta = 1 又意味着初值的影响永远不会衰减。采用回推值后，无论优化器返回什么结果，初值都有界。
     """Persistence 1.0 has no long-run variance; the seed comes from the data instead.
 
     Two of 25 sampled sp500_equity_option_analytics securities fitted to persistence 1.0000,
@@ -725,16 +775,17 @@ def test_an_empty_return_series_gives_an_empty_recursion() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The walk-forward refit schedule.
+# 滚动向前的重拟合计划。
 #
-# The property under test is the one the fold-frozen design could not state: the value at
-# row t must not move when observations after t are deleted. That has to hold through BOTH
-# channels - the conditioning set and the parameters - and it is the parameter channel that
-# `walk_forward_feature` is here to close.
+# 这里验证的性质，是原来的折内固定参数设计所无法保证的：删除 t 之后的观测时，第 t 行的值不应改变。这必须在两个渠道上同时成立，即条件信息集和参数。`walk_forward_feature` 的作用就是关闭参数这一渠道。
 # ---------------------------------------------------------------------------
 
 
 def _walk(X: np.ndarray, **kwargs) -> np.ndarray:
+    # 中文说明
+    # 在相邻行相隔一个交易日的序列上运行 ``walk_forward_feature``。
+    #
+    # 以下每个测试都在检验重拟合计划，需要的是相同的常规时间轴。这里统一提供时间轴，只有专门测试 ``timestamps`` 的用例才需要显式写出它。
     """``walk_forward_feature`` over a series whose rows are one session apart.
 
     The tests below are about the refit schedule, and every one of them wants the same
@@ -746,11 +797,15 @@ def _walk(X: np.ndarray, **kwargs) -> np.ndarray:
 
 
 def _mean_fit(X: np.ndarray) -> float:
+    # 中文说明
+    # 构造一个参数容易读出的模型，以便测试可以明确指出参数的来源。
     """A model whose parameter is trivially readable, so a test can say where it came from."""
     return float(X[:, 0].mean())
 
 
 def _emit_parameter(model: float, X: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 每行输入对应一行输出，各行都携带生成该行输出所用的参数。
     """One row per input row, every row carrying the parameter that speaks for it."""
     return np.full((len(X), 1), model)
 
@@ -786,16 +841,22 @@ def test_the_burn_in_prefix_carries_no_value(refit_every: int) -> None:
 
 
 def test_a_value_is_computed_from_parameters_fitted_strictly_before_it() -> None:
+    # 中文说明
+    # 这正是核心要求。第 20 行所用的参数是第 0–19 行的均值，不含之后的任何观测。
     """The whole point. Row 20's parameter is the mean of rows 0-19 and of nothing later."""
     X = np.arange(60, dtype=float).reshape(-1, 1)
     out = _walk(X, burnin=20, refit_every=10, fit=_mean_fit, apply=_emit_parameter, n_features=1)
     assert out[20, 0] == pytest.approx(X[:20, 0].mean())
     assert out[29, 0] == pytest.approx(X[:20, 0].mean())
-    # The next block refits on everything up to 30, so row 30 moves and row 29 does not.
+    # 下一个数据块使用第 30 行之前的全部数据重新拟合，因此第 30 行开始使用新的参数，第 29 行仍用原来的参数。
     assert out[30, 0] == pytest.approx(X[:30, 0].mean())
 
 
 def test_deleting_later_observations_does_not_move_an_earlier_value() -> None:
+    # 中文说明
+    # 将序列截短后重复同样的滚动过程，截断后保留下来的每一行都必须保持不变。
+    #
+    # 折内冻结参数的拟合无法通过这项检验。其参数取自整个训练窗口，所以缩短序列时，连被保留行上的值也会改变。
     """Run the same walk over a truncated series; every surviving row must be unchanged.
 
     This is what a fold-frozen fit fails. Its parameters come from the whole training
@@ -900,6 +961,10 @@ def test_apply_returning_the_wrong_number_of_rows_is_refused() -> None:
 
 
 def test_a_block_scoped_apply_sees_only_the_rows_the_walk_emits() -> None:
+    # 中文说明
+    # ``apply_scope="block"`` 能把逐根价格柱重拟合的成本控制在可承受范围内，因此其计算结果必须完全一致。
+    #
+    # 前缀形式的成本随序列长度呈平方增长：每根价格柱重新拟合一次时，``apply`` 共需处理 ``n(n+1)/2`` 行，最终只保留 ``n`` 行。如果模型某一行的取值仅取决于该行与参数，就无须做这些额外计算。两种形式必须在每一行都给出相同值，替换才只影响成本、不会改变行为。
     """``apply_scope="block"`` is what makes a per-bar refit affordable, so it has to be exact.
 
     The prefix form is quadratic in the length of the series: at one refit per bar it asks
@@ -968,6 +1033,8 @@ def test_a_multi_column_feature_keeps_its_columns_in_order() -> None:
 
 
 def test_a_fitted_hidden_markov_model_walks_forward_without_reading_its_future() -> None:
+    # 中文说明
+    # 实际组合：在重拟合计划下使用 fit_hmm_kmeans_init 和 filtered_state_probs。
     """The real shape: fit_hmm_kmeans_init plus filtered_state_probs under the schedule."""
     rng = np.random.default_rng(7)
     X = np.concatenate([rng.normal(0.0, 0.5, size=(150, 1)), rng.normal(0.0, 2.5, size=(150, 1))])
@@ -990,6 +1057,8 @@ def test_a_fitted_hidden_markov_model_walks_forward_without_reading_its_future()
 
 
 def test_no_parameters_are_estimated_past_the_freeze_point() -> None:
+    # 中文说明
+    # 留出期规则：留出期开始前最后一次得到的估计值应用于整个留出期。
     """The holdout rule: the last estimate before it opens speaks for all of it."""
     fitted_on: list[int] = []
 
@@ -1008,7 +1077,7 @@ def test_no_parameters_are_estimated_past_the_freeze_point() -> None:
         n_features=1,
     )
     assert fitted_on == [20, 30, 40]
-    # Rows 40 onwards all carry the estimate made from the first 40 observations.
+    # 从第 40 行起，各行携带的都是用最初 40 个观测得到的估计值。
     assert out[40, 0] == pytest.approx(X[:40, 0].mean())
     assert out[59, 0] == pytest.approx(X[:40, 0].mean())
     assert np.isfinite(out[20:]).all()
@@ -1038,18 +1107,15 @@ def test_freezing_does_not_change_the_values_before_the_freeze_point() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The time axis
+# 时间轴
 # ---------------------------------------------------------------------------
 #
-# Everything above this line is about WHEN the model is refitted. These are about whether the
-# rows it walks are in time order at all. Until the guard they were not checked anywhere: the
-# function receives a bare float array, so an unsorted frame and two entities concatenated both
-# read as one well-formed series, produce a feature fitted on scrambled history, and raise
-# nothing. Six case studies' stage-04 notebooks sorted correctly and that discipline was the
-# only thing enforcing it.
+# 上述测试关注模型*何时*重新拟合，这里的测试则检查它遍历的行是否按时间排列。添加校验前，没有任何地方会检查这一点：函数接收的是纯浮点数组，因此无序的数据框和将两个实体的历史数据首尾相接的数组，看起来都是格式正常的单一序列。函数会根据打乱的历史拟合出特征，也不会报错。六个案例的第 04 阶段笔记本恰好都正确排序，过去完全靠这种使用约定保证结果。
 
 
 def _walk_over(timestamps) -> np.ndarray:
+    # 中文说明
+    # 对带有给定时间轴的 40 行序列执行滚动计算，无论传入的顺序如何。
     """Walk a 40-row series carrying the given time axis, whatever order it is in."""
     return walk_forward_feature(
         np.arange(len(timestamps), dtype=float).reshape(-1, 1),
@@ -1070,6 +1136,8 @@ def test_a_walk_in_time_order_is_accepted() -> None:
 
 
 def test_an_unsorted_series_is_refused() -> None:
+    # 中文说明
+    # 把数据框的行打乱：每一行都还在，但“它之前的行”已失去时间上的意义。
     """A shuffled frame: the rows are all there, and 'the rows before it' means nothing."""
     days = pl.date_range(date(2020, 1, 1), date(2020, 2, 9), eager=True).to_numpy()
     shuffled = days.copy()
@@ -1079,6 +1147,8 @@ def test_an_unsorted_series_is_refused() -> None:
 
 
 def test_two_entities_concatenated_are_refused() -> None:
+    # 中文说明
+    # 缺少 ``partition_by`` 导致的错误：一次调用中混入了两只证券的历史。
     """The failure a missing ``partition_by`` produces: one call, two securities' histories."""
     one = pl.date_range(date(2020, 1, 1), date(2020, 1, 20), eager=True).to_numpy()
     both = np.concatenate([one, one])
@@ -1087,6 +1157,8 @@ def test_two_entities_concatenated_are_refused() -> None:
 
 
 def test_a_repeated_timestamp_is_refused() -> None:
+    # 中文说明
+    # 如果调度器无法确定两行的先后顺序，它也无法在这两行之间划清拟合与输出的界线。
     """Two rows the schedule cannot order are two rows it cannot separate fit from emit on."""
     days = pl.date_range(date(2020, 1, 1), date(2020, 2, 9), eager=True).to_numpy()
     days[20] = days[19]
@@ -1108,6 +1180,8 @@ def test_a_time_axis_of_the_wrong_length_is_refused() -> None:
 
 
 def test_the_guard_refuses_before_the_first_fit_runs() -> None:
+    # 中文说明
+    # 原子性：不进行任何估计，因此被拒绝的滚动计算不会留下部分状态。
     """Atomicity: nothing is estimated, so a refused walk leaves no partial state behind."""
     fitted: list[int] = []
 
@@ -1134,6 +1208,8 @@ def test_a_polars_series_and_a_numpy_array_are_read_the_same_way() -> None:
 
 
 def test_a_series_too_short_to_compare_is_accepted() -> None:
+    # 中文说明
+    # 只有一行时不可能发生乱序，对这一行执行滚动计算会得到空结果，不应报错。
     """One row cannot be out of order, and a walk over it is empty rather than an error."""
     out = walk_forward_feature(
         np.zeros((1, 1)),
@@ -1148,17 +1224,15 @@ def test_a_series_too_short_to_compare_is_accepted() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The ARIMA filter
+# ARIMA 滤波器
 # ---------------------------------------------------------------------------
 #
-# `arima_one_step_forecast` wraps the one statsmodels call that filters a series under
-# parameters fitted elsewhere. These check the property the shared layer exists for - no
-# emitted value depends on a row at or after the timestamp it is emitted for - rather than
-# the spelling of the call, and they pin the equivalence that lets a notebook adopt the
-# helper without its values moving.
+# `arima_one_step_forecast` 封装了一个 statsmodels 调用，使用在别处拟合的参数对序列进行滤波。这些测试直接验证公共层要保证的性质：为某一时间戳输出的值不能依赖该时刻或之后的任何行。它们还确认公共实现与笔记本原有实现等价，因此笔记本改用辅助函数后，各个取值都应保持不变。具体的调用写法并非检验目标。
 
 
 def _arma_series(n: int = 240, seed: int = 0) -> np.ndarray:
+    # 中文说明
+    # 构造具有充分结构的 ARMA(1,1) 序列，以便 (1, 0, 1) 拟合能够收敛。
     """An ARMA(1,1) series with enough structure for a (1, 0, 1) fit to converge."""
     rng = np.random.default_rng(seed)
     eps = rng.standard_normal(n)
@@ -1184,6 +1258,8 @@ def test_the_arima_filter_returns_one_value_per_row_of_the_prefix() -> None:
 
 
 def test_deleting_later_observations_does_not_move_an_earlier_arima_forecast() -> None:
+    # 中文说明
+    # 直接检验因果性，而不能仅凭关键字的名字推断它成立。
     """The causality property, measured rather than taken from the keyword's name."""
     y = _arma_series()
     fitted = _arma_fit(y[:120])
@@ -1193,6 +1269,8 @@ def test_deleting_later_observations_does_not_move_an_earlier_arima_forecast() -
 
 
 def test_the_arima_filter_matches_the_call_the_notebooks_made_by_hand() -> None:
+    # 中文说明
+    # 改用辅助函数后，每个值都必须保持不变，否则这次迁移就改变了模型。
     """Adopting the helper must not move a value, or the migration is a model change."""
     y = _arma_series()
     fitted = _arma_fit(y[:120])
@@ -1216,6 +1294,10 @@ def test_a_multi_column_prefix_is_refused() -> None:
 
 
 class _ReestimatingResult:
+    # 中文说明
+    # 这个结果对象的 ``apply`` 会重新估计参数，对应 ``refit=True`` 的行为。
+    #
+    # 人工构造这种情况：目前，statsmodels 在 ``refit=False`` 时不会重新估计参数，这项防护是为了应对将来默认行为改变的可能性。
     """A results object whose ``apply`` re-estimates, which is what ``refit=True`` does.
 
     Constructed rather than provoked: statsmodels does not re-estimate under
@@ -1236,6 +1318,8 @@ def test_a_filter_that_re_estimated_is_refused() -> None:
 
 
 def test_the_arima_filter_walks_forward_without_reading_its_future() -> None:
+    # 中文说明
+    # 通过测试框架做端到端检验：每块的值都来自更早的一次拟合。
     """End to end through the harness: every block's values come from an earlier fit."""
     y = _arma_series(n=300)
     values = walk_forward_feature(
@@ -1263,11 +1347,13 @@ def test_the_arima_filter_walks_forward_without_reading_its_future() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The Wasserstein regime estimator.
+# Wasserstein 状态估计器。
 # ---------------------------------------------------------------------------
 
 
 def test_lift_stream_advances_by_the_window_less_the_overlap() -> None:
+    # 中文说明
+    # 相邻窗口共享 `overlap` 个观测，末尾不完整的窗口予以丢弃。
     """Windows share `overlap` observations, and a trailing partial window is dropped."""
     returns = np.arange(100, dtype=float)
     lifted = lift_stream(returns, window_len=21, overlap=5)
@@ -1277,13 +1363,14 @@ def test_lift_stream_advances_by_the_window_less_the_overlap() -> None:
     assert np.array_equal(lifted.starts, np.arange(0, lifted.segments.shape[0] * 16, 16))
     assert np.array_equal(lifted.segments[0], returns[:21])
     assert np.array_equal(lifted.segments[1], returns[16:37])
-    # 100 observations hold five complete windows opening at 0, 16, 32, 48 and 64; the sixth
-    # would open at 80 and run to 101.
+    # 100 个观测容得下五个完整窗口，起点分别为 0、16、32、48 和 64。第六个窗口将从 80 开始，一直延伸至 101。
     assert lifted.segments.shape[0] == 5
     assert np.array_equal(lifted.sorted_segments, np.sort(lifted.segments, axis=1))
 
 
 def test_the_wasserstein_distance_between_a_sample_and_its_shift_is_the_shift() -> None:
+    # 中文说明
+    # 等样本量的一维（1D）样本按秩匹配，因此若两者仅相差一次平移，运输距离就等于平移幅度。
     """Equal-sized 1D samples match by rank, so a pure translation costs exactly the shift."""
     rng = np.random.default_rng(0)
     a = np.sort(rng.normal(size=64))
@@ -1293,6 +1380,10 @@ def test_the_wasserstein_distance_between_a_sample_and_its_shift_is_the_shift() 
 
 
 def test_the_barycenter_is_taken_rank_by_rank() -> None:
+    # 中文说明
+    # 逐个秩计算，分别检验 ``p=1`` 取中位数、``p=2`` 取均值。
+    #
+    # 让成员之间的间距不对称，使两种结果不同：秩 0 的值为 0、10 和 50，中位数为 10，均值为 20。如果成员等距，那么即使某个实现始终取均值，也可能通过两项断言。
     """Rank by rank, and the median at ``p=1`` against the mean at ``p=2``.
 
     The members are spaced asymmetrically so the two disagree: rank 0 draws from 0, 10 and
@@ -1302,12 +1393,17 @@ def test_the_barycenter_is_taken_rank_by_rank() -> None:
     members = np.array([[0.0, 1.0, 2.0], [10.0, 11.0, 12.0], [50.0, 51.0, 52.0]])
     assert np.array_equal(wasserstein_barycenter_1d(members, p=1.0), [10.0, 11.0, 12.0])
     assert np.array_equal(wasserstein_barycenter_1d(members, p=2.0), [20.0, 21.0, 22.0])
-    # Each output atom is built from one rank of the members, so the result is a
-    # distribution and not a pooled average of the nine numbers, which is 21.0.
+    # 输出分布的每个原子都取自各成员的同一个秩，因此结果仍是一个分布。如果把这九个数混在一起取均值，则只有一个数 21.0。
     assert wasserstein_barycenter_1d(members, p=2.0)[0] != pytest.approx(members.mean())
 
 
 def test_a_restart_is_scored_against_the_centroids_it_returns() -> None:
+    # 中文说明
+    # 每次重启用于计算得分的簇分配过程，应在最后一次更新质心之后执行。
+    #
+    # 过去的次序正好相反：循环根据最后一轮开始时分配出的 `dists` 和 `labels` 评分，返回的质心却是这一轮随后更新得到的。若某次重启正常收敛，这没有影响，因为退出时的更新使质心移动的距离小于 `atol`。但如果因 `max_iter` 停止，标签仍对应未被返回的旧质心，簇内离差也描述同一组旧质心，结果可能选错最佳重启。
+    #
+    # 设置 `max_iter=1` 会让每次重启都以这种方式停止。再提供一团没有明显结构的数据，每次更新都可改变分组，避免分组立即稳定。在旧实现中，这些标签与最终返回的质心并不一致。
     """The assignment pass that scores a restart runs after its last centroid update.
 
     It used to run before: the loop scored `dists` and `labels` from the pass at the top of
@@ -1335,11 +1431,10 @@ def test_a_restart_is_scored_against_the_centroids_it_returns() -> None:
 
 
 def test_wasserstein_kmeans_separates_two_distributions_and_is_reproducible() -> None:
+    # 中文说明
+    # 两团间隔明显的数据应被划为两簇，使用同一随机种子时结果也应相同。
     """Two well-separated blobs come back as two clusters, identically on the same seed."""
-    # Same mean, so the two are told apart by their spread and not by their level, which is
-    # what the feature claims. The gap is wide because a narrow one is genuinely ambiguous: at
-    # 0.5 against 4.0 one draw of sixteen from the wide blob is calmer than the calm ones and
-    # clusters with them, which is the estimator being right about that window.
+    # 两团数据的均值相同，正如该特征所声称的，它依据离散程度而非水平加以区分。这里有意把离散程度拉开，因为差距较小时归类确实会有歧义：当两者取 0.5 和 4.0 时，从较分散的一团中曾抽到一组十六个观测，波动甚至小于平稳的那一组，因而被划入平稳簇。就那个窗口本身而言，估计器的判断是正确的。
     rng = np.random.default_rng(7)
     calm = rng.normal(0.0, 0.2, size=(30, 16))
     turbulent = rng.normal(0.0, 10.0, size=(30, 16))

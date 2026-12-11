@@ -105,7 +105,7 @@ CONFIG = {
         "vector_size": 100,
         "window": 5,
         "min_count": 3,
-        "sg": 1,  # 1 = Skip-gram, 0 = CBOW
+        "sg": 1,  # 1 表示使用 Skip-gram，0 表示使用 CBOW
         "negative": 10,  # 负采样
         "workers": 1,  # 设为 1 以保证可复现性（workers > 1 时结果具有不确定性）
         "epochs": 20,

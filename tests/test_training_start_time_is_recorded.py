@@ -1,21 +1,11 @@
 # 中文说明
-# 注册训练运行时会记录开始时间。
+# 已登记的训练运行会记录这次运行何时开始。
 #
-# 训练运行要在拟合前注册，因为必须先有训练标识，才能在该标识下写入数据。
-# `elapsed_s` 则在拟合后由 `record_training_cost` 填入。
-# 过去，在这两个时点之间，记录行完全看不出运行状态：研究流程中的调用方从未传入
-# `started_at`，因此无法区分仍在进行的运行
-# 和已经卡住的运行。
+# 训练运行要在拟合前登记，因为必须先有训练标识，才能在该标识下写入数据。`elapsed_s` 则在拟合后由 `record_training_cost` 填入。过去，在这两个时点之间，记录行完全看不出运行状态：研究流程中的调用方从未传入 `started_at`，因此无法区分仍在进行的运行和已经卡住的运行。
 #
-# 这确实发生过。`nasdaq100_microstructure` 的 `06_linear` 以单核 100% 的占用率运行了
-# 7h23m，但注册表无法回答“它还在正常运行吗？”这个问题：其中有十三行的
-# `started_at` 和 `elapsed_s` 均为 NULL。实际上，26 次分折拟合已完成 24 次，
-# 运行卡在了一组 `liblinear` L1 配置上。只有查看各折产物的文件修改时间，
-# 才能还原这一进度。
+# 这确实发生过。`nasdaq100_microstructure` 的 `06_linear` 以单核 100% 的占用率运行了 7h23m，但注册表无法回答“它还在正常运行吗？”这个问题：其中有十三行的 `started_at` 和 `elapsed_s` 均为 NULL。实际上，26 次分折拟合已完成 24 次，运行卡在了一组 `liblinear` L1 配置上。只有查看各折产物的文件修改时间，才能还原这一进度。
 #
-# `started_at` 是表中的一列，不属于训练规格，因此记录它不会改变任何训练
-# 哈希值。本文件的测试验证的就是这一点：如果一项可观测性改动导致整套训练记录
-# 都要重新估算成本，它就不再只是可观测性改动。
+# `started_at` 是表中的一列，不属于训练规格，因此记录它不会改变任何训练哈希值。本文件的测试验证的就是这一点：如果一项改动改变了整套训练记录的标识，使已有结果失去关联，它就不再只是可观测性改动。
 """A registered training run records when work on it began.
 
 A training run is registered before it is fitted, because the identity has to exist before
@@ -63,7 +53,7 @@ def _row(study: Study, training_hash: str) -> tuple:
 
 def test_a_registered_run_records_a_start_time_without_being_asked(tmp_path: Path) -> None:
     # 中文说明
-    # 开始时间有默认值，因此即使调用方忘记传入，也能从记录行看出拟合何时开始。
+    # 开始时间有默认值，因此即使调用方忘记传入，登记的记录中也会留下开始时间。
     """Defaulted, so a caller that forgets still leaves a legible row."""
     study = _study(tmp_path)
     before = datetime.now(UTC)

@@ -681,7 +681,7 @@ print(
 rng_zoo = np.random.default_rng(123)
 factor_signals_zoo = rng_zoo.standard_normal((n_periods_zoo, n_assets_zoo, n_factors_zoo))
 
-# Returns = base noise + contribution from true factors only
+# 收益率 = 基础噪声 + 仅来自真实因子的贡献
 base_returns = rng_zoo.standard_normal((n_periods_zoo, n_assets_zoo)) * 0.02
 true_signal = factor_signals_zoo[:, :, :n_true].sum(axis=2) * true_ic * 0.01
 forward_returns_zoo = base_returns + true_signal

@@ -625,8 +625,8 @@ def nearest_stress_lag(
         nearest_stress = min(
             stress_dates, key=lambda stress_date: abs((alert_date - stress_date).days)
         )
-        # Signed: positive => stress occurred AFTER alert (detector led);
-        # negative => alert fired AFTER stress started (detector lagged).
+        # 保留符号：正值 => 市场动荡期在告警之后开始（检测器领先）；
+        # 负值 => 告警在市场动荡期开始后触发（检测器滞后）。
         lags.append((nearest_stress - alert_date).days)
     return float(np.median(lags)) if lags else None
 

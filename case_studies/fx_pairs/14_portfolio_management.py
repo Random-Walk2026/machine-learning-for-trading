@@ -302,7 +302,7 @@ if any(result.registry_record()["stage"] != "signal" for result in baseline_resu
 # 候选集一经写入便封存。因此成员变化时，运行必须声明取代哪个批次，不能覆盖旧集合。选出这十个配置的排名本身就是已经发布的对象，后来的读者应能查到作出选择时的集合，而不只是现在的集合。
 
 # %% tags=["results"]
-# 有两个参数名都可以设置这个宽度。`TOP_N_CONFIGS` 是本笔记本早已有的参数；`TOP_N_PREDICTIONS` 是后来其他配置笔记本统一接受的覆盖参数。此前这里仅在上方缩减检查中读取后者，导致启动器即便传入它，运行虽然用自己的总体名发布，却仍按声明的原始宽度扫描，还没有 `Passed unknown parameter` 行可显示实际覆盖值。现在两个名称都能设置宽度；若两者同时传入不同值，直接报错。
+# 有两个参数名都可以设置这个宽度。`TOP_N_CONFIGS` 是本笔记本早已有的参数；`TOP_N_PREDICTIONS` 是后来其他配置笔记本统一接受的覆盖参数。此前这里仅在上方缩减检查中读取后者，导致启动器即便传入它，运行虽然用自己的总体名发布，却仍按声明的原始宽度扫描，连 `Passed unknown parameter` 这样的未知参数提示也没有。现在两个名称都能设置宽度；若两者同时传入不同值，直接报错。
 if TOP_N_CONFIGS and TOP_N_PREDICTIONS is not None and TOP_N_CONFIGS != TOP_N_PREDICTIONS:
     raise ValueError(
         f"TOP_N_CONFIGS={TOP_N_CONFIGS} and TOP_N_PREDICTIONS={TOP_N_PREDICTIONS} both set the "

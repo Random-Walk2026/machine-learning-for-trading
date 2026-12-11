@@ -373,12 +373,9 @@ def test_availability_is_the_last_filing_when_every_manager_holds_equity() -> No
 
 def _multi_quarter_13f_artifact() -> bool:
     # 中文说明
-    # 至少需要两个季度；单季度情形不在本测试范围内。
+    # 至少需要两个季度。单季度情形不在本测试范围内。
     #
-    # 这里的缺陷在于，*显示*区间限制了多季度数据文件实际参与计算的范围。
-    # 用 `--num-filings 1` 构建的有效数据文件会正确进入笔记本的单季度分支，
-    # 因此“已添加动量特征”这一断言理应失败。要判断是否跳过测试，
-    # 就必须读取数据文件，不能只检查文件是否存在。
+    # 本测试针对的缺陷是，*显示*区间缩小了多季度数据文件实际参与计算的范围。用 `--num-filings 1` 构建的有效数据文件会正确进入笔记本的单季度分支，此时检查输出中是否出现“Added momentum features”的断言理应失败。因此，判断是否跳过测试时必须读取数据文件的内容，仅检查文件是否存在并不足够。
     """Two quarters at least: one is the case this test is not about.
 
     The defect is a *display* horizon narrowing a multi-quarter artifact. A valid artifact

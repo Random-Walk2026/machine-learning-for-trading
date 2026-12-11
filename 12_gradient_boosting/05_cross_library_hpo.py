@@ -101,7 +101,7 @@ optuna.logging.set_verbosity(optuna.logging.WARNING)
 N_TRIALS = 50
 N_WARMUP_TRIALS = 5
 EARLY_STOPPING_ROUNDS = 50
-# 0 = all libraries, 1-3 = first N only
+# 0 = 所有库，1-3 = 仅前 N 个库
 N_LIBRARIES = 0
 SEED = 42
 

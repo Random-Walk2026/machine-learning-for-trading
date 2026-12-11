@@ -385,15 +385,14 @@ def generate_cv_splits(
     # 参数
     # ----------
     # dataset : pl.DataFrame 或 pd.DataFrame
-    #     包含日期或时间戳列的数据集。仅用于提取不重复的
-    #     时间戳，无需使用完整的面板数据行。
+    #     包含日期或时间戳列的数据集。仅用于提取不重复的时间戳，无需使用完整的面板数据行。
     # case_study_id : str，可选
     #     案例研究标识符，用于定位 setup.yaml。
     # setup_path : Path，可选
     #     setup.yaml 的显式路径，优先于 case_study_id。
     # label_buffer : str，默认值为 "0D"
-    #     train_end 与 val_start 之间的间隔，长度与标签期限一致。
-    #     具体取值由训练所用的标签决定（例如 fwd_ret_21d 对应 "21D"）。
+    #     train_end 与 val_start 之间的间隔，按标签期限设定。
+    #     具体取值取决于训练所用的标签（例如 fwd_ret_21d 对应 "21D"）。
     # outcome_horizon : str，可选
     #     未来结果的观察期限，用于确保验证标签的终点在留出集开始之前。该期限可能
     #     短于训练集与验证集之间出于审慎考虑而设置的缓冲期。
@@ -414,9 +413,9 @@ def generate_cv_splits(
     #
     #     仅在确实需要按上述顺序取某个位置时才使用索引。要找出“最近的一折”
     #     和“留出集之前的全部可用历史数据”，请分别调用
-    #     :func:`most_recent_split` 和 :func:`earliest_train_start`。它们读取的是
-    #     日期边界，而非列表位置，因此无论列表如何排序，都能得到正确结果。
-    #     此前排序方式改变时，这两个函数的行为也没有改变。
+    #     :func:`most_recent_split` 和 :func:`earliest_train_start`。它们根据日期边界取值，
+    #     因此无论列表如何排序，都能得到正确结果。此前排序方式改变时，
+    #     这两个函数的行为也没有改变。
     """Generate walk-forward date splits from evaluation config.
 
     Delegates to ml4t-diagnostic's ``WalkForwardCV`` for calendar-aware

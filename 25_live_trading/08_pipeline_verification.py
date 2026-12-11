@@ -64,7 +64,7 @@ from ml4t.live.wrappers import ThreadSafeBrokerWrapper
 
 from utils.reproducibility import set_global_seeds
 
-# force=True is deliberate: an imported library may already have attached a root handler, and
+# 这里特意设置 force=True，因为导入的库可能已经为根日志记录器添加了处理器。
 # 若无该设置，basicConfig 会悄然不执行配置，因此笔记本的日志行不会显示。
 logging.basicConfig(
     level=logging.INFO,

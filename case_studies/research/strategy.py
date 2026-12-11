@@ -133,7 +133,7 @@ def apply_state_transition_policy(
         # 中文说明
         # 在声明指定的时刻标记重置。
         #
-        # 若这一时刻落在权重网格上，只需标记对应记录。若没有落在网格上（例如权重表相对观测网格经过抽稀），则在那个准确时刻插入一条零权重记录，对此前实际持有的头寸执行清仓。如果将标记顺延到下一条权重记录，旧状态就会跨过边界，并且平仓与正常调仓会挤在同一根行情柱上，在风险敞口没有变化的情况下额外付出一轮往返交易成本。
+        # 如果该时刻落在权重网格上，只需标记对应记录。如果权重表相对于观测网格经过抽稀，重置时刻可能落在权重网格之外。这时要在该时刻插入一条零权重记录，并在记录中标明此前生效的头寸。如果将标记顺延到下一条权重记录，旧状态就会延续到边界之后，平仓也会与同一根行情柱上的常规调仓合并，导致风险敞口没有变化，却付出了一次往返交易的成本。
         """Mark a declared reset at the moment it is declared for.
 
         If the moment is on the weight grid, marking the row is enough. If it is not - which
@@ -455,11 +455,11 @@ class Strategy:
 
     def _require_validation_calibrated_widths(self, spec: dict[str, Any]) -> None:
         # 中文说明
-        # 如果共形方法在留出集上使用的区间宽度没有用验证集残差校准，就拒绝运行。
+        # 如果留出集使用的共形区间宽度未经验证集残差校准，就拒绝运行。
         #
-        # 共形配置方法依据区间宽度确定仓位，而宽度取决于当初用于校准的残差分位数。用留出集自身的残差校准，相当于用正在接受评估的结果来定仓。这恰恰是留出集必须避免的情况。
+        # 共形分配器按区间宽度确定仓位，区间宽度就是用于校准的残差的一个分位数。若用留出集自身的残差校准，就等于用正在评估的结果决定仓位，而留出集评估必须避免这种信息泄漏。
         #
-        # 不能只看产物是否缺失，因为缺失时不会自然地安全退出。如果找不到文件，``load_conformal_widths`` 会根据传给它的预测集合自动生成宽度。因此，尚未写入宽度的留出集会悄然用自身数据校准。``compute_holdout_conformal_widths`` 在写出的记录上标记 ``fold_id = -1``。这是区分“取自验证集残差”和“取自留出集自己的残差”的唯一标记，所以要检查这个标记，而不能仅检查文件是否存在。
+        # 之所以需要这项检查，是因为缺少宽度文件时，运行仍会继续。找不到文件时，``load_conformal_widths`` 会根据传入的预测集自动生成宽度。因此，如果事先没有写入供留出集使用的宽度，程序就会悄然用留出集自身的数据校准。``compute_holdout_conformal_widths`` 会在写出的记录中标注 ``fold_id = -1``。这是区分宽度取自验证集残差还是留出集自身残差的唯一标记，因此必须检查该标记，仅确认文件存在并不足够。
         """Refuse a conformal holdout whose widths were not calibrated on validation residuals.
 
         A conformal allocator sizes by an interval width, and a width is a quantile of the

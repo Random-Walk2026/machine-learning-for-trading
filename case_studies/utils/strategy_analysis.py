@@ -62,7 +62,7 @@ LABEL_RESTRICTIONS: dict[str, frozenset[str]] = {
 }
 
 
-# 逐案例固定标准股票池。将 case_study 映射到 strategy.signal.universe_filter 的值，只有该范围内的配置可作为登记的第 1 名。sp500_options 只交易流动性好的子集（半价差最低的五分之一），因为全股票池的期权往返价差会耗尽方差风险溢价优势。因此全股票池记录不参加第 1 名筛选，只保留给第 18 章 htm_cost_cascade 作比较，不能用作部署策略。若不固定，标准扫描登记的全股票池配置回测（例如 2026-05-31 推出的 L1 网格）就可能按原始夏普比率挤入首位，使流动性子集的留出沿革失去对应配置。这里是唯一的定义；留出选择通过 :func:`selectable_validation_candidates` 应用它，无须重复编写过滤条件。
+# 为每个案例固定标准交易范围：将 case_study 映射到 strategy.signal.universe_filter 的指定值，只有采用该值的配置才有资格登记为第 1 名。sp500_options 只交易流动性较好的期权子集（半价差处于最低五分位组的期权）。在全体期权上交易时，往返交易的价差成本会耗尽方差风险溢价带来的优势，因此第 1 名的筛选排除使用全体期权的记录（完整期权范围仅保留用于第 18 章的 htm_cost_cascade 比较，绝不作为实际部署的策略配置）。若不固定这一条件，标准参数扫描（例如 2026-05-31 推出的 L1 网格）所登记的、基于完整期权范围的资金配置回测就可能凭原始夏普比率入选第 1 名，使基于流动性子集的留出回测失去对应的验证配置。此处是该条件的唯一定义。留出阶段通过 :func:`selectable_validation_candidates` 应用它，无须重复编写筛选条件。
 #
 # nasdaq100_microstructure 在另一个股票池上也采用相同安排。它的 ``setup.yaml`` 声明 ``backtest.sweep.universe_filter: cost_feasible``，并注明“全股票池变体不参与标准第 1 名／候选组／DSR 筛选，只在 17_costs.py 的全量与筛选后结果比较中出现”。此前并无机制执行它：扫描的第 2 遍会登记全股票池参照组，使 ``17_costs`` 可以评估筛选对成本的影响，而解析器却把它们和筛选后记录一起按原始夏普排序。此条目使配置声明真正生效。
 #
@@ -368,9 +368,9 @@ def registered_holdout_generations(case_dir: str | Path) -> list[dict[str, Any]]
 @dataclass(frozen=True)
 class HoldoutGenerationsToRetire:
     # 中文说明
-    # 按照规则，把一次留出运行在本窗口发现的已有记录分成三组。
+    # 一次留出运行在其窗口上查到的已有登记记录分为三组。
     #
-    # 必须分开，因为三组适用规则不同。被替换的代码只能看到第一组：它按 ``refitted`` 过滤已登记代次，于是没有真正重拟合的行既不会触发拒绝，也不会进入后续删除。没有任何环节负责其处理。2026-08-30 手动删除 `us_firm_characteristics` 一条过时记录时便已注明：下一个走到此阶段的案例仍会悄悄累积同样的第二代记录。
+    # 之所以要分组，是因为各组适用的规则不同。旧代码只处理第一组：它按 ``refitted`` 筛选已登记的代次，因此凡是未被判定为重拟合的记录，都不会触发拒绝，也不会进入随后的删除步骤。没有任何环节负责移除这类记录。2026-08-30 手动删除 `us_firm_characteristics` 的一条过时记录时，留下的说明就指出了这一点：下一个执行到这个阶段的案例同样会多出第二代记录，而整个流程依旧不会给出提示。
     """What a holdout run finds already registered against its window, in three buckets.
 
     Splitting them is the point. The rule that governs each is different, and the code this
@@ -615,13 +615,13 @@ def _refit_comparable(training_spec_json: str | None) -> dict | None:
 
 def is_refit_of(holdout_spec_json: str | None, validation_spec_json: str | None) -> bool:
     # 中文说明
-    # 若留出训练确为验证运行自身配置的重拟合，返回 True。
+    # 当留出训练运行确实使用验证运行自身的配置重新拟合时，返回 True。
     #
-    # SQL 可按家族、配置名称、标签及检查点过滤，但它们不足以确定配置。这四者只是一个*名称*，可跨多个代次复用：特征变更后重拟合，新的运行仍会携带与旧运行相同的四个字段。当前登记库实测，fx_pairs 有 144 个配置组跨越多个特征产物代次，etfs 有 10 个。因此只对这两个案例应用粗过滤，就可能取回基于已不再发布的特征拟合的留出结果，再误报为所选配置的结果。
+    # SQL 查询可以按模型家族、配置名、标签和检查点筛选，但这四项不足以唯一确定配置。它们构成一个可跨代复用的*名称*：研究所用的特征改变后再重新拟合，新旧运行的这四项取值仍然相同。对当前登记库的统计显示，fx_pairs 有 144 个配置组横跨多个特征产物代次，etfs 有 10 个。因此，在这两个案例中，若仅凭上述四项粗筛，就可能查到用该研究已不再发布的特征拟合的留出结果，并将其误报为所选策略配置的结果。
     #
-    # 对照完整规格可堵住此缺口。特征产物摘要能识别过时代次，但比较不局限于它，模型超参数、特征名、任务与抽样也须一致。任何一项不同，就不再是所选配置的重拟合。
+    # 比较训练规格可以堵住这个缺口。特征产物摘要能识别过时的代次，但检查还涵盖模型超参数、特征名称、任务和抽样方式。这些内容都必须一致，因为其中任何一项有别，留出运行就不再是对所选配置的重拟合。
     #
-    # 如未记录规格，返回 False。无法证明属于重拟合时，不能在留出沿革中靠猜测接受。
+    # 运行没有登记训练规格时，返回 False。此时无法证明它是一次重拟合，认定留出结果的来源不能靠假设。
     """True when a holdout training run is the validation run's own configuration refitted.
 
     Family, configuration name, label and checkpoint are what the queries can filter on in
@@ -1135,7 +1135,7 @@ def selectable_validation_candidates(
         if universe_pin:
             val_sql += " AND json_extract(b.spec_json, '$.strategy.signal.universe_filter') = ?"
             params += (universe_pin,)
-        # 同分规则：若多行夏普完全一样，例如等权基准的等权选择和在仓位配置阶段重新运行、经济含义相同的 equal_weight，且它们共用预测，则优先纯信号规格（没有配置块）。留出从这一规格重放，所以标准沿革能与自己的留出结果配对。最后以 ``backtest_hash`` 作键确保顺序确定。
+        # 同分处理：若多行的夏普比率完全相同，优先选择纯信号规格（无仓位配置块）。例如，等权基准的等权选择与仓位配置阶段的 equal_weight 重跑使用同一组预测，两者在经济上等价。留出回测按这一纯信号规格重放，因此标准配置沿革的验证结果可与其留出结果合并分析。最后以 ``backtest_hash`` 为排序键，使排序结果确定。
         val_sql += (
             " ORDER BY bm.sharpe DESC,"
             " (json_extract(b.spec_json, '$.strategy.allocation') IS NULL) DESC,"
@@ -1172,7 +1172,7 @@ def selectable_validation_candidates(
             continue
         candidates = [row for row in candidates if row[key] in published]
 
-    # 这里处理扫描实测并明确拒绝的预测。上方 `full_coverage_prediction_sql` 能用 SQL 执行的门槛按决策日数计，同一家族即使只有一半股票每天得到评分，也能在天数上打平覆盖整个股票池的家族。实际扫描则按特征面板提供的范围衡量每个成员，排除覆盖不足者。在它把结果写入登记库前，解析器采用的标准较宽。2026-09-13 在 nasdaq100_microstructure 实测，固定标签后竟选中覆盖率仅 67.4%、IC 为 -0.00125 的预测集，扫描阶段早已停止对它回测。
+    # 这里处理扫描实际测量后因覆盖不足而拒绝的预测集。上面的 `full_coverage_prediction_sql` 是这条查询能表达的门槛，它只统计决策日数。即使某个模型家族每天只给标的池中的一半标的评分，它的决策日数也能与覆盖全部标的的家族持平，从而与它们一同参与排名。扫描则逐一对照提供给每个成员的特征面板，剔除覆盖不足的成员。在扫描开始记录这一结果之前，两项规则给出的结果有出入，解析器采用的标准较宽。2026-09-13 在 nasdaq100_microstructure 上实测发现，固定标签后选中的预测集覆盖率为 67.4%，IC 为 -0.00125，而扫描早已停止对它进行回测。
     #
     # 只排除扫描*明确记录*为覆盖不足的成员。从未测量的成员没有记录，维持原状。因此，记录机制出现之前执行扫描的旧登记库仍保留原有候选池，这种库不会仅因没有测量记录便被整个清空。
     refused = predictions_the_sweep_refused(case_dir)
@@ -1418,7 +1418,7 @@ def resolve_canonical_rank1_lineage(
     from utils.paths import get_case_study_dir
 
     db_path = get_case_study_dir(case_study) / "run_log" / "registry.db"
-    # `labels` 会覆盖而非叠加模块级限制。预览使用 PREVIEW_LABELS 缩窄自己的候选池，旧解析器只知道模块级限制，可能选择候选池已排除标签的配置。如此一来，笔记本会误报已选配置在池内缺失。默认采用声明的限制，适合所有标准运行。候选池来自 `selectable_validation_candidates`，这是唯一排名路径，因此不同调用不会各说一个赢家。
+    # `labels` 会覆盖模块级限制。预览运行用 PREVIEW_LABELS 缩小候选池，旧解析器却不知道这项限制，因此可能在候选池排除的标签上选定配置。这样选出的配置确实不在池中，笔记本便报告找不到它。默认采用已声明的限制，适用于所有标准运行。候选池由 `selectable_validation_candidates` 提供，所有调用共用这一排名，因此为唯一一次留出评估选定的配置是一致的。
     candidates = selectable_validation_candidates(case_study, admitted=admitted, labels=labels)
     val = candidates[0]
     # 候选范围已按最终顺序排列，包括在共同时间戳上的重排，所以直接读取第 1 名，无须重算。只有运行重排时才填入 `comparison_sharpe`，它是各候选都能估值的时间戳上的夏普，也是唯一可用于横向比较的夏普。
@@ -1882,7 +1882,7 @@ def plot_sharpe_waterfall(
     ci_hi: dict[str, float] | None = None,
 ) -> plt.Figure:
     # 中文说明
-    # 绘制锁定配置沿革的阶段图：信号 → 仓位配置 → 成本 → 风险。
+    # 锁定配置沿革的瀑布图：信号 → 仓位配置 → 成本 → 风险。
     #
     # 参数
     # ----------
@@ -1890,7 +1890,7 @@ def plot_sharpe_waterfall(
     #     来自 ``BacktestExplorer.champion_lineage()``。
     # ax : plt.Axes，可选
     # ci_lo, ci_hi : dict，可选
-    #     按阶段名索引的 95% 分块自助法置信区间上下界。提供时，在各阶段条形上绘制非对称误差线。
+    #     按阶段名称索引的分块自助法 95% 置信区间下界和上界。提供这两个参数时，会在各阶段的条形上绘制非对称误差线。
     #
     # 返回值
     # -------
@@ -2170,10 +2170,10 @@ def plot_concentration_curve(
     ax2.set_ylabel("Max Drawdown", color="#F44336")
     ax2.tick_params(axis="y", labelcolor="#F44336")
 
-    # 显示文字：前 K 只股票（组合集中度）
+    # 显示文字：排名前 K 的标的（组合集中度）
     ax.set_xlabel("Top K (Portfolio Concentration)")
     ax.set_ylabel("Sharpe Ratio")
-    # 显示文字：集中度分析：夏普比率与组合持股数
+    # 显示文字：集中度分析：夏普比率与组合所持标的数量的关系
     ax.set_title("Concentration Analysis: Sharpe vs Portfolio Size")
     ax.legend(loc="upper left", frameon=False)
     ax2.legend(loc="upper right", frameon=False)
@@ -2182,7 +2182,7 @@ def plot_concentration_curve(
 
 
 # ---------------------------------------------------------------------------
-# 图 4：收益随成本衰减的曲线
+# 图 4：成本衰减曲线
 # ---------------------------------------------------------------------------
 
 

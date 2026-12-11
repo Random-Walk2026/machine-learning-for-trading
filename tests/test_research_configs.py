@@ -117,7 +117,7 @@ def test_population_refuses_to_mix_execution_tiers(study: Study) -> None:
 
 def test_a_preview_cannot_supersede_a_snapshot(study: Study) -> None:
     # 中文说明
-    # 预览候选集合随工作区一起丢弃，无需延续谱系。
+    # 预览候选集合会随工作区一并丢弃，因此没有可供延续的谱系。
     """A preview population is discarded with its workspace, so it has no lineage to extend."""
     catalog = load_model_configs(study, "linear", labels=["fwd_ret_21d"], config_names=["ols"])
     preview = model_requests(

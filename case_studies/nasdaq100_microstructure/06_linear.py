@@ -375,7 +375,7 @@ fig_ic.update_xaxes(
     row=len(panel_labels),
     col=1,
 )
-# 显示文字：配置网格的 IC 落在零的哪一侧，取决于预测期限，而非惩罚强度
+# 显示文字：网格中各配置的 IC 落在零的哪一侧，取决于预测期限，而非惩罚方式或强度
 fig_ic.update_layout(
     title="Which side of zero the grid sits on depends on the horizon, not the penalty",
     height=280 * len(panel_labels),

@@ -1,3 +1,7 @@
+# 中文说明
+# 仅用于测试的模型预设覆盖项。
+#
+# 此模块特意不导入 pytest，因为 tests/generate_intermediates.py 可独立运行（`uv run python tests/generate_intermediates.py`，无须安装 dev 可选依赖），并会导入此模块。tests/conftest.py 在 pytest 下运行时也会导入它。此前这张表有两个副本，内容逐渐出现了差异：一份得到修正后，另一份仍沿用旧值，也不会报错。
 """Test-only model preset overrides.
 
 Deliberately free of a pytest import: tests/generate_intermediates.py runs
@@ -11,56 +15,33 @@ from pathlib import Path
 
 import yaml
 
-# Per-model-type overrides applied to copied preset YAMLs.
-# Goal: minimal workload that still exercises the training loop + registry.
+# 按模型类型将覆盖项应用到预设 YAML 文件的副本。
+# 目标是以最小的工作量同时测试训练循环和注册表。
 _TEST_PRESET_PATCHES: dict[str, dict] = {
     "lgb": {"max_iterations": 2, "checkpoint_interval": 1},
-    # DL families: 2 epochs, checkpoint every epoch
+    # 深度学习模型族：训练 2 轮，每轮保存一次检查点
     "lstm": {"n_epochs": 2, "checkpoint_interval": 1},
     "tsmixer": {"n_epochs": 2, "checkpoint_interval": 1},
     "tcn": {"n_epochs": 2, "checkpoint_interval": 1},
     "nlinear": {"n_epochs": 2, "checkpoint_interval": 1},
-    # PatchTST additionally has its window cut. It is channel-independent, so the encoder
-    # sees `batch_size x n_features` sequences - 2048 x 88 on this fixture's nasdaq panel -
-    # and the cost of each is set by the window. At the preset's 60 it does not finish a
-    # two-fold fit inside a 600s cell budget on a CPU runner. 24 holds two patches at the
-    # preset's patch_size 16 and stride 8, which is the smallest window that still exercises
-    # patching rather than degenerating to one patch. This is the reduction the research-
-    # boundary conversion dropped: `tests/overrides.yaml` carried `LOOKBACK: 24` for this
-    # notebook before it stopped binding the name, and no preview reduction can set it -
-    # `_SEQUENCE_PREVIEW_FIELDS` is {folds, max_symbols, max_train_sequences}.
+    # PatchTST 还要缩短回看窗口。它独立处理每个通道，因此编码器要处理 `batch_size x n_features` 条序列，在这个测试夹具的 nasdaq 面板上即为 2048 x 88 条，每条序列的计算开销取决于窗口长度。采用预设窗口长度 60 时，CPU 运行器无法在单个单元格的 600s 时限内完成两折拟合。按预设的 patch_size 16 和步长 8，长度为 24 的窗口可容纳两个分块。这是仍能测试分块操作而不至于退化为单个分块的最小窗口。研究边界改造时遗漏的正是这项缩减：在这个笔记本停止绑定该名称之前，`tests/overrides.yaml` 为它设置了 `LOOKBACK: 24`。预览模式的缩减设置也无法指定这个值，因为 `_SEQUENCE_PREVIEW_FIELDS` 是 {folds, max_symbols, max_train_sequences}。
     "patchtst": {"n_epochs": 2, "checkpoint_interval": 1, "params": {"lookback": 24}},
-    # TabDL: 2 epochs
+    # TabDL：训练 2 轮
     "tabm": {"n_epochs": 2, "checkpoint_interval": 1},
-    # Latent factors: 2 epochs
+    # 潜在因子模型：训练 2 轮
     "cae": {"n_epochs": 2, "checkpoint_interval": 1},
     "sdf": {"n_epochs": 2, "checkpoint_interval": 1},
     "sae": {"n_epochs": 2, "checkpoint_interval": 1},
-    # IPCA's ALS needs far more sweeps on a fixture cross-section than on the
-    # production one - 259-693 per fold on sp500_equity_option_analytics's
-    # 21-asset panel at K=2 - but no max_iter patch is needed for that: the
-    # pinned ml4t-models build defaults max_iter to 10,000 and nothing on
-    # this path narrows it. factor_ridge/gamma_ridge are raised instead: the
-    # fixture sits right at the K=2/K=3 identification boundary, where
-    # convergence is sensitive enough to floating-point path that it
-    # deterministically diverged between two machines on the unregularized
-    # 1e-6 default (see tests/overrides.yaml's 11b_ipca entry for the
-    # measured before/after). Regularizing is a conditioning fix, not a
-    # bigger budget.
+    # IPCA 的 ALS 在测试夹具的横截面上所需的迭代遍数远多于生产数据。在 sp500_equity_option_analytics 的 包含 21 项资产的面板上，K=2 时每折需要 259-693 遍，但无须为此覆盖 max_iter，因为锁定的 ml4t-models 构建版本将 max_iter 默认为 10,000，这条路径上也没有设置更低的上限。这里调高的是 factor_ridge/gamma_ridge：该测试夹具恰好处于 K=2/K=3 的可识别性边界，收敛情况对浮点运算路径十分敏感，以至于采用未正则化的默认值 1e-6 时，两台机器的收敛结果出现了可重复的差异（调整前后的实测结果见 tests/overrides.yaml 的 11b_ipca 条目）。引入正则化是为了改善数值条件，而非增加迭代预算。
     #
-    # It carries no n_epochs or checkpoint_interval, and that asymmetry with the eight entries
-    # above is deliberate. IPCA is fitted by ALS once per fold and publishes a final checkpoint
-    # only, so it has no epochs to shorten and no interval to checkpoint on; `pca`, the other
-    # model of that shape, has no entry here at all. The two keys were present verbatim from the
-    # epoch-based neighbours and set checkpoint_interval to 1, which the latent-factor adapter
-    # rejects outright (latent_factors/adapter.py:236-239) because the value means nothing for
-    # these models - so every ipca run through that adapter failed at resolution. Do not restore
-    # them for symmetry with the block above.
+    # 此条目没有 n_epochs 或 checkpoint_interval，与上面八个条目有意不同。IPCA 在每折中用 ALS 拟合一次，只发布最终检查点，因此没有可缩减的训练轮数，也没有可设置的检查点间隔。另一个采用这种方式的模型 `pca` 在这里甚至没有条目。以前这两个键原样照搬自相邻的按轮训练的模型条目，将 checkpoint_interval 设为 1。潜在因子适配器会直接拒绝这一设置（latent_factors/adapter.py:236-239），因为这个值对这类模型没有意义，导致所有通过该适配器运行的 ipca 都在配置解析阶段失败。不要为了和上面的配置块保持形式一致而恢复这两个键。
     "ipca": {"factor_ridge": 1e-2, "gamma_ridge": 1e-2},
 }
 
 
 def _patch_presets_for_testing(config_dir: Path) -> None:
+    # 中文说明
+    # 修改预设 YAML 文件的副本，改用能减少测试计算量的参数值。
     """Patch copied preset YAMLs with reduced-workload values for testing."""
     for model_type, overrides in _TEST_PRESET_PATCHES.items():
         model_dir = config_dir / model_type
@@ -70,8 +51,7 @@ def _patch_presets_for_testing(config_dir: Path) -> None:
             preset = yaml.safe_load(preset_path.read_text())
             if preset is None:
                 continue
-            # `params` is merged rather than replaced: an entry that reduces one architecture
-            # parameter must not drop the rest of the block with it.
+            # 对 `params` 采用合并而非整体替换：缩减某个架构参数的条目不得连带删除该配置块中的其他参数。
             nested = overrides.get("params")
             preset.update({k: v for k, v in overrides.items() if k != "params"})
             if nested:
@@ -80,15 +60,20 @@ def _patch_presets_for_testing(config_dir: Path) -> None:
                 yaml.dump(preset, f, default_flow_style=False)
 
 
-# Max configs per family in training menu YAMLs (keep tests fast but comprehensive).
-# Only applied to families with homogeneous sweep configs (linear, gbm).
-# DL/TabDL/latent/causal families are NOT trimmed because each config often
-# maps to a dedicated notebook (e.g., 09_dl_lstm, 10_dl_tsmixer).
+# 训练菜单 YAML 文件中每个模型族的配置数上限（兼顾测试速度和覆盖面）。
+# 仅适用于参数扫描配置同质的模型族（linear、gbm）。
+# 不裁剪深度学习、TabDL、潜在因子和因果模型族，因为各项配置通常对应一个专用笔记本（如 09_dl_lstm、10_dl_tsmixer）。
 _MAX_CONFIGS_PER_FAMILY = 2
 _TRIM_FAMILIES = {"linear", "gbm"}
 
 
 def _spread(configs: list, keep: int) -> list:
+    # 中文说明
+    # 按菜单原有顺序返回分布在整个菜单上的 ``keep`` 个配置。
+    #
+    # 不能直接取 ``configs[:keep]``。训练菜单按参数路径排列，从 ``ols``、``ridge_a0.001``、``ridge_a0.01``，... 一直到 ``enet_f0.85``。因此前两个配置的惩罚强度差异最小，取开头这一段必然会保留无法区分的配置。加密资产的 ``fwd_ret_8h`` 菜单有 28 个配置，只取前两项就只剩 ``ols`` 和 ``ridge_a0.001``。注册表记录的每项统计量在这两者之间都完全一致：秩 IC 取决于预测值的排序，而 0.001 的惩罚强度不会改变这个排序。这样一来，测试夹具中的模型比较就分不出高下，``11_ml_pipeline/07_case_study_insights`` 无法判定第一名，拒绝给出排名是正确的。正是这次拒绝导致 main 分支上的 ch11-12 运行失败。
+    #
+    # 从整个菜单中取样会保留 ``ols`` 和 ``enet_f0.85``。预算仍然是两个配置，但所选配置可以通过筛选规则区分。
     """The ``keep`` configs that span the menu, in menu order.
 
     Not ``configs[:keep]``. A training menu is written as a path - ``ols``,
@@ -114,6 +99,10 @@ def _spread(configs: list, keep: int) -> list:
 
 
 def _trim_label_configs(cs_config_dir: Path) -> None:
+    # 中文说明
+    # 裁剪训练菜单 YAML 文件，使每个参与参数扫描的模型族最多保留 _MAX_CONFIGS_PER_FAMILY 个配置。
+    #
+    # 菜单位于 ``config/training/fwd_*.yaml``。此函数的早期版本用 ``config/fwd_*.yaml`` 匹配文件，结果一个也没匹配到，所有参与参数扫描的模型族都保留了全部配置，且没有任何提示。
     """Trim training menu YAMLs to at most _MAX_CONFIGS_PER_FAMILY for sweep families.
 
     The menus live at ``config/training/fwd_*.yaml``. An earlier copy of this

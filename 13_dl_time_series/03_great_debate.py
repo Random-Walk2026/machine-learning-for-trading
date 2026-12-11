@@ -344,7 +344,7 @@ class SimpleTransformer(nn.Module):
     def forward(self, x):
         # x 的形状：（批大小，回看期长度）
         x = x.unsqueeze(-1)  # （批大小，回看期长度，1）
-        x = self.input_proj(x)  # （批大小，回看期长度，d_model）
+        x = self.input_proj(x)  # (batch, lookback, d_model)，依次表示批大小、回看窗口长度、模型表示维度。
         x = x + self.pos_encoding
         x = self.encoder(x)
         x = x.flatten(1)  # （批大小，回看期长度 * d_model）

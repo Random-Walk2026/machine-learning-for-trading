@@ -359,7 +359,7 @@ print(f"FF 2020+: {recent_ff.shape}")
 # | HML | 高账面市值比股票收益减低账面市值比股票收益（价值） |
 # | RMW | 高盈利能力股票收益减低盈利能力股票收益（盈利能力） |
 # | CMA | 投资保守的企业股票收益减投资激进的企业股票收益（投资） |
-# | Mom | 动量（过去第 12 个月至第 1 个月的收益） |
+# | Mom | 动量（过去 12 个月中剔除最近 1 个月后的累计收益率） |
 #
 # [Ken French 数据库](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html)
 #

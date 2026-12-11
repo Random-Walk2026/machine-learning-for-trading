@@ -377,7 +377,7 @@ class RestIssues:
             return json.loads(response.read() or "null")
 
     def list_by_label(self, label: str) -> list[dict]:
-        # state=all, and listed rather than searched: the search index lags by up to a
+        # 使用 state=all 并调用列表接口获取议题，原因是搜索索引的延迟最长可达一
         # 分钟，因此作业刚创建的议题可能不会出现在搜索结果中，导致重复创建。
         # 列表也包含已关闭的议题，因为对于时而失败、时而通过的笔记本，应重新打开原来的议题，
         # 在同一个讨论串中跟踪，而无需每周一新建议题。

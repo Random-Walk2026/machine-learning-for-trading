@@ -1,3 +1,14 @@
+# 中文说明
+# 用作覆盖检查的键时，表示同一时刻的 `Date` 和 `Datetime` 必须比较为相等。
+#
+# `_canonical_key_frame` 原先将 `fold_id` 之外的每个键列直接转换为 `String`，
+# 得到的表示随数据类型而异，同一时刻分别显示为 `2016-01-29` 和
+# `2016-01-29 00:00:00.000`。两者始终无法匹配，因此将注册库的数据帧与另一个加载器提供的
+# 数据集数据帧连接时，所有预期行都会被报告为缺失，所有实际行都会被报告为多余。
+#
+# 两个方向的不匹配率都是 100%，这是这一缺陷的特征。它看起来像数据问题，因而值得用测试锁定：
+# 这个数字会让人去排查数据，
+# 实际上却完全由数据类型造成。
 """A `Date` and a `Datetime` of the same instant have to compare equal as coverage keys.
 
 `_canonical_key_frame` cast every key column but `fold_id` straight to `String`, which
@@ -60,6 +71,8 @@ def test_the_two_datetime_units_of_one_instant_also_match() -> None:
 
 
 def test_a_genuinely_different_day_is_still_reported() -> None:
+    # 中文说明
+    # 规范化不能让原本不同的键也全部匹配。
     """The normalization must not make everything match."""
     shifted = pl.Series("timestamp", [d + dt.timedelta(days=7) for d in DAYS], dtype=pl.Date)
 

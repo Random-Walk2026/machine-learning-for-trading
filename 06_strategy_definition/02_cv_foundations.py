@@ -968,7 +968,7 @@ X_viz = np.random.randn(N_VIZ, 5)
 cv_cpcv = CombinatorialCV(n_groups=6, n_test_groups=2, label_horizon=5, embargo_size=2)
 splits_cpcv = list(cv_cpcv.split(X_viz))
 
-# 0 = purged/embargoed, 1 = training, 2 = validation
+# 0 表示因清除重叠或设置隔离期而排除，1 表示训练集，2 表示验证集
 occupancy = np.zeros((len(splits_cpcv), N_VIZ))
 for r, (train_idx, val_idx) in enumerate(splits_cpcv):
     occupancy[r, train_idx] = 1

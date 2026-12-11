@@ -10,11 +10,11 @@
 
 - **来源**：Ken French 数据库（https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html）。
 - **覆盖范围**：日频数据从 1926-07 延续至今，月频数据也从 1926-07 延续至今。
-- **因子与组合**：FF3（Mkt-RF、SMB、HML，另含无风险利率 RF）、FF5（增加 RMW、CMA）以及动量因子（MOM）。另提供发达市场 FF3、按规模和账面市值比（B/M）排序的 25 个组合，以及划分为 5 组的行业收益率组合。
+- **因子与组合**：FF3（Mkt-RF、SMB、HML，另含无风险利率 RF）、FF5（增加 RMW、CMA）以及动量因子（MOM）。另提供发达市场 FF3、按规模和账面市值比（B/M）排序的 25 个组合，以及按行业划分的 5 个组合的收益率。
 - **磁盘占用**：合计约 1 MB。
 - **运行时间**：不到 1 分钟，下载的是达特茅斯学院提供的小型 CSV 文件。
 - **API 密钥**：无须提供。
-- **许可与署名**：因子序列按 Ken French 的条款分发（https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html），署名后可免费用于学术或个人研究。发表成果时请引用 Fama 与 French（1993、2015）。
+- **许可与署名**：因子序列按 Ken French 的条款分发（https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html），注明来源即可免费用于学术用途或供个人使用。发表成果时请引用 Fama 与 French（1993、2015）。
 
 <a id="aqr-aqr-data-sets"></a>
 

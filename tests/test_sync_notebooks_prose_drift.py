@@ -1,3 +1,9 @@
+# 中文说明
+# `sync_notebooks.py` 必须能够发现只涉及正文的修改，也要能够发现代码改动。
+#
+# 旧工具只比较代码单元格。如果在 `.py` 文件中编辑了 Markdown 单元格，`.ipynb` 会留着旧文本，工具却打印 `Nothing to sync`，最终提交的一对文件正文不一致。在 `nasdaq100_microstructure` 实测，给 `16_costs` 和 `17_risk_management` 重新编号改变了三个 `.py` 文件中的正文，工具却只报告两个文件。
+#
+# 当初正是为这种情况设置了 `doc_only` 类别，但代码相同时 `classify` 总会返回 `None`，所以这个类别永远不会出现。
 """`sync_notebooks.py` must see a change confined to prose, not only to code.
 
 The tool compared code cells alone, so editing a markdown cell in the `.py` left the
@@ -24,9 +30,7 @@ spec = importlib.util.spec_from_file_location(
     "_sync_notebooks_under_test", REPO_ROOT / "scripts" / "sync_notebooks.py"
 )
 sn = importlib.util.module_from_spec(spec)
-# `Drift` is a dataclass, and `dataclasses` resolves its annotations through
-# `sys.modules[cls.__module__]`. Registering the module before executing it is what
-# makes that lookup succeed for a module loaded by path.
+# `Drift` 是数据类，`dataclasses` 通过 `sys.modules[cls.__module__]` 解析它的类型注解。按文件路径加载模块时，必须先登记模块再执行它，该查找才能成功。
 sys.modules[spec.name] = sn
 spec.loader.exec_module(sn)
 
@@ -78,6 +82,8 @@ def test_prose_only_drift_is_reported(tmp_path):
 
 
 def test_doc_only_drift_is_safe_to_sync_forward(tmp_path):
+    # 中文说明
+    # `--safe-only` 早已将 `doc_only` 列为可以处理的类别，只是分类逻辑从来不会产生这一结果。
     """`--safe-only` already listed `doc_only` as a target; nothing could produce one."""
     py, ipynb = _pair(tmp_path, "Renumbered: 19 and 20.", PROSE)
     assert sn.classify(py, ipynb).category in ("doc_only", "code_drift_no_outputs")
@@ -85,6 +91,8 @@ def test_doc_only_drift_is_safe_to_sync_forward(tmp_path):
 
 @pytest.mark.parametrize("marker", ["# %% [markdown]", '# %% [markdown] tags=["intro"]'])
 def test_the_comment_prefix_is_stripped_before_comparing(tmp_path, marker):
+    # 中文说明
+    # `.py` 中的 Markdown 单元格以注释前缀开头，`.ipynb` 中的对应文字没有此前缀。若比较前不去掉 `# `，就会误报仓库中每一对文件都不同步。
     """A `.py` markdown cell is comment-prefixed and the `.ipynb`'s is not. Comparing the
     two without stripping `# ` would report every pair in the repo as drifted."""
     py = tmp_path / "n.py"
@@ -101,6 +109,8 @@ def test_code_drift_still_wins_its_own_category(tmp_path):
 
 
 def test_leading_indentation_is_not_trimmed_away(tmp_path):
+    # 中文说明
+    # Markdown 中行首四个空格可以形成代码块。如果去掉它们，配对文件中的一侧可能显示为普通段落，另一侧却渲染为代码块，而工具仍然无法发现差异。
     """Four leading spaces make a markdown code block. Trimming them would let the pair
     diverge between prose and a rendered code block with nothing reported."""
     py, ipynb = _pair(tmp_path, "    uv run pytest", "uv run pytest")
@@ -108,6 +118,8 @@ def test_leading_indentation_is_not_trimmed_away(tmp_path):
 
 
 def test_a_markdown_hard_break_is_not_trimmed_away(tmp_path):
+    # 中文说明
+    # 行尾的两个空格表示强制换行，去掉它们就会使前后两行连成一行。
     """Two trailing spaces are a hard line break; without them the lines run together."""
     py, ipynb = _pair(tmp_path, "first  \nsecond", "first\nsecond")
     assert sn.classify(py, ipynb) is not None

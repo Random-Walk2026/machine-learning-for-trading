@@ -215,11 +215,11 @@ def test_resolving_a_configuration_grid_reads_the_panel_and_builds_the_folds_onc
 
 def test_resolving_and_planning_agree_on_every_training_identity(tmp_path, monkeypatch) -> None:
     # 中文说明
-    # `run_models` 的两条路径必须产生同一模型。
+    # `run_models` 的两条执行路径必须产生相同的模型。
     #
-    # `plan_models` 根据占位折计算标识，逐请求路径则使用已准备的折。当二者使用不同的折准备实现时，标准化设计矩阵竟出现 1e-11 的差异，继而改变所有根据数据推导的 alpha，使同一配置因执行路径不同而获得两个训练哈希。
+    # `plan_models` 根据占位折计算标识，逐请求执行的路径则根据准备好的折计算标识。两条路径曾分别实现折的准备过程，所得标准化设计矩阵在 1e-11 量级上出现差异。这改变了每一个由数据推导出的 alpha，使同一个已声明配置因执行路径不同而得到两个训练哈希。
     #
-    # 只有数据依赖的惩罚才能检出这个问题。固定的 `alpha` 由 `_fixed_effective_params` 直接从配置读取，不看折数据，因此不论数组有何差异，两条路径上的标识都可能一致。
+    # 只有由数据推导出的惩罚参数才能暴露这个问题。对于固定的 `alpha`，`_fixed_effective_params` 直接从配置中确定其值，完全不读取折数据。因此，使用固定惩罚参数时，无论数组内容如何，两条路径计算出的标识都相同。
     """The two paths through `run_models` must not produce different models.
 
     `plan_models` computes identities from placeholder folds and the per-request path computes
@@ -1006,7 +1006,7 @@ def test_thread_limit_does_not_leak_into_families_that_already_record_threads(
 
     tabm_study, *_ = _tabm_study(tmp_path / "tabm", monkeypatch)
     tabm_spec = (
-        # device="cpu" for the same reason the gbm resolve above and the latent_factors
+        # 这里设置 device="cpu" 的理由，与上方解析 gbm 和下方解析 latent_factors 时相同。
         # 下面进行解析的其他调用都带这个设置，这个此前没有。tabm_runtime_spec 构造规格时解析 torch 设备，因此无 GPU 的机器使用默认配置会报“CUDA was requested but is unavailable”。断言只检查规格，不涉及拟合设备。由于没有持续集成任务运行此文件，而工作站配有 3090，问题此前未被发现。
         tabm_study.model(
             family="tabular_dl",
@@ -1031,7 +1031,7 @@ def test_thread_limit_does_not_leak_into_families_that_already_record_threads(
     )
     assert sequence_spec["computation"]["numerics"]["num_threads"]
 
-    # latent_factors 也会记录 num_threads（utils/latent_factors/adapter.py），是受此范围保护的第四个模型族。
+    # latent_factors 也会记录 num_threads（utils/latent_factors/adapter.py），因此它是当前范围所保护的第四个模型族。将来若扩大改动范围，它也同样可能受到影响。
     latent_study = _latent_study(tmp_path / "latent", monkeypatch)
     latent_spec = (
         latent_study.model(
@@ -1050,9 +1050,9 @@ def test_thread_limit_does_not_leak_into_families_that_already_record_threads(
 
 def test_linear_pins_the_thread_pool_and_records_it_in_identity(tmp_path, monkeypatch) -> None:
     # 中文说明
-    # 线性拟合的确定性还取决于线程池。
+    # 线性拟合的结果由数据和线程池共同确定，仅凭数据无法确定结果。
     #
-    # 坐标下降与 BLAS 内核按线程顺序归约，所以即使 training_hash 和 prediction_hash 一致，系数也可能不同。真实加密资产数据实测：在相同 training_hash 下，lasso_f0.08 不限线程（池为 16/24）时预测摘要为 37352b2ff14a4b6a，限制线程后为 c81ca6b5302e1dc2。记录该限制，才使标识覆盖实际计算。
+    # 坐标下降和 BLAS 内核按线程顺序进行归约，因此两次运行的 training_hash 和 prediction_hash 即使都相同，所得系数仍可能不同。在真实加密资产数据上的实测表明，在 training_hash 相同的情况下，lasso_f0.08 不限制线程数时（线程池大小为 16/24）的预测摘要为 37352b2ff14a4b6a，限制线程数时则为 c81ca6b5302e1dc2。只有记录这一限制，运行标识才能涵盖实际执行的计算。
     """A linear fit is a deterministic function of the thread pool, not of the data alone.
 
     Coordinate descent and the BLAS kernels reduce in thread order, so two runs can agree on
@@ -1371,7 +1371,7 @@ def test_linear_batch_separates_incompatible_sampling_and_is_order_invariant(
     forward_load_count = load_count
     preparation.clear()
     load_count = 0
-    # 第二个研究对象输入相同，通常会复用保留的折集合。虽然结果正确，那样却测不出第二次运行准备折的顺序。
+    # 第二个研究对象的输入相同，如果沿用缓存，它就会直接取得已保留的折集合。这样得到的结果是正确的，却测不出第二次运行会按什么顺序准备这些折。
     from case_studies.utils import folds as _folds_module
 
     _folds_module.clear_memo()
@@ -1601,9 +1601,9 @@ def _recorded_runtime(study, training_hash: str) -> tuple[float, dict]:
 
 def test_linear_records_what_a_run_cost_against_its_registry_row(tmp_path, monkeypatch) -> None:
     # 中文说明
-    # 若一次运行没有记录自己的开销，就无法据此调度下次运行。
+    # 如果一次运行没有记录自身开销，就无法据此调度下一次运行。
     #
-    # 旧路径生成的每一行在 ``elapsed_s`` 处均为 NULL，数值却放在没人查询的 ``runtime.json`` 中。
+    # 当前路径生成的每一行中，``elapsed_s`` 都是 NULL，而实际耗时却存放在该次运行的 ``runtime.json`` 中，没有任何查询会去那里读取。
     """A run that does not record its own cost cannot be used to schedule the next one.
 
     Every row the current path produced carried a NULL ``elapsed_s`` while the value sat in the

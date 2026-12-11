@@ -811,18 +811,11 @@ def resolve_short_straddle_decisions(
     option_sources: dict[str, Any] | None = None,
 ) -> pl.DataFrame:
     # 中文说明
-    # 根据预测排名确定具体的期权合约及各建仓批次的权重。
+    # 根据预测排名确定具体的期权合约及其在各自建仓批次内的权重。
     #
-    # ``data_paths`` 显式绑定已解析的 ``(labels_dir, raw_options_dir)``，使新进程
-    # 重放时能以父进程的输入复现父进程的决策，而不会使用子进程
-    # 自行解析出的路径。
+    # ``data_paths`` 显式绑定已解析的 ``(labels_dir, raw_options_dir)``，使新进程重放时能使用父进程的输入复现其决策，避免子进程自行解析路径而使用不同的输入。
     #
-    # ``option_contract_returns`` 和 ``option_sources`` 是记录在决策产物
-    # ``declared_inputs`` 中的期权产物标识。``research.holdout`` 在留出集预测上重放
-    # 已锁定的决策时，会将每项已声明的输入传回本函数，因此本函数必须接受
-    # 这些参数。它们只用于核验，不参与计算。期权产物不可变，
-    # 因此，如果留出集重放解析出的摘要与锁定时记录的摘要不同，就说明读取了
-    # 不同的数据。此时必须报错，不能悄然生成第二个集合。
+    # ``option_contract_returns`` 和 ``option_sources`` 是记录在决策产物的 ``declared_inputs`` 中的期权产物标识。``research.holdout`` 在留出集预测上重放已锁定的决策时，会将每项已声明的输入传回本函数，因此本函数必须接受这两个参数。它们仅用于核验。期权产物不可变，如果留出集重放时解析出的摘要与锁定时记录的摘要不同，就说明重放读取了不同的数据。此时必须报错，以免悄然生成第二个集合。
     """Resolve ranked predictions to exact option contracts and cohort weights.
 
     ``data_paths`` binds the resolved ``(labels_dir, raw_options_dir)`` explicitly so a clean

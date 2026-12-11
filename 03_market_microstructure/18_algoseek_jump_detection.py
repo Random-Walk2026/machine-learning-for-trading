@@ -268,7 +268,7 @@ def lee_mykland_jumps_session(rets: pl.DataFrame, k: int, threshold: float) -> p
         sigma_hat = np.full(n_obs, np.nan)
         if n_obs >= k:
             abs_r = np.abs(r)
-            # pair_prod[j] = |r_{j}| * |r_{j-1}| for j = 1 .. n_obs-1, same-session
+            # 在同一交易时段内，对 j = 1 .. n_obs-1，有 pair_prod[j] = |r_{j}| * |r_{j-1}|
             pair_prod = abs_r[1:] * abs_r[:-1]
             ps_cum = np.concatenate(([0.0], np.cumsum(pair_prod)))
             # 对第 i 根柱（i >= k-1，下标从 0 起），窗口取 pair_prod[i-k+1 .. i-2]，共 k-2 项，结束于第 i-1 根柱。首根可检验柱的下标为 k-1，因此每个时段开头恰有 K-1 根的 sigma_local 为 NaN。

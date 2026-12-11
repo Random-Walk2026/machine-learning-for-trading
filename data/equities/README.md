@@ -69,7 +69,7 @@ equities/
 │   └── README.md
 │
 ├── positioning/             # SEC 监管申报（持仓与内部人交易）
-│   ├── 13f/                   # 13F 机构持仓（按 CIK 存放，另有批量数据）
+│   ├── 13f/                   # 13F 机构持仓（按机构的 CIK 获取申报，另有批量数据）
 │   ├── form4/                 # Form 4 内部人交易（原始 XML）
 │   ├── 13f_download.py
 │   ├── form4_download.py
@@ -125,7 +125,7 @@ equities/
 | ---------------------------------- | ---------------------------------------------------------- |
 | `load_institutional_holdings_13f()` | 13F 持仓，按 CIK 分开，包含选定的 10 家投资管理机构 |
 | `load_13f_bulk_holdings(quarter)` | 全样本 13F 持仓（每季度约 3M 行） |
-| `load_13f_stock_features()` | 股票层面的特征（持仓广度、集中度、市值） |
+| `load_13f_stock_features()` | 股票层面的特征（持仓广度、集中度、持仓价值） |
 | `load_13f_edges()` | 用于构图的关系列表，每条边由机构指向持有的股票 |
 
 <a id="firm-characteristics"></a>

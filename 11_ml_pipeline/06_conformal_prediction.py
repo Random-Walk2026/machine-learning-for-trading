@@ -1027,7 +1027,7 @@ assert len(vol_arr) == n_covered, (
 
 # %% tags=[]
 tercile_edges = np.quantile(vol_arr, [1 / 3, 2 / 3])
-tercile = np.digitize(vol_arr, tercile_edges)  # 0=low, 1=mid, 2=high
+tercile = np.digitize(vol_arr, tercile_edges)  # 0 表示低水平，1 表示中等水平，2 表示高水平
 
 rows = []
 for method in ["sc", "cqr", "aci"]:

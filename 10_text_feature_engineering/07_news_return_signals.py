@@ -1620,7 +1620,7 @@ output_path = OUTPUT_DIR / "news_features.parquet"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # 选择最终要保留的特征列
-# Note: signal_date = when news was published, trade_date = when signal can be used
+# 注意：signal_date 是新闻发布的日期，trade_date 是可以使用该信号交易的日期
 # 标准 'date' 列取 trade_date，以对齐下游评估
 output_df = factor_with_returns.select(
     [

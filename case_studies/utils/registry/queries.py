@@ -1,3 +1,5 @@
+# 中文说明
+# 实验注册表数据的查询与读取接口。
 """Query and read APIs for experiment registry data."""
 
 from __future__ import annotations
@@ -33,18 +35,16 @@ from .store import (
 
 logger = logging.getLogger(__name__)
 
-# SQLite reads a negative LIMIT as no limit, which is how a ``top_n`` of 0 - every candidate,
-# per ``sweep_config.top_n_cap`` - reaches a query that must still bind one parameter there.
+# SQLite 将负数 LIMIT 解释为不限制行数。因此，即使这个查询必须在该位置绑定参数，也能用负数实现 ``sweep_config.top_n_cap`` 所定义的语义：``top_n`` 为 0 表示返回全部候选。
 _SQL_NO_LIMIT = -1
 
-# SQLite's SQLITE_MAX_VARIABLE_NUMBER defaults to 999 on builds prior to 3.32
-# (still common on system pythons and some CI images). Chunk IN-clause
-# parameters at half that to leave headroom for other bound parameters in
-# the same statement.
+# SQLite 3.32 之前的构建版本默认将 SQLITE_MAX_VARIABLE_NUMBER 设为 999，系统自带的 Python 及某些 CI 镜像仍常见这些版本。将 IN 子句的参数分块，每批最多取此上限的一半，以便为同一语句中其他绑定参数留出余量。
 _IN_CLAUSE_CHUNK = 500
 
 
 def _table_exists(case_dir: Path, table: str) -> bool:
+    # 中文说明
+    # 检查 ``sqlite_master`` 中是否存在指定表。若磁盘上不存在注册表，则返回 False。
     """Probe ``sqlite_master`` for a table. Returns False when the registry
     is missing on disk."""
     db_path = _registry_db_path(case_dir)
@@ -62,6 +62,10 @@ def _table_exists(case_dir: Path, table: str) -> bool:
 
 
 def _existing_prediction_hashes(case_dir: Path) -> set[str] | None:
+    # 中文说明
+    # 返回磁盘上实际存在 Parquet 文件的预测哈希；若应跳过筛选，返回 None。
+    #
+    # 只有预测目录本身不存在时，才返回 None（不筛选）。若目录存在但没有有效文件，则返回空集合（筛除全部条目）。
     """Return prediction hashes that have physical parquet files, or None to skip filtering.
 
     Returns None only when the predictions directory doesn't exist (no filtering).
@@ -78,6 +82,8 @@ def _query_table(
     query: str,
     params: tuple = (),
 ):
+    # 中文说明
+    # 执行查询并返回 Polars DataFrame。
     """Execute a query and return a Polars DataFrame."""
     import polars as pl
 
@@ -103,6 +109,8 @@ def load_training_runs(
     label: str | None = None,
     case_dir: Path | None = None,
 ):
+    # 中文说明
+    # 加载训练运行，可按模型族、标签或两者同时筛选。
     """Load training runs, optionally filtered by family and/or label."""
     if case_dir is None:
         case_dir = _case_dir(case_study)
@@ -131,6 +139,8 @@ def load_prediction_sets(
     current_execution_only: bool = False,
     case_dir: Path | None = None,
 ):
+    # 中文说明
+    # 加载预测集，可选择仅保留属于当前训练执行的记录。
     """Load prediction sets, optionally filtered to the current training execution."""
     if case_dir is None:
         case_dir = _case_dir(case_study)
@@ -167,6 +177,8 @@ def load_prediction_metrics(
     prediction_hash: str | None = None,
     case_dir: Path | None = None,
 ):
+    # 中文说明
+    # 加载宽格式的预测指标，可附加筛选条件。
     """Load prediction metrics (wide format), optionally filtered."""
     if case_dir is None:
         case_dir = _case_dir(case_study)
@@ -189,6 +201,8 @@ def load_backtest_runs(
     prediction_hash: str | None = None,
     case_dir: Path | None = None,
 ):
+    # 中文说明
+    # 加载回测运行，可按 prediction_hash 筛选。
     """Load backtest runs, optionally filtered by prediction_hash."""
     if case_dir is None:
         case_dir = _case_dir(case_study)
@@ -209,6 +223,10 @@ def load_backtest_metrics(
     backtest_hash: str | None = None,
     case_dir: Path | None = None,
 ):
+    # 中文说明
+    # 加载宽格式的回测指标，可附加筛选条件。
+    #
+    # 若持久化的 ``cohort_metrics`` 表中有匹配的候选组记录（cohort_type='family'，leader_hash=backtest_hash），就用其中基于有效秩（ER）的值覆盖选择偏差列（``dsr``、``dsr_pvalue``、``expected_max_sharpe``、``min_trl_periods``、``pbo``、``reality_check_*``、``k_variants``、``leader_min_trl``）。如果某一行不是任何（阶段，标签，模型族）组的领先者，则沿用底层 ``backtest_metrics`` 的值，通常为 NULL。
     """Load backtest metrics (wide format), optionally filtered.
 
     Selection-bias columns (``dsr``, ``dsr_pvalue``, ``expected_max_sharpe``,
@@ -235,8 +253,7 @@ def load_backtest_metrics(
     if df.is_empty():
         return df
 
-    # LEFT JOIN cohort_metrics (cohort_type='family') and override the
-    # selection-bias columns with ER values where available.
+    # 左连接 cohort_metrics（cohort_type='family'），若存在有效秩 ER 结果，就覆盖选择偏差列。
     hashes = df["backtest_hash"].to_list()
     overrides = {
         "dsr": "_cm_dsr",
@@ -256,6 +273,8 @@ def load_backtest_metrics(
     }
 
     def _ensure_legacy_columns(out: pl.DataFrame) -> pl.DataFrame:
+        # 中文说明
+        # H 阶段之后，backtest_metrics 删去了旧选择偏差列。若消费方按这些名称读取行（例如 ``full["dsr"]``），缺列会导致 KeyError。将这些列作为可为空的 Float64 补上，调用方即可读到 ``None``。
         """Post-Phase-H: backtest_metrics dropped the legacy selection-
         bias columns. If a consumer indexes the row by these names
         (e.g., ``full["dsr"]``), missing columns raise KeyError. Add
@@ -266,21 +285,12 @@ def load_backtest_metrics(
             out = out.with_columns([pl.lit(None, dtype=pl.Float64).alias(c) for c in missing])
         return out
 
-    # Pre-migration registries (some CSes never got the cohort_metrics
-    # backfill) lack the table entirely. Probe sqlite_master so a missing
-    # table is distinguishable from a SQL syntax error / disk I/O error
-    # downstream — narrower than the previous bare ``OperationalError``
-    # catch which swallowed every SQLite failure mode (typos, locks, the
-    # IN-limit overflow this function now chunks around).
+    # 迁移前的注册表完全没有这张表，一些案例从未回填 cohort_metrics。查询 sqlite_master 可将缺表与下游 SQL 语法错误或磁盘 I/O 错误区分开。原先直接捕获 ``OperationalError`` 的范围过宽，会吞掉所有 SQLite 异常，包括拼写错误、锁冲突，以及本函数现在已经用分块规避的 IN 参数数目超限。
     if not _table_exists(case_dir, "cohort_metrics"):
         return _ensure_legacy_columns(df)
 
-    # ORDER BY makes the dedupe deterministic when two family cohorts share
-    # a leader_hash (warning path below). SQLite row order is otherwise
-    # unspecified, so the ER override values that survive `unique(keep=
-    # 'first')` would silently differ run-to-run. Carrying stage/label/
-    # family through the SELECT (under _cm_ aliases dropped before the
-    # join) lets the warning report which cohort row was kept.
+    # 当两个模型族候选组共享一个 leader_hash 时（见下方警告分支），用 ORDER BY 保证去重结果可复现。否则 SQLite 不保证行序，`unique(keep=
+    # 'first')` 保留下来的 ER 值可能每次不同。SELECT 时携带 stage/label/family，使用 _cm_ 别名并在联结前删除，可让警告指出最终保留的是哪个候选组的记录。
     cm_query_template = """
         SELECT leader_hash,
                stage                  AS _cm_stage,
@@ -318,13 +328,7 @@ def load_backtest_metrics(
         return _ensure_legacy_columns(df)
     cm_df = pl.concat(cm_frames, how="vertical_relaxed")
 
-    # Guard against duplicate (leader_hash) rows in cohort_metrics. The
-    # unique index is on (cohort_type, stage, label, family), so the same
-    # backtest_hash can be the leader of two different family cohorts.
-    # When that happens, a naive LEFT JOIN fans out — one row of
-    # backtest_metrics becomes multiple rows. Detect and warn, keeping
-    # the first occurrence so the join still has exactly the original
-    # row cardinality.
+    # 检查 cohort_metrics 中重复的 leader_hash 行。唯一索引覆盖 (cohort_type, stage, label, family)，因此同一个 backtest_hash 可能在两个不同的模型族候选组里都是领先者。直接 LEFT JOIN 会使 backtest_metrics 的一行展开成多行。这里会检测并警告，只保留第一次出现的记录，使联结后行数与原表严格相同。
     if cm_df["leader_hash"].n_unique() < cm_df.height:
         dupe_hashes = (
             cm_df.group_by("leader_hash")
@@ -332,11 +336,7 @@ def load_backtest_metrics(
             .filter(pl.col("n") > 1)["leader_hash"]
             .to_list()
         )
-        # ORDER BY stage, label, family in the chunk SQL plus this
-        # final sort make `unique(keep='first')` deterministic across
-        # runs. Without it, SQLite row order is unspecified and the
-        # surviving ER values for any duplicate-leader hashes would
-        # silently churn.
+        # 分块 SQL 中的 ORDER BY stage, label, family 与这里的最终排序共同保证 `unique(keep='first')` 在各次运行中一致。否则 SQLite 的行序不固定，同一领先者哈希出现多次时，最终留下的 ER 值就会悄然变化。
         cm_df = cm_df.sort(["leader_hash", "_cm_stage", "_cm_label", "_cm_family"])
         cm_df = cm_df.unique(subset=["leader_hash"], keep="first")
         kept = (
@@ -359,9 +359,7 @@ def load_backtest_metrics(
             kept,
         )
 
-    # Drop the stage/label/family helper columns — they exist only to
-    # make the dedupe deterministic and surface the kept row in the
-    # warning above.
+    # 删除用于辅助的 stage/label/family 列。它们只用于确保去重确定，以及在上述警告中说明保留了哪条记录。
     cm_df = cm_df.drop(["_cm_stage", "_cm_label", "_cm_family"])
 
     df = df.join(cm_df, left_on="backtest_hash", right_on="leader_hash", how="left")
@@ -370,14 +368,10 @@ def load_backtest_metrics(
         if cm_col not in df.columns:
             continue
         if base in df.columns:
-            # Both present (pre-Phase-H registries): coalesce — cohort
-            # wins where the row is a family leader, backtest_metrics
-            # passes through otherwise.
+            # 当两侧的列都存在时（H 阶段之前的注册表），用 coalesce 逐行取值。若该行是模型族候选组的领先者，优先采用该组的指标值；其余行沿用 backtest_metrics 的值。
             exprs.append(pl.coalesce(pl.col(cm_col), pl.col(base)).alias(base))
         else:
-            # Post-Phase-H: backtest_metrics no longer carries the
-            # legacy column; alias the cohort_metrics value under the
-            # base name so consumers keep working.
+            # H 阶段之后，backtest_metrics 已没有旧列；为 cohort_metrics 中的值赋予原基础列名，保持现有调用方能够工作。
             exprs.append(pl.col(cm_col).alias(base))
     if exprs:
         df = df.with_columns(exprs)
@@ -393,6 +387,10 @@ def load_backtest_fold_metrics(
     backtest_hash: str | None = None,
     case_dir: Path | None = None,
 ):
+    # 中文说明
+    # 从 `backtest_fold_metrics` 加载各折回测指标。
+    #
+    # 按折给出宽格式明细，包括夏普比率、索提诺比率、最大回撤、年化收益和卡尔玛比率，以及 95% 置信区间和自助抽样元数据。可按 backtest_hash 筛选，提取单个排名第 1 策略谱系。
     """Load per-fold backtest metrics from `backtest_fold_metrics`.
 
     Wide-format fold-level breakdown (Sharpe, Sortino, max DD, ann return,
@@ -416,11 +414,13 @@ def load_backtest_fold_metrics(
 
 
 # ---------------------------------------------------------------------------
-# Cross-case-study queries
+# 跨案例查询
 # ---------------------------------------------------------------------------
 
 
 def load_all_training_runs():
+    # 中文说明
+    # 加载所有案例的训练运行。
     """Load training runs from all case studies."""
     import polars as pl
 
@@ -441,6 +441,8 @@ def load_all_training_runs():
 
 
 def load_all_prediction_metrics():
+    # 中文说明
+    # 加载所有案例的预测指标。
     """Load prediction metrics from all case studies."""
     import polars as pl
 
@@ -461,11 +463,15 @@ def load_all_prediction_metrics():
 
 
 # ---------------------------------------------------------------------------
-# Backtest-oriented queries
+# 回测相关查询
 # ---------------------------------------------------------------------------
 
 
 def _spans_identity_generations(case_dir: Path) -> bool:
+    # 中文说明
+    # ``training_runs`` 持有多个标识世代的记录时，返回 True。
+    #
+    # ``identity_version`` 为 NULL 也代表一个世代：在该字段引入前写入的行就是这种情况。若存储中完全没有这一列，同样视为单一世代。无论是哪一个世代，只要仅有一个，查询就不可能跨世代选择。
     """True when ``training_runs`` holds rows from more than one identity generation.
 
     A NULL ``identity_version`` is a generation, not an absence: it is what a row written
@@ -487,6 +493,14 @@ def load_prediction_index(
     family: str | None = None,
     case_dir: Path | None = None,
 ):
+    # 中文说明
+    # 联结 training_runs、prediction_sets 以及 IC 指标，加载预测索引。
+    #
+    # 返回数据框，列为：
+    #     prediction_hash, training_hash, family, config_name, label,
+    #     split, checkpoint_value, source, ic_mean, predictions_path
+    #
+    # ``source`` 列遵循 ``{family}/{split}/{config_name}`` 这一命名约定。
     """Load a prediction index joining training_runs, prediction_sets, and IC metrics.
 
     Returns a DataFrame with columns:
@@ -502,8 +516,11 @@ def load_prediction_index(
 
     db_path = _registry_db_path(case_dir)
     if not db_path.exists():
+        # 显示文字：未找到“`{case_study}`”的模型注册表。
         print(f"\n  No model registry found for '{case_study}'.")
+        # 显示文字：请先运行模型笔记本，生成预测：
         print("  Run a model notebook first to generate predictions:")
+        # 显示文字：运行命令：uv run python case_studies/`{case_study}`/06_linear.py
         print(f"    uv run python case_studies/{case_study}/06_linear.py\n")
         return pl.DataFrame()
 
@@ -525,15 +542,9 @@ def load_prediction_index(
     conditions = []
     params: list[str | int] = []
     exclude_clause, exclude_params = excluded_family_sql(case_study, "t.family", for_backtest=True)
-    # A registry may hold pre-rebuild rows beside rebuild-era ones. Selecting across both
-    # generations compares models fitted under different identity rules, so a backtest must
-    # see only the current generation. Legacy rows predate the field and carry NULL.
+    # 注册表可能同时保存重建前后的旧、新记录。在两个世代间选择，就会比较按不同标识规则拟合的模型，因此回测只能读取当前世代。旧行写入时尚无此字段，值为 NULL。
     #
-    # Applied only when the store actually spans generations. The guard is against selecting
-    # ACROSS them, and a store holding one cannot. Filtering unconditionally emptied every
-    # registry whose rows predate the field - including CI's seeded fixture, whose
-    # training_runs has no identity_version column at all - and took three case-study jobs
-    # from green to "No predictions found" in the backtest downstream of the model stage.
+    # 仅当实际包含多个世代时才应用此限制。检查本就为防止*跨*世代选择，单世代存储无此问题。无条件筛选曾使所有早于该字段的注册表变为空表，包括 CI 预填充的测试夹具，其 training_runs 连 identity_version 列都没有。结果三个原本通过的案例任务在模型阶段之后回测时报告“未找到预测”。
     if _spans_identity_generations(case_dir):
         conditions.append("t.identity_version = ?")
         params.append(IDENTITY_VERSION)
@@ -549,8 +560,7 @@ def load_prediction_index(
     if exclude_clause:
         conditions.append(exclude_clause.removeprefix(" AND "))
         params.extend(exclude_params)
-    # Exclude prediction sets with any constant-prediction (NULL-IC) fold so they
-    # never enter a backtest sweep — see degenerate_prediction_sql().
+    # 若任何一个折的预测为常数（IC 为 NULL），就排除整个预测集，使其不会进入回测扫描。见 degenerate_prediction_sql()。
     conditions.append(degenerate_prediction_sql("p.prediction_hash").removeprefix(" AND "))
     if conditions:
         query += " WHERE " + " AND ".join(conditions)
@@ -563,16 +573,14 @@ def load_prediction_index(
     if df.is_empty():
         return df
 
-    # Build source string: {family}/{split}/{config_name}
+    # 构造来源字符串：{family}/{split}/{config_name}。
     df = df.with_columns(
         (
             pl.col("family") + pl.lit("/") + pl.col("split") + pl.lit("/") + pl.col("config_name")
         ).alias("source"),
     )
 
-    # Add predictions_path and filter to entries with physical files.
-    # Seeded registries may contain production hashes without parquet files;
-    # CI model runs produce fresh entries with real files.
+    # 添加 predictions_path，仅保留在磁盘上实际有文件的记录。预填充注册表可能只有生产环境的哈希而没有相应的 Parquet 文件；CI 中实际运行的模型会创建同时具备真实文件的新记录。
     pred_base = _run_log_dir(case_dir) / "predictions"
     df = df.with_columns(
         (
@@ -590,7 +598,7 @@ def load_prediction_index(
 
 
 # ---------------------------------------------------------------------------
-# Spec file I/O
+# 规格文件读写
 # ---------------------------------------------------------------------------
 
 
@@ -600,12 +608,14 @@ def read_training_spec(
     *,
     case_dir: Path | None = None,
 ) -> dict:
+    # 中文说明
+    # 读取一次训练运行的 spec.json。
     """Read the spec.json for a training run."""
     if case_dir is None:
         case_dir = _case_dir(case_study)
     path = _training_dir(case_dir, training_hash) / "spec.json"
     if not path.exists():
-        # Fall back to config.json for migrated entries
+        # 对已迁移的条目，必要时回退为读取 config.json。
         path = _training_dir(case_dir, training_hash) / "config.json"
         config = json.loads(path.read_text())
         return config.get("spec", config)
@@ -618,6 +628,8 @@ def read_backtest_spec(
     *,
     case_dir: Path | None = None,
 ) -> dict:
+    # 中文说明
+    # 读取一次回测运行的 spec.json。
     """Read the spec.json for a backtest run."""
     if case_dir is None:
         case_dir = _case_dir(case_study)
@@ -635,6 +647,8 @@ def read_predictions(
     *,
     case_dir: Path | None = None,
 ):
+    # 中文说明
+    # 读取一个预测集的 predictions.parquet。
     """Read predictions.parquet for a prediction set."""
     import polars as pl
 
@@ -642,7 +656,7 @@ def read_predictions(
         case_dir = _case_dir(case_study)
     path = _prediction_dir(case_dir, prediction_hash) / "predictions.parquet"
     df = pl.read_parquet(path)
-    # Normalize legacy column names to canonical schema
+    # 将旧版列名统一为标准数据模式的名称。
     renames = {}
     if "actual" in df.columns and "y_true" not in df.columns:
         renames["actual"] = "y_true"
@@ -652,20 +666,18 @@ def read_predictions(
         renames["fold"] = "fold_id"
     if renames:
         df = df.rename(renames)
-    # A naive decision-time column means the same instants as a UTC-aware one and is
-    # localized rather than converted, so the artifacts a case study wrote before
-    # `_timestamps_as_utc` reached the writer still join against the ones it wrote after.
-    # `widen_dates` covers the same gap for a `pl.Date` column, which carries no zone for
-    # the naive branch to fix; it is read-only because widening moves `value_digest`.
+    # 无时区决策时间列与具有 UTC 时区的列代表相同的实际时刻，因此给前者补上时区标记，不作时刻换算。这样，在写入器加入 `_timestamps_as_utc` 之前和之后生成的产物仍可互相联结。`widen_dates` 处理 `pl.Date` 列的同类问题：此列本身没有时区，前述无时区分支无法解决；扩宽类型会改变 `value_digest`，因此只在读取时处理。
     return _timestamps_as_utc(df, widen_dates=True)
 
 
 # ---------------------------------------------------------------------------
-# Filesystem helpers (public)
+# 文件系统辅助函数（公开接口）
 # ---------------------------------------------------------------------------
 
 
 def training_dir(case_study: str, training_hash: str, *, case_dir: Path | None = None) -> Path:
+    # 中文说明
+    # 获取指定训练运行的文件系统目录。
     """Get the filesystem directory for a training run."""
     if case_dir is None:
         case_dir = _case_dir(case_study)
@@ -673,6 +685,8 @@ def training_dir(case_study: str, training_hash: str, *, case_dir: Path | None =
 
 
 def prediction_dir(case_study: str, prediction_hash: str, *, case_dir: Path | None = None) -> Path:
+    # 中文说明
+    # 获取指定预测集的文件系统目录。
     """Get the filesystem directory for a prediction set."""
     if case_dir is None:
         case_dir = _case_dir(case_study)
@@ -680,6 +694,8 @@ def prediction_dir(case_study: str, prediction_hash: str, *, case_dir: Path | No
 
 
 def backtest_dir(case_study: str, backtest_hash: str, *, case_dir: Path | None = None) -> Path:
+    # 中文说明
+    # 获取指定回测运行的文件系统目录。
     """Get the filesystem directory for a backtest run."""
     if case_dir is None:
         case_dir = _case_dir(case_study)
@@ -692,6 +708,8 @@ def load_existing_backtest_hashes(
     stage: str | None = None,
     case_dir: Path | None = None,
 ) -> set[str]:
+    # 中文说明
+    # 返回已登记的回测哈希，可按阶段筛选。
     """Return registered backtest hashes, optionally filtered by stage."""
     if case_dir is None:
         case_dir = _case_dir(case_study)
@@ -716,11 +734,15 @@ def load_existing_backtest_hashes(
 
 
 # ---------------------------------------------------------------------------
-# Source string helper
+# 来源字符串辅助函数
 # ---------------------------------------------------------------------------
 
 
 def model_source(family: str, config_name: str | None) -> str:
+    # 中文说明
+    # 标准来源标识符：``{family}/{config_name}``。
+    #
+    # 只有此函数负责生成来源字符串，注册流程、回测加载与结果 JSON 都使用它。
     """Canonical source identifier: ``{family}/{config_name}``.
 
     This is the ONE function that produces source strings.
@@ -732,14 +754,11 @@ def model_source(family: str, config_name: str | None) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Cross-level queries
+# 跨层级查询
 # ---------------------------------------------------------------------------
 
 
-# Canonical schema for resolve_best_predictions() output. Returning a
-# schema-stable empty DataFrame on no-match lets downstream
-# `.select("source", ...)` surface "(no matching rows)" rather than a
-# cryptic ColumnNotFoundError with "valid columns: []".
+# resolve_best_predictions() 输出使用的标准数据模式。未匹配到行时也返回列结构固定的空数据框，使下游 `.select("source", ...)` 能显示“（没有匹配行）”，而不会抛出带有“valid columns: []”的晦涩 ColumnNotFoundError。
 _BEST_PREDICTIONS_SCHEMA: dict[str, pl.DataType] = {
     "prediction_hash": pl.Utf8,
     "training_hash": pl.Utf8,
@@ -755,6 +774,10 @@ _BEST_PREDICTIONS_SCHEMA: dict[str, pl.DataType] = {
 
 
 def _finalize_predictions_frame(df: pl.DataFrame, case_study: str, case_dir: Path):
+    # 中文说明
+    # ``resolve_best_predictions`` 的两条覆盖窗口路径共用的末尾处理步骤。
+    #
+    # 去掉指定排除的模型族，附上 ``source``/``predictions_path``，仅保留磁盘上实际有 Parquet 文件的预测集。直接返回处理后的表（仍可能为空）；固定模式的空表哨兵由调用方自行应用。
     """Shared tail for ``resolve_best_predictions``'s two coverage-window paths.
 
     Drops excluded families, attaches ``source``/``predictions_path``, and keeps only
@@ -799,6 +822,12 @@ def _canonical_family_coverage_bar(
     case_dir: Path,
     prediction_hashes: set[str] | None = None,
 ) -> dict[str, int]:
+    # 中文说明
+    # 在合格预测候选集内，按模型族求窗口内的最大覆盖量。
+    #
+    # 资格门槛要按整个模型族的最佳覆盖确定。如果先按阶段筛选，只在恰好于该阶段有回测的行中求最大值，那么当族内覆盖完整的预测从未在该阶段回测时，门槛就会降低，使覆盖不全的预测也能合格。原始路径用 ``full_coverage_prediction_sql`` 防止此事：其 ``MAX(ic_n_days)`` 子查询会遍历 ``(split, family, label)`` 的全部合格成员，没有阶段限制。显式传入不可变候选集则是有意设定的资格边界，边界外已淘汰的标识不能决定比较门槛。
+    #
+    # 还要求存在 ``prediction_metrics`` 行，与原始路径的隐含条件一致（``full_coverage_prediction_sql`` 会联结 ``pm``）。从未算过指标的预测集无权决定其他候选必须达到的门槛。
     """Max in-window coverage per family over the eligible prediction population.
 
     The eligibility bar has to be the family's best coverage, not the best among the
@@ -848,6 +877,14 @@ _UNIVERSE_JSON_PATH = "$.strategy.signal.universe_filter"
 
 
 def _universe_filter_clause(universe_filter: str | None) -> tuple[str, list[str]]:
+    # 中文说明
+    # 生成将参与排名的回测限制在一个标的池内的条件及相应绑定参数。
+    #
+    # ``None`` 表示排名不限制标的池。若注册表只有一个池，这样合理；若有两个池则会失真。``per_prediction`` 对每个预测的所有回测取 ``MAX(sharpe)``，混合注册表会按该预测在不同池中的最佳表现排名，只扫过一个池的预测也会与两个池都扫过的候选比较。
+    #
+    # ``"full"`` 表示不受限制的标的池，有两种规格表示方式。参数扫描笔记本仅在真正施加筛选时才设置 ``signal.universe_filter``，见 ``14_backtest`` 中的 ``if universe is not None`` 条件；在引入标的池这一维度之前登记的行也都没有该键，因此 ``json_extract`` 对这些行返回 SQL NULL。另一方面，sp500_options 的成本级联流程会在梯级 1 和梯级 2 的行中写入字符串 ``"full"``。``COALESCE`` 将两者解释为同一个标的池，``BacktestExplorer.best`` 也早已用这种形式表达这个条件。
+    #
+    # 接受 ``"none"`` 作为 ``"full"`` 的另一种写法，因为 ``get_universe_filters_for`` 会把两者规范为同一值。
     """Restrict the backtests a ranking reads to one universe, and the parameters to bind.
 
     ``None`` leaves the ranking unscoped. That is right for a registry holding one
@@ -892,6 +929,10 @@ def _resolve_best_predictions_canonical(
     prediction_hashes: set[str] | None,
     backtest_hashes: set[str] | None = None,
 ):
+    # 中文说明
+    # ``resolve_best_predictions(coverage_window="canonical")``.
+    #
+    # 改用 ``canonical_coverage_days`` 重新排名。它从各预测的 Parquet 文件重新计算标准窗口内的日期数，替代 SQL 中基于已存 ``ic_n_days`` 的 ``full_coverage_prediction_sql`` 比较。必须显式提供 ``split``，因为标准窗口按 ``(case_study, label, split)`` 确定。
     """``resolve_best_predictions(coverage_window="canonical")``.
 
     Re-ranks using ``canonical_coverage_days`` (in-canonical-window day counts recomputed
@@ -926,8 +967,7 @@ def _resolve_best_predictions_canonical(
     universe_clause, universe_params = _universe_filter_clause(universe_filter)
     params.extend(universe_params)
 
-    # Same per_prediction shape as the raw path, minus full_coverage_prediction_sql —
-    # that comparison is replaced below by canonical_coverage_days, computed in Python.
+    # per_prediction 与原始路径的结构相同，仅移除 full_coverage_prediction_sql。下方用 Python 计算的 canonical_coverage_days 代替这项比较。
     query = f"""
         {backtest_cte}
         SELECT
@@ -992,11 +1032,7 @@ def _resolve_best_predictions_canonical(
         top_cfgs = top_cfgs.head(cap)
     top_cfgs = top_cfgs.select(["family", "config_name"])
     ranked = (
-        # `nulls_equal` mirrors the raw path's `pp.config_name IS tc.config_name`
-        # (see `_resolve_best_predictions`). `config_name` is nullable, group_by
-        # keeps a null group, and a default inner join would then drop every row
-        # of it - silently removing that family from the ranking even when it
-        # holds the best Sharpe.
+        # `nulls_equal` 对应原始路径的 `pp.config_name IS tc.config_name`（见 `_resolve_best_predictions`）。`config_name` 可为空，group_by 会生成一个空值组，而默认内连接会丢掉该组所有行，即便它拥有最高夏普比率，也会使这个模型族悄然从排名中消失。
         per_prediction.join(top_cfgs, on=["family", "config_name"], how="inner", nulls_equal=True)
         .sort(["sharpe", "checkpoint_value"], descending=[True, True])
         .with_columns(pl.int_range(pl.len()).over(["family", "config_name"]).alias("_rn"))
@@ -1035,6 +1071,42 @@ def resolve_best_predictions(
     prediction_hashes: set[str] | None = None,
     backtest_hashes: set[str] | None = None,
 ):
+    # 中文说明
+    # 返回指定阶段按回测夏普比率排名前 N 的预测哈希。
+    #
+    # 依次联结 backtest_metrics（夏普比率）→ backtest_runs → prediction_sets → training_runs，按 ``stage`` 列筛选。
+    #
+    # 参数
+    # ----------
+    # case_study : str
+    #     案例标识。
+    # label : str
+    #     筛选训练运行的标签。
+    # split : str 或 None
+    #     必填。跟踪章节流程（配置／成本／风险）中策略的谱系时用“validation”，进行真正的样本外评估时用“holdout”。只有有意混合分区的跨分区审计，才传入 ``None``。混合分区会在验证预测之前悄然选中留出预测，使章节正文中配置、成本或风险的行出现 NULL。
+    # top_n : int
+    #     返回前多少个不同的模型配置，单位为独立的 ``(family, config_name)``。若 ``checkpoints_per_config > 1``，结果表行数会多于 ``top_n``。
+    # stage : str
+    #     目标流水线阶段，例如“signal”、“allocation”。
+    # chapter_filter : str，可选
+    #     按章节筛选，例如“ch16”，内部会转换成阶段。
+    # universe_filter : str，可选
+    #     仅用声明属于该标的池的回测对预测进行排名。默认 ``None`` 对所有回测排名；若案例扫描了多个池，这会混合不同标的池。``"full"`` 选取未声明筛选器的行，见 ``_universe_filter_clause``。
+    # case_dir : Path，可选
+    #     覆盖案例目录。
+    # checkpoints_per_config : int
+    #     各入围配置可贡献多少个检查点，按最佳在前排序。
+    # coverage_window : str
+    #     “raw”（默认）通过 ``full_coverage_prediction_sql`` 比较已保存的 ``ic_n_days``，现有调用方行为照旧。“canonical”从各预测集自己的 Parquet 文件重新计算覆盖范围，并限制于 ``canonical_window(case_study, label, split)``。如果预测集写于标准窗口变更之前，同类候选的原始 ``ic_n_days`` 仅因窗口外日期而不同，可选此模式。必须提供 ``split``。
+    # prediction_hashes : set[str]，可选
+    #     对配置及检查点排名之前，先将资格范围限定为这些预测标识。
+    # backtest_hashes : set[str]，可选
+    #     只根据这些回测标识所对应的夏普比率对每项预测排名，通常是上一阶段发布的候选集成员。单用 ``prediction_hashes`` 无法做到这一点：注册表不可变，一个仍有效的预测即使改用入场网格或引擎配置重新扫描，也会保留已经淘汰的旧回测。若在全部历史回测中取 ``MAX(sharpe)``，配置可能根据当前结果中根本不存在的数值排名。仅限制预测无济于事，因为陈旧的回测行仍然属于有效预测。
+    #
+    # 返回值
+    # -------
+    # pl.DataFrame
+    #     列为 prediction_hash、training_hash、family、config_name、source、label、split、sharpe、predictions_path。
     """Return top-N prediction hashes ranked by backtest Sharpe at a given stage.
 
     Joins backtest_metrics (Sharpe) -> backtest_runs -> prediction_sets ->
@@ -1122,19 +1194,16 @@ def resolve_best_predictions(
         logger.warning("No registry.db found for '%s'", case_study)
         return pl.DataFrame(schema=_BEST_PREDICTIONS_SCHEMA)
 
-    # Find top-N distinct model configs, each represented by its best
-    # ``checkpoints_per_config`` checkpoints.
+    # 找出前 N 个不同的模型配置，每项用其最佳的 ``checkpoints_per_config`` 个检查点代表。
     #
-    # A single model config (e.g., latent_factors/sae) may have many prediction
-    # hashes — one per checkpoint epoch. Without dedup, the top-N list can be
-    # dominated by checkpoints of a single model, hiding model diversity.
+    # 一个模型配置（例如 latent_factors/sae）可以包含许多预测哈希，每个检查点轮次一个。如果不按配置去重，前 N 名可能被单模型的多个检查点占满，掩盖不同模型之间的差异。
     #
-    # Three-stage approach:
-    #   1. per_prediction: best Sharpe per prediction_hash
-    #   2. top_configs:    rank (family, config_name) by their best Sharpe, take top_n
-    #   3. ranked:         within each advancing config, keep its best N checkpoints
+    # 分三个阶段处理：
+    # 1. per_prediction：按 prediction_hash 取最佳夏普比率。
+    # 2. top_configs：按最佳夏普比率为 (family, config_name) 排名，取前 top_n 个。
+    # 3. ranked：对每个入围配置，保留其最佳的 N 个检查点。
     #
-    # Prefer stage column; fall back to spec_json LIKE for un-migrated DBs.
+    # 优先按 stage 列筛选；对未迁移的数据库，回退到 spec_json LIKE。
     stage_clause, stage_params = _stage_filter_clause(stage, chapter_filter)
     exclude_clause, exclude_params = excluded_family_sql(case_study, "t.family")
     degenerate_clause = degenerate_prediction_sql("p.prediction_hash")
@@ -1159,22 +1228,12 @@ def resolve_best_predictions(
     backtest_cte = ""
     backtest_clause = ""
     if backtest_hashes is not None:
-        # Second CTE, and its parameter is bound second because the CTEs are rendered in
-        # this order. A restriction on the BACKTEST side, not the prediction side: the two
-        # are different questions and only this one can drop a retired sweep of a
-        # still-current prediction.
+        # 这是第二个公用表表达式（CTE），参数也第二个绑定，因为 CTE 按这个顺序写入查询。它在回测端施加限制，与预测端筛选回答的是不同问题：只有前者能剔除仍有效预测所关联的旧扫描回测。
         backtest_cte = "backtest_members(backtest_hash) AS (SELECT value FROM json_each(?)),"
         backtest_clause = "AND b.backtest_hash IN (SELECT backtest_hash FROM backtest_members)"
         params.append(json.dumps(sorted(backtest_hashes)))
         if prediction_hashes is None:
-            # The eligibility bar has to move with the restriction, or the restriction is worse
-            # than useless. `full_coverage_prediction_sql` keeps rows whose `ic_n_days` equals
-            # the maximum for their (split, family, label); computed over every historical
-            # identity, a retired prediction with wider stored coverage sets a bar no member of
-            # the named population can reach, and the call returns nothing. Scoped to the
-            # predictions behind the named backtests, the bar is the best any candidate actually
-            # offers. An explicit `prediction_hashes` is left to scope it, because that is the
-            # caller naming the population itself.
+            # 资格门槛必须随限制范围调整，否则该限制会适得其反。`full_coverage_prediction_sql` 仅保留其 `ic_n_days` 等于所在 (split, family, label) 组内最大值的行。若在所有历史标识上计算，某个已淘汰预测可能拥有更宽的已存覆盖范围，将门槛抬到指定候选集无人能达到，于是查询返回空表。限定在指定回测背后的预测上，门槛才是这些候选实际能提供的最佳水平。若调用方显式传入 `prediction_hashes`，就以它限定范围，因为这时调用方已经自行指定了候选集。
             coverage_clause = full_coverage_prediction_sql(
                 "p",
                 "t",
@@ -1279,6 +1338,10 @@ def _resolve_best_backtest_runs_canonical(
     case_dir: Path | None,
     prediction_hashes: set[str] | None,
 ):
+    # 中文说明
+    # ``resolve_best_backtest_runs(coverage_window="canonical")``.
+    #
+    # 与 ``_resolve_best_predictions_canonical`` 使用相同的替换：去除 ``full_coverage_prediction_sql``，在 Python 中改用 ``canonical_coverage_days`` 再筛选。
     """``resolve_best_backtest_runs(coverage_window="canonical")``.
 
     Same replacement as ``_resolve_best_predictions_canonical``: drops
@@ -1385,6 +1448,36 @@ def resolve_best_backtest_runs(
     coverage_window: str = "raw",
     prediction_hashes: set[str] | None = None,
 ):
+    # 中文说明
+    # 返回指定阶段按夏普比率排名前 N 的回测运行。
+    #
+    # 第 18 章与第 19 章使用它从配置阶段找出最佳的预测与配置器组合。
+    #
+    # 参数
+    # ----------
+    # case_study : str
+    #     案例标识。
+    # label : str
+    #     用于筛选的标签。
+    # split : str 或 None
+    #     必填。在章节流程（成本／风险）中跟踪策略谱系时传“validation”，进行真正的样本外评估时传“holdout”；仅在有意混合分区的跨分区审计中传 ``None``。要求必填的由来见 ``resolve_best_predictions`` 中的缺陷记录。
+    # stage : str，可选
+    #     流水线阶段：“signal”、“allocation”、“cost_sensitivity”或“risk_overlay”。
+    # chapter : str，可选
+    #     **已弃用。** 旧章节标签，例如“ch17”。提供 ``stage`` 时会忽略此参数。
+    # top_n : int
+    #     返回排名靠前的运行数。
+    # case_dir : Path，可选
+    #     覆盖案例目录。
+    # coverage_window : str
+    #     见 ``resolve_best_predictions``。“raw”为默认，维持以往行为；“canonical”需显式提供 ``split``。
+    # prediction_hashes : set[str]，可选
+    #     在覆盖筛选及排名之前，将资格限定在这些预测标识内。
+    #
+    # 返回值
+    # -------
+    # pl.DataFrame
+    #     列为 backtest_hash、prediction_hash、spec_json、sharpe。
     """Return top-N backtest runs at a given stage, ranked by Sharpe.
 
     Used by Ch18 and Ch19 to find the best prediction+allocator combos
@@ -1446,7 +1539,7 @@ def resolve_best_backtest_runs(
         logger.warning("No registry.db found for '%s'", case_study)
         return pl.DataFrame()
 
-    # Map chapter to stage
+    # 将章节映射到阶段。
     if stage is None and chapter:
         _chapter_to_stage = {
             "ch16": "signal",
@@ -1530,7 +1623,7 @@ def resolve_best_backtest_runs(
     if df.is_empty():
         return df
 
-    # Filter to entries with physical prediction files
+    # 仅保留有实际预测文件的条目。
     existing = _existing_prediction_hashes(case_dir)
     if existing is not None:
         df = df.filter(pl.col("prediction_hash").is_in(list(existing)))
@@ -1545,6 +1638,10 @@ def load_paired_metrics(
     benchmark_kind: str | None = None,
     case_dir: Path | None = None,
 ):
+    # 中文说明
+    # 为指定案例加载 ``backtest_paired_metrics`` 行。
+    #
+    # 可按 ``challenger_hash`` 或 ``benchmark_kind`` 单独筛选，也可同时指定两者。没有匹配行时返回空的 Polars DataFrame。
     """Load ``backtest_paired_metrics`` rows for the given case study.
 
     Filter by ``challenger_hash`` and/or ``benchmark_kind``; both optional.
@@ -1584,11 +1681,29 @@ def load_paired_metrics(
 
 
 # ---------------------------------------------------------------------------
-# Migration: backfill stage column
+# 迁移：回填阶段列
 # ---------------------------------------------------------------------------
 
 
 def backfill_stages(case_study: str | None = None) -> dict[str, int]:
+    # 中文说明
+    # 为 backtest_runs 的既有行回填 ``stage`` 列。
+    #
+    # 对所有满足 ``stage IS NULL`` 的行，从 spec_json 推断阶段：
+    #   - 含 "chapter":"ch19" 或风险规则 → risk_overlay
+    #   - 含 "chapter":"ch18" → cost_sensitivity
+    #   - 含 "chapter":"ch17" 或 allocation 键 → allocation
+    #   - 其余 → signal
+    #
+    # 参数
+    # ----------
+    # case_study : str，可选
+    #     要回填的单个案例。如果为 None，则回填所有案例。
+    #
+    # 返回值
+    # -------
+    # dict[str, int]
+    #     从 case_study_id 到更新行数的映射。
     """Backfill the ``stage`` column for existing backtest_runs rows.
 
     For each row where ``stage IS NULL``, infer the stage from spec_json:
@@ -1637,8 +1752,7 @@ def backfill_stages(case_study: str | None = None) -> dict[str, int]:
 
         db = _open_registry(case_dir)
         try:
-            # Check if stage column exists (the CREATE TABLE IF NOT EXISTS
-            # in _open_registry should have added it already)
+            # 检查 stage 列是否存在（_open_registry 中的 CREATE TABLE IF NOT EXISTS 应已添加它）。
             cursor = db.execute(
                 "SELECT backtest_hash, spec_json, prediction_hash "
                 "FROM backtest_runs WHERE stage IS NULL"

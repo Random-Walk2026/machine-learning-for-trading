@@ -1,7 +1,7 @@
 # 中文说明
-# 破产的回测排在末位；只要有回测未测得夏普比率，仍会拒绝整组排名。
+# 破产的回测排在末位；若有回测缺少应有的测量结果，整组排名仍会被拒绝。
 #
-# 对于账户净值已降至零的路径，破产停机机制会有意将 `sharpe` 记为空值，因为破产路径不应产生可用于排名的夏普比率。`rank_by_validation_sharpe` 过去将空的夏普比率解读为“未测量”，因而拒绝为整组回测排名。这样一来，一轮参数扫描中即使有多个未破产的成员，只要有一个成员破产，最终就没有任何成员获得排名。CI 运行 34157373964 中观察到了这一问题：可行性问题修复后，参数扫描得以登记实际发生交易的回测，cme_futures 的 14_portfolio_management、15_risk_management、16_costs 和 19_strategy_analysis 随后都因排名被拒绝而失败。
+# 对于账户净值已降至零的路径，破产停机机制会有意将 `sharpe` 记为空值，因为破产路径不应产生可用于排名的夏普比率。`rank_by_validation_sharpe` 过去将空的夏普比率一律解读为“未测量”，因而拒绝为整组回测排名。这样一来，一轮参数扫描中即使有多个未破产的成员，只要有一个成员破产，最终就没有任何成员获得排名。CI 运行 34157373964 中观察到了这一问题：可行性问题修复后，参数扫描得以登记实际发生交易的回测，cme_futures 的 14_portfolio_management、15_risk_management、16_costs 和 19_strategy_analysis 都因排名被拒绝而失败。
 """A bankrupt backtest ranks last; an unmeasured one still refuses the ranking.
 
 The ruin stop registers `sharpe` as null for a

@@ -206,9 +206,9 @@ def resolve_periods_per_year(case_study: str, daily_returns) -> int:
 
 def overall_periods_per_year(case_study: str | None, calendar: str, daily_returns) -> int:
     # 中文说明
-    # 整段窗口回测的年化方法，与生成它的引擎无关。
+    # 整段窗口回测的年化方法适用于任何生成该回测的引擎。
     #
-    # 以前事件引擎路径直接读交易所日历，几乎每个股票市场都给出约 252，与按月计的案例相差 21 倍，也和它自己的逐折指标不一致。现在有案例名称就统一解析，只有无案例、因而没有声明值可读的调用才保留日历回退。
+    # 过去，引擎执行路径读取交易所日历，对每个股票交易场所都得到每年约 252 期。因此，对按月计算的案例，所得年化期数是案例所用期数的 21 倍，也与引擎自身计算逐折指标时所用的期数不一致。现在，只要调用指定了案例研究，各处就以相同方式确定年化期数。只有调用未指定案例研究、因而没有声明值可读时，才使用交易所日历。
     """Annualization for a whole-window backtest, whichever engine produced it.
 
     The engine path used to read the exchange calendar, which returns ~252 for
@@ -281,7 +281,7 @@ def calendar_periods_per_year(calendar: str) -> int:
 #
 # 引擎没有为债权人建模，因此能表达的最大损失是投入资本。恰好使净值穿零的那期截断为 -100%，之后各期收益为 0.0，因为已无资本可交易。这相当于问题提出的三种方案中“把净值下限固定为零”。其余两种都需要案例未声明的前提：采用保证金规则需要维持保证金要求和借款费率；若只中止路径而不设零下限，会留下更短的序列，随后仍与全长度路径比较，使长度差异被误当成业绩。
 #
-# 停止后的描述性指标可以如实计算：`total_return`、`max_drawdown` 和 `cagr` 均为 -1.0。扫描的平均回撤也回到 [-1, 0] 内，而不会像某次 24 个候选中有五个破产的扫描那样报出 -8.15。风险调整比率却不能描述这条已结束的路径；均值与离散程度之比描述的是会继续的过程。因此将这些比率登记为 NULL。`BacktestExplorer.best()` 已将 `sharpe IS NOT NULL` 看作可排名的条件，SQL 的 `AVG` 与 `ORDER BY ... DESC` 也能正确处理 NULL。下游不必知道破产机制的细节，就不会再把它纳入排名。
+# 停止后的描述性指标可以如实计算：`total_return`、`max_drawdown` 和 `cagr` 均为 -1.0。扫描的平均回撤也回到 [-1, 0] 内，而不会像某次 24 个候选中有五个破产的扫描那样报出 -8.15。风险调整比率却不能描述这条已结束的路径；均值与离散程度之比描述的是会继续的过程。因此将这些比率登记为 NULL。`BacktestExplorer.best()` 在原文中被描述为把 `sharpe IS NOT NULL` 视作“不可排名”。译注：此处原文的措辞与实际筛选方向相反。该条件保留夏普比率非空的记录，因夏普为空而被剔除的才是不可排名的记录。SQL 的 `AVG` 与 `ORDER BY ... DESC` 也能正确处理 NULL。下游不必知道破产机制的细节，就不会再把它纳入排名。
 #
 # `ruin` 和 `ruin_period` 仅作指标登记，不能加入身份字段，因为它们描述实际发生了什么，而非运行请求原本要求什么。
 #
@@ -370,9 +370,9 @@ def _apply_ruin_semantics(
     out: dict[str, float | None], ruin_period: int | None, *, uncertainty_columns: bool = True
 ) -> dict[str, float | None]:
     # 中文说明
-    # 登记 `ruin` 和 `ruin_period`，并为已停止路径填入其实际可报告的指标。
+    # 登记 `ruin` 和 `ruin_period`，并为已停止的路径填入其实际报告的指标。
     #
-    # 这三个描述性指标在此明确设定，无须从诊断库读回。破产停止时最终净值按构造严格为零，因此总收益、CAGR 和最大回撤已知均为 -1.0，而库有时不会得到它们。若第一期就破产，回撤序列会除以零的滚动最大值，整列 NaN 又被 `_safe` 改为 0.0；若路径只有一期，则调用者走短序列分支，所有值均为 0.0。两种情况都曾同时报告破产和零回撤。
+    # 这三个描述性指标直接在此设定。按停止规则，路径的最终净值恰好为零，所以总收益、CAGR 和最大回撤均为 -1.0。从诊断库读回的值却不一定如此。若路径在第一期就破产，回撤计算所用的分母是截至当期的最高净值，其值始终为零，因此整个回撤序列都是 NaN，随后 `_safe` 将结果转为 0.0。若路径只有一期，调用方会走短序列分支，所有值均为 0.0。这两种情况过去都会同时报告账户破产和回撤为零。
     """Stamp `ruin`/`ruin_period` and, for a stopped path, what it actually reports.
 
     The three descriptive metrics are stated here rather than read back from the
@@ -434,7 +434,7 @@ def compute_portfolio_metrics(
     # 返回值
     # -------
     # dict[str, float | None]
-    #     从指标名称到数值的映射。键与现有 backtest_metrics 模式相同，``uncertainty=True`` 时再添加不确定性列，以及 ``ruin`` 和 ``ruin_period``。路径若已因破产停止，各排名指标及不确定性列记为 ``None``，见 ``RUIN_UNRANKABLE_METRICS``。
+    #     指标名与值的映射。除现有 backtest_metrics 模式中的各项指标外，还返回 ``ruin`` 和 ``ruin_period``。若 ``uncertainty=True``，还会增加不确定性列。若路径因破产而停止，各排名指标和各不确定性列均为 ``None``，见 ``RUIN_UNRANKABLE_METRICS``。
     """Compute portfolio metrics using ml4t-diagnostic.
 
     Replaces hand-rolled Sharpe/drawdown/etc. with the library's
@@ -604,19 +604,19 @@ RISK_CONTROL_TYPES = RISK_POSITION_RULE_TYPES + RISK_PORTFOLIO_LIMIT_TYPES
 
 class RiskTriggerLog:
     # 中文说明
-    # 统计一次回测中各项已声明风险控制实际触发多少次。
+    # 记录每项已声明的风险控制在一次回测中实际触发了多少次。
     #
-    # 从未触发与根本没有安装的风险控制，曾看不出区别，含义却完全相反。登记库只保存 `num_trades` 和业绩指标。读者比较带控制与不带控制的策略时，从差异可推测“控制起了作用”，但结果相同却无法说明什么：即使某次止损触发，下一次调仓原本也会关闭该仓位，所以交易次数仍可能相同。`rules/notebook-standards.md` 的 C17 记录了会被这种情况掩盖的缺陷：`crypto_perps_funding/16_risk_management` 有 56 项登记结果，其夏普、回撤及交易次数与无保护账户逐位相同，原因是风险控制声明的格式无法被引擎读取，实际上没有安装任何规则。
+    # 过去，已经安装却从未触发的风险控制层，与根本没有安装的控制层无法区分，两者的含义却截然不同。登记库只记录 `num_trades` 和业绩指标。读者将加上风险控制层的策略与原策略比较，看到结果有差异，可以推断“控制起了作用”；看到结果相同，却得不出结论。止损可能平掉一个原本就会在下次调仓时平掉的仓位，交易总数因而不变。`rules/notebook-standards.md` 的 C17 记录了这样被掩盖的一次故障：`crypto_perps_funding/16_risk_management` 的 56 项登记结果中，夏普比率、回撤和交易次数均与未加保护的组合逐位相同。原因是配置声明风险控制所用的格式不被引擎读取，实际没有安装任何控制。
     #
-    # 因此计数区分三种状态，以前缺的是能够辨明安装与未触发的记录：
+    # 因此，计数要区分以下三种状态。过去缺少的是第三种：
     #
     # * 未声明任何控制：各项计数均为 ``None``，表示没有风险控制层。
-    # * 已声明且从未触发：``0``。
-    # * 已声明且触发：记录实际次数。
+    # * 已声明但从未触发：``0``。
+    # * 已声明且已触发：记录实际触发次数。
     #
-    # 还有第四种状态，即已声明但本执行路径无法安装。对此直接拒绝，不登记；若用没有能力应用的规则名称写一行，恰恰会重现 C17。
+    # 还有第四种状态，即已声明控制，但当前执行路径无法安装。遇到这种情况会直接拒绝运行，因此不会登记这种状态。若以该路径无法应用的控制名称登记一条结果，就会重现 C17 所记的故障。
     #
-    # 按风险控制*类型*计数。同一规格的两条止损规则共用一个键，触发数相加。当前库内每次扫描每个回测只声明一项规则，因此现有读取方暂不受这个区别影响。
+    # 计数按控制*类型*汇总。同一规格中的两条止损规则共用一个键，触发次数相加。当前代码库的所有参数扫描都只为每次回测声明一项控制，因此目前的读取方无需区分按类型计数和按单项控制计数。
     """How many times each declared risk control acted during one backtest.
 
     A risk overlay that never fired was indistinguishable from one that was never
@@ -840,7 +840,7 @@ def precompute_weights(
     strategy = strategy_view(strategy_spec)
     signal_config = strategy["signal"]
     rebal_spec = strategy.get("rebalance", {})
-    # 必须在排名前缩窄股票池。`run_backtest` 先对收到的预测缩窄范围，再排序；如果调用者自带权重，就必须在相同步骤限制范围，否则两条路径会在同一身份下构造不同组合。事后再从结果权重中删除标的并不等价，甚至更糟：例如 `top_k=2` 选出 A 和 B，随后删除 B，只剩半仓、半现金；若事先缩窄，会选 A 和 C，各占预设权重。
+    # 应在排名前缩小候选范围。`run_backtest` 先筛选收到的预测，再对其排名，因此自带权重的调用方也必须在同一步筛选，否则两条路径会在同一回测标识下构造出不同的组合。等权重分配完毕再筛选，效果不同，甚至比完全不筛选还糟。例如，若 `top_k=2` 选中了 A 和 B，此时剔除 B 会使组合的一半资金留作现金；若在排名前就剔除 B，则会选中 A 和 C，两者各自获得预定权重。
     predictions = apply_traded_universe(predictions, prices, signal_config, case_study=case_study)
     weights = build_target_weights_from_config(predictions, signal_config)
     alloc_spec = strategy.get("allocation")
@@ -2062,7 +2062,7 @@ def _run_engine(
                     timestamp=timestamp,
                     broker=broker,
                 )
-                # 两项保护均有必要：liquidate 检查捕捉管理器已清仓却仍保持 is_halted=False 的价格柱，is_halted 则捕捉上一根价格柱已触发的暂停；任何一项都不能涵盖另一项。
+                # 这里有意设置了两项保护。liquidate 检查处理管理器已清仓却仍保持 is_halted=False 的当前价格柱，is_halted 则检查此前某根价格柱触发的暂停是否仍然有效。两项检查各自覆盖不同的情况。
                 if any(result.action == "liquidate" for result in risk_results):
                     return
                 if risk_manager.is_halted:
@@ -2135,13 +2135,13 @@ def _run_engine(
         session_aligned=session_aligned,
     )
 
-    # 将持久化的日收益数据框截到标准（案例、标签、分区）窗口，与上方裁剪价格使用同一窗口。这样无论运行哪种策略，同一组合写出的 daily_returns Parquet 均覆盖相同日期。按日期部分比较，避免 win_end 的日内价格柱被隐式提升为午夜后意外丢弃。
+    # 将持久化的日收益数据框截取到标准的 (cs, label, split) 窗口，与上方裁剪价格时使用的窗口一致。这样，对同一 (cs, label, split)，无论运行哪种策略，生成的 daily_returns Parquet 文件都覆盖相同日期。比较时只取日期部分，以免 win_end 被隐式转换为当天零点，导致当天稍晚的日内价格柱被丢弃。
     if window is not None:
         daily_df = daily_df.filter(
             (pl.col("timestamp").dt.date() >= window[0])
             & (pl.col("timestamp").dt.date() <= window[1])
         )
-    # 持久化收益路径在账户耗尽时停止，因此 Parquet、整段指标与逐折指标使用的都是同一序列。
+    # 写入文件的收益序列与账户记录在同一时点结束，因此 Parquet 文件、全期指标和逐折指标描述的都是同一条收益序列。
     daily_df, _ = stop_returns_at_ruin(daily_df)
     returns_arr = daily_df["daily_return"].to_numpy()
 
@@ -2399,7 +2399,7 @@ def _run_htm_daily_mtm(
 
         metrics.update(_compute_metrics(port))
 
-    # 最后统一计算指标：以标准 ml4t.diagnostic.PortfolioAnalysis 结果替换 HTM 内部的夏普、Sortino 等数值，使之可与事件引擎／向量化路径比较，并纳入不确定性指标（sharpe_se_lo、sharpe_ci95_lo/hi、sortino_ci95_*、ann_return_hac_se 加 ci95、max_dd_ci95_*、calmar_ci95_*、psr_pvalue、bootstrap_block_length/n）。HTM 在纽约证券交易所交易日每日盯市，因此 periods_per_year = 252。计算基于最终 daily_returns，即完成标准窗口切片且施加风险控制后的序列，从而保证写出的 Parquet 与登记指标来自同一收益。账户耗尽时收益路径也停止，所以持久化文件、整段指标及逐折指标描述同一条路径。
+    # 最后统一计算指标：以标准 ml4t.diagnostic.PortfolioAnalysis 结果替换 HTM 内部的夏普、Sortino 等数值，使之可与事件引擎／向量化路径比较，并纳入不确定性指标（sharpe_se_lo、sharpe_ci95_lo/hi、sortino_ci95_*、ann_return_hac_se 加 ci95、max_dd_ci95_*、calmar_ci95_*、psr_pvalue、bootstrap_block_length/n）。HTM 在纽约证券交易所交易日每日盯市，因此 periods_per_year = 252。计算基于最终 daily_returns，即完成标准窗口切片且施加风险控制后的序列，从而保证写出的 Parquet 与登记指标来自同一收益。持久化收益路径与账户记录在同一时间结束，所以持久化文件、整段指标及逐折指标描述同一条路径。
     daily_returns, _ = stop_returns_at_ruin(daily_returns)
     returns_arr = daily_returns["daily_return"].to_numpy()
     metrics.update(
@@ -2626,7 +2626,7 @@ def _run_vectorized(
     #
     # 上方 `gross_ret` 只计算 `sum(weight * y_true)`，没有经纪商、保证金或两次调仓日期之间的持仓状态。因此乘积中的空头损失没有上限。若仓位为 -1/5 而标的单月前瞻收益为 +8.44，就贡献 -1.69，对应单期损失 169%。实际走到这里的每套规格都声明 `account.allow_leverage: false`，并给出空头维持保证金率（us_firm_characteristics 为 0.3）；经纪商本会在月内关闭该头寸，但 `_run_vectorized` 从不读取 `backtest_config.account`。
     #
-    # 2026-11-03 对唯一在此路径运行多空的案例 us_firm_characteristics 实测：2,620 项已登记回测中，46 项至少有一个月损失超过 -100%，最差为 -168.9%。其 `fwd_ret_1m` 面板含 1,723 个超过 +100% 的收益，以及 20 个超过 +500% 的收益，前 5 名空头组合只要选中一个就可能触发此问题。其他四个多空案例 cme_futures、crypto_perps_funding、nasdaq100_microstructure 与 us_equities_panel 均采用 `mode: engine`，没有产生任何低于 -100% 的单期收益，因为引擎会平仓。
+    # 2026-11-03 对唯一在此路径运行多空的案例 us_firm_characteristics 实测：2,620 项已登记回测中，46 项至少有一个月的收益率低于 -100%，最差为 -168.9%。其 `fwd_ret_1m` 面板含 1,723 个超过 +100% 的收益，以及 20 个超过 +500% 的收益，选入 5 个标的的空头组合一旦包含这类大涨标的，就会遇到这种情形。其他四个多空案例 cme_futures、crypto_perps_funding、nasdaq100_microstructure 与 us_equities_panel 均采用 `mode: engine`，没有产生任何低于 -100% 的单期收益，因为引擎会平仓。
     #
     # 因此中止运行。直接把损失限制在 -100% 已是在指定清算模型，而清算成交价取决于本路径没有的期内状态；登记这样的值等于承认实际仓位无法产生的收益。纯多头组合不会走到这里：满仓多头的收益下界是所持标的中的最差收益。
     broke_the_account = port_ret.filter(pl.col("gross_ret") < -1.0)
@@ -2978,15 +2978,15 @@ def _refuse_an_allocation_that_produced_no_target(
     strategy_spec: dict,
 ) -> None:
     # 中文说明
-    # 若整个回测在任何调仓时点都未生成目标权重，拒绝登记。
+    # 如果策略在所有调仓时点都未生成任何目标权重，则拒绝登记该次回测。
     #
-    # 非空评估窗口内权重数据框为空，不是交易很少，而是引擎全程根本没有获得应交易到的目标。账户自始至终保持平坦，从其收益算出的全部指标只是这条平坦账户的指标：`total_return` 为 0，`sharpe` 为 0.0。写进登记库后看起来像试过且没有亏损的配置，其 0.0 夏普甚至会排在每个夏普为负的候选前。下游没有从试验次数中排除这类行：`cohort_metrics` 直接从 `backtest_runs` 读取候选成员，没有零交易过滤。这样一个并不存在的试验，会影响身旁每个真实候选的搜索调整。
+    # 在非空评估窗口内，权重数据框为空，意味着引擎从未收到任何调仓目标。账户在整个窗口内始终空仓，记录的所有收益类指标也都是空仓账户的指标：`total_return` 为 0，`sharpe` 为 0.0。写入登记库后，这些数值看起来像是某个配置已经过检验且没有亏损，夏普比率 0.0 还会排在所有夏普比率为负的候选配置之前。下游流程仍将其计入试验次数：`cohort_metrics` 直接从 `backtest_runs` 列出组内成员，没有按零交易排除成员的条件。这样，在评估同组每个真实候选配置时，一次实际缺席的试验也被计入了总数。
     #
-    # 实测案例是 `fx_pairs` 的 `mvo_ledoit_wolf` 在 `top_k=2` 时：`compute_mvo_weights` 以横截面只有两只股票为由，跳过了全部 2,063 次调仓，仅返回含模式的空数据框。
+    # 实测案例是 `fx_pairs` 在 `top_k=2` 时使用 `mvo_ledoit_wolf`。由于每次调仓时的横截面都只有两个货币对，`compute_mvo_weights` 跳过了全部 2,063 次调仓，返回了仅保留字段结构的空数据框。
     #
-    # **检验的是权重框是否为空。** `num_trades == 0` 但权重框非空是不同状况，成因也不同，至少一种完全合理：若 CI 夹具只有一根或四根价格柱，在 `next_bar` 模式下虽然有交易目标，却没有之后的价格柱可成交。只按交易数拒绝，曾在 `test_research_contract_execution` 与 `test_cme_futures_research` 中误停十一次正常夹具回测。
+    # **判断依据是权重数据框是否为空，单凭交易笔数无法作出判断。** `num_trades == 0` 且权重数据框非空是另一种情况，成因不同，其中至少有一种是合理的：CI 测试夹具的面板可能只有一根或四根价格柱，虽然生成了目标权重，但在 `next_bar` 执行模式下，目标生成后已无后续价格柱可供成交。仅按交易笔数拒绝回测，曾导致 `test_research_contract_execution` 和 `test_cme_futures_research` 中共十一项正常的夹具回测被误停。
     #
-    # 完全空的收益序列属于另一种故障，上游已有专门诊断，此处不重复处理。
+    # 收益序列为空属于另一类故障，由上游的专门诊断处理。
     """Refuse to register a run whose strategy produced no target weight at any rebalance.
 
      An empty weight frame over a non-empty evaluation window is not a strategy that traded

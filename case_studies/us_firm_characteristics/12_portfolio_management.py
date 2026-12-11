@@ -342,7 +342,7 @@ allocator_comparison = (
         best_sharpe=pl.col("sharpe").filter(SOLVENT).max(),
         avg_max_dd=pl.col("max_drawdown").filter(SOLVENT).mean(),
     )
-    # 若某配置器所有运行都破产，就没有可排名的均值。否则，Polars 可能把空值排在首位，使一个什么都没测出的行排第一。
+    # 如果某个配置器的所有运行都已破产，它就没有可用于排名的均值。若排序时不专门处理这个空值，Polars 就会将它排在首位，使唯一没有测得任何结果的那一行成为比较中的第一名。
     .sort("avg_sharpe", descending=True, nulls_last=True)
 )
 print(allocator_comparison)

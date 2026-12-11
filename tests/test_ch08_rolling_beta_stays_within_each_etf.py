@@ -14,6 +14,8 @@ ROWS = 300
 
 
 def _beta_frame(ca_returns: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 在 `ca_returns` 上执行笔记本自身用来连接市场数据和计算滚动贝塔的语句。
     """Execute the notebook's own market-join and rolling-beta statements on `ca_returns`."""
     module = ast.parse(NOTEBOOK.read_text(encoding="utf-8"))
     nodes = {}
@@ -28,6 +30,8 @@ def _beta_frame(ca_returns: pl.DataFrame) -> pl.DataFrame:
 
 
 def _panel() -> pl.DataFrame:
+    # 中文说明
+    # 先放入 SPY 的数据，再接上一只收益率恰好为 SPY 两倍的 ETF。
     """SPY, and an ETF whose return is exactly twice SPY's, stacked one after the other."""
     market = np.random.default_rng(0).normal(0, 0.01, ROWS)
     days = [date(2020, 1, 1) + timedelta(days=i) for i in range(ROWS)]
@@ -40,6 +44,10 @@ def _panel() -> pl.DataFrame:
 
 
 def test_each_etf_beta_uses_only_its_own_returns():
+    # 中文说明
+    # 即使一个 ETF 的数据紧接着另一个 ETF 存放，它的滚动窗口也不能读入前一个 ETF 的数据行。
+    #
+    # 若在堆叠后的整个面板上直接计算，XLK 最初几个窗口会混入 SPY 的收益率（贝塔为 1）和自身收益率（贝塔为 2），算出介于两者之间的数值。只在 XLK 的序列内滚动时，所有算出的贝塔都为 2。
     """An ETF stacked after another must not have windows that read the other's rows.
 
     Computed over the stacked panel, XLK's first windows mix SPY's returns (beta 1) with its
@@ -52,6 +60,8 @@ def test_each_etf_beta_uses_only_its_own_returns():
 
 
 def test_beta_is_reported_only_from_a_full_window():
+    # 中文说明
+    # 名为 beta_63d 的列不能包含用不足 63 个交易时段的数据估计的贝塔值。
     """A column named beta_63d must not carry a beta estimated from fewer than 63 sessions."""
     xlk = _beta_frame(_panel()).filter(pl.col("symbol") == "XLK").sort("timestamp")
     first = xlk["beta_63d"].is_not_null().arg_max()

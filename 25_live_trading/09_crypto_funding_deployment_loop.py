@@ -263,7 +263,7 @@ except ImportError as e:
         "OKX SDK is required for the data plane. Install with: uv pip install python-okx"
     ) from e
 
-market_api = MarketData.MarketAPI(flag="0")  # 0 = live
+market_api = MarketData.MarketAPI(flag="0")  # 0 表示实盘模式
 public_api = PublicData.PublicAPI(flag="0")
 OKX_CANDLE_AUDIT: list[dict] = []
 OKX_FUNDING_AUDIT: list[dict] = []

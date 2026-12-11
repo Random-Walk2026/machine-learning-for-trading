@@ -76,7 +76,7 @@ from agent_tools import create_search_client
 from utils.style import show_with_alt
 
 # %% tags=["parameters"]
-# RUN_LIVE=False (the default) replays the pinned 2026-06-09 trace named below:
+# RUN_LIVE=False（默认设置）会回放下方指定的 2026-06-09 运行轨迹：
 # 笔记本加载已保存的运行记录，不进行 API 调用。将 RUN_LIVE=True 并配置密钥，可在线辩论当下的问题，那条路径会产生不同数值。
 RUN_LIVE = False
 PINNED_TRACE = "07_adversarial_debate_20260609T141631Z_cf1ad76cf379.json"

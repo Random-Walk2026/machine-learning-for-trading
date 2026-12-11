@@ -1,3 +1,5 @@
+# 中文说明
+# 供 PyTorch 深度学习案例研究共用的惰性序列数据集。
 """Shared lazy sequence datasets for PyTorch deep-learning case studies."""
 
 from __future__ import annotations
@@ -13,26 +15,26 @@ from torch.utils.data import Dataset, default_collate
 _SEQUENCE_PERIOD_COL = "__sequence_period__"
 _SEQUENCE_PERIOD_CACHE_ATTR = "ml4t_sequence_period_cache"
 
-# Sequence windows are built on the panel's expected observation calendar, not
-# on the symbol's own row order. A symbol that is not quoted on a session keeps
-# its cell in the window; the cell carries no feature values and is marked
-# unobserved. Dropping the cell instead would present a window of `lookback`
-# observations spanning more calendar periods than `lookback` as if it were
-# contiguous, which silently rescales every horizon the model learns - a
-# five-day-ahead target predicted from what the model reads as five days but
-# which actually covers eight.
+# 序列窗口按面板的预期观测日历构建，
+# 不按各标的自身的数据行顺序构建。即使某个标的在某个交易日没有报价，
+# 窗口中也会保留对应的单元格。该单元格没有特征值，并标记为
+# 未观测。若删除该单元格，由 `lookback` 个观测值组成的窗口
+# 即使实际跨度超过 `lookback` 个日历周期，也会被当作连续窗口，
+# 从而在不知不觉中改变模型学到的每个预测期限的时间尺度。例如，
+# 在预测五天后的目标时，模型以为输入覆盖五天，
+# 实际却覆盖了八天。
 OBSERVED_FEATURE = "__observed__"
 STALENESS_FEATURE = "__periods_since_observation__"
 GAP_MASK_FEATURES: tuple[str, str] = (OBSERVED_FEATURE, STALENESS_FEATURE)
 
-# Eligibility bounds, measured rather than assumed. Across the nine panels the
-# observed-cell share of a 60-period window sits at 100% for the median symbol
-# in eight of them, with a thin left tail; 0.90 is the tenth percentile of the
-# four densest panels and keeps 93-100% of their windows. The consecutive bound
-# separates six scattered absences from one six-period outage, which the
-# fraction alone cannot: at a lookback of 60 a 0.90 floor already caps a run at
-# six, so 5 removes only the single-outage case. Distributions and the script
-# that produced them: work/2026-09-08-sequence-gap-policy/ in the agents repo.
+# 窗口筛选阈值来自实测。在九个面板中，
+# 有八个面板的标的按 60 期窗口内已观测单元格占比排序后，
+# 中位数为 100%，分布的左尾很薄。在观测最密集的四个面板中，0.90 是该占比的
+# 第十百分位数，以此为下限可保留其中 93-100% 的窗口。连续缺失上限
+# 能区分六次分散的缺失和一次连续六期的中断，单凭占比无法区分两者。
+# 回看期为 60 时，占比下限 0.90 已将连续缺失限制在
+# 六期以内，因此将上限设为 5 只会剔除一次连续缺失六期的情形。分布及其生成脚本
+# 见 agents 仓库中的 work/2026-09-08-sequence-gap-policy/。
 DEFAULT_MIN_OBSERVED_FRACTION = 0.90
 DEFAULT_MAX_CONSECUTIVE_GAP = 5
 GAP_POLICY_ID = "calendar_grid_observation_mask/min_observed=0.90,max_gap=5/v1"
@@ -40,6 +42,8 @@ GAP_POLICY_ID = "calendar_grid_observation_mask/min_observed=0.90,max_gap=5/v1"
 
 @dataclass(slots=True)
 class SequenceStore:
+    # 中文说明
+    # 每折的序列存储，底层使用按标的组织的标准化数组。
     """Per-fold sequence store backed by normalized per-symbol arrays."""
 
     features: list[np.ndarray]
@@ -61,16 +65,24 @@ class SequenceStore:
         return int(len(self.entities))
 
 
-# The share of the card's free memory a fold's feature store may take. Training also
-# needs the model, its gradients and a batch of activations, and the card is shared with
-# whatever else this machine is running, so the store - the one allocation here big
-# enough to decide whether a fold fits - gets a minority of what is free, and the host
-# gather takes the fold when it does not fit.
+# 一折的特征存储最多可占用的空闲显存比例。训练还需要为模型、
+# 梯度和一个批次的激活值留出显存，显卡也要与本机运行的其他任务共享。
+# 在这里的各项内存分配中，只有特征存储大到足以决定整折数据能否放入显存，
+# 因此只给它分配空闲显存中的一小部分。如果放不下，
+# 这一折就由主机按索引批量取数。
 DEVICE_STORE_MAX_FREE_FRACTION = 0.4
 
 
 @dataclass(slots=True)
 class GatheredBatch:
+    # 中文说明
+    # ``FoldSequenceDataset.__getitems__`` 通过一次索引取数组装出的批次。
+    #
+    # torch 的映射式数据获取器会将 ``__getitems__`` 的返回值直接传给
+    # ``collate_fn``，因此组装好的批次用此对象封装传递，下面的批次整理函数
+    # 会原样返回 ``payload``。文档规定的返回格式是由各序列样本组成的列表，
+    # 但这样一来，批量取数原本要消除的逐序列 Python 操作
+    # 又会回到批次整理步骤中。
     """A batch ``FoldSequenceDataset.__getitems__`` assembled in one gather.
 
     torch's map-style fetcher passes whatever ``__getitems__`` returns straight to
@@ -84,6 +96,13 @@ class GatheredBatch:
 
 
 def _device_available_bytes(device: torch.device) -> int:
+    # 中文说明
+    # 当前进程在 ``device`` 上仍可分配的字节数。
+    #
+    # ``mem_get_info`` 报告驱动程序可用的空闲显存，其中不包括 torch 的
+    # 缓存分配器已为本进程保留的内存块。这些内存块可以复用。如果不将其计入，
+    # 即使刚刚释放了上一折的存储，当前折也会高估显存占用，
+    # 并在本次运行的剩余阶段回退到主机上取数。
     """Bytes this process can still allocate on ``device``.
 
     ``mem_get_info`` reports what the driver has free, which excludes the blocks torch's
@@ -98,6 +117,8 @@ def _device_available_bytes(device: torch.device) -> int:
 
 
 def _resolve_gather_device(store: SequenceStore, device: torch.device | str | None) -> torch.device:
+    # 中文说明
+    # 比较本折扁平存储所需的空间与显卡可用显存，决定存储位置。
     """Decide where this fold's flat store lives, by measuring it against the card."""
 
     if device is None:
@@ -109,7 +130,7 @@ def _resolve_gather_device(store: SequenceStore, device: torch.device | str | No
         return device
     rows = sum(len(feats) for feats in store.features)
     sample = store.features[0]
-    # The target column is float32 whatever the features are, because __getitem__ casts it.
+    # 无论特征采用何种类型，目标列均为 float32，因为 __getitem__ 会将其转换为该类型。
     needed = rows * (int(sample.shape[1]) * sample.dtype.itemsize + 4)
     if needed > DEVICE_STORE_MAX_FREE_FRACTION * _device_available_bytes(device):
         return torch.device("cpu")
@@ -117,6 +138,12 @@ def _resolve_gather_device(store: SequenceStore, device: torch.device | str | No
 
 
 def _flatten_store(store: SequenceStore, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
+    # 中文说明
+    # 将各标的的数组分别拼接成一个特征张量和一个目标张量。
+    #
+    # 使用 CUDA 设备时，每个标的的数据都直接复制到显卡上，因此主机始终无需保存
+    # 本折数据的第二份副本。在主机上执行拼接则需要保留这样一份副本，
+    # 这是回退到主机执行向量化索引取数的代价。
     """Concatenate the per-symbol arrays into one feature and one target tensor.
 
     On a CUDA device each symbol is copied straight to the card, so the host never holds
@@ -151,6 +178,27 @@ def _flatten_store(store: SequenceStore, device: torch.device) -> tuple[torch.Te
 
 
 class FoldSequenceDataset(Dataset):
+    # 中文说明
+    # 按批次提取回看窗口的映射式数据集。
+    #
+    # 实际取数由 ``__getitems__`` 方法完成（注意名称使用复数）。torch 的
+    # 映射式数据获取器将采样器选出的整个索引列表传给该方法，
+    # 再将返回值直接交给 ``collate_fn``，因此一次带步长的索引取数就取代了
+    # 对每个序列分别进行的 Python 调用。每个批次包含哪些索引、索引按什么顺序排列，
+    # 仍由采样器决定，因此所得批次与使用 ``__getitem__`` 时完全相同，
+    # 顺序和值都一致。
+    #
+    # 本折的特征存放在一个形状为 ``(total_rows, n_features)`` 的扁平张量中，
+    # 每个标的都有一个行偏移量。因此，一个窗口对应一段连续的行，一批窗口只需
+    # 一次索引操作即可取出。``device`` 决定张量存放的位置。使用 CUDA 设备时，
+    # 索引取数在显卡上执行，模型读取批次时，数据已经在显卡上。
+    # 其他情况下则在主机上取数，同样省去了逐序列的 Python 调用。
+    # 这里在初始化本折时比较存储所需空间与空闲显存，选定设备。
+    # 如果靠尝试分配并捕获失败来选择设备，本折的初始化就会半途而止，
+    # 显存也会出现碎片。
+    #
+    # ``__getitem__`` 保持原样，仍从存储中读取各标的的数组。测试时以它的结果为基准，
+    # 检验批量索引取数的结果。
     """Map-style dataset gathering lookback windows one batch at a time.
 
     ``__getitems__`` (note the plural) is the method that carries the work. torch's
@@ -187,8 +235,8 @@ class FoldSequenceDataset(Dataset):
         self._end_idx = np.asarray(store.end_idx, dtype=np.int64)
         lengths = np.asarray([len(feats) for feats in store.features], dtype=np.int64)
         self._row_offset = np.concatenate(([0], np.cumsum(lengths)[:-1])).astype(np.int64)
-        # The flat row holding each sequence's target. Its window is the ``lookback``
-        # rows before it, which is the slice [end - lookback, end) that __getitem__ takes.
+        # 各序列的目标值在扁平存储中所在的行。其窗口由该行之前的 ``lookback``
+        # 行组成，即 __getitem__ 取出的切片 [end - lookback, end)。
         self._target_row = self._row_offset[self._symbol_idx] + self._end_idx
 
         gather_device = _resolve_gather_device(store, device)
@@ -197,8 +245,8 @@ class FoldSequenceDataset(Dataset):
         self._window_offsets = torch.arange(
             -store.lookback, 0, dtype=torch.long, device=gather_device
         )
-        # Only the evaluation dataset emits these, and a fold's timestamp column is tens
-        # of megabytes, so the training dataset does not build a flat copy it never reads.
+        # 只有评估数据集会返回这些元数据，而一折的时间戳列就占几十兆字节，
+        # 因此训练数据集不会为自己从不读取的数据构建扁平副本。
         self._entities = np.asarray(store.entities, dtype="U64") if include_metadata else None
         self._timestamps = (
             np.concatenate(store.timestamps)
@@ -208,12 +256,16 @@ class FoldSequenceDataset(Dataset):
 
     @property
     def gather_device(self) -> torch.device:
+        # 中文说明
+        # 批量取数时生成批次的设备，也是批次生成后所在的设备。
         """Where a gathered batch is produced, and so where it already lives."""
 
         return self._features.device
 
     @property
     def returns_device_tensors(self) -> bool:
+        # 中文说明
+        # 返回的批次是否已位于主机以外的设备上。这决定了 ``pin_memory`` 的设置。
         """Whether batches arrive off the host. This is what decides ``pin_memory``."""
 
         return self._features.device.type != "cpu"
@@ -247,6 +299,8 @@ class FoldSequenceDataset(Dataset):
 
 
 def collate_sequences(batch):
+    # 中文说明
+    # 整理训练批次，若批次已在取数时组装好，则直接返回。
     """Collate training batches, handing a pre-gathered batch straight back."""
 
     if isinstance(batch, GatheredBatch):
@@ -255,6 +309,8 @@ def collate_sequences(batch):
 
 
 def collate_with_metadata(batch):
+    # 中文说明
+    # 整理评估批次，同时保留时间戳和实体。
     """Collate evaluation batches while preserving timestamps/entities."""
 
     if isinstance(batch, GatheredBatch):
@@ -267,6 +323,8 @@ def collate_with_metadata(batch):
 
 
 def materialize_store_metadata(store: SequenceStore) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    # 中文说明
+    # 按数据集中的顺序返回目标值、时间戳和实体。
     """Return targets, timestamps, and entities in dataset order."""
 
     y_parts: list[np.ndarray] = []
@@ -289,6 +347,14 @@ def materialize_store_metadata(store: SequenceStore) -> tuple[np.ndarray, np.nda
 def materialize_sequences(
     store: SequenceStore,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    # 中文说明
+    # 将 SequenceStore 实体化为内存连续的 NumPy 数组。
+    #
+    # 返回 (X, y, timestamps, entities)，其中：
+    # - X：形状为 (n_sequences, lookback, n_features)，类型为 float32
+    # - y：形状为 (n_sequences,)，类型为 float32
+    # - timestamps：形状为 (n_sequences,)
+    # - entities：形状为 (n_sequences,)，数据类型为 U64
     """Materialize a SequenceStore into contiguous numpy arrays.
 
     Returns (X, y, timestamps, entities) where:
@@ -329,6 +395,18 @@ def _sample_sequence_positions(
     max_sequences: int,
     stride: int = 0,
 ) -> list[np.ndarray | None]:
+    # 中文说明
+    # 对序列端点采样，同时保持对所有标的的覆盖。
+    #
+    # ``stride`` 指定端点的采样间隔，端点数量随之确定，这正是
+    # ``modeling.dl.train_sequence_stride_horizons`` 声明的规则。步长按标的分别应用，
+    # 计数单位是该标的的有效端点，而非面板行。若某标的缺少行情柱，
+    # 就没有窗口以缺口中的位置为端点。因此，在按标的建立的索引上，等间隔选取有效端点
+    # 是最接近按时间等间隔采样的做法。凡是有有效端点的标的，至少都会保留
+    # 第一个有效端点，因此按步长采样不会从标的池中剔除任何标的。
+    #
+    # 另一种方式是使用 ``max_sequences``。它固定总数，再据此推算间隔，
+    # 因此长度不同的两折会得到不同的采样间隔。这是固定采样预算的代价。
     """Sample sequence endpoints while preserving full symbol coverage.
 
     ``stride`` spaces the endpoints and lets the count follow, which is what
@@ -394,6 +472,17 @@ def _sample_sequence_positions(
 
 
 def _period_timestamp_grid(sorted_df: pd.DataFrame, *, date_col: str) -> tuple[int, np.ndarray]:
+    # 中文说明
+    # 返回覆盖面板中每个周期的 ``(first_period, timestamps)``。
+    #
+    # 索引方式为 ``timestamps[period - first_period]``。即使某个周期内所有标的都没有
+    # 数据行，也会为该周期保留一个单元格。对于采样间隔固定的面板，周期编号
+    # 按采样间隔生成，与实际观测到的行无关。因此，如果整个面板都缺少某根行情柱，
+    # 编号中就会留下缺口，而单个标的的窗口可能跨过该缺口。
+    # 这些缺失周期的时间戳根据面板自身的周期间隔重建。
+    # 如果查找时改用下一个有数据的周期，
+    # 相邻两个单元格就会得到相同的时间戳，导致窗口自身的
+    # 时间轴不再严格递增。
     """Return ``(first_period, timestamps)`` covering every period in the panel.
 
     Indexing is ``timestamps[period - first_period]``. Periods no symbol has a
@@ -442,6 +531,25 @@ def _build_symbol_arrays(
     emit_gap_mask: bool = True,
     min_end_timestamp: pd.Timestamp | None = None,
 ) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray], list[str], list[np.ndarray]]:
+    # 中文说明
+    # 将一折的数据框转换为各标的的日历网格数组和序列端点。
+    #
+    # 每个标的从首行到末行的数据都按面板的预期观测周期排列，
+    # 因此，数组索引上的运算就是以日历周期为单位的运算。
+    # 标的没有数据行的周期仍保留对应的单元格，其中
+    # 特征值缺失，``observed`` 标志为零，并记录距该标的上次
+    # 实际观测经过的周期数。窗口须同时满足以下条件才合格：
+    # 端点处有实际观测且目标值有限，窗口内实际观测单元格的占比至少为
+    # ``min_observed_fraction``，且任意连续缺失的单元格数
+    # 均不超过 ``max_consecutive_gap``。
+    #
+    # ``min_end_timestamp`` 限定窗口可预测的目标。验证数据框
+    # 包含本折边界之前用于补足历史的行，以便首个验证窗口拥有完整的输入历史。
+    # 如果没有这个限制，这些历史行本身也会成为预测对象，
+    # 从而为训练期的目标输出验证预测结果。
+    # 这里显式执行边界限制，因为保留多少历史行只取决于
+    # 需要覆盖多长的日历区间，不能据此确定
+    # 预测从何时开始。
     """Convert a fold dataframe into per-symbol calendar-grid arrays and endpoints.
 
     Each symbol is laid out on the panel's expected observation periods between
@@ -472,20 +580,20 @@ def _build_symbol_arrays(
     valid_positions_list: list[np.ndarray] = []
 
     sorted_df = fold_df.sort_values([entity_col, date_col], kind="stable")
-    # Coerce the date column to tz-naive datetime64[ns] once. tz-aware pandas
-    # datetimes (e.g., crypto's Datetime[ms, UTC]) survive `.to_numpy()` as an
-    # object array of pd.Timestamp; that lands in polars as Object dtype,
-    # which the row-encoding path (group_by/sort/join keys) cannot handle and
-    # panics with "Unsupported in row encoding". The IC and downstream
-    # ranking ops only need unique date keys; tz is informational.
+    # 一次性将日期列转换为不带时区的 datetime64[ns]。带时区的 pandas
+    # 日期时间值（例如加密货币数据中的 Datetime[ms, UTC]）经 `.to_numpy()` 转换后，
+    # 会得到元素为 pd.Timestamp 的 object 数组。该数组传入 polars 后类型为 Object，
+    # 行编码流程无法处理这种类型的键（group_by/sort/join），
+    # 会因 "Unsupported in row encoding" 错误而中止。IC 和下游的
+    # 排序操作只需要唯一的日期键，时区仅作为附加信息。
     date_col_dtype = sorted_df[date_col].dtype
     if hasattr(date_col_dtype, "tz") and date_col_dtype.tz is not None:
         sorted_df = sorted_df.assign(**{date_col: sorted_df[date_col].dt.tz_convert(None)})
 
-    # Inserted cells still need a timestamp, because a store's timestamp array
-    # is indexed by grid position. Take it from the panel's own period/timestamp
-    # pairing rather than interpolating, so an inserted cell carries the session
-    # it stands for and never a date the panel does not trade on.
+    # 插入的单元格也需要时间戳，因为存储中的时间戳数组
+    # 按网格位置索引。时间戳取自面板自身的周期与时间戳对应关系，
+    # 不使用插值。这样，插入的单元格对应的就是它所代表的交易时段，
+    # 不会落在面板的非交易日。
     panel_first_period, panel_timestamps = _period_timestamp_grid(sorted_df, date_col=date_col)
 
     n_features = len(feature_names)
@@ -507,50 +615,50 @@ def _build_symbol_arrays(
         feats = np.full((span, n_features + n_mask), np.nan, dtype=np.float32)
         if n_features:
             raw = sym_df[feature_names].to_numpy(dtype=np.float32, copy=True)
-            # Keep missing values missing until after normalization. Filling here
-            # would put a raw 0.0 into _compute_feature_stats, which is not the
-            # feature's mean on its own scale - for a strictly positive feature
-            # like a conditional volatility it sits below the observed minimum, so
-            # a symbol with no model-based estimate is presented to the model as
-            # the calmest name in the panel rather than a neutral one. Infinities
-            # are treated as missing for the same reason: np.nan_to_num leaves
-            # posinf on its default, the float32 maximum, which would destroy the
-            # feature's mean and standard deviation for every other symbol.
+            # 在标准化完成之前保留缺失值。若在这里填充，
+            # 原始尺度上的 0.0 就会进入 _compute_feature_stats 的计算，而它并非
+            # 该特征在原始尺度上的均值。对于条件波动率这样严格为正的特征，
+            # 零比观测到的最小值还低。因此，若某标的没有基于模型的估计值，
+            # 模型就会将它视为整个面板中波动最小的标的，
+            # 而非波动水平居中的标的。出于同样的原因，
+            # 无穷值也按缺失值处理。如果 np.nan_to_num 的 posinf 使用
+            # 默认值，正无穷就会被替换为 float32 的最大值，导致所有其他标的
+            # 所用的该特征的均值和标准差严重失真。
             raw[~np.isfinite(raw)] = np.nan
             feats[grid_index, :n_features] = raw
 
-        # Periods since the last real observation. The grid starts on the
-        # symbol's first observation, so this is defined at every cell.
+        # 距上次实际观测经过的周期数。网格从该标的的首次观测开始，
+        # 因此每个单元格都能确定这个值。
         positions = np.arange(span, dtype=np.int64)
         last_observed = np.maximum.accumulate(np.where(observed, positions, -1))
         staleness = positions - last_observed
         if n_mask:
-            # Clipped at the eligibility bound: a longer run never appears inside
-            # an accepted window, and leaving one in would let a symbol that
-            # stopped quoting for five thousand sessions set the scale of this
-            # channel for every other symbol in _compute_feature_stats.
+            # 将计数截断在窗口允许的上限。合格窗口中不会出现
+            # 更长的连续缺失。若保留超出上限的计数，某个连续五千个交易时段
+            # 没有报价的标的就可能在 _compute_feature_stats 中决定
+            # 所有其他标的这一通道的尺度。
             feats[:, n_features] = observed.astype(np.float32)
             feats[:, n_features + 1] = np.minimum(staleness, max_consecutive_gap).astype(np.float32)
 
         targets = np.full(span, np.nan, dtype=np.float32)
         targets[grid_index] = sym_df[label_col].to_numpy(dtype=np.float32)
 
-        # Cast to datetime64[ns] explicitly so concat/np.asarray downstream
-        # never falls back to object dtype.
+        # 显式转换为 datetime64[ns]，以确保下游的 concat/np.asarray
+        # 不会回退到 object 类型。
         timestamps = panel_timestamps[first_period - panel_first_period + positions]
 
         gap_bound = min(max_consecutive_gap, lookback)
         candidate_positions = np.arange(lookback, span, dtype=np.int32)
-        # The window a model reads is [end - lookback, end); the target is at end.
+        # 模型读取的窗口为 [end - lookback, end)，目标值位于 end。
         observed_prefix = np.concatenate(([0], np.cumsum(observed, dtype=np.int64)))
         observed_in_window = (
             observed_prefix[candidate_positions] - observed_prefix[candidate_positions - lookback]
         )
         enough_observed = observed_in_window >= np.ceil(min_observed_fraction * lookback)
 
-        # A run longer than the bound exists in [s, e) exactly when some cell in
-        # [s + max_consecutive_gap, e) closes a run of at least
-        # max_consecutive_gap + 1 missing cells.
+        # [s, e) 内存在长度超过上限的连续缺失段，当且仅当
+        # [s + max_consecutive_gap, e) 中存在某个单元格，截至该格已有至少
+        # max_consecutive_gap + 1 个单元格连续缺失。
         run_too_long = staleness >= gap_bound + 1
         run_prefix = np.concatenate(([0], np.cumsum(run_too_long, dtype=np.int64)))
         gap_within_bound = (
@@ -585,6 +693,15 @@ def _build_symbol_arrays(
 def _compute_feature_stats(
     features_list: list[np.ndarray], *, n_passthrough: int = 0
 ) -> tuple[np.ndarray, np.ndarray]:
+    # 中文说明
+    # 不拼接数组，直接在所有原始训练行上计算各特征的均值和标准差。
+    #
+    # 最后 ``n_passthrough`` 个通道保留原有尺度，返回的均值为零，
+    # 缩放因子为一。这些通道分别表示观测掩码和距上次观测的周期数，
+    # 二者的取值范围都已固定。如果进行标准化，
+    # 表示“此单元格没有观测”的数值就会取决于本折数据恰好缺失了多少，
+    # 因此，同样的缺失在观测密集的折和观测稀疏的折中，
+    # 传给模型的数值会不同。
     """Compute mean/std across raw training rows without concatenating arrays.
 
     The last ``n_passthrough`` channels are left on their own scale, reported as
@@ -615,8 +732,8 @@ def _compute_feature_stats(
     variances = np.maximum(sum_x2 / denominator - np.square(means), 0.0)
     stds = np.sqrt(variances)
     stds[stds == 0] = 1.0
-    # A feature observed nowhere in training normalizes to zero everywhere,
-    # which is what the post-normalization fill would give it anyway.
+    # 训练期间从未观测到的特征，标准化后在所有位置都取零，
+    # 与标准化后填充缺失值所得的结果相同。
     means[n_rows == 0] = 0.0
     if n_passthrough:
         means[-n_passthrough:] = 0.0
@@ -629,18 +746,20 @@ def _normalize_feature_arrays(
     means: np.ndarray,
     stds: np.ndarray,
 ) -> None:
+    # 中文说明
+    # 就地标准化特征数组。
     """Normalize feature arrays in place."""
 
     for feats in features_list:
         feats -= means
         feats /= stds
-        # Now that the arrays are on the training scale, 0.0 is the training
-        # mean of the observed rows, so a row with no observation reads as
-        # average rather than as an extreme. The linear and tabular families
-        # reach the same place by a different route - SimpleImputer fills the
-        # training median and StandardScaler is then fitted on the filled
-        # data - so the normalized values differ; what is shared is that the
-        # fill is a central value of the feature rather than a raw zero.
+        # 数组现已按训练数据的尺度标准化，0.0 表示训练集中
+        # 已观测行的均值，因此缺少观测的行会被视为处于
+        # 平均水平，而非取极端值。线性模型和表格模型以另一种方式达到
+        # 同样的目的：先用 SimpleImputer 以训练集的中位数填充缺失值，
+        # 再用填充后的数据拟合 StandardScaler。
+        # 因此，标准化后的数值有所不同，但这些方法都用反映特征中心水平的值
+        # 填充缺失值，而不是直接填入原始尺度上的零。
         np.nan_to_num(feats, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
 
 
@@ -650,6 +769,8 @@ def _build_sequence_index(
     max_sequences: int,
     stride: int = 0,
 ) -> tuple[np.ndarray, np.ndarray]:
+    # 中文说明
+    # 为序列存储构建扁平的标的索引和端点位置索引。
     """Build flat symbol/end-position indices for a sequence store."""
 
     counts = np.asarray([len(positions) for positions in valid_positions_list], dtype=np.int64)
@@ -660,7 +781,7 @@ def _build_sequence_index(
     for symbol_id, (entity, valid_positions, offsets) in enumerate(
         zip(entities, valid_positions_list, sampled_offsets, strict=True)
     ):
-        del entity  # entity order is already captured by the symbol_id list
+        del entity  # symbol_id 列表已记录实体的顺序
         positions = valid_positions
         if offsets is not None:
             positions = positions[offsets]
@@ -678,6 +799,8 @@ def _sequence_period_numbers(
     *,
     calendar_id: str | None = None,
 ) -> np.ndarray:
+    # 中文说明
+    # 将时间戳映射到连续编号的预期观测周期。
     """Map timestamps to consecutive expected observation periods."""
 
     values = pd.DatetimeIndex(pd.to_datetime(timestamps)).as_unit("ns")
@@ -768,6 +891,22 @@ def _build_val_df_with_priming(
     lookback: int,
     min_observed_fraction: float = DEFAULT_MIN_OBSERVED_FRACTION,
 ) -> pd.DataFrame:
+    # 中文说明
+    # 对每个标的，保留验证期之前用于补足历史的行以及验证期内的所有行。
+    #
+    # 验证期之前的行提供预测首个验证目标所需的输入窗口。
+    # 这些行的标签不会作为验证目标输出，因为每个标的的序列位置
+    # 都从其网格内的索引 `lookback` 开始，
+    # 而保留的历史尾段长度使首个目标落在 val_start。
+    #
+    # 历史尾段按观测数计量，窗口则按日历周期数计量。
+    # 报价稀疏的标的需要保留更多历史观测，才能填满窗口。
+    # 取 `lookback` 个观测总能覆盖至少 `lookback` 个周期，
+    # 因此无论报价是否稀疏，首个窗口都会存在。但其中大部分单元格可能是
+    # 补入的，导致它无法通过观测占比检验，而同一标的在历史数据更充足的
+    # 生产环境中却能通过检验。按观测占比确定历史尾段的长度，
+    # 就能消除首个验证窗口与后续各窗口之间的
+    # 这一差异。
     """Per-symbol, keep the pre-validation priming rows plus all validation rows.
 
     Pre-validation rows provide the input window for the first validation
@@ -846,6 +985,14 @@ def sequence_validation_keys(
     min_observed_fraction: float = DEFAULT_MIN_OBSERVED_FRACTION,
     max_consecutive_gap: int = DEFAULT_MAX_CONSECUTIVE_GAP,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 返回与序列模型可预测的验证样本精确对应的键。
+    #
+    # ``max_predict_sequences`` 限制每折抽取的窗口数，采用与训练时
+    # ``max_train_sequences`` 相同的等间距采样规则，
+    # 并同样保证覆盖所有标的。该值必须与同一折中传给
+    # :func:`prepare_fold_sequence_stores` 的值一致，因为校验已发布的预测结果时，
+    # 以这些键为准。
     """Return the exact validation keys a sequence model may predict.
 
     ``max_predict_sequences`` caps the windows drawn per fold, using the same
@@ -931,6 +1078,18 @@ def prepare_fold_sequence_stores(
     min_observed_fraction: float = DEFAULT_MIN_OBSERVED_FRACTION,
     max_consecutive_gap: int = DEFAULT_MAX_CONSECUTIVE_GAP,
 ) -> tuple[SequenceStore, SequenceStore, dict[str, int]]:
+    # 中文说明
+    # 为一折构建标准化的训练和验证序列存储。
+    #
+    # 提供 ``val_start`` 时，每个标的的验证序列使用该标的在
+    # 验证期之前的最后 ``lookback`` 个可观测行，以及验证期内的
+    # 各行。这些数据包括训练期结束后的标签缓冲期。
+    # 跨越缺失的预期观测周期的窗口会被排除。
+    #
+    # 当 ``val_start`` 为 None 时，验证序列从验证切片内的
+    # ``lookback`` 位置开始，因此每折验证期的前
+    # ``lookback`` 个交易日都会被舍弃。调用方应传入
+    # ``val_start``，使验证窗口与生产环境中的窗口对齐。
     """Build normalized train/validation sequence stores for a fold.
 
     When ``val_start`` is provided, validation sequences use each symbol's

@@ -21,7 +21,7 @@ from data.exceptions import DataNotFoundError
 
 def _clean_start(tmp_path):
     # 中文说明
-    # 下载脚本运行后的数据根目录：已有 raw 目录，尚无 messages 目录。
+    # 下载脚本运行后的数据根目录：原始二进制文件已就位，尚无 messages 目录。
     """A data root as the download script leaves it: raw present, messages absent."""
     raw = tmp_path / "equities" / "market" / "microstructure" / "nasdaq_itch" / "raw"
     raw.mkdir(parents=True)

@@ -99,19 +99,9 @@ def published_prediction_digest(df: pl.DataFrame) -> str:
     # 中文说明
     # 已发布预测数据框的内容摘要，计算时排除标签列。
     #
-    # 已发布的数据框注明生成预测时所用的标签，因此覆盖检查能据此判断
-    # 哪项声明适用于它。标签列记录的是*关于*数据框本身的信息：
-    # 整列取值相同，注册表中该预测集所属的训练运行也已记录了这个值。
-    # 因此，计算数据框的内容标识时会排除该列，
-    # 与 `computation` 排除该列的做法一致。
+    # 已发布的数据框会注明生成预测时使用的标签，覆盖检查据此判断哪项声明适用于该数据框。标签列记录的是*关于*数据框本身的信息：整列取值恒定，注册库中该预测集所属的训练运行也已记录了同一个值。因此，计算数据框的内容标识时会排除该列，与 `computation` 的处理一致。
     #
-    # 正因为计算摘要时排除了标签列，写入它才不会影响已有摘要。对整个数据框计算的 `value_digest`
-    # 会记录为 `prediction_coverage.artifact_digest`，每次完整性测试都会用文件重新核验。因此，
-    # 如果将新增的列也计入摘要，每个已注册的预测集都会通不过自身的摘要校验，
-    # 每次重新注册都会报出“不可变预测产物冲突”的错误。
-    # 计算摘要时排除该列，同一份数据无论是在引入该列之前还是之后写入，
-    # 所得摘要都相同，因此所有已记录的摘要都继续有效，
-    # 已有预测集也都能继续使用。
+    # 排除该列后，写入标签就不会影响已有摘要。对整个数据框计算的 `value_digest` 会记录为 `prediction_coverage.artifact_digest`，每次完整性测试都会对照文件重新核验。如果把新增的标签列也纳入摘要，每个已注册的预测集都会通不过自身的摘要校验，每次重新注册都会报出 `immutable prediction artifact conflict` 错误。计算摘要时排除该列，同一份数据在引入该列之前和之后写入，所得摘要都相同。这样，所有已记录的摘要都继续有效，已有预测集也都能继续使用。
     """The content digest of a published prediction frame, excluding its label column.
 
     A published frame states which label it was produced under, so a coverage check can tell

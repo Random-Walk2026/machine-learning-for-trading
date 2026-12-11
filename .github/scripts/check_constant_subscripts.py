@@ -114,7 +114,7 @@ class Module:
     row_lists: dict[str, dict[str, tuple[list[int], str]]] = field(default_factory=dict)
     keyed_by: dict[str, tuple[int, str]] = field(default_factory=dict)
     containers: dict[str, Container] = field(default_factory=dict)
-    guarded: set[tuple[str, str]] = field(default_factory=set)  # (常量, 容器)
+    guarded: set[tuple[str, str]] = field(default_factory=set)  # (const, container)，依次表示常量、容器。
 
 
 def _int_literal(node: ast.expr) -> int | None:

@@ -260,9 +260,9 @@ class TimeMixingMLP(nn.Module):
     def forward(self, x):
         residual = x
         x = self.norm(x)
-        x = x.permute(0, 2, 1)  # （批大小，特征数，序列长度 seq_len）
+        x = x.permute(0, 2, 1)  # (batch, features, seq_len)，依次表示批大小、特征数、序列长度。
         x = self.relu(self.temporal(x))
-        x = x.permute(0, 2, 1)  # （批大小，序列长度 seq_len，特征数）
+        x = x.permute(0, 2, 1)  # (batch, seq_len, features)，依次表示批大小、序列长度、特征数。
         return self.dropout(x) + residual
 
 

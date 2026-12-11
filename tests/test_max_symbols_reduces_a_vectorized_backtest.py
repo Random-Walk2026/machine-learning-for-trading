@@ -1,3 +1,28 @@
+# 中文说明
+# 当价格面板覆盖的标的少于预测数据时，运行器只报告这一情况，不据此调整回测。
+#
+# 向量化执行路径根据预测数据框计算 `gross_ret = weight *
+# y_true`，读取 `prices` 只为确定调仓日历。
+# 无论面板包含哪些标的，决策日期都是同一组。因此，
+# 即使调小 `MAX_SYMBOLS`，预览执行的仍是生产规模的参数扫描，
+# 每次回测的计算成本也与生产运行相同。在 us_firm_characteristics/11_backtest 上实测，
+# 分别用 300 个和 3,708 个标的运行 32 次回测，各列结果均一致到小数点后六位。
+#
+# 曾尝试在运行器内部用两种方式处理这一情况，两种做法都有问题。
+# 擅自将预测数据限制在面板范围内，会让交易标的池决定投资组合，
+# 却不把标的池纳入回测标识。调用方在本模块接手回测之前就已对回测规格计算哈希值，
+# 因此，缩小范围的预览会拿到完整标的池的回测结果。
+# 拒绝运行则会阻止配置合理的预览。例如，CI 中的 `us_firm_characteristics` 测试夹具
+# 将仅含 5 个标的的面板与涵盖 20 个标的的预测数据配合使用，
+# 拒绝运行曾导致四个笔记本全部失败。
+#
+# 解决办法是让调用方在计算哈希值之前声明交易标的池。
+# `traded_universe_declaration` 根据面板生成声明，
+# `build_backtest_spec(traded_universe=...)` 将其写入 `strategy.signal`，后者整体参与
+# 哈希计算。`apply_traded_universe` 在运行器中读回声明，据此核对面板，
+# 并将预测数据限制在声明的标的池内。如果调用方未作声明，
+# 所有行为都与原来一致，因此每个已登记的回测都保留登记时使用的标识。
+# 下面的前两组测试分别验证这两方面的行为。
 """A price panel narrower than the predictions is reported, not acted on.
 
 The vectorized path computes `gross_ret = weight *
@@ -70,6 +95,8 @@ def _prices(symbols: list[str]) -> pl.DataFrame:
 
 
 def _run(monkeypatch, prices, **kwargs) -> dict:
+    # 中文说明
+    # 调用 run_backtest 并记录传给向量化执行路径的参数。
     """Call run_backtest and capture what the vectorized path was handed."""
     import case_studies.utils.backtest_runner as br
     import case_studies.utils.conformal as conformal
@@ -105,19 +132,23 @@ def _run(monkeypatch, prices, **kwargs) -> dict:
 
 
 def test_a_panel_that_cannot_price_the_predictions_says_so(monkeypatch) -> None:
+    # 中文说明
+    # 缺陷在于，面板已缩小，参数扫描却仍覆盖全部四个标的。
     """The defect: the panel was reduced and the sweep ran over all four names."""
     with pytest.warns(UserWarning) as record:
         captured = _run(monkeypatch, _prices(["A", "C"]))
     message = str(record[0].message)
     assert "2 of which it cannot price" in message
-    # Names the knob that does reduce this stage, so the reader is not left to guess.
+    # 提示中指明哪个参数确实能缩小本阶段的运行范围，读者无需猜测。
     assert "TOP_N_PREDICTIONS" in message
-    # And says it without changing the run: the identity the caller already hashed
-    # describes a sweep over all four names, and that is what it gets.
+    # 这条提示也不改变回测。调用方已算出的哈希标识对应的是覆盖全部四个标的的参数扫描，
+    # 实际运行的正是这项扫描。
     assert captured["predictions"]["symbol"].to_list() == ["A", "B", "C", "D"]
 
 
 def test_a_covering_panel_is_silent(monkeypatch) -> None:
+    # 中文说明
+    # 对照情形：当面板覆盖预测数据中的每个标的时，不输出任何提示。
     """The control: nothing is reported when the panel carries every predicted name."""
     import warnings as _warnings
 
@@ -129,6 +160,8 @@ def test_a_covering_panel_is_silent(monkeypatch) -> None:
 
 
 def test_a_precomputed_allocation_is_reported_on_too(monkeypatch) -> None:
+    # 中文说明
+    # 第 19 章的风险参数扫描从同一个预测数据框读取 y_true。
     """The Ch19 risk sweep reads y_true from the same predictions frame."""
     weights = pl.DataFrame(
         {
@@ -142,6 +175,8 @@ def test_a_precomputed_allocation_is_reported_on_too(monkeypatch) -> None:
 
 
 def test_an_empty_panel_says_nothing() -> None:
+    # 中文说明
+    # 没有面板不等于将标的数缩减为零。引擎自身的检查会处理这种情况。
     """No panel is not a reduction to zero; the engine's own guards cover it."""
     import warnings as _warnings
 
@@ -155,6 +190,8 @@ def test_an_empty_panel_says_nothing() -> None:
 
 
 def test_the_htm_option_path_keeps_its_own_universe(monkeypatch) -> None:
+    # 中文说明
+    # sp500_options/ret_to_expiry 对价格和预测数据采用不同的索引方式。
     """sp500_options/ret_to_expiry indexes prices and predictions differently."""
     import case_studies.utils.backtest_runner as br
     import case_studies.utils.conformal as conformal
@@ -189,6 +226,15 @@ def test_the_htm_option_path_keeps_its_own_universe(monkeypatch) -> None:
 
 
 def test_the_notebooks_blanket_warning_filter_does_not_hide_it(capsys) -> None:
+    # 中文说明
+    # 十一个回测笔记本在导入时就忽略警告，但读者仍能看到这条提示。
+    #
+    # `us_firm_characteristics/11_backtest.py:62` 和另外十个同类笔记本都在首次回测前调用
+    # `warnings.filterwarnings("ignore")`，因此，如果只通过警告输出诊断信息，
+    # 查看已执行笔记本的读者就看不到它。
+    # 本测试断言，在笔记本实际使用的过滤规则下，这条信息仍会显示。
+    # 上面测试中的 `pytest.warns` 会安装自己的过滤器，
+    # 无法检验这一区别。
     """Eleven backtest notebooks ignore warnings at import; the reader still sees this.
 
     `us_firm_characteristics/11_backtest.py:62` and ten siblings call
@@ -211,6 +257,13 @@ def test_the_notebooks_blanket_warning_filter_does_not_hide_it(capsys) -> None:
 
 
 def test_a_sweep_over_one_prediction_set_says_it_once(capsys) -> None:
+    # 中文说明
+    # 扫描十二种方案时，会针对同一个面板调用 `run_backtest` 十二次。
+    #
+    # 每次调用收到的面板和预测数据都相同。如果同一条诊断信息重复十二次，
+    # 就会淹没该单元格中的其他输出。这里的案例研究名称与本文件中
+    # 其他所有测试使用的名称都不同，因此统计的只是本次循环输出的信息，
+    # 不会计入先前测试已经输出的提示。
     """A twelve-scheme sweep calls `run_backtest` twelve times over one panel.
 
     Each call sees the same panel and the same predictions, so twelve copies of
@@ -232,7 +285,7 @@ def test_a_sweep_over_one_prediction_set_says_it_once(capsys) -> None:
 
 
 # ---------------------------------------------------------------------------
-# The declaration: what a reduced run says about itself, and what that changes.
+# 标的池声明：缩小范围的回测声明了什么，以及这项声明如何影响回测。
 # ---------------------------------------------------------------------------
 
 
@@ -251,6 +304,8 @@ def _declared_spec(symbols: list[str]) -> dict:
 
 
 def test_a_declared_universe_narrows_the_run_to_the_panel(monkeypatch) -> None:
+    # 中文说明
+    # 缩减确实生效：只有两个标的有价格，交易的也只有这两个标的，而非全部四个。
     """The reduction reduces: two names priced, two names traded, not four."""
     import warnings as _warnings
     from copy import deepcopy
@@ -277,8 +332,8 @@ def test_a_declared_universe_narrows_the_run_to_the_panel(monkeypatch) -> None:
 
     monkeypatch.setattr(br, "_run_vectorized", fake_vectorized)
     with _warnings.catch_warnings():
-        # And the warning goes quiet, because the panel now does bound the run. Leaving it
-        # would tell the reader a reduced run is inert at exactly the point it stopped being.
+        # 警告也随之消失，因为面板现在确实限定了回测范围。
+        # 如果保留警告，读者反而会在缩减刚刚生效时误以为它没有效果。
         _warnings.simplefilter("error", UserWarning)
         br.run_backtest(
             "us_firm_characteristics",
@@ -292,6 +347,8 @@ def test_a_declared_universe_narrows_the_run_to_the_panel(monkeypatch) -> None:
 
 
 def test_a_reduced_run_does_not_hash_like_the_full_run() -> None:
+    # 中文说明
+    # 这里验证回测标识。如果标识不变，缩小范围的回测就会拿到完整回测的结果。
     """The identity half. Without this the reduced run is served the full run's result."""
     from case_studies.utils.registry.specs import backtest_hash_from_parts
 
@@ -301,6 +358,8 @@ def test_a_reduced_run_does_not_hash_like_the_full_run() -> None:
 
 
 def test_two_universes_of_the_same_size_do_not_hash_alike() -> None:
+    # 中文说明
+    # 仅凭标的数量无法确定标的池：{A, C} 和 {A, D} 是不同的投资组合。
     """A symbol count is not a universe: {A, C} and {A, D} are different portfolios."""
     from case_studies.utils.registry.specs import backtest_hash_from_parts
 
@@ -311,6 +370,12 @@ def test_two_universes_of_the_same_size_do_not_hash_alike() -> None:
 
 
 def test_a_full_run_hashes_exactly_as_it_did_before() -> None:
+    # 中文说明
+    # 这里验证兼容性，也说明为何只有调用方明确要求时才写入这个键。
+    #
+    # `build_backtest_spec(traded_universe=None)` 生成的回测规格必须与引入该参数前
+    # 完全相同，否则全部 21,117 个已登记回测的标识都会改变，
+    # 每次参数扫描都得从头计算。
     """The compatibility half, and the reason the key is emitted only on request.
 
     `build_backtest_spec(traded_universe=None)` must produce the spec it produced before the
@@ -350,6 +415,11 @@ def test_a_full_run_hashes_exactly_as_it_did_before() -> None:
 
 
 def test_a_panel_that_is_not_the_declared_universe_stops_the_run() -> None:
+    # 中文说明
+    # 运行器会对照面板核验声明，不会直接采信。
+    #
+    # 设置这个键是为了防止将一个投资组合登记在另一个组合的标识下，
+    # 因此，如果回测规格与面板不一致，运行器就会拒绝运行。
     """The declaration is checked against the panel, not trusted.
 
     Registering a portfolio under an identity that describes a different one is the failure
@@ -375,6 +445,12 @@ def test_no_declaration_leaves_the_predictions_alone() -> None:
 
 
 def test_every_notebook_that_reduces_its_panel_declares_what_it_trades() -> None:
+    # 中文说明
+    # 这项检查覆盖所有回测笔记本，防止新增笔记本再次引入这一问题。
+    #
+    # 如果笔记本将 `MAX_SYMBOLS` 传给价格加载器，随后对回测规格计算哈希值，
+    # 就必须声明这份规格适用于哪个标的池。检查直接读取源代码，无需维护笔记本清单，
+    # 因而不会因清单悄然过时而漏检。
     """The fleet-wide statement, so a new backtest notebook cannot reintroduce this.
 
     A notebook that passes `MAX_SYMBOLS` to a price loader and then hashes a specification
@@ -401,6 +477,16 @@ def test_every_notebook_that_reduces_its_panel_declares_what_it_trades() -> None
 
 
 def test_the_reduced_and_the_full_run_now_disagree(monkeypatch) -> None:
+    # 中文说明
+    # 这个问题一直保留为未解决状态，直到能单独测出缩减回测范围的效果。
+    #
+    # 原有复现记录用于回测的预测数据本身就是在缩小标的范围后生成的，
+    # 因此无法分辨回测范围缩小究竟是 `MAX_SYMBOLS` 的作用，还是因为
+    # 预测数据原本就只覆盖较少的标的。这里用覆盖四个标的的同一组预测数据，
+    # 沿实际的向量化执行路径回测两次：一次使用完整面板，另一次使用回测规格中声明的
+    # 双标的面板。`top_k=2` 从完整横截面中选出 A 和 B，
+    # 从声明的横截面中选出 C 和 D，因此两次回测持有不同的投资组合，
+    # 得到不同的收益率。这正是 `MAX_SYMBOLS` 本应实现却未能实现的效果。
     """The isolating measurement this issue was left open for.
 
     Its recorded reproduction backtested predictions that were themselves produced at the
@@ -437,12 +523,12 @@ def test_the_reduced_and_the_full_run_now_disagree(monkeypatch) -> None:
 
     full_ret = full.daily_returns["daily_return"].to_list()
     reduced_ret = reduced.daily_returns["daily_return"].to_list()
-    # y_true is 0.1/0.2 for A/B against 0.3/0.4 for C/D, so the two portfolios cannot agree.
+    # A/B 的 y_true 分别为 0.1/0.2，C/D 的对应值分别为 0.3/0.4，因此两个组合的收益率不可能相同。
     assert full_ret != reduced_ret, (full_ret, reduced_ret)
     assert sorted(full.weights["symbol"].to_list()) == ["A", "B"]
     assert sorted(reduced.weights["symbol"].to_list()) == ["C", "D"]
-    # `register=False` returns no hash, so the identity half is stated on the specs the two
-    # runs were built from - the same pair the caller hashes before deciding what to skip.
+    # `register=False` 不返回哈希值，因此这里根据两次回测各自采用的规格来验证标识。
+    # 调用方在决定跳过哪些回测之前，计算哈希值所用的正是这两份规格。
     from case_studies.utils.registry.specs import backtest_hash_from_parts
 
     assert backtest_hash_from_parts("pred1", SPEC) != backtest_hash_from_parts(
@@ -451,12 +537,21 @@ def test_the_reduced_and_the_full_run_now_disagree(monkeypatch) -> None:
 
 
 # ---------------------------------------------------------------------------
-# What a distinct identity lets in: the two now coexist, so nothing downstream
-# may rank one against the other.
+# 标识不同意味着两种回测现在可以并存，因此任何下游环节
+# 都不得将二者放在一起排名。
 # ---------------------------------------------------------------------------
 
 
 def test_precomputed_and_ordinary_execution_agree_on_a_reduced_book(monkeypatch) -> None:
+    # 中文说明
+    # 第 19 章的风险参数扫描使用预先算好的权重，跳过权重构建步骤。
+    #
+    # 两条执行路径都必须在同一个环节缩小标的范围，即在排名之前。
+    # 等权重算好后再筛选，操作不同，结果也更差：在完整横截面上，`top_k=2`
+    # 选出 A 和 B，各占一半权重。此时剔除 B，就会有一半资金留作现金，
+    # 导致叠加策略与其基础策略持有不同的投资组合，却共用一个标识。
+    # 先缩小标的范围，则会选出 A 和 C，各占一半权重，
+    # 这与常规执行路径的做法一致。
     """The Ch19 risk sweep brings its own weights and skips weight construction.
 
     Both paths have to narrow at the same point, and that point is before ranking. Narrowing
@@ -511,11 +606,17 @@ def test_precomputed_and_ordinary_execution_agree_on_a_reduced_book(monkeypatch)
         .select(key + ["weight"])
         .equals(ordinary.sort(key).select(key + ["weight"]))
     ), (precomputed.sort(key).to_dicts(), ordinary.sort(key).to_dicts())
-    # Fully invested, which is the half that catches narrowing after allocation.
+    # 检查资金是否全部投入，就能发现先分配权重、后缩小标的范围的问题。
     assert precomputed["weight"].sum() == pytest.approx(ordinary["weight"].sum())
 
 
 def test_a_reduced_run_is_refused_on_the_canonical_tier() -> None:
+    # 中文说明
+    # 通过禁止两类回测在同一注册表中并存，可以免去事后过滤。
+    #
+    # 缩小范围的回测现在有了独立的回测标识。过去它会被视为已完成而跳过；有了独立标识，如果允许两类回测写入同一注册表，它就会在完整回测的记录旁另占一行。下游环节都不区分两者。`resolve_best_predictions` 在同一组预测的所有回测中取 MAX(sharpe)，`resolve_best_backtest_runs` 则取某一阶段的最高夏普比率。这样，仅在少数标的上取得的夏普比率就可能让一项配置优先于在整个面板上评估的另一项配置入选。
+    #
+    # 在那十个调用点进行过滤，没有一个默认选项能适用于所有场景。正式注册表应当排除缩小范围的回测记录，但这会清空预览工作区，因为其中每条记录都来自缩小范围的回测。因此，两类回测不得进入同一注册表。缩小范围的回测属于预览运行，每个依据可缩减面板生成回测规格并计算哈希值的笔记本都明确规定了这一点。`canonically_refused_parameters` 从源代码中读取这条拒绝规则，因此正式运行的测试夹具在处理参数时会移除该参数名，无需为此抛出异常。
     """Coexistence is made impossible rather than filtered for.
 
     A reduced run now has a backtest identity of its own, so where it used to be skipped as
@@ -554,6 +655,15 @@ def test_a_reduced_run_is_refused_on_the_canonical_tier() -> None:
 
 
 def test_the_refusal_runs_after_papermill_injects_its_overrides() -> None:
+    # 中文说明
+    # 将拒绝条件写在参数单元格中，检查读到的就是默认值，永远不会触发。
+    #
+    # Papermill 将注入值放在带标记的参数单元格之后，紧接着另起一个单元格。因此，
+    # 写在参数单元格内的检查读到的是上方直接赋予的默认值 `MAX_SYMBOLS = 0`。
+    # 即使正式运行传入非零值，也会直接通过检查，随后针对正式注册表执行缩小范围的参数扫描。
+    # 刚加入拒绝条件时，`nasdaq100_microstructure/17_costs` 就出现过这种情况。
+    # 只检查条件是否存在，发现不了这个问题。
+    # 本测试检查的是条件所在的位置。
     """A refusal in the parameters cell reads the defaults and never fires.
 
     Papermill puts the injected values in a cell immediately after the tagged one, so a
@@ -592,13 +702,13 @@ def test_the_refusal_runs_after_papermill_injects_its_overrides() -> None:
     )
 
 
-# `ensure_backtest_spec` normalizes a spec carried forward from an earlier stage rather than
-# building one, and it had no `traded_universe` parameter, so the 21 call sites that reduce a
-# panel on that path - every `*_holdout_backtest`, plus `16_risk_management` and `17_costs`
-# across several case studies - had a reduction that reached `backtest_hash` through nothing.
-# The four tests below hold the same two halves the
-# `build_backtest_spec` group above holds: a declaration gets its own identity, and no
-# declaration is byte-identical to before the parameter existed.
+# `ensure_backtest_spec` 将上一阶段传下来的回测规格规范化，而不新建规格。
+# 它原先没有 `traded_universe` 参数，因此，这条路径上有 21 个调用点虽然缩小了面板，
+# 包括所有 `*_holdout_backtest`，以及多个案例研究中的 `16_risk_management` 和 `17_costs`，
+# 却都无法将缩减后的范围传递给 `backtest_hash`。
+# 下面的四项测试与上面的
+# `build_backtest_spec` 测试组验证相同的两点：声明标的池会得到独立的标识，
+# 不作声明时，生成的规格则与引入该参数前逐字节一致。
 
 
 def _ensure_kwargs() -> dict:
@@ -620,6 +730,8 @@ def _ensure(strategy_spec: dict, **kwargs) -> dict:
 
 
 def test_a_carried_forward_spec_can_declare_the_universe_it_trades() -> None:
+    # 中文说明
+    # 在留出集回测路径中，回测规格已经符合规范格式，因此走直接传递分支。
     """The holdout path: the spec is already canonical, so it takes the passthrough branch."""
     from copy import deepcopy
 
@@ -634,6 +746,8 @@ def test_a_carried_forward_spec_can_declare_the_universe_it_trades() -> None:
 
 
 def test_a_projected_spec_can_declare_the_universe_it_trades() -> None:
+    # 中文说明
+    # 另一个分支将扁平的 strategy_spec 映射到标准回测规格的外层结构中。
     """The other branch: a flat strategy_spec projected into the canonical envelope."""
     flat = {
         "signal": {"method": "equal_weight_top_k", "top_k": 2, "long_short": False},
@@ -652,6 +766,8 @@ def test_a_projected_spec_can_declare_the_universe_it_trades() -> None:
 
 
 def test_ensure_backtest_spec_declaring_nothing_is_what_it_was() -> None:
+    # 中文说明
+    # 这里验证兼容性。现有的 21 个调用点都不传入该参数，其回测标识必须保持不变。
     """The compatibility half. All 21 existing call sites pass nothing and must not re-key."""
     from copy import deepcopy
 
@@ -668,6 +784,8 @@ def test_ensure_backtest_spec_declaring_nothing_is_what_it_was() -> None:
 
 
 def test_two_universes_of_the_same_size_do_not_hash_alike_on_this_path() -> None:
+    # 中文说明
+    # 哈希摘要的计算包含标的列表，因此 {A, C} 和 {A, D} 对应两个不同的投资组合。
     """The digest covers the symbol list, so {A, C} and {A, D} are two different portfolios."""
     from copy import deepcopy
 

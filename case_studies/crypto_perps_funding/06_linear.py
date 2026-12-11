@@ -325,7 +325,7 @@ def compact(params: str) -> str:
 primary = primary_label(study)
 full = catalog.filter("full_coverage")
 charted = sorted(set(full.get_column("label")))
-# 如果本次运行拟合了主标签，主标签的面板就排在首位。如果只拟合了部分标签且其中没有主标签，首个面板就取自实际拟合的标签。各面板中的配置统一按其在首个面板所对应标签上的验证期平均 IC 从高到低排列。
+# 如果本次运行拟合了主标签，就以主标签为先。若只拟合了部分标签且其中没有主标签，就按实际拟合的标签排列面板。
 panel_labels = [label for label in [primary] if label in charted] + [
     label for label in charted if label != primary
 ]

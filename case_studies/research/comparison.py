@@ -22,12 +22,9 @@ if TYPE_CHECKING:
 
 def binding_table(db: sqlite3.Connection) -> str:
     # 中文说明
-    # 注册库中记录候选集名称绑定的表。
+    # 注册库中用于记录候选集名称绑定的表。
     #
-    # 自名称绑定移出标识记录后，以写入方式打开过的注册库使用 ``candidate_set_names``，
-    # 其余注册库使用 ``candidate_sets``。读者克隆的所有注册库，以及旧版本写入的所有注册库，
-    # 都属于后一种情况。回退到旧表时，每个标识只解析出一个名称，
-    # 因为这类注册库历来只保存这种一对一的绑定。
+    # 名称绑定移出标识记录后，以写入方式打开过的注册库使用 ``candidate_set_names``，此后未经写入方打开的注册库使用 ``candidate_sets``。读者克隆的所有注册库以及旧版本写入的所有注册库都属于后一种情况。回退到旧表时，每个标识只能解析出一个名称，因为这类注册库为每个标识只保存了一个名称。
     """The table this registry records candidate-set name bindings in.
 
     ``candidate_set_names`` where the registry has been opened for writing since bindings moved

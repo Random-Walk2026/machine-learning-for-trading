@@ -81,7 +81,7 @@ from utils.paths import get_output_dir
 from utils.style import show_plotly_with_alt
 
 # %% tags=["parameters"]
-MAX_MESSAGES = 0  # 0 = all messages
+MAX_MESSAGES = 0  # 0 表示全部消息
 SAVE_PARSED = True  # 将解析后的数据保存至输出目录。
 
 # %%

@@ -1247,9 +1247,7 @@ def run_darts_cv(
     config_results: list[dict[str, Any]] = []
     learning_rows: list[dict[str, Any]] = []
     training_log: list[dict[str, Any]] = []
-    # 每种配置的每一折都有多个检查点，每个检查点对应一个条目；只要有可供写入分片的
-    # 保存目录，条目就是文件路径。`save_dir is None` 表示在内存中运行，
-    # 这种运行无法注册，也没有目录可存放分片。
+    # 每种配置的每一折中，每个检查点对应一个条目。只要有保存分片的目录，每个条目就是相应分片的路径。`save_dir is None` 表示在内存中运行，此时无法注册该次运行，也没有存放分片的目录。
     run_slices: list[Path | pl.DataFrame] = []
     incr_dir = save_dir / "_incremental" if save_dir is not None else None
     log_dir = save_dir / "_incremental_logs" if save_dir is not None else None

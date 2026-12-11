@@ -109,5 +109,5 @@ df = load_financial_phrasebank(agreement="50")
 ## 使用该语料的示例
 
 - 第 10 章笔记本 01（训练 word2vec）
-- 第 10 章笔记本 03（情感分析方法的演进）
+- 第 10 章笔记本 03（情感演变）
 - 第 10 章笔记本 04（微调 Transformer）

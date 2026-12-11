@@ -944,12 +944,7 @@ def _persist_tabm_diagnostics(train_dir: Path, result: dict[str, Any], candidate
         .drop("config", "epoch")
     )
     predictions.write_parquet(diagnostics_dir / "all_predictions.parquet")
-    # 文件名反映了文件内容。文件只保留 `best_epoch` 的预测，即按 IC 选出的单个训练轮次的预测。
-    # 如果读者按旧文件名从这个目录接入所谓的“预测结果”，
-    # 使用 `predictions.parquet` 就等于按 IC 把所有检查点缩减为一个。整个流程只在配置资金时
-    # 才做这种筛选，依据的是基准夏普比率。每个检查点
-    # 都会通过 `_publish_tabm_predictions` 写入注册表，
-    # 这个文件只是配套的诊断文件。
+    # 文件名反映了文件内容。文件只保留 `best_epoch` 的预测，即按 IC 选出的单个训练轮次的预测。如果读者按旧文件名 `predictions.parquet` 从这个目录接入“预测结果”，就相当于按 IC 将检查点缩减为一个。整个流程只在筛选哪些检查点可以进入资产配置阶段时才做这种缩减，依据的是基准夏普比率。每个检查点的预测结果都会通过 `_publish_tabm_predictions` 写入注册表，这个文件只是配套的诊断文件。
     best.write_parquet(diagnostics_dir / "best_epoch_predictions.parquet")
     curves.write_parquet(diagnostics_dir / "learning_curves.parquet")
     training_log.write_parquet(diagnostics_dir / "training_log.parquet")

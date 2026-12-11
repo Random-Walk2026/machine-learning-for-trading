@@ -214,7 +214,7 @@ class GRUPredictor(nn.Module):
 
     def __init__(self, input_dim: int, hidden_dim: int | None = None):
         super().__init__()
-        # Paper: hidden_dim = int(dim/2) where dim is total features
+        # 论文中取 hidden_dim = int(dim/2)，其中 dim 为特征总数
         if hidden_dim is None:
             hidden_dim = max(input_dim // 2, 4)
         self.gru = nn.GRU(

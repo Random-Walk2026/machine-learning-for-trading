@@ -37,7 +37,8 @@ from case_studies.utils import paired_metrics
 # : 自身交叉验证声明了留出折的训练规格，是针对留出期重新拟合的形态，也是 `training_run_fitted_for_the_holdout` 读取的内容。
 HOLDOUT_REFIT_SPEC = json.dumps({"computation": {"cv": {"split": "holdout"}}})
 
-# : 在验证折上拟合的模型可以发布覆盖留出窗口的预测，但无论得分多少，它都不构成留出期重拟合结果。
+# : 在验证折上拟合的模型可以发布覆盖留出窗口的预测。
+# : 无论得分多高，这些预测都不算作留出结果。
 VALIDATION_FITTED_SPEC = json.dumps({"computation": {"cv": {"split": "validation"}}})
 
 
@@ -179,9 +180,9 @@ def test_several_checkpoints_of_one_model_refuse(monkeypatch, tmp_path) -> None:
 
 def test_sibling_backtests_on_one_prediction_refuse(monkeypatch, tmp_path) -> None:
     # 中文说明
-    # 同一预测集可能对应多次回测，例如用不同的策略规格重放，或实验性配置器共用相同留出预测。只锁定预测集会让剩余选择由 `backtest_hash` 升序决定。
+    # 一个预测集可以对应多项回测，例如按另一套策略规格进行重放，或由实验性的资金分配器共用同一组留出期预测。只指定预测集，最终就会按 `backtest_hash` 升序选择回测。
     #
-    # 有意让兄弟运行名为 `b0` 且具有较高夏普比率：若没有拒绝规则，排序将返回 `b0`，可能让测试错误通过，即便解析器依赖了留出结果。调换名称会掩盖这种问题。
+    # 这里特意将另一项回测命名为 `b0`，并给它较高的夏普比率。若缺少拒绝规则，排序就会返回 `b0`。即使解析器依据留出期自身的结果作了选择，测试也会通过。将两项回测的名称对调，就会掩盖这一问题。
     """One prediction set can carry several backtests - a replay under a different strategy
     spec, an experimental allocator sharing the holdout prediction. Pinning the prediction
     alone leaves the choice to `backtest_hash` ascending.
@@ -251,9 +252,9 @@ def test_a_validation_fitted_run_is_not_a_holdout_however_it_scores(monkeypatch,
 
 def test_a_retired_prediction_is_not_a_candidate(monkeypatch, tmp_path) -> None:
     # 中文说明
-    # 退役信息由调用方传入，按各行实际携带的预测哈希过滤。
+    # 退役信息由调用方传入，过滤时依据每行实际携带的预测哈希。
     #
-    # `retired_hashes` 是参数，函数内部不会调用 `_retired_prediction_hashes`。若测试只替换这个辅助函数，就替换了本路径从不执行的部分。将唯一候选退役后应返回 `None`，因为空集不存在歧义。
+    # 函数通过 `retired_hashes` 参数接收退役信息，内部不会调用 `_retired_prediction_hashes`。如果测试用猴子补丁替换这个辅助函数，替换的就是这条代码路径根本不会调用的函数。无论过滤器行为是否正确，这样的测试都会通过。将唯一的候选项退役后，候选集为空，此时应返回 `None`。空集没有歧义，无须触发拒绝。
     """Retirement is passed in, not looked up, and it filters on the prediction hash the row
     actually carries.
 

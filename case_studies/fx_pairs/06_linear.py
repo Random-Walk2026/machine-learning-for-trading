@@ -315,7 +315,7 @@ horizons
 # %%
 def compact(params: str) -> str:
     # 中文说明
-    # 以简洁形式显示标签中声明的参数：`alpha=1000000.0` 显示为 `alpha=1e+06`。
+    # 将已声明的参数格式化，用于图表标签：`alpha=1000000.0` 显示为 `alpha=1e+06`。
     """Render declared parameters for a label: `alpha=1000000.0` reads as `alpha=1e+06`."""
     return re.sub(r"\d+\.?\d*(?:[eE][+-]?\d+)?", lambda m: f"{float(m.group()):g}", params)
 

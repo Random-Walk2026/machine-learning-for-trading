@@ -73,11 +73,11 @@ def _is_research_name(expr: ast.expr) -> bool:
 
 def test_every_population_name_in_the_fx_phase_two_chain_is_scoped() -> None:
     # 中文说明
-    # 只有跨笔记本检查才能观察读写两端名称是否一致，因此读取笔记本本身。
+    # 只有跨笔记本检查，才能看出读取端与写入端使用的名称是否一致，因此这里直接读取笔记本。
     #
-    # 只测试辅助函数无法发现某一端未调用它。旧代码中，`14_portfolio_management` 直接解析 `f"{CASE_STUDY_ID}:equal-weight-baselines"`，而 `13_backtest` 发布的是已限定作用域的名称，正会使本检查失败。
+    # 仅对辅助函数做单元测试发现不了这个缺陷。原文称“两端都调用了一个正确的函数，而其中一端根本没有调用它”。用旧代码运行本检查时，出错之处在于 `14_portfolio_management` 直接解析 `f"{CASE_STUDY_ID}:equal-weight-baselines"`，而 `13_backtest` 发布的是已限定作用域的名称。〔译注：原文关于两端是否都调用了辅助函数的说法自相矛盾。后面的例子表明，辅助函数本身正确，但读取端绕过了它。〕
     #
-    # 用 `ast` 读取。旧正则要求调用的左括号与 `name=` 之间没有 `)`，导致 `OfficialPopulation.one(open_study(...), name=...)` 完全匹配不到，违规列表为空，恰在要捕捉的代码上通过。因此除了违规数量，还要断言实际发现的调用数，以区分没有匹配与没有违规。
+    # 这里用 `ast` 读取代码。此前使用的正则表达式要求调用的左括号与 `name=` 之间不能出现 `)`，因此完全匹配不到 `OfficialPopulation.one(open_study(...), name=...)`。违规列表于是留空，检查恰好放过了它要捕捉的代码。原文说，什么调用都没找到的检查器“必须与没有发现违规的检查器无法区分”，并据此说明，下面除了对违规项作断言，也对找到的调用数作断言。〔译注：按原文字面，两种情况必须无法区分，但这与所述断言的作用相反。若只看空的违规列表，两种情况确实无法区分；加入调用数断言正是为了区分它们。〕
     """The reader/writer agreement is only observable across notebooks, so this reads them.
 
     A unit test of the helper cannot see the defect: both sides called a correct function,

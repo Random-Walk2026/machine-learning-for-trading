@@ -57,7 +57,7 @@ def _registry(case_dir):
         db.execute("INSERT INTO training_runs VALUES ('t','gbm','cfg','fwd_ret_21d')")
         db.execute("INSERT INTO prediction_sets VALUES ('p','t','validation')")
         rows = [
-            # (哈希值, 配置规格, 阶段, 夏普比率)
+            # (hash, spec, stage, sharpe)，依次表示哈希值、配置规格、阶段、夏普比率。
             ("alloc_advanced", _spec("mean_variance", 20, None), "allocation", 1.0),
             ("alloc_other", _spec("equal_weight", 50, None), "allocation", 1.0),
             ("ovl_advanced", _spec("mean_variance", 20, "advanced_rule"), "risk_overlay", 1.2),

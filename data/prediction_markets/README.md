@@ -114,13 +114,13 @@ polymarket = load_polymarket(symbols=["WILL-BITCOIN-HIT-150K-BY-JUNE-2026:YES"])
 
 ## 许可、成本与文件大小
 
-- **Kalshi** 提供公开 REST 接口，获取历史行情无须 API 密钥。Kalshi 开发者条款允许个人研究用途（https://kalshi.com/developers/terms）。发表结果时注明来源为“Kalshi”。
-- **Polymarket** 提供公开的 Gamma/CLOB 接口，获取历史行情无须 API 密钥。Polymarket 服务条款允许以只读方式进行研究（https://polymarket.com/terms-of-service）。发表成果时注明来源为“Polymarket”。
-- **磁盘占用**：两个场所的数据合计不到 2 MB，只包括历史 OHLCV，没有订单簿快照。
+- **Kalshi** 提供公开的 REST 接口，获取历史 K 线无须 API 密钥。Kalshi 的开发者条款允许将数据用于个人研究（https://kalshi.com/developers/terms）。发表研究结果时请注明来源为“Kalshi”。
+- **Polymarket** 提供公开的 Gamma/CLOB 接口，获取历史 K 线无须 API 密钥。Polymarket 的服务条款允许以只读方式进行研究（https://polymarket.com/terms-of-service）。发表研究结果时请注明来源为“Polymarket”。
+- **磁盘占用**：两个交易平台的数据合计不到 2 MB，仅含历史 OHLCV 数据，不含订单簿快照。
 - **运行时间**：完整刷新约需 2 分钟。
 
 <a id="notes"></a>
 
 ## 说明
 
-Kalshi 受 CFTC 监管并采用现金结算。按原文所述，Polymarket 在链上以稳定币结算，并限制美国用户访问。下载器只获取历史行情，无须以交易者身份登录。
+Kalshi 受 CFTC 监管，采用现金结算。按原文所述，Polymarket 在链上以稳定币结算，美国用户无法访问该平台。下载器不以交易者身份进行认证，只获取历史 K 线。

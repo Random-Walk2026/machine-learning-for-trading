@@ -1,3 +1,17 @@
+# 中文说明
+# 从真实 registry.db 采样数据，生成测试用中间产物。
+#
+# 从各案例的生产登记库中复制具有代表性的子集到测试数据仓库，使 insight/synthesis/strategy_analysis 等笔记本可以在 CI 中使用真实数据。
+#
+# 采样方法如下：
+# - 模型侧数据表（training_runs、prediction_sets、prediction_metrics、fold_metrics）：体积较小，整表复制。
+# - 回测表：对每个“模型族 × 阶段”组合，按夏普比率选取前 N 条，保留全部留出期回测，并将前两条规则保留下来的每个预测对应的 cost_sensitivity 和 risk_overlay 结果完整纳入。另含相应的 backtest_fold_metrics。
+#
+# 最后一条尤其重要。策略分析笔记本会对所选预测构建声明的全部网格，并检查行数完全相符。如果下游结果只采样一部分，就会让原本通过生产环境验证的约定在测试中失败。
+#
+# 用法：uv run python tests/sample_registry_for_tests.py 或 uv run python tests/sample_registry_for_tests.py --output ~/ml4t/test-data/intermediates
+#
+# 写入路径：<--output>/{cs}/run_log/registry.db
 """Sample real registry.db data into test intermediates.
 
 Copies a representative subset from each case study's production registry
@@ -35,7 +49,7 @@ try:
         capture_backed_prediction_rows,
         restore_backed_prediction_rows,
     )
-except ModuleNotFoundError:  # standalone, like generate_intermediates.py
+except ModuleNotFoundError:  # 独立运行，与 generate_intermediates.py 相同
     from fixture_registry import capture_backed_prediction_rows, restore_backed_prediction_rows
 
 REPO_ROOT = Path(__file__).parent.parent
@@ -56,77 +70,35 @@ CASE_STUDY_IDS = [
     "us_equities_panel",
 ]
 
-# Keep top N backtests per (label, family, stage) by absolute Sharpe.
+# 按夏普比率绝对值，为每个“标签、模型族、阶段”组合保留前 N 个回测。
 #
-# The label is in the partition because the notebooks range over every declared label, not over
-# the primary. A case study declares five, and the top three of a family's |Sharpe| bucket at a
-# stage can all belong to one of them - so `fwd_dir_5d` reached the fixture with fifteen
-# training runs, fifteen prediction sets and not one backtest, and every notebook that requires
-# each declared label to have a baseline failed against a fixture where one never could. A
-# sample that drops a label entirely is not a smaller registry, it is a differently shaped one.
+# 将标签纳入分组，是因为笔记本会遍历所有已声明标签，并非只使用主标签。一个案例声明了五个标签，在某个阶段某一模型族的 |Sharpe| 最高的三个结果完全可能都归于同一标签。因此，`fwd_dir_5d` 在夹具中曾有十五个训练结果、十五组预测，却一个回测都没有。所有要求每个声明的标签均有基准回测的笔记本就都会失败，因为该夹具根本无法满足条件。若把某标签整个丢掉，得到的就不是缩小版登记库，而是结构不同的登记库。
 TOP_N_PER_GROUP = 3
 
-# Prediction sets a shipped notebook names, per case study, as the (family, label,
-# config_name, split) the notebook filters on. These need more than a registry row: the
-# notebook checks that run_log/predictions/<hash>/predictions.parquet exists and reads it.
-# The registry sample carried the row, the fixture tree carried no artifact, and
-# 26_mlops_governance/02_online_drift_detection failed on whichever of the two was missing.
+# 按案例列出已发布笔记本明确使用的预测集，格式是笔记本筛选时所用的（模型族、标签、config_name、划分）。仅有登记行还不够：笔记本会检查 run_log/predictions/<hash>/predictions.parquet 是否存在，然后读取该文件。之前登记库样本有行，夹具目录却没有产物；26_mlops_governance/02_online_drift_detection 只要缺少二者之一便会失败。
 #
-# Declared as configurations rather than as prediction hashes. A prediction hash is
-# content-addressed, so it moves whenever the case study is refitted while the configuration
-# the notebook asks for does not, and this table went stale exactly that way: the three
-# hashes it named on 2026-09-09 were in no registry on this machine, so this function raised
-# on every case study that reached it and the notebooks pinning them could not run outside
-# CI. The notebooks now pin configuration names and resolve the hash, and so does this.
-# Four entries for two notebooks: each names an incumbent and a challenger by default,
-# `ols` is the shared incumbent, and both notebooks override the challenger to the same
-# `ridge_a10000000.0` under `tests/overrides.yaml`. Those override values are checked
-# against this declaration by test_sample_registry_for_tests.py.
-# 26/02's override exists only while this declaration is ahead of the deployed fixture, and
-# can be deleted once a regenerated `us_equities_panel` carries all four. 26/03's cannot:
-# its default candidate fails the promotion gate on production and the fixture's only
-# candidate that clears it is `ridge_a10000000.0`, so the override is what keeps CI on the
-# promotion branch rather than repeating production's rejection.
+# 这里声明配置，不固定预测哈希。预测哈希按内容寻址，每当案例重新拟合就会变化，而笔记本请求的配置不变。这张表就曾因此过时：2026-09-09 它列出的三个哈希在本机所有登记库中都找不到，导致每个运行至此的案例都抛出异常，固定这些哈希的笔记本在 CI 之外无法运行。现在笔记本固定配置名称并解析哈希，这里也采用同一做法。两份笔记本共四个条目，各自默认指定一个现用模型和一个挑战者，现用模型均为 `ols`；两份笔记本在 `tests/overrides.yaml` 中又都把挑战者覆盖成 `ridge_a10000000.0`。test_sample_registry_for_tests.py 会核实覆盖值与此声明一致。26/02 的覆盖设置只在此声明领先于已部署夹具期间需要，重新生成的 `us_equities_panel` 包含全部四项后即可删除。26/03 的覆盖则不能删除：其默认候选在生产中无法通过晋级检查，夹具内唯一能够通过的候选是 `ridge_a10000000.0`。保留覆盖设置能让 CI 测试晋级分支，而不只是重演生产中的拒绝。
 PINNED_PREDICTION_CONFIGS = {
     "us_equities_panel": [
-        # 26/02_online_drift_detection OLS_CONFIG, 26/03_safe_model_rollout INCUMBENT_CONFIG
+        # 26/02_online_drift_detection 的 OLS_CONFIG，26/03_safe_model_rollout 的 INCUMBENT_CONFIG
         ("linear", "fwd_ret_1d", "ols", "validation"),
-        # 26/02_online_drift_detection RIDGE_CONFIG, shipped default
+        # 26/02_online_drift_detection 的 RIDGE_CONFIG，发布时的默认值
         ("linear", "fwd_ret_1d", "ridge_a1000000.0", "validation"),
-        # 26/02_online_drift_detection RIDGE_CONFIG and 26/03_safe_model_rollout
-        # CANDIDATE_CONFIG, both under tests/overrides.yaml
+        # 26/02_online_drift_detection 的 RIDGE_CONFIG 和 26/03_safe_model_rollout 的 CANDIDATE_CONFIG，二者均由 tests/overrides.yaml 指定
         ("linear", "fwd_ret_1d", "ridge_a10000000.0", "validation"),
-        # 26/03_safe_model_rollout CANDIDATE_CONFIG, shipped default
+        # 26/03_safe_model_rollout 的 CANDIDATE_CONFIG，发布时的默认值
         ("linear", "fwd_ret_1d", "ridge_a100.0", "validation"),
     ],
 }
 
-# Symbols to keep when subsampling a pinned prediction artifact. Production
-# predictions run 100+ MB each, so the fixture carries a slice.
+# 对固定的预测产物二次采样时保留的证券数。生产预测每份超过 100 MB，夹具只保留切片。
 #
-# This is a ceiling, not a target - the binding constraint is normally the
-# fixture's own universe, which the pinned set is intersected against. A notebook
-# ranking one stream into long and short books needs more than 2 * its top_k
-# symbols *on every evaluated date*, or both legs hold the same assets and every
-# spread is zero. 26/03_safe_model_rollout uses TOP_K = 100 in production and is
-# overridden to 10 in tests/overrides.yaml for exactly this reason. Lower that
-# override if a pinned artifact stops clearing 2 * TOP_K per date.
+# 该数值是上限，不是必须达到的目标；实际限制通常来自夹具自己的证券池，固定的预测集必须与它取交集。将一条预测流按排名分成多头和空头组合的笔记本，在*每个评估日期*都需要超过 2 × top_k 个证券；否则两端会持有相同资产，各项多空差值都为零。26/03_safe_model_rollout 在生产环境中使用 TOP_K = 100，正因此才在 tests/overrides.yaml 中把它改为 10。如果某个固定产物在某日可用证券数已不超过 2 × TOP_K，应降低这个覆盖值。
 PINNED_PREDICTION_SYMBOLS = 200
 
-# Where the universe a pinned artifact must live inside comes from, per case
-# study, as paths relative to the test-data root. The market-data parquet is the
-# one that matters - 26/02_online_drift_detection re-derives its liquid universe
-# from ML4T_DATA_PATH, not from the intermediates - and the feature table is
-# intersected too because a prediction symbol absent from it has no features to
-# join. The symbol column is resolved from each file's schema rather than
-# declared: this market-data parquet still carries the legacy `ticker`, and a
-# canonical snapshot using `symbol` should regenerate rather than fail.
+# 逐案例给出固定产物所必须归属的证券池来源，路径相对于测试数据根目录。最关键的是市场数据 Parquet 文件：26/02_online_drift_detection 从 ML4T_DATA_PATH 重新推导流动性证券池，不依赖中间产物。还要与特征表取交集，因为特征表中没有的预测证券无法连接到特征。证券代码列由各文件的模式解析，不硬编码：这份市场数据 Parquet 仍使用旧名 `ticker`；如果正式快照改用 `symbol`，应该仍能重新生成夹具。
 #
-# The intersection is against the *whole* file, not against the notebook's ADV
-# window. Reproducing get_liquid_universe here would couple the sampler to one
-# notebook's liquidity rule and go stale the moment that rule changed; the
-# breadth floor inside the notebook is what catches a universe that survives
-# this check and collapses at the join.
+# 此处与*整份*文件取交集，不局限于笔记本计算平均日成交额（ADV）的窗口。若在这里重写 get_liquid_universe，就会让采样器依赖一份笔记本的流动性规则，规则一变便过时。如果证券池通过这里的检查、却在实际连接时缩水，笔记本内设置的覆盖广度下限会检出。
 PINNED_UNIVERSE_SOURCES = {
     "us_equities_panel": [
         "data/equities/market/us_equities/us_equities.parquet",
@@ -134,18 +106,18 @@ PINNED_UNIVERSE_SOURCES = {
     ],
 }
 
-# Precedence matches data/equities/loader.py:69, which takes `ticker` when both
-# columns exist. Preferring `symbol` here would build the fixture universe from a
-# different column than the notebook loads it from.
+# 列的优先级遵循 data/equities/loader.py:69：两列同时存在时使用 `ticker`。如果这里优先选 `symbol`，生成夹具证券池时使用的列就与笔记本加载时不一致。
 SYMBOL_COLUMN_CANDIDATES = ("ticker", "symbol")
 
-# The realized outcome a prediction artifact is scored against. Pinned artifacts
-# must agree on it row for row, not just on their keys - see
-# preflight_pinned_predictions.
+# 用于评估预测产物的实际结果。固定产物除了键一致，实际结果也必须逐行一致，参见 preflight_pinned_predictions。
 PREDICTION_TARGET_COLUMN = "actual"
 
 
 def _has_table(connection, table: str) -> bool:
+    # 中文说明
+    # 登记库中是否确实存在这张表。
+    #
+    # 单元测试构造的简化登记库只含待测案例需要的表；早于某张表建立时间的正式登记库也会呈现相同结构。
     """Whether the registry carries this table at all.
 
     The stub registries the unit tests build carry only the tables the case under
@@ -160,6 +132,8 @@ def _has_table(connection, table: str) -> bool:
 
 
 def _copy_rows(src, dst, table: str, rows: list) -> int:
+    # 中文说明
+    # 将各行插入目标表，并正确引用列名。
     """Insert rows into dst table with proper column quoting."""
     if not rows:
         return 0
@@ -171,6 +145,12 @@ def _copy_rows(src, dst, table: str, rows: list) -> int:
 
 
 def rejected_output_root(intermediates_dir: Path) -> str | None:
+    # 中文说明
+    # 返回禁止向该输出根目录写入的原因；允许时返回 None。
+    #
+    # 在打开源文件前，每一项目标文件都会先被解除链接。生产 registry.db 大小为 43–180 MB，且被 Git 忽略，因此若错误地将案例目录树设为输出目标，就会销毁唯一权威结果库，没有备份可供恢复。
+    #
+    # 有两条规则。第一，根目录不得是名为 ``case_studies`` 的目录，也不得位于这种目录之内。在工作树中，``CODE_CS_DIR`` 是工作树本身的目录，而正式登记库位于 ~/ml4t/artifacts，仅比较路径是否完全相同，仍可能放行覆盖操作。第二，在解析途经的所有符号链接后，任何目标都不得指向生产登记库。各智能体工作树特意将各案例的 ``run_log`` 链接到正式目录，以共享同一个权威结果源，因此目标路径含符号链接在这里很常见。创建或删除任何内容之前都要检查这两条规则。
     """Return why this output root must not be written to, or None.
 
     Each destination is unlinked before its source is opened, and a production
@@ -207,6 +187,8 @@ def rejected_output_root(intermediates_dir: Path) -> str | None:
 
 
 def sample_registry(cs_id: str, intermediates_dir: Path = DEFAULT_INTERMEDIATES_DIR) -> dict:
+    # 中文说明
+    # 从生产登记库采样到测试中间目录，并返回统计结果。
     """Sample from production registry into test intermediates. Returns stats."""
     src_db = CODE_CS_DIR / cs_id / "run_log" / "registry.db"
     if not src_db.exists():
@@ -221,16 +203,10 @@ def sample_registry(cs_id: str, intermediates_dir: Path = DEFAULT_INTERMEDIATES_
     dst_dir.mkdir(parents=True, exist_ok=True)
     dst_db = dst_dir / "registry.db"
 
-    # The rows that name an artifact this fixture ships, read before the rewrite that
-    # would drop them. `run_log/predictions/` is deliberately not removed below - a
-    # generation writes those artifacts and nothing else does - so rebuilding the
-    # registry from production alone leaves each of them addressable by nothing: every
-    # reader resolves a prediction by hash out of the registry.
+    # 在改写登记库、相关行被丢掉之前，先读取标识夹具中已有产物的行。下面有意不删除 `run_log/predictions/`：只有某次生成过程会写出这些产物，其他步骤都不会补写。如果只从生产库重建登记库，这些产物就都无法定位，因为所有读取方都要通过登记库中的哈希解析预测。
     backed = capture_backed_prediction_rows(dst_db, intermediates_dir / cs_id)
 
-    # Remove old DB to start fresh. The artifact dirs go too: they are keyed by
-    # backtest_hash, so a re-sample that changes hashes would otherwise leave the
-    # previous generation's directories behind alongside the new ones.
+    # 删除旧数据库，从头生成。产物目录也一并移除，因为它们以 backtest_hash 为键。如果重新采样导致哈希变化，旧世代的目录就会与新目录并存。
     dst_db.unlink(missing_ok=True)
     shutil.rmtree(dst_dir / "backtest", ignore_errors=True)
     shutil.rmtree(dst_dir / "training", ignore_errors=True)
@@ -262,7 +238,7 @@ def sample_registry(cs_id: str, intermediates_dir: Path = DEFAULT_INTERMEDIATES_
 def _populate_sample_db(src, dst, dst_db) -> dict:
     stats: dict = {}
 
-    # 1. Copy schema from source (dump CREATE statements)
+    # 1. 从源库复制模式（导出 CREATE 语句）
     schema_sql = []
     for row in src.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL"
@@ -271,29 +247,18 @@ def _populate_sample_db(src, dst, dst_db) -> dict:
     for sql in schema_sql:
         dst.execute(sql)
 
-    # Also copy indexes
+    # 同时复制索引
     for row in src.execute(
         "SELECT sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"
     ).fetchall():
         with contextlib.suppress(sqlite3.OperationalError):
             dst.execute(row[0])
 
-    # 2. Copy model-side tables in full.
+    # 2. 完整复制模型侧的表。
     #
-    # `prediction_coverage` belongs here and was missing, which nothing noticed while
-    # completeness was only asked after a field had been built. `PredictionResult.completeness`
-    # returns "no prediction_coverage row" without one, `BacktestResult.completeness` chains to
-    # it, and every backtest in the fixture therefore read as incomplete - so a caller that
-    # filters on completeness before tallying coverage found no rankable row for any label and
-    # reported the sweep unfinished. Production carries 1405 rows for
-    # `sp500_equity_option_analytics` alone.
+    # 这里原本还应包含 `prediction_coverage`。此前只有在候选集合建好后才检查完整性，所以没人发现遗漏。没有对应行时，`PredictionResult.completeness` 会返回“no prediction_coverage row”；`BacktestResult.completeness` 又会调用它，于是夹具内每个回测都被判为不完整。当调用者先过滤完整性、再统计覆盖情况时，便找不到任何标签的可排名行，并报告扫描未完成。仅 `sp500_equity_option_analytics` 一例，生产库就有 1405 行。
     #
-    # A table the source does not have is skipped rather than raising. Every canonical
-    # registry carries all five, but the stub registries the unit tests build carry only the
-    # tables the case under test needs, and requiring `prediction_coverage` there turned
-    # seven of them red. `test_prediction_coverage_rows_match_prediction_sets` asserts one
-    # coverage row per prediction on the SHIPPED fixture, which is where a real registry
-    # missing the table would have to be caught.
+    # 跳过源库没有的表。所有正式登记库都包含这五张表，但单元测试构造的简化库只包含用例所需的表。此前强制要求 `prediction_coverage` 存在，导致七个测试失败。`test_prediction_coverage_rows_match_prediction_sets` 会对*实际发布的夹具*断言每个预测都有一条覆盖记录，真实登记库缺表应在那里检出。
     for table in [
         "training_runs",
         "prediction_sets",
@@ -310,11 +275,10 @@ def _populate_sample_db(src, dst, dst_db) -> dict:
         n = _copy_rows(src, dst, table, rows)
         stats[table] = n
 
-    # 3. Sample backtests: top N per (family, stage) by |Sharpe|, plus all holdout
-    # First, get sampled backtest hashes
+    # 3. 回测采样：每个（模型族、阶段）按 |Sharpe| 取前 N 个，并纳入所有留出期回测。先收集选中回测的哈希。
     sampled_bt_hashes = set()
 
-    # 3a. Top N per label × family × stage (validation backtests)
+    # 3a. 按标签 × 模型族 × 阶段取前 N 项（验证期回测）
     top_n_sql = """
         WITH ranked AS (
             SELECT
@@ -338,7 +302,7 @@ def _populate_sample_db(src, dst, dst_db) -> dict:
     for row in src.execute(top_n_sql, (TOP_N_PER_GROUP,)).fetchall():
         sampled_bt_hashes.add(row[0])
 
-    # 3b. ALL holdout backtests
+    # 3b. 纳入全部留出期回测
     holdout_sql = """
         SELECT b.backtest_hash
         FROM backtest_runs b
@@ -348,25 +312,14 @@ def _populate_sample_db(src, dst, dst_db) -> dict:
     for row in src.execute(holdout_sql).fetchall():
         sampled_bt_hashes.add(row[0])
 
-    # 3c. Seed the FULL backtest grid (every stage) for each label's cohort leader -
-    # the frozen carrier a strategy-analysis notebook resolves via
-    # cohort_metrics(cohort_type='stagelabel', stage='signal'), same query
-    # `_baseline_leaders`-style notebooks use. Top-N-per-(family, stage) does not
-    # guarantee this specific prediction survives sampling: it may not dominate its
-    # family's |Sharpe| bucket in every stage. A notebook that pins an exact row
-    # count for the leader's own allocation/cost/risk grid then fails against an
-    # incomplete sample even though production satisfies it - the fixture would be
-    # testing its own sampling artifact, not the notebook.
+    # 3c. 为每个标签的队列领先者纳入*完整*回测网格（所有阶段）。策略分析笔记本通过 cohort_metrics(cohort_type='stagelabel', stage='signal') 解析出这个已冻结的承载结果，查询与采用 `_baseline_leaders` 方式的笔记本相同。对每个（模型族、阶段）只取前 N 项，不能保证这一特定预测被保留：它未必在每个阶段都能进入其模型族按 |Sharpe| 排列的前列。如果笔记本固定校验该领先者自身的配置、成本和风险网格行数，采样不完整就会导致失败，尽管生产库满足约定。此时实际测到的是夹具自身的采样缺陷。
     leader_sql = """
         SELECT DISTINCT b.prediction_hash
         FROM cohort_metrics c
         JOIN backtest_runs b ON b.backtest_hash = c.leader_hash
         WHERE c.cohort_type = 'stagelabel' AND c.stage = 'signal'
     """
-    # Registries predating cohort_metrics have no table to read; that is the only
-    # condition this step tolerates. Catching OperationalError outright would also
-    # swallow a schema drift, a locked database or a typo in leader_sql and report a
-    # successful sample built without any cohort leader.
+    # 引入 cohort_metrics 之前的登记库没有相应的表可读，这也是该步骤唯一可容许的缺失。笼统捕获 OperationalError 还会吞掉模式变化、数据库锁定、或者 leader_sql 中的拼写错误，最终在未纳入任何队列领先者时仍报告采样成功。
     src_has_cohort_metrics = (
         src.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cohort_metrics'"
@@ -388,19 +341,9 @@ def _populate_sample_db(src, dst, dst_db) -> dict:
             for row in src.execute(sql, batch).fetchall():
                 sampled_bt_hashes.add(row[0])
 
-    # 3d. Complete the downstream surface of every prediction sampled so far.
+    # 3d. 补全截至目前采样到的每个预测的下游结果。
     #
-    # Top-N-per-(family, stage) slices across predictions, so it can retain a
-    # prediction's signal and allocation rows while keeping only a few of its
-    # cost_sensitivity and risk_overlay rows. A strategy-analysis notebook plans
-    # the FULL declared grid for whichever prediction it selects (all 14 fixed
-    # risk controls, the whole cost grid) and asserts the exact row count, so a
-    # partial set fails a contract the production registry satisfies - the
-    # fixture would be testing its own sampling artifact. Whichever prediction
-    # survives sampling must therefore bring its complete downstream surface.
-    # Includes 'allocation' alongside cost_sensitivity/risk_overlay: a portfolio-
-    # management notebook that pins an exact allocation-grid row count for one
-    # prediction needs the same completeness guarantee those two stages already get.
+    # 每个（模型族、阶段）的前 N 项会分散在不同预测中，可能保留了某预测的信号和配置行，却只留下几条 cost_sensitivity 和 risk_overlay 结果。策略分析笔记本对选中的预测会构建完整声明的网格（全部 14 种固定风险控制和整个成本网格），并核对精确行数。如果结果不完整，夹具就无法满足生产登记库实际满足的约定，测到的是自身的采样缺陷。因此，每个被保留预测都必须连同完整的下游结果一起纳入。除 cost_sensitivity/risk_overlay，还包括 'allocation'：投资组合管理笔记本若固定检查某个预测的配置网格行数，也需要与另外两个阶段相同的完整性保证。
     downstream_sql = """
         SELECT backtest_hash FROM backtest_runs
         WHERE stage IN ('allocation', 'cost_sensitivity', 'risk_overlay')
@@ -418,14 +361,12 @@ def _populate_sample_db(src, dst, dst_db) -> dict:
 
     stats["backtest_runs_sampled"] = len(sampled_bt_hashes)
     stats["sampled_hashes"] = sampled_bt_hashes
-    # Every training run whose rows this fixture carries, not only those behind a sampled
-    # backtest: step 2 copies `training_runs` in full, and a reader selecting rank-1 by IC
-    # reaches a training run that never entered a backtest at all.
+    # 收集夹具所包含的全部训练运行，不能只取为已采样回测提供预测的运行。第 2 步会完整复制 `training_runs`，按 IC 选择排名第 1 的读者可能会选中一项从未参与任何回测的训练运行。
     stats["training_hashes"] = {
         row[0] for row in src.execute("SELECT DISTINCT training_hash FROM training_runs")
     }
 
-    # 3d. Copy sampled backtest data (runs, metrics, fold_metrics)
+    # 3d. 复制已采样回测的数据（运行、指标、fold_metrics）
     if sampled_bt_hashes:
         hash_list = list(sampled_bt_hashes)
         batch_size = 500
@@ -442,14 +383,7 @@ def _populate_sample_db(src, dst, dst_db) -> dict:
                 count += _copy_rows(src, dst, table, rows)
             stats[table] = count
 
-        # 3e. Copy cohort_metrics rows whose leader_hash survived sampling. A
-        # strategy-analysis/portfolio/cost/risk notebook resolves its frozen carrier
-        # via cohort_metrics(cohort_type='stagelabel'|'label', ...) JOIN backtest_runs
-        # ON leader_hash - an empty table here makes that JOIN return nothing and every
-        # such notebook raise "no frozen carrier" regardless of how complete the
-        # backtest_runs sample is. Filtering by leader_hash membership in the sample
-        # is sufficient and correct: a row whose leader was not sampled would fail the
-        # same JOIN downstream anyway, so it is dropped exactly like an FK would.
+        # 3e. 复制 leader_hash 已被采样保留的 cohort_metrics 行。策略分析、投资组合、成本或风险笔记本通过 cohort_metrics(cohort_type='stagelabel'|'label', ...) JOIN backtest_runs ON leader_hash 找到已冻结的承载结果。如果这里的表为空，JOIN 就得不到任何行，无论 backtest_runs 的样本多完整，所有这些笔记本都会抛出“no frozen carrier”。只需按 leader_hash 是否属于样本过滤：领先者未被采样的行，在下游做同样的连接也会失败，因此像外键约束一样将其剔除正合适。
         count = 0
         if _has_table(src, "cohort_metrics"):
             for i in range(0, len(hash_list), batch_size):
@@ -462,18 +396,10 @@ def _populate_sample_db(src, dst, dst_db) -> dict:
                 count += _copy_rows(src, dst, "cohort_metrics", rows)
         stats["cohort_metrics"] = count
 
-        # 3f. Copy backtest_paired_metrics for pairs both of whose sides survived.
-        # A challenger-versus-benchmark row is only readable when both backtests are
-        # in the fixture: challenger_hash carries an FK to backtest_runs and
-        # benchmark_hash is resolved the same way by every reader. The table got its
-        # schema and none of its rows, so a strategy-analysis notebook comparing a
-        # candidate against its benchmark found nothing and could not distinguish
-        # "not computed" from "not sampled".
+        # 3f. 对两侧均被保留的配对复制 backtest_paired_metrics。只有挑战者和基准两边的回测都在夹具中，比较行才可读取：challenger_hash 有指向 backtest_runs 的外键，所有读取方也用同样方式解析 benchmark_hash。过去只复制了表模式，没有复制任何行，策略分析笔记本比较候选与基准时便什么都找不到，无法区分“没有计算”和“没有采入”。
         count = 0
         if _has_table(src, "backtest_paired_metrics"):
-            # benchmark_hash carries no FK, so the pair is filtered here rather than
-            # by SQLite: a row pointing at a benchmark the sample dropped reads as a
-            # comparison against a backtest that is not there.
+            # benchmark_hash 没有外键，因此在这里过滤配对，不能交给 SQLite。指向样本已丢弃基准的行，会被理解成与一个不存在的回测作比较。
             benchmark_index = [
                 column[0]
                 for column in src.execute(
@@ -492,10 +418,7 @@ def _populate_sample_db(src, dst, dst_db) -> dict:
                 count += _copy_rows(src, dst, "backtest_paired_metrics", rows)
         stats["backtest_paired_metrics"] = count
 
-    # 4. Copy causal_runs in full. Its rows are keyed by causal_hash and depend on no
-    # sampled backtest or prediction, so there is nothing to filter them by; the table
-    # had schema and no rows, and 15_causal_estimation reads it. One row per causal
-    # notebook run, so full is also small.
+    # 4. 完整复制 causal_runs。各行以 causal_hash 为键，不依赖任何采样的回测或预测，因此无须按它们过滤。以前只有模式、没有行，但 15_causal_estimation 会读取它。每次因果估计笔记本运行只有一行，所以整表复制也很小。
     count = 0
     if _has_table(src, "causal_runs"):
         rows = src.execute("SELECT * FROM causal_runs").fetchall()
@@ -509,13 +432,17 @@ def _populate_sample_db(src, dst, dst_db) -> dict:
     return stats
 
 
-# Per-backtest artifact files a downstream notebook reads by hash. daily_returns is
-# what paired and cohort uncertainty are computed from; spec.json is the run's own
-# provenance. Anything larger stays out of the fixture.
+# 下游笔记本按哈希读取的每项回测产物。配对和队列的不确定性根据 daily_returns 计算，spec.json 记录运行本身的来源。更大的文件不纳入夹具。
 _BACKTEST_ARTIFACTS = ("daily_returns.parquet", "spec.json")
 
 
 def _copy_backtest_artifacts(src_run_log: Path, dst_run_log: Path, hashes: set) -> dict:
+    # 中文说明
+    # 把每项采样回测的产物目录复制到样本记录旁。
+    #
+    # 登记库中有行，``run_log/backtest/<hash>/`` 却不存在，比缺行更难排查：选择阶段仍会选中它，直到远离问题根源的下游读取时才失败。过去仓库内没有自动放置这些文件的步骤，只能手动保持行和产物目录同步，一旦只重新采样登记库，两者就会脱节。
+    #
+    # 返回已复制与缺失数量。若某哈希没有源目录或缺少 ``daily_returns.parquet``，应报告，不能悄然跳过。如果在这里吞掉问题，就会在更上一层重演“远离根源才读取失败”的情形。
     """Copy each sampled backtest's artifact dir next to the sampled rows.
 
     A registry row whose ``run_log/backtest/<hash>/`` is absent is worse than a
@@ -552,13 +479,17 @@ def _copy_backtest_artifacts(src_run_log: Path, dst_run_log: Path, hashes: set) 
     return {"copied": copied, "missing_dir": missing_dir, "missing_returns": missing_returns}
 
 
-#: The small, notebook-read files inside a training dir. `models/` is deliberately absent:
-#: it holds fitted weights, which no reader in this repo opens and which would put gigabytes
-#: into a fixture repo.
+# : 训练目录中体积小、会被笔记本读取的文件。有意省略 `models/`：它包含拟合好的权重，本仓库内没有读取方需要打开，而纳入这些文件会给夹具仓库增添数 GB 数据。
 _TRAINING_ARTIFACTS = ("learning_curves.parquet", "fold_metrics.parquet", "spec.json")
 
 
 def _copy_training_artifacts(src_run_log: Path, dst_run_log: Path, hashes: set) -> dict:
+    # 中文说明
+    # 把每个已保留训练运行的小型产物复制到其记录旁。
+    #
+    # 这与上面的回测目录问题相同。此前同样没有步骤写入这些文件，因此更久才被发现：`training_runs` 是整表复制，选择阶段会选中某哈希，然而它的 `run_log/training/<hash>/` 从未被写出，直到下游读取时才失败。夹具第一次向 `12_gradient_boosting/12_case_study_insights` 提供 `sp500_equity_option_analytics` 行时，就触发了 `missing learning curve for 036284a71530`。行存在，目录却不存在。
+    #
+    # 如果哈希没有源目录，只计入缺失数，不抛出异常。`training_runs` 包含来自预览和已被取代世代的行，它们的产物从未被保留。如果因此拒绝生成夹具，就无法处理任何真实登记库。
     """Copy each retained training run's small artifacts next to its rows.
 
     Same failure as the backtest dirs one layer up, and it went unnoticed longer because
@@ -594,6 +525,10 @@ def _copy_training_artifacts(src_run_log: Path, dst_run_log: Path, hashes: set) 
 
 
 def _copy_rows_onto_existing_schema(src, dst, table: str, where_col: str, value) -> int:
+    # 中文说明
+    # 在模式已经产生差异的数据库之间复制匹配的行。
+    #
+    # 即使夹具登记库创建于生产模式新增某列之前，仍然可以使用。因此只投影目标库实际具有的列，不会因为缺少新增列而失败。
     """Copy matching rows across schemas that have drifted apart.
 
     A fixture registry written before a column was added to the production
@@ -612,14 +547,23 @@ def _copy_rows_onto_existing_schema(src, dst, table: str, where_col: str, value)
     ph = ",".join(["?"] * len(shared))
     before = dst.total_changes
     dst.executemany(f"INSERT OR IGNORE INTO {table} ({quoted}) VALUES ({ph})", rows)
-    # Rows the destination already had are ignored, not overwritten, so report
-    # what the database actually inserted rather than what was offered to it.
+    # 目标中已存在的行将被忽略，不会覆盖。统计应报告数据库实际插入的行数，而非尝试写入的行数。
     return dst.total_changes - before
 
 
 def _pinned_prediction_universe(
     src_pred_dir: Path, hashes: list[str], universe_sources: list[Path]
 ) -> list[str]:
+    # 中文说明
+    # 所有固定产物和夹具自身的数据必须共享同一个证券池。
+    #
+    # 这里有两条约束。遗漏任何一条，都可能出现夹具通过测试、实际却没测到有效内容的情况。
+    #
+    # 每个固定产物都必须包含*相同的证券*；否则笔记本连接两个预测流时，比较的会是不同证券池。读取排序最靠前的任意夹具产物的证券池，无法保证这一点：未固定的 us_equities_panel 产物包含 8 只证券，OLS 产物包含 50 只，两者仅有 2 只重合。
+    #
+    # 证券还必须在夹具自身的数据覆盖范围内。消费这些产物的笔记本会从市场数据 Parquet 重新推导流动性证券池并取交集。因此，只从生产预测挑选的集合可能通过第一项检查，在第二项却急剧缩水：曾将生产交集按字母顺序截取 50 只证券，与夹具的 56 只证券仅在 AAL 和 AAPL 上重合。这样每个日期只剩两项资产，导致每个横截面相关系数从数学上必为 +/-1。
+    #
+    # 每个数据源都必须可用。悄悄跳过某个缺失来源，会重新退回按字母顺序截取的做法，恰好再造出上述问题夹具。
     """One universe shared by every pinned artifact and by the fixture's own data.
 
     Two constraints, and missing either one produces a fixture that passes while
@@ -681,6 +625,10 @@ def _pinned_prediction_universe(
 
 
 def _resolve_pinned_hashes(cs_id: str, src_db: Path) -> dict[str, tuple[str, str, str, str]]:
+    # 中文说明
+    # 将每个声明的配置映射为生产库中相应预测的哈希。
+    #
+    # 取最新记录，与使用这些产物的笔记本遵循相同规则。如果某声明配置没有任何预测集，就抛出异常：要么笔记本固定了该案例从未生成的内容，要么上面的声明已经过时。两种情况都应使夹具生成失败。
     """Map each declared configuration to the prediction hash production holds for it.
 
     Most recent wins, which is the rule the consuming notebooks apply. Raises when a
@@ -712,6 +660,10 @@ def _resolve_pinned_hashes(cs_id: str, src_db: Path) -> dict[str, tuple[str, str
 
 
 def ensure_pinned_predictions(cs_id: str, intermediates_dir: Path) -> dict:
+    # 中文说明
+    # 确保每个固定哈希既有登记行，也有实际写出的产物文件。
+    #
+    # 此操作具有幂等性，也可安全用于并非由采样器刚写出的夹具。登记行只增不覆盖，而固定产物每次都会重写，因为它们只有在共享同一证券池时才有意义，若遗留一份来自旧证券池的产物就会悄悄破坏这一条件。
     """Give every pinned hash both a registry row and a materialized artifact.
 
     Idempotent, and safe to run against a fixture the sampler did not just write.
@@ -742,10 +694,7 @@ def ensure_pinned_predictions(cs_id: str, intermediates_dir: Path) -> dict:
         )
     dst_pred_dir.mkdir(parents=True, exist_ok=True)
 
-    # The declared sources sit under the test-data root, of which the fixture
-    # intermediates are one subdirectory. Deriving that root by walking up one
-    # level only holds when the output is the repo's own intermediates/, so say
-    # so rather than silently reading a sibling of some other directory.
+    # 声明的数据源位于测试数据根目录下，而夹具中间产物只是其中一个子目录。仅在输出目标确实是仓库自身的 intermediates/ 时，向上一级才能推得该根目录。因此要明确检查这一条件，不能悄悄去读取其他目录的同级目录。
     if intermediates_dir.name != "intermediates":
         raise ValueError(
             f"{intermediates_dir} is not named 'intermediates', so the test-data root the "
@@ -784,12 +733,7 @@ def ensure_pinned_predictions(cs_id: str, intermediates_dir: Path) -> dict:
             ):
                 rows_added += _copy_rows_onto_existing_schema(src, dst, table, column, value)
 
-            # INSERT OR IGNORE leaves a conflicting destination row in place, so
-            # asking whether the join returns *something* would pass on a stale
-            # row. Check both registries against the declared identity: the
-            # destination because that is what the notebook reads, and the source
-            # because a production registry that has drifted would otherwise be
-            # copied faithfully into a fixture the notebook still rejects.
+            # INSERT OR IGNORE 会保留目标库中的冲突行，所以只检查连接是否返回*某些结果*，旧行也能通过。应对照声明的标识检查两个登记库：目标库是笔记本实际读取的地方，而如果生产源库已经偏离声明，不检查就会原样复制出笔记本仍拒绝的夹具。
             identity_sql = (
                 "SELECT tr.family, tr.label, tr.config_name, ps.split "
                 "FROM training_runs tr JOIN prediction_sets ps "
@@ -816,23 +760,18 @@ def ensure_pinned_predictions(cs_id: str, intermediates_dir: Path) -> dict:
                     f"{cs_id}: {prediction_hash} carries no rows for the shared universe"
                 )
             dst_parquet = dst_pred_dir / prediction_hash / "predictions.parquet"
-            # Already resolved and rejected in the preflight; mkdir is safe here.
+            # 前置检查已经解析路径并排除了不安全目标，此处可安全创建目录。
             dst_parquet.parent.mkdir(parents=True, exist_ok=True)
             per_date = frame.group_by("timestamp").agg(pl.col("symbol").n_unique().alias("n"))
             min_per_date = min(min_per_date, int(per_date["n"].min()))
             prepared.append((dst_parquet, frame))
 
-        # Nothing is replaced until every hash has cleared its registry identity
-        # and produced a frame. The artifacts are only meaningful as a set that
-        # shares one universe, and a raise partway through the loop would have
-        # rewritten some of them and left the rest at the previous vintage - a
-        # state the database transaction rolling back does not undo.
+        # 所有哈希都通过登记标识校验并成功产生数据框后，才替换任何文件。这些产物只有作为共享同一证券池的一组数据时才有意义。如果循环中途抛错且已开始写入，就会导致一部分更新为本次版本、剩余部分仍为旧版本。数据库事务回滚无法撤销这类文件变更。
         staged: list[tuple[Path, Path]] = []
         try:
             for dst_parquet, frame in prepared:
                 tmp = dst_parquet.with_suffix(".parquet.tmp")
-                # Registered before the write, so a partial file left by a failed
-                # write is still cleaned up.
+                # 写入前先登记待清理的路径，以确保即使写入失败留下残缺文件，也仍能清除。
                 staged.append((tmp, dst_parquet))
                 frame.write_parquet(tmp)
         except BaseException:
@@ -856,6 +795,10 @@ def ensure_pinned_predictions(cs_id: str, intermediates_dir: Path) -> dict:
 
 
 def preflight_pinned_predictions(cs_id: str, intermediates_dir: Path) -> None:
+    # 中文说明
+    # 在写入任何内容前，先核清某个案例的所有固定哈希。
+    #
+    # 失败时直接抛出异常，而非返回判断结果。因此即使调用者跳过前置检查，仍会遇到相同的错误，只是更晚才发生，届时目标内容已经改动。
     """Decide everything about a case study's pinned hashes before writing anything.
 
     Raises rather than returning a verdict, so a caller that skips it still hits
@@ -880,7 +823,7 @@ def preflight_pinned_predictions(cs_id: str, intermediates_dir: Path) -> None:
         return
     pinned = _resolve_pinned_hashes(cs_id, src_db)
     src_pred_dir = CODE_CS_DIR / cs_id / "run_log" / "predictions"
-    # Raises on a missing source, an unreadable schema, or an empty intersection.
+    # 数据源缺失、模式无法读取或交集为空时，均抛出异常。
     universe = _pinned_prediction_universe(
         src_pred_dir, list(pinned), [intermediates_dir.parent / rel for rel in sources]
     )
@@ -908,25 +851,14 @@ def preflight_pinned_predictions(cs_id: str, intermediates_dir: Path) -> None:
                     f"{cs_id}: pinned prediction set {prediction_hash} has a registry row "
                     f"but no artifact at {artifact}"
                 )
-            # resolve() works on a path that does not exist yet, so the
-            # destination can be rejected without creating anything: a
-            # `predictions/` symlinked into the canonical tree would otherwise
-            # have the hash directory made there before the guard fired.
+            # resolve() 可以解析尚不存在的路径，因此无须创建任何内容就能拒绝目标。如果 `predictions/` 是指向正式目录树的符号链接，若无这一步，保护触发前就可能在正式目录中创建哈希子目录。
             resolved = (dst_pred_dir / prediction_hash).resolve()
             if any(part.name == "case_studies" for part in (resolved, *resolved.parents)):
                 raise ValueError(
                     f"{cs_id}: {dst_pred_dir / prediction_hash} resolves to {resolved}, "
                     f"inside a case_studies tree. Refusing to write a production artifact."
                 )
-            # The outcome column travels with the key on purpose. Comparing keys
-            # alone lets two streams carry different `actual` values for the same
-            # (symbol, timestamp) - a different label, or the same label from a
-            # different vintage - and the consuming notebooks would score model
-            # error and realized return against different outcomes while every
-            # breadth and key check passed. The identity assertion above pins each
-            # hash to a declared label, so today this cannot diverge; it is checked
-            # here because the pinned set is data and the next hash added to it
-            # need not share the label.
+            # 结果列有意随键一起传递。只比较键，会让两个流在相同（证券、时间戳）上携带不同的 `actual`，可能是不同标签，也可能是同一标签的不同版本。即使所有广度和键检查都通过，下游笔记本却会按不同结果评估模型误差和已实现收益。前面的标识断言已经将每个哈希绑定到声明标签，因此当前不会发生分歧；但固定集本身是数据，将来加入的哈希未必共享标签，所以这里仍要检查。
             schema = pl.read_parquet_schema(artifact)
             if PREDICTION_TARGET_COLUMN not in schema:
                 raise ValueError(
@@ -949,10 +881,7 @@ def preflight_pinned_predictions(cs_id: str, intermediates_dir: Path) -> None:
     finally:
         src.close()
 
-    # A shared symbol set is not a shared cross-section: two streams can hold
-    # different names on the same date and still pass every breadth check, which
-    # would leave the drift statistics and the rollout returns scoring different
-    # assets on that date.
+    # 共用一组证券并不意味着每天的横截面相同：两个预测流可以在同一日期含有不同证券，仍然通过全部广度检查。这样计算该日漂移统计和模型推出后的收益时，使用的资产就会不同。
     if any(k != keys[0] for k in keys[1:]):
         raise ValueError(
             f"{cs_id}: the pinned artifacts do not agree on their "
@@ -963,8 +892,7 @@ def preflight_pinned_predictions(cs_id: str, intermediates_dir: Path) -> None:
 
 
 def main() -> int:
-    # Rebound from --source below. Every reader of the source root takes it as a module
-    # global, and the alternative - threading it through nine call sites - buys nothing here.
+    # 在下文根据 --source 重新绑定。所有读取源根目录的逻辑都把它作为模块全局变量使用，改成沿九个调用位置逐级传递，在本处没有收益。
     global CODE_CS_DIR
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -1013,12 +941,7 @@ def main() -> int:
             "intermediates/ directory."
         )
 
-    # sample_registry() unlinks and recreates each destination registry, and
-    # us_equities_panel is sampled last, so anything raising during the loop
-    # leaves earlier registries current and their prediction artifacts at the
-    # previous vintage. Everything decidable from the sources alone is decided
-    # here: layout, declarations, schemas, the universe intersection, the
-    # production identities, and the artifacts.
+    # sample_registry() 会解除各目标登记库的链接并重新创建，us_equities_panel 的采样排在最后。如果循环中发生异常，此前的多个登记库会是新版本，对应预测产物却还停在旧版本。因此，凡是仅凭源文件就能确定的事情，都在此检查：目录布局、声明、模式、证券池交集、生产标识以及产物。
     missing = [
         cs_id
         for cs_id in case_study_ids
@@ -1036,14 +959,15 @@ def main() -> int:
         except (ValueError, FileNotFoundError, RuntimeError) as exc:
             parser.error(str(exc))
 
+    # 显示文字：正从 `{CODE_CS_DIR}` 对各登记库采样
     print(f"Sampling registries from {CODE_CS_DIR}")
-    # Printed per case study and fully resolved, because the shadowing this guards against is
-    # invisible from the root alone: a symlinked run_log and a real one left behind by an
-    # earlier layout look identical here and resolve to different registries.
+    # 按案例打印完全解析后的路径，因为仅从根目录看不出这里要防范的遮蔽问题：指向其他位置的 run_log 符号链接，与旧目录布局遗留的实际目录，从根部看起来相同，最终解析到的登记库却不同。
     for cs_id in case_study_ids:
         src = (CODE_CS_DIR / cs_id / "run_log" / "registry.db").resolve()
         print(f"  {cs_id:32s} {src}")
+    # 显示文字：正在写入 `{intermediates_dir}`
     print(f"Writing to {intermediates_dir}")
+    # 显示文字：每个“标签 × 模型族 × 阶段”组合按排名取前 `{TOP_N_PER_GROUP}` 个回测，另加所有留出期回测
     print(f"Top {TOP_N_PER_GROUP} backtests per (label × family × stage) + all holdout\n")
 
     total_size = 0
@@ -1057,10 +981,8 @@ def main() -> int:
             continue
         stats.update(ensure_pinned_predictions(cs_id, intermediates_dir))
         if stats.get("pinned"):
-            # The per-date figure is the one that decides whether a ranked book
-            # is degenerate, and it is a global minimum over every date in the
-            # artifact - including sparse early years no notebook evaluates. Read
-            # it against the window the consuming notebook actually uses.
+            # 决定按排名建仓的组合是否退化，要看每个日期的证券数。此处报告的是产物内所有日期中的全局最小值，包括笔记本根本不评估、数据较稀疏的早期年份。解读时应参照消费该产物的笔记本实际采用的时间窗口。
+            # 显示文字：`{'pinned predictions':30s}` `{stats['pinned']:>6}`（已写入 `{stats['pinned_artifacts']}` 份产物，含 `{stats['pinned_symbols']}` 只证券，每日最少 `{stats['pinned_min_symbols_per_date']}` 只）
             print(
                 f"  {'pinned predictions':30s} {stats['pinned']:>6} "
                 f"({stats['pinned_artifacts']} artifact(s) written, "
@@ -1086,6 +1008,7 @@ def main() -> int:
         missing_dir = stats.get("backtest_artifacts_missing_dir", 0)
         missing_returns = stats.get("backtest_artifacts_missing_returns", 0)
         if missing_dir or missing_returns:
+            # 显示文字：警告：采样中有 `{missing_dir}` 个哈希缺少源产物目录，另有 `{missing_returns}` 个缺少 daily_returns.parquet；若笔记本选到其中之一，会在读取时失败，采样阶段不会失败
             print(
                 f"  WARNING: {missing_dir} sampled hashes have no source artifact dir, "
                 f"{missing_returns} have no daily_returns.parquet - a notebook that "
@@ -1093,12 +1016,12 @@ def main() -> int:
             )
         total_size += stats["file_size_kb"]
 
+    # 显示文字：登记库总大小：`{total_size}` KB（`{total_size / 1024:.1f}` MB）
     print(f"\nTotal registry size: {total_size} KB ({total_size / 1024:.1f} MB)")
 
     if not_refreshed:
-        # A skipped case study leaves whatever registry the destination already
-        # held, so exiting 0 here reports a refresh that did not happen and the
-        # replay-only notebooks then read the previous vintage.
+        # 跳过某个案例会留下目标目录原有的登记库。如果此时以状态码 0 退出，就会虚报一次实际未发生的刷新，随后只做回放的笔记本读到的仍是旧版本。
+        # 显示文字：错误：共 `{len(case_study_ids)}` 个登记库，有 `{len(not_refreshed)}` 个未刷新，分别为 `{', '.join(not_refreshed)}`。在 `{CODE_CS_DIR}` 下找不到它们的生产 registry.db；夹具保留本次运行前的内容。
         print(
             f"\nERROR: {len(not_refreshed)} of {len(case_study_ids)} registries were not "
             f"refreshed: {', '.join(not_refreshed)}. Their production registry.db is missing "

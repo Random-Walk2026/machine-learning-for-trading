@@ -50,7 +50,7 @@ from utils.style import COLORS, show_plotly_with_alt
 
 # %% tags=["parameters"]
 # 生产环境默认参数；在持续集成（CI）中由 Papermill 注入覆盖值。
-MAX_SYMBOLS = 0  # 0 = all
+MAX_SYMBOLS = 0  # 0 表示全部
 
 # %% [markdown]
 # <a id="1-load-and-inspect"></a>

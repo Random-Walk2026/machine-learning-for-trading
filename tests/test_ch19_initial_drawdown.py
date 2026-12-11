@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 
 
-# Execute only the notebook function, not the top-level data and plotting cells.
+# 只执行笔记本中待测的函数，跳过顶层的数据处理和绘图单元格。
 def _load_function(name):
     path = Path(__file__).resolve().parents[1] / "19_risk_management/01_var_cvar.py"
     module = ast.parse(path.read_text(encoding="utf-8"))

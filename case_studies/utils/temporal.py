@@ -115,20 +115,20 @@ def chain_worker_pool(n_threads: int):
 
 def filtered_state_probs(model: GaussianHMM, X: np.ndarray) -> np.ndarray:
     # 中文说明
-    # 通过前向递推得到的滤波状态概率 :math:`P(z_t \mid x_{1:t})`。
+    # 通过前向递推计算滤波状态概率 :math:`P(z_t \mid x_{1:t})`。
     #
-    # ``hmmlearn`` 的 ``predict_proba`` 返回的是*平滑*后验概率 :math:`P(z_t \mid x_{1:T})`，其条件包含整个序列，因而也包含 :math:`t` 之后的观测。把它当作特征会引入前视偏差：新数据到来时，:math:`t` 时刻已有的值竟会发生变化。前向计算只以过去和当前观测为条件，生产环境计算特征时也只有这些信息。
+    # ``hmmlearn`` 的 ``predict_proba`` 返回*平滑*后验概率 :math:`P(z_t \mid x_{1:T})`，它以整个序列为条件，其中包括 :math:`t` 之后的观测。将它用作特征会引入前视偏差，因为后续数据到来时，:math:`t` 时刻的值会改变。前向递推只以过去和当前的观测为条件，这些正是生产环境在计算特征时可以获得的信息。
     #
-    # ``model._compute_log_likelihood`` 是 ``hmmlearn`` 的**私有**接口（截至 0.3.x 仍存在），是本模块唯一容易受版本变化影响的调用。这里集中调用一次，以前则分散在六处。
+    # ``model._compute_log_likelihood`` 是 ``hmmlearn`` 的**私有**接口（截至 0.3.x 仍然存在），也是本模块中唯一易受版本变更影响的调用。原先分散在六处的调用现在集中在这里一处。
     #
-    # 它以形状为 ``(n_samples, n_components)`` 的数组返回各状态的发射对数密度 :math:`\log p(x_t \mid z_t = k)`。如果未来版本移除这个方法，现有公共方法都不能直接给出发射项：``score_samples`` 返回序列对数似然和*平滑*后验，``predict_proba`` 只返回平滑后验。可以改为直接计算拟合高斯分布的密度，其中第 ``k`` 列为 ``scipy.stats.multivariate_normal(model.means_[k], model.covars_[k]).logpdf(X)``。
+    # 该方法以形状为 ``(n_samples, n_components)`` 的数组返回各状态的发射对数密度 :math:`\log p(x_t \mid z_t = k)`。如果未来版本移除该方法，现有公共方法都无法返回这个量。``score_samples`` 返回序列对数似然和*平滑*后验概率，``predict_proba`` 只返回平滑后验概率，两者都没有给出发射项。替代方法是直接计算各个拟合高斯分布的对数密度，其中第 ``k`` 列为 ``scipy.stats.multivariate_normal(model.means_[k], model.covars_[k]).logpdf(X)``。
     #
     # 参数
     # ----------
     # model
     #     已拟合的 ``GaussianHMM``。
     # X
-    #     按时间排列的观测，形状为 ``(n_samples, n_features)``。
+    #     按时间顺序排列的观测，形状为 ``(n_samples, n_features)``。
     #
     # 返回值
     # -------
@@ -198,40 +198,40 @@ def garch11_conditional_volatility(
     bounds: tuple[float, float] | None = None,
 ) -> np.ndarray:
     # 中文说明
-    # 计算 GARCH(1,1) 或 GJR-GARCH(1,1,1) 的条件标准差，使已得到的值不随今后数据而变。
+    # 计算 GARCH(1,1) 或 GJR-GARCH(1,1,1) 的条件标准差，使已算出的值不随后续数据而改变。
     #
     # 递推式为 :math:`\sigma^2_t = \omega + (\alpha + \gamma \mathbb{1}[\epsilon_{t-1} < 0])
-    # \epsilon_{t-1}^2 + \beta \sigma^2_{t-1}`，其中 :math:`\epsilon_t = r_t - \mu`。每个输入观测对应一个值，单位与*收益率*相同。``gamma=0`` 对应对称模型；``arch`` 在 ``o=1`` 设置下还会拟合非对称项。这里拟合波动率模型的四个案例中，有三个采用了非对称项。
+    # \epsilon_{t-1}^2 + \beta \sigma^2_{t-1}`，其中 :math:`\epsilon_t = r_t - \mu`。每个输入观测对应一个值，单位与*收益率*相同。``gamma=0`` 对应对称模型。``arch`` 在 ``o=1`` 时拟合非对称项，这里拟合波动率模型的四个案例中有三个拟合了这一项。
     #
-    # **为什么要专门实现这个函数，而没有直接调用 ``arch_model(...).fix(params)``。** 在向前滚动重估时，递推输入是从序列起点到当前输出区块末尾的前缀，最终只保留该区块自身的行。只有在 :math:`t` 时刻的结果完全由截至 :math:`t` 的观测决定、不依赖传入数组的其余部分时，这个过程才满足因果约束。``arch`` 的结果对象不满足这一点，原因就在 ``ARCHModel.fix`` 的一行代码中：
+    # **为什么要专门实现这个函数，而没有直接调用 ``arch_model(...).fix(params)``。** 按前向滚动计划重新拟合时，递推从序列起点运行到当前输出区块的末尾，最终只保留该区块自身的行。只有当 :math:`t` 时刻的值仅取决于传入数组中截至 :math:`t` 的观测时，这个过程才满足因果约束。``arch`` 的结果对象不满足这一条件，原因就在 ``ARCHModel.fix`` 计算残差的那一行：
     #
     # .. code-block:: python
     #
-    # resids = self.resids(self.starting_values())   # 这里使用的是起始值，并非调用方固定的参数
+    #     resids = self.resids(self.starting_values())   # NOT the parameters you fixed
     #     backcast = v.backcast(resids)
     #     var_bounds = v.variance_bounds(resids)
     #
-    # 初始值和上下界取自残差，而残差的计算使用了传入数组的**估计**均值。因此在 ``mean="Constant"`` 下，延长样本会改变均值，继而改变回溯初值，以及仍受该初值影响的每个结果。以下对照的是 ``arch==8.0.0`` 的实现。用 2,000 个含方差突变的观测和一组固定参数，比较仅取前 1,500 行与采用完整样本的结果：
+    # 初值和上下界均取自残差，而计算残差时用的是根据传入数组**估计**的均值。因此，在 ``mean="Constant"`` 下，延长样本会改变均值，进而改变回溯初值以及仍受该初值影响的每个结果。以下对照 ``arch==8.0.0`` 的实现，用 2,000 个含方差突变的观测和同一组固定参数，比较仅取前 1,500 个观测与使用完整样本时的结果：
     #
     # ================================  ==========================================================
     # ``mean="Constant"``               样本均值从 0.03496 变为 0.03007，回溯初值从 0.57714 变为
-    #                                   0.57637。**1,500 个共有行中有 128 行改变**，最多达
-    #                                   0.064%；差异在开头最大，随后衰减至零。
-    # ``mean="Zero"``                   无需估计均值，因此残差等于收益率，初值也不变：**逐位一致**。
+    #                                   0.57637。**1,500 个共有行中有 128 行发生变化**，最大变幅为
+    #                                   0.064%，差异在开头最大，随后衰减至零。
+    # ``mean="Zero"``                   无需估计均值，残差就是收益率，初值保持不变，结果**逐位一致**。
     # ================================  ==========================================================
     #
-    # 即使使用 ``mean="Zero"``，也不能就此视为安全。``variance_bounds`` 在每一行施加两个由全样本决定的界限，下界为 ``np.var(resids) / 1e8``，上界为 ``1e7 * (1 + max(resids**2))``；无论怎样设定均值，这两个界限都会变化。上下界相差六个数量级，只有方差触及其中之一时才会改变输出值，而退化的拟合结果恰好会触界。取 :math:`\omega=10^{-8}, \alpha=0.02, \gamma=-0.30,
-    # \beta=0.90` 时，下跌日反而会*降低*方差，而 ``arch`` 会照常返回这组参数。此时递推始终停在下界，**1,500 个共有行中有 1,498 行改变，最大差异达 64%**：晚了 500 个观测才出现的冲击抬高了 ``np.var(resids)``，也抬高了此前每一行的下界。
+    # 这并不能保证 ``mean="Zero"`` 安全。``variance_bounds`` 对每一行施加两个由全样本决定的界限，下界为 ``np.var(resids) / 1e8``，上界为 ``1e7 * (1 + max(resids**2))``。无论怎样设定均值，这两个界限都会随样本而变。上下界相差六个数量级，只有方差触及其中之一时，界限才会影响输出值，而退化拟合恰好会触界。取 :math:`\omega=10^{-8}, \alpha=0.02, \gamma=-0.30,
+    # \beta=0.90` 时，下跌日反而会*降低*方差，而 ``arch`` 会照常返回这组参数。此时递推值停在下界，**1,500 个共有行中有 1,498 行发生变化，最大变幅达 64%**。这是因为 500 个观测之后才出现的冲击抬高了 ``np.var(resids)``，连带抬高了此前每一行的下界。
     #
-    # 因此，只要均值是估计出来的，就一定会依赖未来；固定均值为零时，这种依赖恰好出现在结果被悄悄截断的拟合中。本函数改由调用方提供初值和上下界，若递推在无界的情况下退化，便抛出异常，以免把截断值当成正常输出。
+    # 因此，只要均值是估计出来的，结果就依赖未来数据。均值固定为零时，这种依赖恰好出现在结果被静默截断的拟合中。本函数改由调用方提供初值和上下界。未提供界限时，如果递推产生无效方差，函数便抛出异常，以免将退化结果写入输出。
     #
-    # **每个参数都必须来自区块开始之前。** *backcast* 以 :math:`\omega + (\alpha + \gamma/2 + \beta) \cdot \mathrm{backcast}` 作为递推初值，其中 :math:`\gamma` 减半，表示冲击对称时非对称项的贡献。可以传入估计窗口内残差平方的均值，或使用 ``arch`` 自带的 ``result.model.volatility.backcast(training_residuals)``。如果给定 *bounds*，函数会像 ``arch`` 内部那样，在每一步对 :math:`\sigma^2` 实施截断。应通过训练残差上的 ``result.model.volatility.variance_bounds`` 求出界限。这里无法检查这两项的来源：传入的数组延伸到区块末尾，仅凭它计算的任何结果，都区分不了合规的初值和已经偷看本区块各行的初值。
+    # **每个参数都必须来自区块开始之前。** *backcast* 将递推初值设为 :math:`\omega + (\alpha + \gamma/2 + \beta) \cdot \mathrm{backcast}`，其中 :math:`\gamma` 减半，表示冲击对称时非对称项的贡献。可以传入估计窗口内残差平方的均值，也可以使用 ``arch`` 自带的 ``result.model.volatility.backcast(training_residuals)``。若给定 *bounds*，函数就会像 ``arch`` 内部那样，在每一步将 :math:`\sigma^2` 限制在上下界之内。应对训练残差调用 ``result.model.volatility.variance_bounds`` 来求取界限。本函数不检查这两项的来源，因为传入的数组延伸到区块末尾，仅凭该数组算出的任何结果，都无法区分仅使用区块前数据的初值与使用了区块自身数据的初值。
     #
-    # **为什么不用参数隐含的初值。** :math:`\omega/(1-\alpha-\gamma/2-\beta)` 是由系数隐含的长期方差，完全不依赖任何观测；在做下面的实测前，这里一直用它作为初值。在从 ``sp500_equity_option_analytics`` 抽出的 25 只证券上拟合 GJR-GARCH，发现了两类故障，单一检查无法同时覆盖。两次拟合得到持续性为 1.0000 的积分过程，该比值为无穷大，截断后为 :math:`\omega \times 10^6`，而 :math:`\beta=1` 意味着初值的影响永不衰减，输出行的误差达 56 倍。第三次拟合在数值上平稳，持续性为 0.9953，却有 :math:`\omega = 1.6 \times 10^{-8}`，于是隐含的初值为 :math:`3.4 \times 10^{-6}`，而数据支持的值为 2.283；递推到第 495 个观测时方差变为负数。无论把持续性的阈值设在哪里，都发现不了第二类故障。只要初值受估计窗口内的数据约束，即使优化器返回这样的参数，也不会出现上述两种初值问题。
+    # **为什么不用参数隐含的初值。** :math:`\omega/(1-\alpha-\gamma/2-\beta)` 是系数隐含的长期方差，完全不依赖观测。在进行以下实测之前，本函数一直使用它作为初值。在从 ``sp500_equity_option_analytics`` 抽取的 25 只证券上拟合 GJR-GARCH 时，发现了两类初值问题，单一检查无法同时覆盖。两次拟合得到单整过程，持续性为 1.0000，此时该比值为无穷大，截断后的初值为 :math:`\omega \times 10^6`，而 :math:`\beta=1` 意味着初值的影响永不衰减，输出行上的误差达 56 倍。第三次拟合在数值上平稳，持续性为 0.9953，但 :math:`\omega = 1.6 \times 10^{-8}`，因此隐含初值仅为 :math:`3.4 \times 10^{-6}`，而数据支持的值为 2.283。递推至第 495 个观测时，方差变为负数。无论怎样设置持续性阈值，都发现不了第二类问题。只要初值受估计窗口内的数据约束，无论优化器返回什么结果，都不会出现上述两种初值问题。
     #
-    # 未提供 *bounds* 时，递推对 :math:`\sigma^2` 是线性的，可用 ``scipy.signal.lfilter`` 计算，免去 Python 循环。每个实体的每个区块都要执行一次；对单本笔记本来说，往往要在含几千个观测的序列上执行几万次。截断会使递推变成非线性，因此给定 *bounds* 时要承担 Python 循环的开销。
+    # 未提供 *bounds* 时，递推对 :math:`\sigma^2` 是线性的，可用 ``scipy.signal.lfilter`` 计算，免去 Python 循环。每个实体的每个区块都要运行一次，每本笔记本要对含数千个观测的序列运行数万次。截断会使递推变成非线性，因此给定 *bounds* 时需要使用 Python 循环。
     #
-    # :raises ValueError: 当递推结果离开正实数范围时抛出。``arch`` 可能直接返回 :math:`\alpha + \gamma < 0`，使下跌日的冲击系数为负；方差随后跌破零，``sqrt`` 会得到 ``nan``。``nan`` 不能作为特征值写入产物。传入 *bounds* 即可防止这种情况。
+    # :raises ValueError: 未提供 *bounds* 且递推结果不再是有限正实数时抛出。``arch`` 可能照常返回 :math:`\alpha + \gamma < 0`，使下跌日的冲击系数为负。方差随之跌破零，``sqrt`` 会得到 ``nan``。``nan`` 不能作为特征值写入产物。传入 *bounds* 可防止方差跌破零。
     r"""GARCH(1,1) or GJR-GARCH(1,1,1) conditional standard deviation, computed so a value
     cannot move later.
 
@@ -324,7 +324,7 @@ def garch11_conditional_volatility(
     driver[1:] = omega + (alpha + gamma * (resid[:-1] < 0.0)) * resid[:-1] ** 2
 
     if bounds is None:
-        # y[0] = driver[0]; y[t] = driver[t] + beta * y[t-1] - the recursion above, in C. The
+        # y[0] = driver[0]; y[t] = driver[t] + beta * y[t-1]，即用 C 实现的上述递推式。
         # 符号指示变量已经包含在驱动项中，因此 sigma^2 的递推仍然是常系数线性递推。
         variance = lfilter([1.0], [1.0, -beta], driver)
         if not np.all(np.isfinite(variance)) or np.any(variance <= 0.0):
@@ -362,7 +362,7 @@ def arima_one_step_forecast(fitted: Any, y_prefix: np.ndarray) -> np.ndarray:
     # y_prefix
     #     要滤波的序列，形状为 ``(n,)`` 或 ``(n, 1)``；按时间排序，起点与用于拟合的序列相同。
     #
-    # 返回 ``(n,)`` 个单步超前预测，*y_prefix* 的每一行对应一个。
+    # 返回形状为 ``(n,)`` 的单步超前预测数组，*y_prefix* 的每一行对应一个。
     #
     # :raises ValueError: *y_prefix* 超过一列或参数发生变化时抛出。
     """One-step-ahead forecasts across *y_prefix*, under parameters fitted on an earlier block.
@@ -728,9 +728,9 @@ class LiftedStream:
 
 def lift_stream(returns: np.ndarray, window_len: int, overlap: int) -> LiftedStream:
     # 中文说明
-    # 把一维（1D）收益率序列变换成长度为 ``window_len``、相互重叠的窗口。
+    # 将一维收益率序列变换为长度为 ``window_len`` 的重叠窗口。
     #
-    # 相邻窗口每次前移 ``window_len - overlap``，因此 ``overlap`` 就是两个相邻窗口共有的交易时段数。末尾不足一个整窗的数据直接舍弃；补齐短窗会改变其代表的测度，不能将它当作原测度的一段缩短视图。
+    # 相邻窗口每次前移 ``window_len - overlap``，因此 ``overlap`` 表示两个相邻窗口共有的交易时段数。末尾不足一个整窗时，直接舍弃这个短窗，不作填充。短窗本身代表另一个经验测度，不能把它当成同一测度的缩短视图。
     """Lift a 1D return stream into overlapping windows of ``window_len``.
 
     Consecutive windows advance by ``window_len - overlap``, so ``overlap`` is how many

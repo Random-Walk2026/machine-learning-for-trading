@@ -298,8 +298,8 @@ class iTransformer(nn.Module):
         means = x.mean(dim=1, keepdim=True).detach()
         variances = x.var(dim=1, keepdim=True, unbiased=False)
         x = (x - means) / torch.sqrt(variances + 1e-5)
-        x = x.permute(0, 2, 1)  # （批大小，特征数 n_features，回看期长度）
-        x = self.input_proj(x)  # （批大小，特征数 n_features，模型维度 d_model）
+        x = x.permute(0, 2, 1)  # (batch, n_features, lookback)，依次表示批大小、特征数、回看窗口长度。
+        x = self.input_proj(x)  # (batch, n_features, d_model)，依次表示批大小、特征数、模型表示维度。
         x = self.encoder(x)
         per_feature = self.token_head(x).squeeze(-1)
         return self.feature_head(per_feature).squeeze(-1)

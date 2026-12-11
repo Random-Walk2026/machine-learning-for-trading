@@ -1,3 +1,24 @@
+# 中文说明
+# 供各案例研究的 ``*_model_analysis.py`` 和各章洞见笔记本使用的渲染辅助函数。
+#
+# 与 :mod:`case_studies.utils.analytics`（用于查询注册库）配合使用，生成
+# 能体现估计不确定性的表格和图形。所有辅助函数均返回 polars DataFrame
+# 或 matplotlib Figure。
+#
+# 表格（返回 polars DataFrame）：
+#     - :func:`holdout_decay_table` — 对比各模型族的验证集 IC ± CI 与留出集 IC ± CI
+#     - :func:`selection_adjusted_leader_table` — 各领先模型的 DSR / PBO / RC / 变体数 k
+#
+# 图形（返回 matplotlib Figure）：
+#     - :func:`headline_forest_plot` — 按点估计值排序的 IC ± CI 森林图
+#     - :func:`fold_heatmap_with_ci` — 验证折 × 模型族的 IC 热力图，以底色标示显著性
+#
+# 坐标轴叠加层（修改调用方传入的 ax）：
+#     - :func:`regime_coverage_strip` — 各折 IC 分布图下方用于区分市场状态的色带
+#
+# 分类任务辅助函数（在阶段 C 开始时补全）：
+#     - :func:`classification_triple` — AUC ± CI、准确率 ± CI、相对于连续收益率的 IC ± CI
+#     - :func:`cross_task_matrix` — {regression model, classification model} × {IC, AUC} 2×2
 """Rendering helpers for per-CS ``*_model_analysis.py`` and chapter insight notebooks.
 
 Composes with :mod:`case_studies.utils.analytics` (registry queries) to produce
@@ -45,7 +66,7 @@ from case_studies.utils.notebook_contracts import (
 from utils.style import COLORS
 
 # ---------------------------------------------------------------------------
-# Tables
+# 表格
 # ---------------------------------------------------------------------------
 
 
@@ -55,6 +76,23 @@ def holdout_decay_table(
     label: str | None = None,
     families: list[str] | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 对比排名第 1 的模型在验证集和留出集上的 IC，给出各自的 95% 置信区间及 IC 衰减幅度。
+    #
+    # 按照设计（第 16 章的筛选流程），每个案例研究最多只有一个模型会为留出集评估
+    # 重新训练，即信号阶段排名第 1 的模型。本表按模型族逐行报告该模型
+    # 从验证集→留出集的 IC 衰减。未取得第 1 名的模型族，
+    # 其留出集各列均为空值。
+    #
+    # 每次都直接从 ``prediction_sets`` 加载数据，不使用预计算结果。
+    # 优先使用 ``ic_mean_daily`` + HAC 置信区间。尚未回填按日汇总指标时，
+    # 回退到旧版 ``ic_mean``（目前所有留出集划分均属此类）。
+    #
+    # 返回列：
+    #     family, config_name, label,
+    #     val_ic, val_ci_lo, val_ci_hi, val_ic_source,
+    #     ho_ic,  ho_ci_lo,  ho_ci_hi,  ho_ic_source,
+    #     decay_pp, decay_pct
     """Validation vs holdout IC with 95% CIs and decay for the rank-1 leader.
 
     By design (Ch16 selection workflow) each case study has at most one
@@ -84,8 +122,8 @@ def holdout_decay_table(
         family_clause = f"AND t.family IN ({placeholders})"
         params.extend(families)
 
-    # Prefer daily-pooled IC + HAC CI; fall back to legacy ic_mean where the
-    # daily-pooled backfill hasn't run (notably: holdout splits, as of 2026-04-30).
+    # 优先使用按日汇总的 IC + HAC 置信区间。尚未回填按日汇总指标时，回退到旧版
+    # ic_mean（截至 2026-04-30，留出集划分尤其如此）。
     sql = f"""
         SELECT
             t.family,
@@ -109,13 +147,13 @@ def holdout_decay_table(
     if rows.is_empty():
         return _empty_frame(_HOLDOUT_DECAY_SCHEMA)
 
-    # Holdout retrains are at most one per family (the signal-stage rank-1
-    # leader). For those families the row's config_name and val_ic must come
-    # from the SAME config that was retrained — not the validation IC rank-1
-    # config, which need not be the same model. Joining only on `family`
-    # would mix two different configs into a single row (e.g. an ETF case
-    # where validation IC rank-1 = nlinear and the holdout retrain target =
-    # lstm_h64) and mis-attribute lstm_h64's holdout IC to nlinear.
+    # 每个模型族最多只有一个模型会为留出集评估重新训练（即信号阶段排名第 1 的
+    # 模型）。对于这些模型族，行中的 config_name 和 val_ic 必须取自
+    # 实际重训的同一配置，不能直接取验证集 IC 排名第 1 的配置，
+    # 因为两者未必是同一个模型。仅按 `family` 连接
+    # 会将两个不同的配置混入同一行（例如，某个 ETF 案例中，
+    # 验证集 IC 第 1 名 = nlinear，而留出集评估的重训目标 =
+    # lstm_h64），从而将 lstm_h64 的留出集 IC 错归给 nlinear。
     ho_leaders = (
         rows.filter(pl.col("split") == "holdout")
         .sort("ic", descending=True, nulls_last=True)
@@ -131,9 +169,9 @@ def holdout_decay_table(
         )
     )
 
-    # For families with a holdout retrain, pull val IC for the same (family, config).
-    # Multiple validation predictions can exist for one config (e.g. DL checkpoints);
-    # take the highest-IC one to mirror the validation rank-1 selection logic.
+    # 对于有模型为留出集评估而重训的模型族，取同一 (family, config) 组合的验证集 IC。
+    # 同一配置可能有多组验证集预测（例如来自不同的深度学习检查点）。
+    # 取 IC 最高的一组，与验证集第 1 名的筛选逻辑保持一致。
     val_rows = rows.filter(pl.col("split") == "validation")
     val_for_ho = (
         val_rows.join(
@@ -155,8 +193,8 @@ def holdout_decay_table(
         )
     )
 
-    # Families without a holdout retrain still surface their validation IC
-    # rank-1 leader; ho_* columns will be null after the left-join below.
+    # 对于没有模型为留出集评估而重训的模型族，仍显示验证集 IC 排名第 1 的模型。
+    # 执行下方的左连接后，ho_* 各列将为空值。
     ho_families = ho_leaders.select("family")
     val_no_ho = (
         val_rows.join(ho_families, on="family", how="anti")
@@ -185,15 +223,15 @@ def holdout_decay_table(
     return out.sort("val_ic", descending=True, nulls_last=True)
 
 
-# The columns each of the three registry readers below promises, with the dtypes a
-# populated result carries. An empty result is returned under its own schema rather than
-# as a bare `pl.DataFrame()`, because a caller cannot write `.select("family", ...)`
-# against a frame with no columns: it raises ColumnNotFoundError, which is a different
-# failure from "the stage that fills this has not run" and reads as a defect in the
-# notebook rather than as an empty stage. Every case study's model-analysis notebook
-# reaches all three before its backtesting stage has run, so the empty case is the one a
-# reader meets first. Each function returns the same schema on every one of its empty
-# paths, so a caller cannot see columns on one and not the other.
+# 以下定义了三个注册库读取函数各自保证返回的列，以及结果有数据时各列的数据类型。
+# 即使结果为空，也按对应的模式返回，而不直接返回 `pl.DataFrame()`，
+# 因为调用方无法对没有任何列的数据框执行 `.select("family", ...)`。
+# 这样做会引发 ColumnNotFoundError，与“负责填充数据的阶段尚未运行”是两回事，
+# 读者会以为笔记本有缺陷，而看不出只是该阶段暂无数据。
+# 每个案例研究的模型分析笔记本都会在回测阶段运行之前调用这三个函数，
+# 因此读者首先遇到的就是空结果。对每个函数而言，
+# 所有返回空结果的路径都使用同一模式，因此调用方在不同路径上
+# 都能看到相同的列。
 _SELECTION_ADJUSTED_SCHEMA: dict[str, pl.DataType] = {
     "family": pl.String,
     "config_name": pl.String,
@@ -257,6 +295,28 @@ def selection_adjusted_leader_table(
     label: str | None = None,
     prediction_hashes: set[str] | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 列出各模型族排名第 1 的回测结果及经选择偏差调整的统计量。
+    #
+    # 将 ``backtest_metrics`` 与 ``training_runs`` 连接，再按领先回测的哈希值
+    # 左连接已存储的 ``cohort_metrics`` 中满足
+    # cohort_type='family' 的记录。旧列名（``dsr``、``dsr_pvalue``、
+    # ``expected_max_sharpe``）对应**基于有效秩（ER）的 DSR**，
+    # 这是库维护者推荐的默认方法。同时列出 ``dsr_mp`` 和 ``dsr_raw``，
+    # 以供敏感性分析。注册库按单期存储经折减的夏普比率和最大夏普比率的期望值。
+    # 返回时将二者年化，使其与 ``sharpe`` 列的尺度一致。
+    # 模型族中不对应领先模型的行，
+    # 其选择偏差各列为 NULL。如果提供 ``prediction_hashes``，
+    # 则仅从其指定的范围内选取领先模型。
+    #
+    # 返回列：
+    #     family, config_name, label,
+    #     sharpe, sharpe_ci95_lo, sharpe_ci95_hi,
+    #     psr_pvalue, dsr, dsr_pvalue, expected_max_sharpe,
+    #     dsr_mp, dsr_mp_pvalue, dsr_raw, dsr_raw_pvalue,
+    #     n_trials_effective_er, n_trials_effective_mp,
+    #     ras_leader, ras_pvalue,
+    #     reality_check_pvalue, pbo, k_variants
     """Per-family rank-1 backtest with selection-adjusted statistics.
 
     Joins ``backtest_metrics`` with ``training_runs`` and LEFT JOINs the
@@ -339,9 +399,9 @@ def selection_adjusted_leader_table(
         if rows.is_empty():
             return _empty_frame(_SELECTION_ADJUSTED_SCHEMA)
 
-    # Force Float64 dtype on numeric columns that can come back as all-NULL
-    # under the LEFT JOIN (polars infers Null dtype otherwise, which breaks
-    # downstream ``.round()`` calls).
+    # 对 LEFT JOIN 后可能全为 NULL 的数值列，强制使用 Float64 类型
+    # （否则 polars 会将其类型推断为 Null，导致后续的
+    # ``.round()`` 调用失败）。
     float_cols = [
         "dsr",
         "dsr_pvalue",
@@ -370,7 +430,7 @@ def selection_adjusted_leader_table(
 
 
 # ---------------------------------------------------------------------------
-# Figures
+# 图形
 # ---------------------------------------------------------------------------
 
 
@@ -386,6 +446,18 @@ def headline_forest_plot(
     title: str = "",
     figsize: tuple[float, float] = (8.0, None),  # type: ignore[assignment]
 ) -> Figure:
+    # 中文说明
+    # 用森林图展示点估计值及其 95% 置信区间，按点估计值排序。
+    #
+    # 包含零的置信区间用淡灰色线段表示，其余置信区间
+    # 使用 :data:`utils.style.COLORS` 中对应模型族的颜色。
+    # 零值参考线用虚线表示。
+    #
+    # 参数
+    # ----------
+    # df : pl.DataFrame
+    #     必须包含 ``ic_col``、``ci_lo_col``、``ci_hi_col``、``label_col``、
+    #     ``family_col``。可选参数 ``task_type_col`` 用于添加任务类型标签。
     """Forest plot of point estimates with 95% CIs, sorted by point estimate.
 
     CI bars that include zero are drawn in muted gray; non-zero-crossing CIs
@@ -432,9 +504,9 @@ def headline_forest_plot(
 
     y_positions = np.arange(n)
     for i, (point, lo_i, hi_i, fam) in enumerate(zip(ic, lo, hi, families)):
-        # numpy float arrays carry NaN for nulls — np.isfinite catches both
-        # None-cast-to-NaN and explicit NaNs; bare ``is not None`` would
-        # always be True after ``to_numpy()`` and let NaN values reach plot.
+        # numpy 浮点数组用 NaN 表示空值。np.isfinite 能同时识别由 None 转换而来的 NaN
+        # 和显式指定的 NaN。若仅用 ``is not None`` 判断，
+        # 则在 ``to_numpy()`` 之后结果总是 True，导致 NaN 值传入绘图函数。
         ci_valid = bool(np.isfinite(lo_i) and np.isfinite(hi_i))
         crosses_zero = ci_valid and lo_i <= 0 <= hi_i
         color = "#999999" if (not ci_valid or crosses_zero) else family_palette.get(fam, "#444444")
@@ -446,6 +518,7 @@ def headline_forest_plot(
     ax.axvline(0.0, color="black", linestyle="--", linewidth=0.8, alpha=0.5)
     ax.set_yticks(y_positions)
     ax.set_yticklabels(labels, fontsize=8)
+    # 显示文字：信息系数（按日汇总，95% HAC 置信区间）
     ax.set_xlabel("Information Coefficient (daily-pooled, 95% HAC CI)")
     if title:
         ax.set_title(title)
@@ -461,6 +534,16 @@ def fold_heatmap_with_ci(
     significance_threshold: float = 0.05,
     title: str = "",
 ) -> Figure:
+    # 中文说明
+    # 各折 IC × 模型族热力图，p 值 > 阈值的单元格淡化显示。
+    #
+    # 从 ``fold_metrics`` 与 ``training_runs`` 的连接结果中取数。每个（模型族，验证折）
+    # 单元格显示该组合中排名第 1 的配置的 IC。若根据 HAC t 统计量算出的
+    # p > ``significance_threshold``，则对应单元格以灰色显示。
+    #
+    # 返回值
+    # -------
+    # matplotlib.figure.Figure
     """Heatmap of fold IC × family with cells where p-value > threshold dimmed.
 
     Pulls from ``fold_metrics`` joined to ``training_runs``. Each (family, fold)
@@ -514,8 +597,8 @@ def fold_heatmap_with_ci(
     )
     df = df.join(leaders, on=["family", "config_name"], how="inner")
 
-    # Approx |t| = |ic| / SE(ic), with SE = ic_std / sqrt(n_entities). Folds with
-    # missing ic_std or n_entities fall back to a non-significant cell.
+    # 采用近似公式 |t| = |ic| / SE(ic)，其中 SE = ic_std / sqrt(n_entities)。
+    # 若某折缺少 ic_std 或 n_entities，则将对应单元格按不显著处理。
     df = df.with_columns(
         t_approx=pl.when((pl.col("ic_std") > 0) & (pl.col("n_entities") > 0))
         .then(pl.col("ic").abs() / (pl.col("ic_std") / pl.col("n_entities").sqrt()))
@@ -576,8 +659,10 @@ def fold_heatmap_with_ci(
 
 
 def _phi(x: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 标准正态分布的累积分布函数（仅供内部使用，以免引入 scipy 依赖）。
     """Standard normal CDF (kept private; avoid scipy dependency)."""
-    # Abramowitz & Stegun 26.2.17 erf approximation; max abs error 1.5e-7
+    # 采用 Abramowitz & Stegun 公式 26.2.17 近似计算 erf，最大绝对误差为 1.5e-7
     a1, a2, a3, a4, a5, p = (
         0.254829592,
         -0.284496736,
@@ -594,7 +679,7 @@ def _phi(x: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Axes overlays
+# 坐标轴叠加层
 # ---------------------------------------------------------------------------
 
 
@@ -606,6 +691,22 @@ def regime_coverage_strip(
     palette: dict[str, str] | None = None,
     strip_height_frac: float = 0.06,
 ) -> None:
+    # 中文说明
+    # 在已有的各折 IC 分布图下方绘制市场状态色带。
+    #
+    # 就地修改 ``ax``。在已有绘图区下方添加一条水平窄带，
+    # 用颜色标示各折所属的市场状态。
+    #
+    # 参数
+    # ----------
+    # ax : matplotlib Axes
+    #     已有的各折 IC 分布图的坐标轴（例如各折 IC 的箱线图或条带图）。
+    # fold_dates : (start_iso, end_iso) 元组的列表
+    #     每折一项，顺序与 x 轴一致。
+    # regime_lookup : dict[str, str]
+    #     将标识某一折的键（例如 ``"2020-Q1"`` 或该折的开始日期）映射到市场状态标签。
+    # palette : dict[str, str]，可选
+    #     将市场状态标签映射到颜色。默认使用分类调色板。
     """Draw a color-coded regime strip below an existing fold-IC distribution.
 
     Mutates ``ax`` in place. Adds a thin horizontal strip below the existing
@@ -657,7 +758,7 @@ def regime_coverage_strip(
 
 
 # ---------------------------------------------------------------------------
-# Classification-aware (Phase C)
+# 分类任务辅助函数（阶段 C）
 # ---------------------------------------------------------------------------
 
 
@@ -670,6 +771,21 @@ def classification_triple(
     n_boot: int = 2000,
     block_length: int | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 各模型族排名第 1 的配置的 AUC ± CI、准确率 ± CI，以及相对于连续收益率的 IC ± CI。
+    #
+    # 针对 ``classification_label``，加载各模型族排名第 1 的预测集，
+    # 从 ``prediction_metrics`` 读取 AUC 和准确率，并使用匹配的连续标签
+    # 计算预测得分与连续收益率之间的 IC。
+    #
+    # 返回列：
+    #     family, config_name, classification_label, regression_label,
+    #     auc, auc_ci_lo, auc_ci_hi,
+    #     accuracy, accuracy_ci_lo, accuracy_ci_hi,
+    #     ic_continuous, ic_ci_lo, ic_ci_hi
+    #
+    # 状态：占位实现。尚未接入用于估计 AUC 和准确率置信区间的分块自助法。
+    # 在阶段 C 开始时实现（us_firm / sp500_eo / crypto）。
     """AUC ± CI, accuracy ± CI, and IC-on-continuous ± CI per family rank-1 config.
 
     Loads the rank-1 prediction set per family for ``classification_label``,
@@ -698,6 +814,26 @@ def cross_task_matrix(
     *,
     families: list[str] | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # {regression model, classification model} × {IC vs continuous, AUC vs binary}。
+    #
+    # 这张表用实证结果探讨两个问题：回归模型是否碰巧也有良好的分类表现？
+    # 分类模型的连续得分是否与
+    # 连续收益率相关？
+    #
+    # 适用范围：仅适用于在两种标签上都训练过的模型族。
+    # 已确认适用的有 ``linear`` 和 ``gbm``。``latent_factors`` 仅在
+    # ``us_firm_characteristics`` 上有 1 次分类训练记录。``deep_learning``
+    # 在所有案例研究中均无分类训练记录。
+    #
+    # 返回列：
+    #     family, config_name,
+    #     ic_from_regression_model,   ic_reg_ci_lo,   ic_reg_ci_hi,
+    #     ic_from_classification_model, ic_cls_ci_lo, ic_cls_ci_hi,
+    #     auc_from_regression_model,  auc_reg_ci_lo, auc_reg_ci_hi,
+    #     auc_from_classification_model, auc_cls_ci_lo, auc_cls_ci_hi
+    #
+    # 状态：占位实现，已安排在阶段 C 实现。
     """{regression model, classification model} × {IC vs continuous, AUC vs binary}.
 
     Empirical curiosity table — does the regression model accidentally classify
@@ -725,7 +861,7 @@ def cross_task_matrix(
 
 
 # ---------------------------------------------------------------------------
-# Conformal coverage diagnostic (spine v2 §7)
+# 共形预测覆盖率诊断（主线文档 v2 §7）
 # ---------------------------------------------------------------------------
 
 
@@ -738,6 +874,28 @@ def conformal_coverage_diagnostic(
     embargo_steps: int | None = None,
     min_calibration_n: int = DEFAULT_MIN_CALIBRATION_N,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 按模型族衡量用于确定头寸大小的区间宽度所对应的实际覆盖率。
+    #
+    # 每个模型族与标称覆盖水平的组合占一行，由
+    # :func:`~case_studies.utils.conformal.walk_forward_conformal_coverage` 对
+    # `conformal_weighted` 分配头寸时使用的估计器进行测量。这项指标用于诊断残差的离散程度，
+    # 不构成覆盖率保证：头寸分配流程中没有任何步骤读取区间或覆盖水平。
+    #
+    # **每行描述的配置。** 在该模型族中，先取 IC 历史记录最长的配置，
+    # 再从中选取验证集 ``ic_mean_daily`` 排名第 1 的配置。这是模型层面的排名。
+    # 筛选流程的排名依据不同，各筛选阶段均按验证集回测的夏普比率排名。
+    # 这里采用模型层面的排名，是因为诊断在模型分析笔记本中运行，
+    # 此时尚无回测结果可供排名。因此，每行通过 ``family`` 和
+    # ``config_name`` 两列指明该模型族中 IC 领先的配置，
+    # 并不说明后续筛选流程最终选中了哪个配置。
+    #
+    # ``embargo_steps`` 默认取 :func:`~case_studies.utils.conformal.sizing_conformal_lag`
+    # 针对该案例研究和标签给出的值，即经审核的预测期，最短为一个时间步。
+    #
+    # 返回列：
+    #     family, config_name, nominal_level,
+    #     empirical_coverage, mean_interval_width_frac_std, n_test, n_uncalibrated
     """Per-family realised coverage of the widths that size positions.
 
     One row per family and nominal level, measured by
@@ -802,8 +960,8 @@ def conformal_coverage_diagnostic(
         .first()
     )
 
-    # Resolved here rather than at the top: a registry with no validation rows yet returns the
-    # empty frame above, and a case study reaches that state before it has a reviewed horizon.
+    # 到这里才确定该值，是因为注册库中尚无验证记录时，函数就会返回上面的空数据框，
+    # 而案例研究在预测期经过审核之前就会处于这种状态。
     if embargo_steps is None:
         embargo_steps = sizing_conformal_lag(case_study, label)
 

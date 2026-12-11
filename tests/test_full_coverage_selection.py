@@ -1,3 +1,5 @@
+# 中文说明
+# 针对回测和候选组读取流程的覆盖范围筛选回归测试。
 """Coverage-aware selection regressions for backtest and cohort readers."""
 
 from __future__ import annotations
@@ -441,6 +443,10 @@ def test_fold_metric_backfill_is_restricted_to_requested_label(tmp_path, monkeyp
 
 
 def test_a_population_whose_only_backtested_run_is_incomplete_refuses(tmp_path) -> None:
+    # 中文说明
+    # 这里若返回空表，读者会理解为“没有回测”，但实际情况是“没有任何覆盖完整的运行做过回测”。
+    #
+    # etfs 在一次缩减预览中测到了这一区别：限定的候选集共有六个预测和一个回测，覆盖范围最大的预测却从未做过回测。刻意以候选集内最大的 `ic_n_days` 为门槛，因为这才界定了一次完整运行。若只在已回测行中求最大值，覆盖不全的运行就可以自行设定门槛并获胜。因此应该筛掉所有候选，但也应说明原因。
     """An empty frame here says "no backtests"; the truth is "no COMPLETE run was backtested".
 
     etfs measured this under a preview reduction: a scoped population of six predictions and
@@ -454,8 +460,7 @@ def test_a_population_whose_only_backtested_run_is_incomplete_refuses(tmp_path) 
     case_dir = tmp_path / "case"
     _build_registry(case_dir)
     with sqlite3.connect(case_dir / "run_log" / "registry.db") as db:
-        # full_a is the coverage bar for gbm/fwd_ret_5d at 4.0 days. Take away its backtest
-        # and the scoped population below has a bar no backtested member can reach.
+        # full_a 是 gbm/fwd_ret_5d 的覆盖门槛，为 4.0 天。除去它的回测之后，下方限定的候选集中，就没有任何已回测成员能达到门槛。
         db.execute("DELETE FROM backtest_runs WHERE backtest_hash = 'bt_full_a'")
         db.execute("DELETE FROM backtest_metrics WHERE backtest_hash = 'bt_full_a'")
     explorer = BacktestExplorer("test", case_dir=case_dir)
@@ -466,8 +471,7 @@ def test_a_population_whose_only_backtested_run_is_incomplete_refuses(tmp_path) 
     assert "coverage bar" in message
     assert "partial" in message, f"the refusal must name the run it rejected, got: {message}"
 
-    # The same population with its complete member backtested still resolves, and a
-    # population with no backtests at all is still an ordinary empty answer.
+    # 在同一个候选集中，只要覆盖完整的成员做过回测，仍能解析出结果；如果候选集里根本没有任何回测，则继续正常返回空结果。
     assert explorer.best(top_n=10, label="fwd_ret_5d", prediction_hashes=["full_b"])[
         "prediction_hash"
     ].to_list() == ["full_b"]
@@ -477,6 +481,10 @@ def test_a_population_whose_only_backtested_run_is_incomplete_refuses(tmp_path) 
 def test_an_empty_result_from_another_filter_is_not_blamed_on_the_coverage_bar(
     tmp_path,
 ) -> None:
+    # 中文说明
+    # 拒绝原因必须能够单独定位到覆盖条件，否则会误导读者排查无关问题。
+    #
+    # `best` 还会删除从未交易的运行，以及案例明确排除的模型族。如果诊断查询没有复现这些筛选，因其他条件而变空的候选集就会被误报为覆盖不足。
     """The refusal must isolate the coverage clause, or it sends the reader after the wrong thing.
 
     `best` also drops runs that traded nothing and families the case study excludes. If the
@@ -488,8 +496,7 @@ def test_an_empty_result_from_another_filter_is_not_blamed_on_the_coverage_bar(
     with sqlite3.connect(case_dir / "run_log" / "registry.db") as db:
         db.execute("DELETE FROM backtest_runs WHERE backtest_hash = 'bt_full_a'")
         db.execute("DELETE FROM backtest_metrics WHERE backtest_hash = 'bt_full_a'")
-        # The one remaining backtested member of the population traded nothing, so `best`
-        # drops it for that reason - not because it sits below the bar.
+        # 候选集仅剩的一个已回测成员从未交易，因此 `best` 因没有交易而剔除它，并非由于覆盖低于门槛。
         db.execute("UPDATE backtest_metrics SET num_trades = 0 WHERE backtest_hash = 'bt_partial'")
     explorer = BacktestExplorer("test", case_dir=case_dir)
 
@@ -499,6 +506,10 @@ def test_an_empty_result_from_another_filter_is_not_blamed_on_the_coverage_bar(
 
 
 def _add_retired_sweep(case_dir) -> None:
+    # 中文说明
+    # 对同一个仍然有效的预测做的第二次回测，评分更高。
+    #
+    # 重新扫描基线后就会留下这种结果。注册表不可变，因此上一代运行所用的入场规则网格仍保留其回测记录，而这些记录关联的预测本身至今仍然有效。
     """A second, better-scoring backtest of a still-current prediction.
 
     This is what a re-swept baseline leaves behind: the registry is immutable, so the
@@ -522,6 +533,8 @@ def _add_retired_sweep(case_dir) -> None:
 def test_a_retired_sweep_of_a_live_prediction_outranks_it_until_the_backtests_are_named(
     tmp_path,
 ) -> None:
+    # 中文说明
+    # `prediction_hashes` 不能排除它，因为被淘汰的是旧回测，对应预测本身仍然有效。
     """`prediction_hashes` cannot exclude it, because the prediction is not the retired thing."""
     case_dir = tmp_path / "case"
     _build_registry(case_dir)
@@ -551,15 +564,16 @@ def test_a_retired_sweep_of_a_live_prediction_outranks_it_until_the_backtests_ar
     def sharpe_of(frame, prediction_hash):
         return frame.filter(pl.col("prediction_hash") == prediction_hash)["sharpe"].item()
 
-    # The retired 9.0 is what both unrestricted reads rank full_b on.
+    # 这两次查询都未限定回测范围，因此都按已淘汰回测的夏普比率 9.0 为 full_b 排名。
     assert sharpe_of(unrestricted, "full_b") == 9.0
     assert sharpe_of(by_prediction, "full_b") == 9.0
-    # Naming the live backtests is the only one that returns the number a current result
-    # actually carries.
+    # 只有显式指定有效回测，返回的才是当前结果实际携带的数值。
     assert sharpe_of(by_backtest, "full_b") == 0.5
 
 
 def test_naming_every_registered_backtest_changes_nothing(tmp_path) -> None:
+    # 中文说明
+    # 限制的是参加排名的记录，排名规则本身不变。
     """The restriction is a filter, not a different ranking rule."""
     case_dir = tmp_path / "case"
     _build_registry(case_dir)
@@ -581,6 +595,10 @@ def test_naming_every_registered_backtest_changes_nothing(tmp_path) -> None:
 
 
 def test_a_retired_prediction_cannot_set_a_bar_the_named_population_fails(tmp_path) -> None:
+    # 中文说明
+    # 合格门槛必须随候选范围调整，否则施加限制后可能没有任何结果。
+    #
+    # `full_coverage_prediction_sql` 保留 `ic_n_days` 等于其 (split, family, label) 组内最大值的行。若在所有历史标识中求最大值，覆盖更广的已淘汰预测会留下一个所有有效成员都够不到的门槛。
     """The eligibility bar moves with the restriction, or the restriction returns nothing.
 
     `full_coverage_prediction_sql` keeps rows whose `ic_n_days` equals the maximum for their
@@ -590,7 +608,7 @@ def test_a_retired_prediction_cannot_set_a_bar_the_named_population_fails(tmp_pa
     case_dir = tmp_path / "case"
     _build_registry(case_dir)
     with sqlite3.connect(case_dir / "run_log" / "registry.db") as db:
-        # A retired gbm prediction with the widest coverage in its family, and its backtest.
+        # 一个已淘汰的 gbm 预测及其回测；它在其模型族内的覆盖范围最广。
         db.execute(
             "INSERT INTO training_runs VALUES ('train_retired', 'gbm', 'retired', 'fwd_ret_5d')"
         )
@@ -616,6 +634,5 @@ def test_a_retired_prediction_cannot_set_a_bar_the_named_population_fails(tmp_pa
         backtest_hashes=live,
     )
 
-    # The two live gbm predictions both survive: 4.0 is the widest coverage among them, and the
-    # retired 99.0 is not in the population the bar is taken over.
+    # 两项当前有效的 gbm 预测都应保留：它们当中最大覆盖为 4.0，而已淘汰的 99.0 不在用来确定门槛的候选集内。
     assert sorted(ranked["prediction_hash"].to_list()) == ["full_a", "full_b"]

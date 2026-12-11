@@ -289,13 +289,7 @@ def test_an_unevaluated_holdout_is_reported_as_a_state_not_as_a_missing_hash(cas
     # 中文说明
     # 原因说明会将“尚未运行留出集评估”与其他所有查无结果的情形区分开来。
     #
-    # 三个策略分析笔记本都会调用这个函数，并在它返回 None 时抛出异常。这正是
-    # `cs-etfs` 在 `20_strategy_analysis` 处报错、us_firm_characteristics 的
-    # `15_strategy_analysis` 也在同一行中止的原因。按顺序运行笔记本的读者
-    # 会在留出集阶段运行之前就执行到这里，因此这种正常情况应当用一句话说明，
-    # 而不应显示异常回溯。这句话还必须指出具体属于四种缺失情形中的哪一种，
-    # 因为“尚未评估留出集”和“已有留出集回测，
-    # 但没有一次回放了选定的策略”需要采取不同的措施。
+    # 三个策略分析笔记本都会调用这个函数，并在它返回 None 时抛出异常。因此，`cs-etfs` 在 `20_strategy_analysis` 处报错，us_firm_characteristics 的 `15_strategy_analysis` 也在同一行中止。按顺序运行笔记本的读者会在留出集阶段运行之前执行到这里，因此遇到这种正常情况时，应当显示一句说明，而不是异常回溯。这句话还必须指出具体属于四种缺失情形中的哪一种，因为“尚未评估留出集”和“已有留出集回测，但没有一次回放了选定的配置”需要采取不同的措施。
     """The reason distinguishes "the holdout has not been run" from every other absence.
 
     Three strategy-analysis notebooks call this and raise when it answers None, which is
@@ -328,7 +322,7 @@ def test_an_unevaluated_holdout_is_reported_as_a_state_not_as_a_missing_hash(cas
 
 def test_a_holdout_that_replays_a_different_strategy_is_a_different_reason(case_study):
     # 中文说明
-    # 即使已登记的留出集回测都没有回放选定的策略，留出集阶段也并非没有回测。
+    # 只要已有登记的留出集回测，即使没有一次回放了选定的配置，留出集阶段也并非空无记录。
     """Registered holdout backtests that do not replay the selection are not an empty stage."""
     _build_registry(case_study, checkpoints=(200,), holdout_sharpes=(0.4,))
     db = sqlite3.connect(str(case_study / "run_log" / "registry.db"))
@@ -342,8 +336,7 @@ def test_a_holdout_that_replays_a_different_strategy_is_a_different_reason(case_
     resolution = resolve_holdout_self_backtest("etfs", "b_validation_200")
 
     assert not resolution.found
-    # 原因说明会区分“已登记回测，但未回放选定的策略”和“留出集阶段
-    # 从未运行”。本测试检验的正是这一区别。
+    # 原因说明会区分“已登记回测，但未回放选定的配置”和“留出集阶段从未运行”。本测试检验的正是这一区别。
     assert "none of them replays that run's strategy" in resolution.reason
     assert "has not been evaluated" not in resolution.reason
 

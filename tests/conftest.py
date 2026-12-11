@@ -1,3 +1,10 @@
+# 中文说明
+# ML4T 测试套件的 pytest 夹具。
+#
+# 有两种运行模式：
+# 1. CI（GHA）：ML4T_DATA_PATH 指向预先抽样的真实数据（来自私有仓库）。
+#    populated_data_dir 直接返回该路径，无需合成数据。
+# 2. 本地开发：ML4T_DATA_PATH 指向完整的生产数据或测试数据。
 """Pytest fixtures for ML4T test suite.
 
 Two modes of operation:
@@ -21,7 +28,7 @@ from tests.preset_patches import _patch_presets_for_testing, _trim_label_configs
 
 REPO_ROOT = Path(__file__).parent.parent
 
-# Case study IDs whose config/setup.yaml should be seeded into test output dirs
+# 需要将 config/setup.yaml 预先复制到测试输出目录的案例研究 ID
 CASE_STUDY_IDS = [
     "etfs",
     "crypto_perps_funding",
@@ -35,37 +42,59 @@ CASE_STUDY_IDS = [
 ]
 
 
-# Set by ``seeded_output_dir`` so the per-test restore below knows the value the
-# session deliberately installed, rather than reverting it.
+# 由 ``seeded_output_dir`` 设置，以便下方逐个测试执行的还原逻辑识别会话
+# 有意设置的值，避免将其撤销。
 _SESSION_OUTPUT_DIR: str | None = None
 
-# The ``ML4T_OUTPUT_DIR`` this session started with, captured while this module is being
-# imported - which the rootdir conftest is, before any test module is collected and long
-# before any test body or fixture can write the variable.
+# 会话启动时的 ``ML4T_OUTPUT_DIR``，在导入本模块时记录。
+# 根目录下的 conftest 会在收集任何测试模块之前导入，
+# 远早于任何测试主体或夹具有机会写入该变量的时候。
 #
-# ``seeded_output_dir`` is session-scoped and used to read the *live* environment, so the
-# directory the whole session seeds and publishes was decided by whichever test happened to
-# trigger the fixture first. Every higher-scoped fixture for that test has already set up by
-# then, and ``restore_output_root`` cannot see any of them: it is function-scoped, so the
-# ``before`` it captures is taken after they ran and it faithfully restores their leak. A
-# module- or session-scoped fixture in any file that writes ``ML4T_OUTPUT_DIR`` therefore
-# handed the whole session its own ``tmp_path``, and every later consumer looked for artifacts
-# in a temp tree belonging to a finished test - "present on disk but reported missing", on a
-# test that passes when its file runs alone.
+# ``seeded_output_dir`` 的作用域是整个会话，以前读取的是*当时的*环境，
+# 所以哪个测试碰巧最先触发该夹具，就由哪个测试决定整个会话预填数据
+# 并提供给其他测试使用的目录。到那时，该测试中作用域更大的夹具都已初始化，
+# 而 ``restore_output_root`` 无法察觉它们的影响：它的作用域是单个函数，
+# 记录的 ``before`` 是那些夹具运行后的值，还原时也就原样恢复了它们泄漏的状态。
+# 因此，任何文件中的模块级或会话级夹具一旦写入 ``ML4T_OUTPUT_DIR``，
+# 就会让整个会话都使用它自己的 ``tmp_path``，后续所有使用方都会
+# 到已结束测试的临时目录树中查找产物。于是，某个测试在单独运行其文件时能通过，
+# 此时却出现了“磁盘上存在，但报告缺失”的情况。
 #
-# The legitimate caller this still serves is CI, which exports ``ML4T_OUTPUT_DIR`` before
-# pytest starts (``.github/workflows/test.yml`` sets it at the workflow level). That value is
-# present at import and is what gets captured, so nothing about the CI path changes.
+# 这种做法仍支持 CI 的正常用法：CI 在 pytest 启动前导出 ``ML4T_OUTPUT_DIR``
+# （``.github/workflows/test.yml`` 在工作流级别设置该变量）。导入时该值已存在，
+# 记录的正是这个值，因此 CI 使用的路径不变。
 _STARTING_OUTPUT_DIR: str | None = os.environ.get("ML4T_OUTPUT_DIR")
 
 
 def starting_output_dir() -> str | None:
+    # 中文说明
+    # 返回会话启动时的 ``ML4T_OUTPUT_DIR``；若启动时未设置，则返回 ``None``。
     """The ``ML4T_OUTPUT_DIR`` the session started with, or ``None`` where it started unset."""
     return _STARTING_OUTPUT_DIR
 
 
 @pytest.fixture(autouse=True)
 def restore_output_root():
+    # 中文说明
+    # 确保每个测试结束后，ML4T_OUTPUT_DIR 都不会继续指向该测试自己的 tmp_path。
+    #
+    # ``Study.activate()`` 为整个进程设置 ML4T_OUTPUT_DIR，并缓存所设置的根目录。
+    # 这符合笔记本的需要，却使测试套件依赖运行顺序：最后一次执行激活操作的测试
+    # 会让所有后续测试都在一个已被 pytest 删除的 tmp_path 下
+    # 解析 ``config/setup.yaml``。
+    #
+    # 2026-08-24 的实测结果：单独运行 ``tests/test_sweep_config_seam.py`` 时有 22 项通过，
+    # 在 ``tests/test_sp500_options_research.py`` 之后运行时则有 19 项失败，报错为
+    # ``FileNotFoundError: .../test_official_population_is_sn0/workspace/
+    # us_firm_characteristics/config/setup.yaml``。已有六个测试文件在模块级调用
+    # ``os.environ.pop("ML4T_OUTPUT_DIR", None)`` 来防范这个问题。每处调用
+    # 只能保护记得写上它的那个文件，而且只能防止先前运行的文件
+    # 泄漏的状态影响该文件。
+    #
+    # 处理变量时还必须清除模块级缓存。如果请求的根目录与上次设置的相同，
+    # ``activate()`` 就会跳过写入。因此，若只还原环境，
+    # 下次激活同一根目录时，就会无声无息地
+    # 跳过设置。
     """No test leaves ML4T_OUTPUT_DIR pointing at its own tmp_path.
 
     ``Study.activate()`` sets ML4T_OUTPUT_DIR for the whole process and caches the
@@ -95,8 +124,8 @@ def restore_output_root():
         os.environ.pop("ML4T_OUTPUT_DIR", None)
     else:
         os.environ["ML4T_OUTPUT_DIR"] = target
-    # Only if the workspace module was imported: touching it otherwise would pull the
-    # research package into every test in the corpus.
+    # 仅在已导入 workspace 模块时处理；否则，访问该模块会让测试套件中的
+    # 每个测试都引入 research 包。
     workspace = sys.modules.get("case_studies.research.workspace")
     if workspace is not None:
         workspace._ACTIVE_OUTPUT_ROOT = None
@@ -104,6 +133,15 @@ def restore_output_root():
 
 
 def generated_env_contents(repo_root: Path, environ: Mapping[str, str]) -> str:
+    # 中文说明
+    # 根据当前环境确定生成的 ``.env`` 应包含哪些内容。
+    #
+    # 只写入明确选定的数据路径。如果此前未设置 ML4T_DATA_PATH，
+    # ``sitecustomize.py`` 会将其设为 ``<repo>/data`` 并标记为默认值。
+    # 将该值写入 ``.env`` 会使默认值变成显式设置，
+    # ``_resolve_data_path()`` 就会在第 2 步直接返回它，
+    # 从而遮蔽已包含数据的 test-data 仓库检出目录，导致在全新克隆的仓库中
+    # 悄然跳过所有依赖数据的笔记本测试。
     """What a generated ``.env`` should contain, given the environment.
 
     Carries only a data path someone actually chose. ``sitecustomize.py`` sets
@@ -122,6 +160,12 @@ def generated_env_contents(repo_root: Path, environ: Mapping[str, str]) -> str:
 
 @pytest.fixture(scope="session", autouse=True)
 def ci_env_setup():
+    # 中文说明
+    # 在 CI 中运行时创建 .env 文件（ML4T_DATA_PATH 由外部设置）。
+    #
+    # utils/config.py 要求 .env 文件存在。
+    # 在 CI 中，环境变量由工作流设置，但仍需有 .env 文件，
+    # 以免导入时发生 FileNotFoundError。
     """Create .env file if running in CI (where ML4T_DATA_PATH is set externally).
 
     utils/config.py requires a .env file to exist.
@@ -137,12 +181,19 @@ def ci_env_setup():
 
     yield
 
-    # Clean up CI-created .env (don't leave artifacts)
+    # 清理 CI 创建的 .env（不留下生成的文件）
     if created and env_file.exists():
         env_file.unlink()
 
 
 def _holds_datasets(path: Path) -> bool:
+    # 中文说明
+    # 若数据目录在文档所述的两个深度之一包含 Parquet 文件，则返回 True。
+    #
+    # ``sitecustomize._has_datasets`` 采用相同的判断，原因也相同：
+    # ``data/`` 下的 ``config.yaml`` 和 ``download.py`` 受 Git 跟踪，
+    # 而该目录下的所有 Parquet 文件都被 Git 忽略。因此，即使目录存在且非空，
+    # 也无法据此判断是否有数据可读。
     """True where a data directory holds parquet at either documented depth.
 
     The same test ``sitecustomize._has_datasets`` applies, and for the same
@@ -154,29 +205,34 @@ def _holds_datasets(path: Path) -> bool:
 
 
 def _resolve_data_path() -> Path | None:
+    # 中文说明
+    # 从环境变量、.env 文件或默认位置查找 ML4T_DATA_PATH。
+    #
+    # pytest-xdist 工作进程可能不会继承父进程设置的环境变量，
+    # 因此还要检查 .env 文件和 test-data 的约定位置。
     """Find ML4T_DATA_PATH from env var, .env file, or default location.
 
     pytest-xdist workers may not inherit env vars set by the parent process,
     so we also check the .env file and well-known test-data locations.
     """
-    # 1. Explicit env var (works in single-process pytest and CI).
-    #    sitecustomize.py sets ML4T_DATA_PATH to <repo>/data when nothing else
-    #    did, and marks it. That default must not win here: the tracked data/
-    #    tree is never empty, so taking it would shadow the populated test-data
-    #    checkout below and silently skip every data-dependent notebook test.
-    #    Step 4 applies the real test — does it hold parquet — to that path.
+    # 1. 显式设置的环境变量（适用于单进程 pytest 和 CI）。
+    # 如果此前未设置该变量，sitecustomize.py 会将 ML4T_DATA_PATH 设为 <repo>/data，
+    # 并将其标记为默认值。此处不能优先采用该默认值：受版本控制的 data/
+    # 目录树总是非空，采用它就会遮蔽下方已包含数据的 test-data 检出目录，
+    # 导致所有依赖数据的笔记本测试都被悄然跳过。
+    # 第 4 步才会对该路径做实际检查，即查看其中是否有 Parquet 文件。
     env_path = os.environ.get("ML4T_DATA_PATH")
     if env_path and not os.environ.get("ML4T_DATA_PATH_IS_DEFAULT"):
         p = Path(env_path).expanduser().resolve()
         if p.exists() and any(p.iterdir()):
             return p
 
-    # 2. Read from .env file (works in xdist workers).
-    #    Non-empty is not the test here either, for the same reason it is not in
-    #    step 1: a .env naming the repo's own data/ passes it on the strength of
-    #    the tracked skeleton, which reintroduces exactly what the marker above
-    #    and the glob in step 4 both exist to block. CI writes such a .env by
-    #    hand, so this branch is the one that fires there.
+    # 2. 从 .env 文件读取（适用于 xdist 工作进程）。
+    # 与第 1 步一样，这里也不能以目录非空作为判断条件：如果 .env 指向仓库自身的 data/，
+    # 仅凭受版本控制的目录骨架就能通过检查，
+    # 这会重新引入上面的标记和第 4 步的 glob 匹配
+    # 所要防止的问题。CI 会显式写入这样一份 .env 文件，
+    # 因此在 CI 中实际走的是这个分支。
     env_file = REPO_ROOT / ".env"
     if env_file.exists():
         for line in env_file.read_text().splitlines():
@@ -188,12 +244,12 @@ def _resolve_data_path() -> Path | None:
                     if _holds_datasets(p):
                         return p
 
-    # 3. Well-known test-data repo location
+    # 3. test-data 仓库的约定位置
     test_data = Path.home() / "ml4t" / "test-data" / "data"
     if test_data.exists() and (test_data / "etfs").exists():
         return test_data
 
-    # 4. Default: repo's own data/ directory
+    # 4. 默认位置：仓库自身的 data/ 目录
     repo_data = REPO_ROOT / "data"
     if repo_data.exists() and any(repo_data.glob("*/*.parquet")):
         return repo_data
@@ -203,6 +259,11 @@ def _resolve_data_path() -> Path | None:
 
 @pytest.fixture(scope="session")
 def test_data_dir(tmp_path_factory):
+    # 中文说明
+    # 返回测试使用的数据目录。
+    #
+    # 依次从环境变量、.env 文件、test-data 仓库的约定位置或本仓库的 data/ 目录
+    # 解析 ML4T_DATA_PATH。支持 pytest-xdist。
     """Return the data directory for tests.
 
     Resolves ML4T_DATA_PATH from env var, .env file, well-known test-data
@@ -213,7 +274,7 @@ def test_data_dir(tmp_path_factory):
         os.environ["ML4T_DATA_PATH"] = str(resolved)
         return resolved
 
-    # Fallback: create temp directory
+    # 找不到数据目录时，创建临时目录
     data_dir = tmp_path_factory.mktemp("ml4t_data")
     os.environ["ML4T_DATA_PATH"] = str(data_dir)
     return data_dir
@@ -221,6 +282,11 @@ def test_data_dir(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def populated_data_dir(test_data_dir):
+    # 中文说明
+    # 返回已填入测试数据的目录。
+    #
+    # 如果 ML4T_DATA_PATH 指向预先备好的数据（例如 GHA 从
+    # ml4t/third-edition-test-data 检出的数据），则直接返回该目录。
     """Return a data directory populated with test data.
 
     If ML4T_DATA_PATH points to pre-populated data (e.g., from GHA checkout
@@ -233,6 +299,17 @@ def populated_data_dir(test_data_dir):
 
 
 def _resolve_intermediates_root() -> Path | None:
+    # 中文说明
+    # 返回预先计算的流水线中间结果所在的位置，找不到时返回 ``None``。
+    #
+    # 依次检查两个候选位置，因为两个运行环境使用的路径不同：
+    # 先检查与解析出的数据路径同级的目录（这是 test-data 仓库的布局，
+    # CI 会将该仓库检出到工作区下），再检查工作站上的约定路径。
+    # 如果工作站的 ``ML4T_DATA_PATH`` 指向标准的 Dropbox 数据根目录，
+    # 其父目录中并无中间结果，只检查第一个位置就会漏掉这类工作站；
+    # 只检查第二个位置则会漏掉所有 CI 运行器。下方预填数据的夹具一直会检查这两个位置，
+    # 而 ``intermediates_dir`` 以前只检查第一个，因此使用它的测试
+    # 在各处运行时都被跳过了。
     """Where the pre-computed pipeline intermediates are, or ``None``.
 
     Two candidates, in order, because the two places this runs disagree on both:
@@ -257,6 +334,16 @@ def _resolve_intermediates_root() -> Path | None:
 
 @pytest.fixture(scope="session")
 def intermediates_dir(test_data_dir):
+    # 中文说明
+    # 返回存放预先计算的流水线中间结果的目录。
+    #
+    # 运行下游章节（第 11 章及以后）的笔记本时，需要流水线各阶段生成的标签和特征。
+    # 这些数据已预先计算并保存在 test-data 仓库中。
+    #
+    # 这里请求 ``test_data_dir`` 是为了利用它的副作用：它将解析出的数据路径写入
+    # ``ML4T_DATA_PATH``，供会话后续使用。它本身不会跳过测试
+    # （执行跳过操作的是 ``populated_data_dir`` 夹具）。中间结果的路径
+    # 由 ``_resolve_intermediates_root`` 提供，预填数据的夹具也使用该函数。
     """Return directory with pre-computed pipeline intermediates.
 
     When running downstream chapters (Ch11+), they need labels/features
@@ -274,6 +361,23 @@ SEEDED_SUBDIRS = ("features", "labels", "evaluation", "run_log", "results", "ben
 
 
 def seed_case_study_intermediates(src: Path, dst: Path) -> None:
+    # 中文说明
+    # 使 ``dst`` 只包含夹具为单个案例研究提供的中间结果。
+    #
+    # 每次都替换，不能只填补缺项。CI 每次都会将夹具检出到干净的容器中；
+    # 而以前在已有的 ``ML4T_OUTPUT_DIR`` 中重新运行测试任务时，会保留
+    # 上次运行留下的全部内容。对 ``run_log/registry.db`` 而言，这包括上次登记的每次训练、
+    # 每个预测集和每次回测。于是，笔记本会解析到夹具和生产环境中都没有的标识，
+    # 导致相同代码在本地和 CI 中运行时，失败的测试项
+    # 各不相同。
+    #
+    # 无论夹具是否仍提供对应的源目录，都要删除目标子目录。
+    # 夹具已不再提供的子目录，恰恰是永远不会被新内容
+    # 覆盖的残留项。
+    #
+    # ``src`` 还包含顶层文件（``etfs/eligibility.csv``、``protocol.yaml``、
+    # ``baseline_checkpoint.yaml``），下游笔记本通过
+    # ``get_case_study_dir()`` 读取它们，因此也要复制。
     """Make ``dst`` hold the fixture's intermediates for one case study, and only those.
 
     Replace, never fill a gap. CI checks the fixture out into a clean container every
@@ -309,6 +413,27 @@ GENERATED_CASE_DIRS = ("features", "labels", "run_log")
 
 
 def _checkout_shaped_release_root(output_dir: Path) -> Path:
+    # 中文说明
+    # 构建与干净的仓库检出目录结构相同的发布目录树，供测试框架读取标准数据。
+    #
+    # `open_study` 相对于发布根目录定位标准数据，以前默认使用
+    # `REPO_ROOT`。在维护者的工作树中，`case_studies/<cs>/run_log` 是指向
+    # `~/ml4t/artifacts` 内部的符号链接，因此测试框架运行时会将本机已发布的目录记录
+    # 叠加到隔离工作区上。对刚预填好的 fx_pairs 夹具实测，工作区只有 23 行，
+    # 实际却读到了 749 行目录记录。CI 运行器没有这样的符号链接，
+    # 只读到了预填的 23 行。相同代码在两个环境中读取的行不同，
+    # 因此本地测试通过不能证明 CI 也会通过，本地失败也不能证明 CI 会失败。
+    # 实际确实发生过这样的读取：一次回测选中了夹具中没有的两项已发布预测，
+    # 登记了它们的标识，下一阶段便因工作区中缺少 `predictions.parquet` 而失败。
+    #
+    # 因此，测试框架为它提供专用的发布根目录，其中包含仓库检出时应有的内容，
+    # 即 `config/` 和受版本控制的顶层文件。与检出目录一样，其中没有
+    # `run_log`。通过发布根目录读取的内容仅限于此：目录查询读取
+    # `<release case dir>/run_log`，`create_experiment` 读取 `config/`，笔记本加载的
+    # 所有内容则经由 `get_case_study_dir()` 读取，该函数使用 ML4T_OUTPUT_DIR 指定的路径。
+    #
+    # 这里使用符号链接而不复制文件，因此每个会话都无需承担复制成本，
+    # 内容也始终与源目录树一致。
     """A released tree shaped like a clean checkout, for the harness to read canonical from.
 
     `open_study` resolves its canonical reads against a release root, and the default was
@@ -357,6 +482,21 @@ def _checkout_shaped_release_root(output_dir: Path) -> Path:
 
 @pytest.fixture(scope="session")
 def seeded_output_dir(tmp_path_factory):
+    # 中文说明
+    # 会话级输出目录，预先放入案例研究配置文件。
+    #
+    # 章节笔记本会通过 get_case_study_dir() 读取案例研究的 setup.yaml。
+    # 即使 ML4T_OUTPUT_DIR 将写入重定向到临时目录，这些配置也必须存在。
+    # 此夹具将实际配置文件复制到测试输出目录，
+    # 以便笔记本找到它们。
+    #
+    # 使用 pytest-xdist 时，每个工作进程使用单独的子目录，以免多个工作进程
+    # 同时预填数据时在执行 shutil.rmtree/copytree 时发生竞态。
+    #
+    # 基础目录取自 :data:`_STARTING_OUTPUT_DIR`，而非当时的环境。
+    # 此夹具的作用域是整个会话，在第一个需要它的测试运行时才执行，
+    # 因此，以前在这里读取环境会采纳先前的测试或作用域更大的夹具留下的值。
+    # 详见该常量旁的注释。
     """Session-scoped output dir seeded with case study config files.
 
     Chapter notebooks that read case study setup.yaml (via get_case_study_dir())
@@ -374,7 +514,7 @@ def seeded_output_dir(tmp_path_factory):
     """
     base_dir = _STARTING_OUTPUT_DIR
     if base_dir:
-        # With xdist, append worker id to avoid races
+        # 使用 xdist 时，在路径末尾追加工作进程 ID，以避免竞态
         worker_id = os.environ.get("PYTEST_XDIST_WORKER", "")
         if worker_id:
             output_dir = Path(base_dir) / f"worker_{worker_id}"
@@ -383,19 +523,19 @@ def seeded_output_dir(tmp_path_factory):
     else:
         output_dir = tmp_path_factory.mktemp("ml4t_output")
 
-    # Set the env var so notebooks see this worker's output dir
+    # 设置环境变量，使笔记本可以找到当前工作进程的输出目录
     global _SESSION_OUTPUT_DIR
     os.environ["ML4T_OUTPUT_DIR"] = str(output_dir)
     _SESSION_OUTPUT_DIR = str(output_dir)
 
-    # And a release root that is not REPO_ROOT, so a study opened here reads the same
-    # canonical rows a CI runner reads. See _checkout_shaped_release_root.
+    # 同时设置一个独立于 REPO_ROOT 的发布根目录，使在此打开的研究读取的标准数据行
+    # 与 CI 运行器相同。参见 _checkout_shaped_release_root。
     output_dir.mkdir(parents=True, exist_ok=True)
     os.environ["ML4T_RELEASE_ROOT"] = str(_checkout_shaped_release_root(output_dir))
 
     cs_root = REPO_ROOT / "case_studies"
 
-    # Copy per-case-study config files (setup.yaml, training menus, backtest presets, etc.)
+    # 复制各案例研究的配置文件（setup.yaml、训练选项列表、回测预设等）
     for cs_id in CASE_STUDY_IDS:
         src_config_dir = cs_root / cs_id / "config"
         if not src_config_dir.exists():
@@ -406,9 +546,9 @@ def seeded_output_dir(tmp_path_factory):
         shutil.copytree(src_config_dir, dst_config_dir)
         _trim_label_configs(dst_config_dir)
 
-    # Copy global model presets (case_studies/config/) so load_configs() can find them.
-    # load_configs() resolves presets at {case_dir.parent}/config/{model_type}/*.yaml
-    # We copy (not symlink) so we can patch presets for fast testing.
+    # 复制全局模型预设（case_studies/config/），以便 load_configs() 找到它们。
+    # load_configs() 按 {case_dir.parent}/config/{model_type}/*.yaml 查找预设。
+    # 这里复制文件而不创建符号链接，以便修改预设来加快测试。
     global_config_src = cs_root / "config"
     global_config_dst = output_dir / "config"
     if global_config_src.exists():
@@ -417,10 +557,10 @@ def seeded_output_dir(tmp_path_factory):
         shutil.copytree(global_config_src, global_config_dst)
         _patch_presets_for_testing(global_config_dst)
 
-    # Copy pipeline intermediates (features, labels, run_log) from test-data repo.
-    # These are pre-computed so downstream notebooks (Ch11+) can run without
-    # executing the full pipeline first.
-    # Look for intermediates next to data (test-data repo layout) or at well-known path.
+    # 从 test-data 仓库复制流水线中间结果（特征、标签、run_log）。
+    # 这些结果已预先计算，因此下游笔记本（第 11 章及以后）无需先执行
+    # 完整流水线即可运行。
+    # 在与数据目录同级的位置（test-data 仓库的布局）或约定路径下查找中间结果。
     data_path = _resolve_data_path()
     intermediates_root = _resolve_intermediates_root()
     if intermediates_root and intermediates_root.exists():
@@ -430,18 +570,18 @@ def seeded_output_dir(tmp_path_factory):
                 continue
             dst = output_dir / cs_id
             seed_case_study_intermediates(src, dst)
-            # Schema reconciliation: test-data predictions parquets were
-            # generated with an older column convention (y_score / y_true /
-            # fold_id). Production registry uses (prediction / actual / fold).
-            # Rename in place so notebooks reading via get_case_study_dir()
-            # see the canonical names without per-notebook compat shims.
+            # 统一数据模式：test-data 中的预测 Parquet 文件采用旧的列名约定
+            # （y_score / y_true /
+            # fold_id），生产环境的注册表使用 (prediction / actual / fold)。
+            # 在原文件中重命名列，使通过 get_case_study_dir() 读取数据的笔记本
+            # 直接获得标准列名，无需为每个笔记本单独编写兼容代码。
             preds_root = dst / "run_log" / "predictions"
             if preds_root.exists():
                 _migrate_predictions_schema(preds_root)
 
-    # Copy non-case-study intermediates (chapter-scoped fixtures).
-    # These are intermediates that downstream teaching notebooks need but aren't
-    # part of the per-case-study pipeline (e.g., Ch16 signal comparison, Ch20 synthesis).
+    # 复制案例研究以外的中间结果（章节级夹具）。
+    # 这些中间结果供下游教学笔记本使用，但不属于各案例研究的流水线
+    # （例如第 16 章的信号比较和第 20 章的综合分析）。
     if intermediates_root and intermediates_root.exists():
         for extra_id in ["ch16_signal_method_comparison", "ch20_synthesis"]:
             src = intermediates_root / extra_id
@@ -452,30 +592,30 @@ def seeded_output_dir(tmp_path_factory):
                 shutil.rmtree(dst)
             shutil.copytree(src, dst)
 
-    # Seed minimal results fixtures so downstream notebooks (latent factors, DL,
-    # backtest) can find baseline results without depending on upstream execution.
-    # These fill gaps where intermediates don't provide enough (e.g., Ch25 demo
-    # predictions, Ch15 causal JSON, synthetic registry entries).
+    # 预填最小的结果夹具，使下游笔记本（潜在因子、深度学习、
+    # 回测）无需运行上游步骤即可找到基准结果。
+    # 这些夹具用于补足已有中间结果的缺项（例如第 25 章的演示预测、
+    # 第 15 章的因果分析 JSON 文件以及合成的注册表条目）。
     from tests.fixtures.seed_results import seed_results
 
     seed_results(output_dir, CASE_STUDY_IDS)
 
-    # The preview root is deliberately NOT seeded. `Study.activate()` links only `labels` and
-    # `features` into the preview case directory and opens an empty registry there, and it was
-    # tempting to seed that root too so a read-only downstream notebook would find a candidate
-    # index. Measured on etfs, that does more harm than the gap it fills: the seeded rows land
-    # in the same `(split, family, label)` coverage group as the predictions the preview run
-    # actually fits, and they cannot win it - a seeded artifact carries 60 dates against a
-    # fitted 447-483 - so `full_coverage_prediction_sql` admits neither and `14_backtest`
-    # refuses to rank anything. With the preview root left empty, `13_model_analysis` passes
-    # anyway and that refusal does not arise.
+    # 这里有意不向预览根目录预填数据。`Study.activate()` 仅将 `labels` 和
+    # `features` 链接到预览案例目录，并在那里打开一个空注册表。为了让只读的下游笔记本
+    # 能找到候选项索引，看起来也可以向该根目录预填数据。
+    # 但 etfs 上的实测表明，这样做得不偿失：预填的数据行与预览运行实际拟合得到的预测
+    # 归入同一个 `(split, family, label)` 覆盖组，而预填数据在组内不可能胜出，
+    # 因为预填产物仅涵盖 60 个日期，实际拟合的产物则涵盖 447-483 个日期。
+    # 结果，`full_coverage_prediction_sql` 对两者都不予接纳，`14_backtest`
+    # 也拒绝对任何候选项排名。预览根目录留空时，`13_model_analysis` 仍能通过，
+    # 也不会出现拒绝排名的情况。
     #
-    # A notebook that genuinely has nothing to read under preview should say so, which is what
-    # the refusals in 14 through 18 already do.
+    # 如果笔记本在预览模式下确实没有可读的数据，就应明确说明；
+    # 14 至 18 中拒绝继续执行时就已如此处理。
 
-    # The reader-facing crypto workflow opens the seeded case directory as a Study workspace.
-    # Mark that existing fixture root explicitly so Study.open does not confuse it with an
-    # unrelated directory and so preview outputs remain under this test worker's output root.
+    # 面向读者的加密货币工作流会将已预填数据的案例目录作为 Study 工作区打开。
+    # 显式标记这个已有的夹具根目录，以免 Study.open 将其误认为无关目录，
+    # 并使预览输出保存在当前测试工作进程的输出根目录下。
     crypto_root = output_dir / "crypto_perps_funding"
     (crypto_root / ".study.json").write_text(
         json.dumps(
@@ -492,7 +632,7 @@ def seeded_output_dir(tmp_path_factory):
         + "\n"
     )
 
-    # Symlink AQR factor data so AQRFactorProvider finds it at ~/ml4t/data/aqr_factors
+    # 为 AQR 因子数据创建符号链接，以便 AQRFactorProvider 在 ~/ml4t/data/aqr_factors 找到这些数据
     aqr_src = data_path.parent / "data" / "factors" / "aqr" if data_path else None
     if aqr_src is None:
         aqr_src = Path.home() / "ml4t" / "test-data" / "data" / "factors" / "aqr"
@@ -504,12 +644,12 @@ def seeded_output_dir(tmp_path_factory):
     return output_dir
 
 
-# _patch_presets_for_testing and _trim_label_configs (imported above), and the
-# _TEST_PRESET_PATCHES table the first reads, live in tests/preset_patches.py,
-# which tests/generate_intermediates.py also imports - that script runs
-# standalone without pytest installed, so they can't live in this module.
-# _trim_label_configs was duplicated here until 2026-07-30; the copy in
-# generate_intermediates.py globbed the wrong directory and trimmed nothing.
+# 上面导入的 _patch_presets_for_testing 和 _trim_label_configs，以及前者读取的
+# _TEST_PRESET_PATCHES 表，都定义在 tests/preset_patches.py 中。
+# tests/generate_intermediates.py 也会导入它们；该脚本须能在未安装 pytest 时
+# 独立运行，因此不能将这些定义放在本模块中。
+# 直到 2026-07-30，这里都还有一份重复的 _trim_label_configs 实现；
+# generate_intermediates.py 中的版本在错误的目录中匹配文件，结果什么也没裁剪。
 
 _PREDICTION_COL_RENAMES = {
     "y_score": "prediction",
@@ -519,6 +659,14 @@ _PREDICTION_COL_RENAMES = {
 
 
 def _migrate_predictions_schema(preds_root: Path) -> None:
+    # 中文说明
+    # 重命名 test-data 中的预测列，使其符合生产环境的标准数据模式。
+    #
+    # test-data 中的 Parquet 文件使用旧的列名约定生成
+    # （y_score / y_true / fold_id）。生产环境的注册表使用
+    # (prediction / actual / fold)。只需遍历一次预填的预测目录树，
+    # 即可避免为每个笔记本单独编写兼容代码，同时保留 test-data 原样，
+    # 使其仍可按自身仓库的节奏更新。
     """Rename test-data prediction columns to canonical production schema.
 
     Test-data parquets were generated with an older convention
@@ -539,8 +687,8 @@ def _migrate_predictions_schema(preds_root: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# GPU marker — apply `@pytest.mark.gpu` at collection time based on overrides.
-# Usage: pytest -m gpu  (GPU only) | pytest -m "not gpu" (CPU only)
+# GPU 标记：在收集测试时，根据覆盖配置添加 `@pytest.mark.gpu`。
+# 用法：pytest -m gpu  （仅 GPU） | pytest -m "not gpu" （仅 CPU）
 # ---------------------------------------------------------------------------
 
 
@@ -571,6 +719,8 @@ def pytest_configure(config):
 
 
 def pytest_collection_modifyitems(items):
+    # 中文说明
+    # 根据 overrides.yaml 中的标志为测试项添加标记。
     """Add markers to test items based on overrides.yaml flags."""
     from tests.pm_helpers import (
         TIER_ON_DEMAND,
@@ -580,8 +730,8 @@ def pytest_collection_modifyitems(items):
         get_tier,
     )
 
-    # pytest-rerunfailures provides @pytest.mark.flaky(reruns=N). Detect once
-    # so per-NB reruns kick in automatically when the dep lands in Step 2.
+    # pytest-rerunfailures 提供 @pytest.mark.flaky(reruns=N)。只检测一次，
+    # 这样在第 2 步引入该依赖后，各笔记本的重跑配置就会自动生效。
     try:
         import pytest_rerunfailures  # noqa: F401
 
@@ -615,8 +765,8 @@ def pytest_collection_modifyitems(items):
 
 
 # ---------------------------------------------------------------------------
-# Incremental result saving — write JSONL after each test so results survive
-# process kills. Results file: /tmp/ml4t-test-results.jsonl
+# 增量保存结果：每项测试结束后写入 JSONL，即使进程被终止，结果也能保留。
+# 结果文件：/tmp/ml4t-test-results.jsonl
 # ---------------------------------------------------------------------------
 
 _RESULTS_PATH = Path(os.environ.get("ML4T_RESULTS_FILE", "/tmp/ml4t-test-results.jsonl"))
@@ -625,12 +775,16 @@ _test_start_times: dict[str, float] = {}
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
+    # 中文说明
+    # 记录测试开始时间。
     """Record test start time."""
     _test_start_times[item.nodeid] = time.time()
 
 
 @pytest.hookimpl(trylast=True)
 def pytest_runtest_logreport(report):
+    # 中文说明
+    # 每项测试完成后，立即将其结果写入 JSONL。
     """Write each test result to JSONL as it completes."""
     if report.when != "call" and not (report.when == "setup" and report.skipped):
         return
@@ -638,7 +792,7 @@ def pytest_runtest_logreport(report):
     start = _test_start_times.pop(report.nodeid, 0)
     duration = report.duration if hasattr(report, "duration") else 0
 
-    outcome = report.outcome  # "passed", "failed", or "skipped"
+    outcome = report.outcome  # "passed"、"failed" 或 "skipped"
 
     record = {
         "nodeid": report.nodeid,
@@ -656,6 +810,18 @@ def pytest_runtest_logreport(report):
 
 @pytest.fixture(autouse=True)
 def _restore_output_root():
+    # 中文说明
+    # 还原测试可能重定向过的进程全局输出根目录。
+    #
+    # ``Study.open``/``Study.activate`` 会设置 ``ML4T_OUTPUT_DIR`` 和
+    # ``workspace._ACTIVE_OUTPUT_ROOT``。如果测试结束后其中任一项仍指向该测试自己的
+    # tmp_path，该工作进程后续所有测试中的 ``get_case_study_dir`` 都会将路径解析到那里。
+    #
+    # 应还原变量，而非删除它：``seeded_output_dir`` 的作用域是整个会话，只写入一次
+    # 各工作进程的路径。如果在清理时删除变量，该工作进程在余下的运行期间都会失去这个值，
+    # 后续所有通过 ``get_case_study_dir`` 解析路径的模块就会读取已提交到仓库的
+    # ``case_studies/`` 目录树，而非已预填数据的输出目录。将这段逻辑统一放在这里，
+    # 是因为之前分散在各模块的十三份实现已经出现过分歧。
     """Put back the process-global output root a test may have redirected.
 
     ``Study.open``/``Study.activate`` set ``ML4T_OUTPUT_DIR`` and
@@ -668,26 +834,26 @@ def _restore_output_root():
     reads the committed ``case_studies/`` tree instead of the seeded output dir. This lives here
     rather than in each module because thirteen copies of it drifted apart once already.
     """
-    # `previous` is not None for the test that installs the session value. Session-scoped
-    # fixtures set up before function-scoped ones, so `seeded_output_dir` has already written
-    # the variable by the time this reads it, and the pop branch below is unreachable for that
-    # test. Measured 2026-09-15 with both module shadows removed and this file unchanged: the
-    # value survives its own first teardown and every teardown after it. A trace showing it
-    # popped was taken with a shadow still in the tree, and the pop was the shadow's.
+    # 对于设置会话值的那个测试，`previous` 不为 None。会话级夹具先于函数级夹具初始化，
+    # 因此这里读取变量时，`seeded_output_dir` 已经写入了它，
+    # 该测试不可能执行下方的 pop 分支。
+    # 2026-09-15 的实测移除了两个模块中遮蔽该夹具的同名实现，并保持本文件不变：
+    # 不论在该测试首次清理后，还是在此后每次清理后，该值都得以保留。曾有跟踪记录显示
+    # 该值被移除，但记录时目录树中还留有一个同名实现，执行 pop 的正是它。
     previous = os.environ.get("ML4T_OUTPUT_DIR")
     yield
     if previous is None:
         os.environ.pop("ML4T_OUTPUT_DIR", None)
     else:
         os.environ["ML4T_OUTPUT_DIR"] = previous
-    # Read out of sys.modules rather than importing. The module holds the only state this
-    # resets, so a test that never imported it left nothing to reset - and importing it here
-    # would make every test in the run pay for the import. `case_studies.research` pulls in
-    # `utils.config`, which raises FileNotFoundError at import when ML4T_DATA_PATH names a
-    # directory that is not there. The `test-unit` job is exactly that environment: it checks
-    # out no test-data, and its Chapter 21 step does not override the workflow-level path. An
-    # autouse fixture that imports turns that into a teardown error on every test in the step -
-    # 70 passed, 70 errors - against tests that read nothing from disk.
+    # 从 sys.modules 中读取模块，避免主动导入。这里要重置的状态全部保存在该模块中，
+    # 因此，从未导入它的测试也就没有留下需要重置的状态；如果在这里导入，
+    # 本次运行中的每项测试都要承担导入开销。`case_studies.research` 会引入
+    # `utils.config`，当 ML4T_DATA_PATH 指向不存在的目录时，后者会在导入时抛出
+    # FileNotFoundError。`test-unit` 作业正处于这种环境：它不检出 test-data，
+    # 而且第 21 章的步骤也不覆盖工作流级别的路径。如果自动使用的夹具执行导入，
+    # 该步骤中的每项测试都会在清理时出错：70 项通过，70 个错误，
+    # 尽管这些测试根本没有从磁盘读取任何内容。
     workspace = sys.modules.get("case_studies.research.workspace")
     if workspace is None:
         return
@@ -697,6 +863,8 @@ def _restore_output_root():
 
 @pytest.fixture
 def clean_env():
+    # 中文说明
+    # 提供干净的环境，并在测试结束后恢复原有环境的夹具。
     """Fixture that provides a clean environment and restores it after."""
     saved_env = os.environ.copy()
     yield os.environ
@@ -706,6 +874,16 @@ def clean_env():
 
 @pytest.fixture
 def tmp_repo(tmp_path):
+    # 中文说明
+    # 将代替 ``REPO_ROOT`` 的目录初始化为真正的仓库。
+    #
+    # 给笔记本打标记时，会存储标记所引用的 blob 对象。``source_py_blob`` 的作用是让后续
+    # 命令取回该对象并比较代码单元；如果只记录哈希值却不存储对象，
+    # 该哈希值指向的就是一个不存在的对象。存储对象需要仓库，因此测试用某个目录
+    # 代替 ``REPO_ROOT`` 时，必须确保该目录是一个仓库。
+    #
+    # 各模块通过 ``pytestmark = pytest.mark.usefixtures("tmp_repo")`` 按需启用此夹具，无需在这里
+    # 自动启用，以免套件中的其他测试为自己根本不会读取的仓库执行 ``git init``。
     """Make a stand-in ``REPO_ROOT`` a real repository.
 
     Stamping a notebook stores the blob it names - ``source_py_blob`` exists so that a later

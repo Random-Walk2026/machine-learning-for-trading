@@ -78,7 +78,7 @@ def test_the_notebook_declares_the_parameter(path: str) -> None:
 
 # 笔记本可通过两种调用形式执行写入，各自接受相应的关键字参数。
 # `study.causal(supersedes=...)` 是请求路径，`register_causal_run(
-# supersedes_hash=...)` is the direct one, and it is the function that actually
+# supersedes_hash=...)` 是直接写入路径。
 # 执行拒绝操作的正是这个函数，它在内部调用 `_enforce_causal_supersedes`。使用直接路径的笔记本同样能完全满足这项写入要求，因此在这里强制使用请求路径，会使原本正确的笔记本无法通过测试。
 _SUPERSEDES_CALLS = {"causal": "supersedes", "register_causal_run": "supersedes_hash"}
 

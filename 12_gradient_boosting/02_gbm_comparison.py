@@ -199,11 +199,11 @@ def detect_gpu_capabilities() -> dict[str, Any]:
 # %% tags=["parameters"]
 CASE_STUDY = "etfs"
 LABEL = "fwd_ret_21d"
-# 0 = all symbols
+# 0 表示全部标的
 MAX_SYMBOLS = 0
 SEED = 42
 # 限制并行度以模拟典型读者的机器。所有库均限制为 N_JOBS 个线程，启动脚本时也需要设置相应参数。
-# OMP_NUM_THREADS=N_JOBS so sklearn_hgb's OpenMP path is bounded too.
+# OMP_NUM_THREADS=N_JOBS，使 sklearn_hgb 的 OpenMP 线程数也受到相同限制。
 N_JOBS = 8
 
 

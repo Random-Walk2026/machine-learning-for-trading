@@ -81,7 +81,7 @@ from utils.style import COLORS, show_plotly_with_alt
 
 # %% tags=["parameters"]
 # 生产环境默认值——在持续集成环境中，Papermill 会注入参数以覆盖默认值
-MAX_SYMBOLS = 0  # 0 = all symbols; a positive value subsets for fast execution
+MAX_SYMBOLS = 0  # 0 = 使用全部股票代码；正值表示仅选取相应数量的股票代码，以加快运行速度
 
 # %% [markdown] tags=[]
 # <a id="1-load-and-inspect"></a>

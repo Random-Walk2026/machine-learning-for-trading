@@ -184,7 +184,7 @@ def _coverage_registry(case_dir: Path, **columns) -> None:
 
 def test_a_row_claiming_complete_while_carrying_a_gap_is_caught(case_dir):
     # 中文说明
-    # 准入检查除了读取判定结果，还会读取该判定所依据的各项计数。
+    # 准入检查既读取判定结果，也读取从该结果中提取的各项计数。
     """The gate reads the counts, not only the verdict the counts were drawn from."""
     _coverage_registry(case_dir, status="complete", n_missing=7)
     short = incompletely_registered_predictions(case_dir, ["pred"])

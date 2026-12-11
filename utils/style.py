@@ -1189,7 +1189,7 @@ def plot_fidelity_comparison(
 
     # constrained_layout 在计算布局时会为总标题预留空间。
     # tight_layout 无法做到这一点：如果先在绘图区上方放置总标题，再调用它，
-    # 就会出现警告“图形布局已切换为紧凑布局”，每个渲染该图的 notebook
+    # 就会出现警告“The figure layout has changed to tight”（图形布局已切换为紧凑布局），每个渲染该图的 notebook
     # 都会在输出中显示这条警告。
     fig, axes = plt.subplots(1, 2, figsize=figsize, constrained_layout=True)
 

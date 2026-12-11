@@ -1,3 +1,52 @@
+# 中文说明
+# 注册表完整性检查与已有结果的跳过逻辑。
+#
+# 为所有模型族（linear、gbm、tabular_dl、deep_learning、
+# latent_factors、causal_dml）提供统一入口，用于判断是否应按某项配置训练，
+# 也用于判断是否应执行回测。
+#
+# 使用约定
+# --------
+# 每个训练笔记本都应在训练前检查每项配置：
+#
+#     spec = build_training_spec(...)
+#     status = training_run_status(CASE_STUDY_ID, spec)
+#     if status.complete and not FORCE_RETRAIN:
+#         print(f"  {cfg['config_name']}: 跳过 — {status.summary()}")
+#         continue
+#     if status.partial:
+#         print(f"  {cfg['config_name']}: 重新训练 — {status.summary()}")
+#     # ... 训练并登记
+#
+# 每次批量回测都应在运行前检查每个变体：
+#
+#     strategy_spec = build_backtest_spec(...)
+#     status = backtest_run_status(CASE_STUDY_ID, pred_hash, strategy_spec)
+#     if status.complete and not FORCE_REBACKTEST:
+#         print(f"  {variant_name}: 跳过 — 回测已完成")
+#         continue
+#     # ... 运行回测
+#
+# 设计依据
+# ---------
+# 大规模批量运行（例如在有 9.2M 行的 us_equities_panel 上运行 GBM、分析 nasdaq100 市场微观结构、
+# 运行深度学习模型族）可能耗时数小时。修正计算错误、运行中途受阻或新增配置后，
+# 如果全部从头再跑，就会浪费计算资源。如果 training_hash 对应的产物已经齐全，
+# 重新训练纯属浪费，因为哈希值本身就是运行的唯一标识。
+# 如果哈希值已存在，且预期产物全部齐备，
+# 结果就可以复现和复用。
+#
+# 只有以下情况才有理由重新训练：
+# 1. 修复问题或更改配置后产生了新的哈希值（自动处理）。
+# 2. 已有产物损坏或仅写入了一部分。
+# 3. FORCE_RETRAIN=True（为调试而显式启用）。
+#
+# 不完整状态的处理
+# ----------------------
+# 如果只存在部分产物（例如已有 training_runs 记录，却没有
+# predictions.parquet），就报告状态不完整并重新训练。我们绝不
+# 在不作提示的情况下复用不完整的状态，因为这会造成误导
+# （ic_mean 可能仍在，预测结果却已丢失）。
 """Registry completeness checks and skip-if-exists logic.
 
 Provides a single entry point for "should I train this config?" decisions
@@ -65,6 +114,27 @@ from .store import (
 
 @dataclass(frozen=True)
 class PredictionCoverage:
+    # 中文说明
+    # 逐键核对预期预测覆盖范围与实际预测覆盖范围所得的结果。
+    #
+    # ``expected`` 是模型族自身设定的预测目标范围。``_prepare_expected_keys`` 根据适配器为各折准备的输入，
+    # 在模型按自身的资格条件完成筛选后构建这一范围。因此，
+    # 这里的 ``complete`` 表示“本次运行生成了它原定要生成的预测”。它并不意味着，
+    # 也不可能意味着“本次运行覆盖了声明的标的全集”，因为声明的标的全集从未参与比较。
+    # 对于自行缩小目标范围的序列模型，同一组预测在这里得到的判定是 ``complete``，
+    # 而 :func:`notebook_contracts.measure_prediction_cross_sections` 测得的覆盖率为 50.9%。
+    # 这是在 ``sp500_equity_option_analytics`` 上实测的结果，其中被判定为不符合条件的 140 个成员
+    # 在这里各有一条记录，均显示 ``complete``，且 ``n_missing = 0``。
+    #
+    # ``status`` 会存入注册表，但已存记录只可能显示 ``complete``。如果评估发现覆盖不完整，登记时就会抛出异常，
+    # 而生产环境中所有地方的 ``allow_partial`` 都默认为 False，
+    # 因此覆盖不完整的评估结果会在写入记录前被拒绝。
+    # 读取记录时应检查各项计数，而非直接采用状态判定。
+    # :func:`notebook_contracts.incompletely_registered_predictions` 正是这样做的，不过对于现有数据，
+    # 改变的只是读取的字段，能观察到的结果并没有变化。这里的每项计数和摘要
+    # 都以同一组 ``expected_keys`` 为基准计算，因此在目前全部 6,480 条记录中，它们都与
+    # ``status`` 一致。只有当写入方允许把覆盖缺口记下来，而非拒绝登记时，
+    # 它们才可能与该记录的状态不一致。
     """Exact expected-versus-actual prediction coverage evidence.
 
     ``expected`` is the family's own target. ``_prepare_expected_keys`` builds it from the
@@ -123,12 +193,12 @@ class PredictionCoverage:
         }
 
 
-# The rendering `_canonical_key_column` implements, stamped onto every digest it produces.
-# `k1` is the rendering it implemented before it normalized temporal columns, under which a
-# `Date` rendered `2016-01-29` and a `Datetime("ms")` of the same instant rendered
-# `2016-01-29 00:00:00.000`, so the same key set digested two ways. Bump `KEY_DIGEST_RENDERING`
-# whenever `_canonical_key_column` changes what it emits, and keep the older rendering
-# reachable from `_canonical_key_column` so a digest that predates the stamp stays identifiable.
+# `_canonical_key_column` 实现的键表示格式，每个用它生成的摘要都带有该格式的标记。
+# `k1` 是将时间列规范化之前使用的格式。按此格式，
+# `Date` 表示为 `2016-01-29`，同一时刻的 `Datetime("ms")` 则表示为
+# `2016-01-29 00:00:00.000`，因而同一组键会得到两种摘要。每当 `_canonical_key_column` 的输出格式改变时，
+# 都要递增 `KEY_DIGEST_RENDERING` 的版本，并保留通过 `_canonical_key_column` 使用旧格式的能力，
+# 以便仍能识别引入格式标记之前生成的摘要。
 KEY_DIGEST_RENDERING = "k2"
 LEGACY_KEY_DIGEST_RENDERING = "k1"
 
@@ -172,6 +242,22 @@ def _canonical_key_frame(
 
 
 def _canonical_key_column(frame, name: str, *, rendering: str = KEY_DIGEST_RENDERING):
+    # 中文说明
+    # 统一一列键的表示形式，使通过不同途径得到的两个数据框可以按该列连接。
+    #
+    # 将时间列直接转换为 String 时，得到的字符串取决于该列恰好使用的数据类型：
+    # `Date` 转换为 `2016-01-29`，同一时刻的 `Datetime("ms")` 则转换为
+    # `2016-01-29 00:00:00.000`。两者始终无法匹配，因此将注册表数据框与数据集的数据框连接时，
+    # 所有预期行都会被报为缺失，所有实际行都会被报为多余。这种 100% 不匹配
+    # 看起来是数据有问题，实际原因却是数据类型不同。各模型族的运行程序从未遇到这个问题，
+    # 因为它们使用的两个数据框来自同一来源。
+    #
+    # 因此，先将所有时间类型统一为微秒精度的 UTC 时间。这样，键的表示格式就由本函数决定，
+    # 与生成数据框的加载器无关。
+    #
+    # *rendering* 用于选择采用哪个版本的表示格式。`k1` 是本函数引入规范化之前使用的格式。
+    # 保留它的唯一目的，是为了在已存摘要未标明格式时，能按两种格式分别重新计算，
+    # 从而识别其格式，无须假定它使用了其中某一种。
     """One key column rendered so two frames from different paths can be joined on it.
 
     Casting a temporal column straight to String renders whatever dtype it happens to carry:
@@ -201,12 +287,28 @@ def _canonical_key_column(frame, name: str, *, rendering: str = KEY_DIGEST_RENDE
 
 
 def key_digest_value(digest: str) -> str:
+    # 中文说明
+    # 去掉表示格式前缀后的 *digest*，即比较两个摘要的值是否相等时所用的部分。
     """*digest* without its rendering prefix: the part two digests are equal on."""
     _, sep, value = str(digest).partition(":")
     return value if sep else str(digest)
 
 
 def key_digest_rendering(digest: str, *, expected_keys=None) -> str | None:
+    # 中文说明
+    # 返回生成 *digest* 时使用的表示格式；无法确定时返回 ``None``。
+    #
+    # 摘要没有前缀，只能说明它写于引入前缀之前。2026-09-07 对所有注册表的实测表明，
+    # 在已存的 4,469 个摘要中，有 4,303 个可按当前格式复现，
+    # 另有 166 个可按 `k1` 复现，全部来自 `us_equities_panel`。所有这些摘要
+    # 在存储时都没有前缀。因此，如果把无前缀摘要一律视为 `k1`，就会把 4,303 条格式未变的记录
+    # 误判为发生了格式变更，并拒绝随后针对其中任意一条记录
+    # 登记的下一个检查点。
+    #
+    # 传入 *expected_keys* 即可通过实测确定格式：分别按各个已知格式为键数据框计算摘要，
+    # 能够复现 *digest* 的格式就是最初生成它的格式。
+    # 如果两种格式都无法复现，说明数据框所含的键不同，这属于另一个问题。
+    # 此时函数返回 ``None``，不猜测格式。
     """Which rendering produced *digest*, or ``None`` where that cannot be established.
 
     A digest carrying no prefix was written before the prefix existed, and that is all it
@@ -233,12 +335,33 @@ def key_digest_rendering(digest: str, *, expected_keys=None) -> str | None:
 
 
 def coverage_key_digest(expected_keys, *, rendering: str = KEY_DIGEST_RENDERING) -> str:
+    # 中文说明
+    # 对 *expected_keys* 按 *rendering* 指定的格式计算得到的覆盖键摘要。
     """The coverage key digest *expected_keys* takes under *rendering*."""
     frame = _canonical_key_frame(expected_keys, rendering=rendering)
     return _key_digest(frame, tuple(frame.columns), rendering=rendering)
 
 
 def require_comparable_key_digests(digests, *, what: str, expected_keys=None) -> None:
+    # 中文说明
+    # 拒绝比较按不同表示格式生成的摘要。
+    #
+    # 只要表示格式不同，两个摘要就不会相等，无论它们的键集是否相同。
+    # 仅凭摘要不相等，看不出差异来自格式，因此格式变化可能导致
+    # 分组出错却不报错。如果使用方
+    # 按资格筛选所得键集的摘要对预测分组，报告的不同约定就会比实际更多，
+    # 让读者以为在完全相同的行上进行评分的两个检查点
+    # 无法比较。
+    #
+    # 发现格式差异时做过实测：对每个注册表按已存摘要分组，并与采用统一格式的分组结果对照，
+    # 发现 sp500_options 和 us_firm_characteristics 中各有一组被拆开，
+    # cme_futures 中有两组被拆开，整个过程却没有抛出异常。使用方的检查只会在组内成员的
+    # `n_expected`、`n_actual` 或 `n_folds` 不一致时拒绝该组，而拆分后的两半在这三项上
+    # 完全一致。
+    #
+    # 只比较能够确定的表示格式。如果摘要未注明格式，而
+    # *expected_keys* 也无法识别其格式，就不能据此断定它采用了哪种格式。若仅凭这一点就拒绝比较，
+    # 按目前的存储情况，所有注册表都会被拒绝。
     """Refuse to treat digests from different renderings as comparable.
 
     Two digests taken under different renderings are unequal whatever their key sets, and
@@ -283,6 +406,8 @@ def _key_digest(frame, key_columns: tuple[str, ...], rendering: str = KEY_DIGEST
 
 
 def evaluate_prediction_coverage(expected_keys, predictions) -> PredictionCoverage:
+    # 中文说明
+    # 逐一比对预期与实际的预测键，并检查预测分数是否为有限值，全程不修改已存数据。
     """Compare exact prediction keys and finite scores without mutating storage."""
     import polars as pl
 
@@ -332,12 +457,33 @@ def evaluate_prediction_coverage(expected_keys, predictions) -> PredictionCovera
 
 
 # ---------------------------------------------------------------------------
-# Dataclasses
+# 数据类
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class TrainingRunStatus:
+    # 中文说明
+    # 注册表中一次训练运行的完整性状态。
+    #
+    # 字段
+    # ------
+    # training_hash : str
+    #     由训练规格生成的规范标识哈希值。
+    # exists : bool
+    #     如果存在对应的 training_runs 记录，则为 True。
+    # has_predictions : bool
+    #     如果至少存在一条 prediction_sets 记录，则为 True。
+    # has_predictions_file : bool
+    #     如果磁盘上至少存在一个 predictions.parquet 文件，则为 True。
+    # has_metrics : bool
+    #     如果预测结果具有 ic_mean 值，则为 True。
+    # complete : bool
+    #     如果所需产物全部齐备，则为 True。
+    # partial : bool
+    #     如果运行记录存在但缺少部分产物，则为 True。
+    # missing : tuple[str, ...]
+    #     缺失产物的名称。
     """Completeness status of a training run in the registry.
 
     Fields
@@ -385,6 +531,8 @@ class TrainingRunStatus:
 
 @dataclass(frozen=True)
 class BacktestRunStatus:
+    # 中文说明
+    # 注册表中一次回测运行的完整性状态。
     """Completeness status of a backtest run in the registry."""
 
     backtest_hash: str
@@ -410,7 +558,7 @@ class BacktestRunStatus:
 
 
 # ---------------------------------------------------------------------------
-# Training run completeness
+# 训练运行的完整性
 # ---------------------------------------------------------------------------
 
 
@@ -422,6 +570,27 @@ def training_run_status(
     require_predictions_file: bool = True,
     case_dir: Path | None = None,
 ) -> TrainingRunStatus:
+    # 中文说明
+    # 在注册表中查找与给定规格匹配的训练运行，并检查其完整性。
+    #
+    # 参数
+    # ----------
+    # case_study : str
+    #     案例研究的标识符。
+    # spec : dict
+    #     完整的训练规格（结构与 build_training_spec 的输出相同）。
+    # require_metrics : bool
+    #     是否要求 ic_mean 非 NULL 才将运行判定为完整。
+    #     默认为 True。因果 DML 运行在 `causal_runs` 中单独跟踪，
+    #     不经由此流程。
+    # require_predictions_file : bool
+    #     是否要求磁盘上存在 predictions.parquet。默认为 True。
+    # case_dir : Path, 可选
+    #     指定用于替代默认目录的案例研究目录。
+    #
+    # 返回值
+    # -------
+    # TrainingRunStatus
     """Inspect the registry for a training run matching the given spec.
 
     Parameters
@@ -465,7 +634,7 @@ def training_run_status(
                 missing=("training_run",),
             )
 
-        # Prediction sets
+        # 预测集
         pred_hashes = [
             r[0]
             for r in db.execute(
@@ -475,10 +644,10 @@ def training_run_status(
         ]
         has_predictions = len(pred_hashes) > 0
 
-        # Metrics on the prediction(s)
+        # 预测结果的指标
         has_metrics = False
         if has_predictions:
-            # Get any prediction with non-null ic_mean
+            # 查找 ic_mean 非空的任意预测结果
             q = (
                 f"SELECT prediction_hash FROM prediction_metrics "
                 f"WHERE prediction_hash IN ({','.join('?' * len(pred_hashes))}) "
@@ -489,7 +658,7 @@ def training_run_status(
     finally:
         db.close()
 
-    # Check predictions.parquet files on disk
+    # 检查磁盘上的 predictions.parquet 文件
     has_predictions_file = False
     if has_predictions:
         for ph in pred_hashes:
@@ -524,6 +693,20 @@ def skip_training_if_complete(
     verbose: bool = True,
     **kwargs,
 ) -> TrainingRunStatus:
+    # 中文说明
+    # 用于判断是否需要训练的便捷封装函数。
+    #
+    # 返回运行状态。调用方应检查 ``status.complete`` 和 ``force_retrain``，以决定是否跳过训练。
+    #
+    # 当 ``verbose=True`` 时，如果已有训练记录但缺少所需产物，函数会打印一行警告。对于产物齐全且可以跳过的运行，由调用方打印一行状态信息，如下例所示。
+    #
+    # 示例
+    # -------
+    #     status = skip_training_if_complete(CASE_STUDY_ID, spec,
+    #                                       force_retrain=FORCE_RETRAIN)
+    #     if status.complete and not FORCE_RETRAIN:
+    #         print(f"  {cfg_name}: SKIP ({status.summary()})")
+    #         continue
     """Convenience wrapper for the "should I train?" decision.
 
     Returns the status. Caller should check ``status.complete`` and
@@ -543,14 +726,15 @@ def skip_training_if_complete(
     status = training_run_status(case_study, spec, **kwargs)
     if verbose:
         if status.complete and not force_retrain:
-            return status  # caller prints
+            return status  # 由调用方打印
         if status.partial:
+            # 显示文字：警告：检测到训练运行不完整，将重新训练：`{status.summary()}`
             print(f"  WARNING: partial run detected, will retrain: {status.summary()}")
     return status
 
 
 # ---------------------------------------------------------------------------
-# Backtest run completeness
+# 回测运行的完整性
 # ---------------------------------------------------------------------------
 
 
@@ -563,6 +747,8 @@ def backtest_run_status(
     require_returns_file: bool = True,
     case_dir: Path | None = None,
 ) -> BacktestRunStatus:
+    # 中文说明
+    # 在注册表中查找与 prediction_hash + strategy_spec 匹配的回测运行，并检查其完整性。
     """Inspect the registry for a backtest run matching prediction_hash + strategy_spec."""
     if case_dir is None:
         case_dir = _case_dir(case_study)
@@ -587,13 +773,13 @@ def backtest_run_status(
 
         has_metrics = False
         if require_metrics:
-            # A NULL sharpe means "no metric pass has run here" everywhere except one
-            # case: a path the engine stopped at ruin registers every ranking metric as
-            # NULL on purpose, so that nothing sorts a bankrupt account against a solvent
-            # one. Reading that as incomplete would re-run the
-            # backtest on every pass and never converge, so `ruin` is what separates
-            # them. `ruin` is absent from a registry written before that column existed,
-            # in which case a NULL sharpe still means unmeasured.
+            # sharpe 为 NULL 通常表示“尚未计算此处的指标”，只有一种
+            # 例外：如果引擎因账户破产而终止一条回测路径，就会有意将该路径的所有排名指标都登记为
+            # NULL，以免在排名时将破产账户与仍有偿付能力的账户
+            # 相提并论。若把这种情况判定为回测不完整，
+            # 每轮检查都会重新运行回测，始终无法结束，因此用 `ruin` 来区分
+            # 这两种情况。在引入 `ruin` 列之前写入的注册表没有该列，
+            # 此时 sharpe 为 NULL 仍表示尚未计算。
             has_ruin = "ruin" in {
                 row[1] for row in db.execute("PRAGMA table_info(backtest_metrics)").fetchall()
             }
@@ -606,7 +792,7 @@ def backtest_run_status(
     finally:
         db.close()
 
-    # Check returns.parquet on disk
+    # 检查磁盘上是否存在 returns.parquet
     has_returns = (_backtest_dir(case_dir, b_hash) / "daily_returns.parquet").exists()
 
     missing = []
@@ -633,6 +819,16 @@ def skip_backtest_if_complete(
     verbose: bool = True,
     **kwargs,
 ) -> BacktestRunStatus:
+    # 中文说明
+    # 用于判断是否需要回测的便捷封装函数。
+    #
+    # 示例
+    # -------
+    #     status = skip_backtest_if_complete(CASE_STUDY_ID, pred_hash, spec,
+    #                                       force_rebacktest=FORCE_REBACKTEST)
+    #     if status.complete and not FORCE_REBACKTEST:
+    #         print(f"  {variant_name}: 跳过 ({status.summary()})")
+    #         continue
     """Convenience wrapper for the "should I backtest?" decision.
 
     Example
@@ -646,6 +842,7 @@ def skip_backtest_if_complete(
     status = backtest_run_status(case_study, prediction_hash, strategy_spec, **kwargs)
     if verbose:
         if status.partial:
+            # 显示文字：警告：检测到回测不完整，将重新运行：`{status.summary()}`
             print(f"  WARNING: partial backtest detected, will re-run: {status.summary()}")
     return status
 

@@ -28,7 +28,7 @@ import pytest
 
 from case_studies.utils.backtest_explorer import BacktestExplorer
 
-# (prediction_hash, 回测阶段, top_k, 夏普比率)
+# (prediction_hash, stage, top_k, sharpe)，依次表示预测哈希、阶段、选取的标的数量、夏普比率。
 ROWS = [
     ("pred_a", "signal", 5, 1.80),
     ("pred_a", "signal", 10, 1.68),

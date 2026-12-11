@@ -1,3 +1,19 @@
+# 中文说明
+# 发布的预测数据帧会注明生成预测时使用的标签。
+#
+# 声明的验证时间轴长度取决于标签本身的结果观测期限，因为最后一个验证折必须
+# 足够早地结束，才能在留出集开始前观测到决策对应的标签。因此，同一案例研究的
+# 两个标签声明的交易时段数会有所不同。在 `crypto_perps_funding` 上实测，
+# `fwd_ret_8h` 声明了 2,189 个验证时段，`fwd_ret_24h` 则声明了
+# 2,187 个。因此，拿一个标签的产物去对照另一个标签的声明，会报告一个很小、
+# 看似合理却完全不存在的缺口。
+#
+# 这种错误在一个方向上无法察觉：如果声明的期限较短，实际数据帧覆盖的范围就会成为
+# 声明范围的真子集，覆盖检查中的任何条件都无法将这种情况与真实缺口区分开来。
+# 自发现这个问题以来，如果数据帧自身的 `label` 列与指定用于核对的标签不符，
+# `case_studies/utils/coverage.py` 就会拒绝该数据帧；如果缺少该列，就会跳过
+# 交叉核对，而当时所有数据帧都缺少该列。这些测试确保现在会写入该列，
+# 且写入该列不会使任何已登记的记录失效。
 """A published prediction frame states which label it was produced under.
 
 The declared validation axis is sized by the label's own outcome horizon, because the last
@@ -99,6 +115,8 @@ def _recorded_digest(case_dir: Path, prediction_hash: str) -> str:
 
 
 def test_a_published_frame_states_its_label(tmp_path: Path) -> None:
+    # 中文说明
+    # 整个修复就是让产物自身注明哪项声明适用于它。
     """The whole fix: the artifact says which declaration applies to it."""
     p_hash = _publish(tmp_path, _training(tmp_path), label=LABEL)
     frame = _frame(tmp_path, p_hash)
@@ -107,6 +125,11 @@ def test_a_published_frame_states_its_label(tmp_path: Path) -> None:
 
 
 def test_the_label_comes_from_the_training_run_when_the_caller_omits_it(tmp_path: Path) -> None:
+    # 中文说明
+    # `publish_predictions` 接受可选参数 `label`，大多数调用方都不传入该参数。
+    #
+    # `training_runs.label` 始终存在，应以它为准，因此省略这个参数不能导致
+    # 产物没有标签，而目前所有产物恰好都没有标签。
     """`publish_predictions` takes `label` optionally and most callers do not pass it.
 
     `training_runs.label` is authoritative and always present, so an omitted argument must
@@ -117,6 +140,8 @@ def test_the_label_comes_from_the_training_run_when_the_caller_omits_it(tmp_path
 
 
 def test_a_frame_whose_label_disagrees_with_the_publication_is_refused(tmp_path: Path) -> None:
+    # 中文说明
+    # 对于拟合时使用的标签有两种说法，默默选取其中一种正是最初的错误。
     """Two statements about what was fitted, and quietly picking one is the original mistake."""
     mislabelled = _predictions().with_columns(pl.lit(OTHER_LABEL).alias("label"))
     with pytest.raises(ValueError, match="is being published as"):
@@ -124,13 +149,19 @@ def test_a_frame_whose_label_disagrees_with_the_publication_is_refused(tmp_path:
 
 
 # ---------------------------------------------------------------------------
-# ...and it strands nothing, which is why the label column was deferred
+# ...而且现有记录仍可使用，正是为了确保这一点，之前才推迟写入标签列
 # ---------------------------------------------------------------------------
 
 
 def test_the_recorded_digest_is_the_digest_of_the_frame_without_the_label(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 该列记录的是数据帧的元数据，因此不参与确定数据帧的内容标识。
+    #
+    # 2026-09-07 对全部登记库的实测表明，按此方式计算摘要，可以重现
+    # 九个登记库中全部 4,469 条 `prediction_coverage.artifact_digest` 记录的摘要值，
+    # 因此写入该列不会使其中任何一条记录失效。
     """The column is data about the frame, so it is outside the frame's content identity.
 
     Measured on the fleet 2026-09-07: all 4,469 `prediction_coverage.artifact_digest` rows
@@ -143,6 +174,11 @@ def test_the_recorded_digest_is_the_digest_of_the_frame_without_the_label(
 
 
 def test_republishing_a_labelled_artifact_is_not_a_conflict(tmp_path: Path) -> None:
+    # 中文说明
+    # 不可变性检查会重新读取文件，因此必须用相同的方法计算摘要。
+    #
+    # 按设计，登记已有标识是幂等操作。如果再次运行时选择重新登记而非跳过，
+    # 就不应误报此次运行自身的产物已发生变化。
     """The immutability check re-reads the file, so it has to digest it the same way.
 
     Registering an identity that already exists is idempotent by design - a re-run that
@@ -154,6 +190,8 @@ def test_republishing_a_labelled_artifact_is_not_a_conflict(tmp_path: Path) -> N
 
 
 def test_the_immutability_check_still_catches_a_changed_frame(tmp_path: Path) -> None:
+    # 中文说明
+    # 上述测试的对照情形：排除标签列后，仍必须检出内容的真实变化。
     """The control for the test above: excluding the label must not excuse a real change."""
     training_hash = _training(tmp_path)
     _publish(tmp_path, training_hash, label=LABEL)
@@ -163,6 +201,11 @@ def test_the_immutability_check_still_catches_a_changed_frame(tmp_path: Path) ->
 
 
 def test_the_coverage_guard_now_has_evidence_to_refuse_on(tmp_path: Path) -> None:
+    # 中文说明
+    # 写入该列之所以值得，可以从它恢复的检查行为看出。
+    #
+    # `_reject_label_mismatch` 正是为此而编写的，但缺少该列时它就不起作用，
+    # 而当时所有已发布的数据帧都缺少该列。
     """The reason the column is worth writing, stated as the behaviour it restores.
 
     `_reject_label_mismatch` was written for this and was a no-op wherever the column was
@@ -182,7 +225,7 @@ def test_the_coverage_guard_now_has_evidence_to_refuse_on(tmp_path: Path) -> Non
             split="validation",
             source="predictions",
         )
-    # Without the column there is nothing to check against, which is the state this closes.
+    # 缺少该列时就没有核对依据，此处修复的正是这个问题。
     _reject_label_mismatch(
         published.drop("label"),
         case_study=CASE_STUDY,
@@ -193,6 +236,14 @@ def test_the_coverage_guard_now_has_evidence_to_refuse_on(tmp_path: Path) -> Non
 
 
 def test_a_caller_label_the_training_run_contradicts_is_refused(tmp_path: Path) -> None:
+    # 中文说明
+    # 标签以生成预测的训练运行为准，因此传入的参数与其不符就是错误。
+    #
+    # 如果采信传入的参数，就会给产物标上其训练运行在拟合时并未使用的标签，
+    # 随后 `_reject_label_mismatch` 就会接受错误的声明，拒绝正确的声明。
+    # 这恰恰是在上一层犯了本应靠标签列检出的错误。
+    # 所有模型族的运行程序都不传入 `label`；它们都通过
+    # `publish_predictions` 执行到这里，而该函数让此参数保持为 None。
     """The parent run is authoritative, so an argument disagreeing with it is a mistake.
 
     Believing the argument would stamp the artifact with a label its own training run was
@@ -206,12 +257,22 @@ def test_a_caller_label_the_training_run_contradicts_is_refused(tmp_path: Path) 
 
 
 def test_a_caller_label_agreeing_with_the_training_run_is_fine(tmp_path: Path) -> None:
+    # 中文说明
+    # 对照情形：传入正确的标签只是多余，并不会出错。
     """The control: passing the right label is not an error, it is redundant."""
     p_hash = _publish(tmp_path, _training(tmp_path, label=OTHER_LABEL), label=OTHER_LABEL)
     assert _frame(tmp_path, p_hash).get_column("label").unique().to_list() == [OTHER_LABEL]
 
 
 def test_the_published_artifact_re_registers_as_it_was_read(tmp_path: Path) -> None:
+    # 中文说明
+    # 重做登记时，会将先前写出的数据帧原样传回，其中也包括标签列。
+    #
+    # `schema_json` 根据传入的数据帧记录，并与下一个检查点的模式比较。
+    # 先前记录模式时未包含标签列，写出的 Parquet 文件却含有该列，
+    # 导致已发布的产物连自身的检查也无法通过：把它读回并重新登记时，
+    # 即使内容完全相同，也会引发“预测数据的模式与已有检查点不同”的错误。
+    # 现在，和计算摘要一样，比较双方的模式都在排除该列后取得。
     """A replayed registration hands back the frame it wrote, label column and all.
 
     `schema_json` is recorded from the frame handed in and compared against the next
@@ -231,6 +292,8 @@ def test_the_published_artifact_re_registers_as_it_was_read(tmp_path: Path) -> N
 def test_a_read_back_artifact_published_under_another_run_is_still_refused(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 对照情形：标签随数据帧一起传递，仍须与发布时使用的标签一致。
     """The control: the label travels with the frame and still has to agree."""
     published = _frame(tmp_path, _publish(tmp_path, _training(tmp_path), label=LABEL))
     other = _training(tmp_path, label=OTHER_LABEL, config="ridge_other")

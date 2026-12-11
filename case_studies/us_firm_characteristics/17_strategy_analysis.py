@@ -136,7 +136,7 @@ WORKSPACE: str = ""
 study = open_study(CASE_STUDY, execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
 
 # %%
-PRIMARY_LABEL = "fwd_ret_1m"  # setup.yaml 是主标签；基准序列在此按键存放
+PRIMARY_LABEL = "fwd_ret_1m"  # setup.yaml 指定的主标签，基准序列以该标签为键
 PERIODS_PER_YEAR = 12  # 月度决策频率
 CASE_DIR = get_case_study_dir(CASE_STUDY)
 OUTPUT_DIR = get_output_dir(20, CASE_STUDY)
@@ -825,7 +825,7 @@ headline_rows = [
     for name, point, lo, hi in metric_specs
 ]
 headline_rows.append(_row("PSR p-value (H0: SR <= 0)", _fmt(full["psr_pvalue"]), "-", "-", "n/a"))
-# 登记库保存逐期的降胀夏普比率与期望最大夏普比率；这里将二者按夏普比率所在行的尺度年化后展示。
+# 登记库按单期尺度存储折减夏普比率和期望最大夏普比率。表中将两者年化，使其与夏普比率一行采用相同的尺度。
 deflation = annualize_per_period_sharpe_fields(COHORT, PERIODS_PER_YEAR) if COHORT else None
 
 for name, key, p_key, prefix in [
@@ -923,7 +923,7 @@ bench_val = (
 )
 
 aligned = strat_df.join(bench_val, on="ts", how="inner").sort("ts")
-# 显示文字：验证期叠加策略的窗口：`{aligned['ts'].min()}` → `{aligned['ts'].max()}`，n=`{aligned.height}`
+# 显示文字：验证期叠加对照窗口：`{aligned['ts'].min()}` → `{aligned['ts'].max()}`，n=`{aligned.height}`
 print(
     f"Validation overlay window: {aligned['ts'].min()} → {aligned['ts'].max()}, n={aligned.height}"
 )
@@ -1080,7 +1080,7 @@ fold_df = load_backtest_fold_metrics(CASE_STUDY, backtest_hash=TOP_HASH)
 # 显示文字：逐折明细：`{fold_df.height}` 行。
 print(f"Per-fold breakdown: {fold_df.height} rows.")
 if fold_df.is_empty():
-    # 显示文字：（空：折结果写入器没有为这条来源链登记逐折指标，暂以第 3 节主要指标区间说明波动范围。）
+    # 显示文字：（空：逐折指标写入程序未为这条回测谱系登记逐折指标。此处以第 3 节主要指标的置信区间代替折间方差。）
     print(
         "  (Empty - fold writer did not register fold metrics for this "
         "lineage. Headline CI in §3 stands in for fold variance.)"
@@ -1183,7 +1183,7 @@ fig_tail.show()
 #
 # ## 第 5 节　交易摩擦预算与成本敏感性
 #
-# 月频多空股票策略的换手有限，但多空两侧均承担交易成本，空头还要付借券费。以下分两层衡量摩擦预算：
+# 月频多空股票策略的换手有限，但多空两侧均承担交易成本，使交易成本敞口加倍，空头还要付借券费。以下分两层衡量摩擦预算：
 #
 # 1. **登记库中的成本扫描**：cost_sensitivity 阶段在已声明成本网格的各档费率上重跑入选策略，其他条件全部固定。因此下图反映同一策略对摩擦的响应，不是不同配置的表现分布。`setup.yaml` 声明 `cost_sensitivity: 1`，所以只对一条来源链扫描，每档成本对应一个夏普比率。
 # 2. **适合微盘股实际情况的扩展网格**：多空两侧都集中在市值小、流动性差的股票上，按资产类别取平均的价差会低估成交成本。因此将单边成本扩至最高 500 个基点，并叠加换手测量，以显示所选股票部署时真正相关的成本区间。
@@ -1311,7 +1311,7 @@ elif _crossed.is_empty():
         "which it would cross lies outside the range swept."
     )
 else:
-    # 报告下限首次触零的一档以及它之前最后仍高于零的一档。两者是相邻网格点；将低于交点的费率说成精确交点，会使对策略可承受成本的描述偏离一个网格步长。
+    # 应以置信下限首次触零的那一档标记触零，而不是以其最后仍高于零的那一档标记。两者是相邻的网格点。若把交点下方的费率档位当成交点，就会将策略可承受的成本高估一个网格步长。
     _first = _crossed["cost_bps"][0]
     _below = cost_curve.filter(pl.col("cost_bps") < _first)["cost_bps"]
     _last_ok = f"{_below.max():.0f}" if _below.len() else "none"
@@ -2005,4 +2005,4 @@ print(f"      {gate2_evidence}")
 # **本分析无法说明什么。** 验证窗口使用每季更新的公司特征及月度收益，留出期只有一个日历年。它很短，第 6 节的配对区间横跨一个数量级，这是窗口自身的局限。所有数值均对应设置中指定的主标签 `fwd_ret_1m`，该标签也是等权基准；两个已声明的变体虽已拟合，但从未回测，因此这里无法推论其效果。第 5 节贴合微盘股实际的成本网格揭示了毛收益指标没有反映的实施摩擦；若部署受容量限制，多空收益差会比验证期所示明显缩小。金额中性（多空）构造假设空头腿能以 `setup.yaml` 所列、随时代而变的费率借到股票。第 3 节通过同族候选的 DSR 变体（原始 / MP / ER）和来自 cohort_metrics 的 PBO 统计量报告了选择调整。
 
 # %% [markdown]
-# **移交第 20 章。** 本案例为第 20 章笔记本 01 的入选夏普比率和留出期衰减汇总提供“美国股票／月度／横截面公司特征”数据点；第 6 节的衰减幅度及第 6 节中留出期策略相对等权基准的结果，用于第 20 章笔记本 05 的衰减分类表；第 5 节贴合微盘股实际的成本网格，则为第 20 章笔记本 04 的成本压力下策略存续比较提供容量约束实例。
+# **移交第 20 章。** 本案例为第 20 章笔记本 01 的入选夏普比率和留出期衰减汇总提供“美国股票／月度／横截面公司特征”数据点；第 6 节的衰减幅度及第 6 节中留出期策略相对等权基准的结果，用于第 20 章笔记本 05 的衰减分类表；第 5 节贴合微盘股实际的成本网格，则为第 20 章笔记本 04 的成本压力下策略存续比较提供了一个容量限制实际起约束作用的实例。

@@ -72,6 +72,6 @@ df = load_us_equities(max_symbols=50)          # random 50 for prototyping
 
 ## 使用该数据的示例
 
-- `case_studies/us_equities_panel/` 是针对这一股票池的专门案例，覆盖第 7 章至第 20 章的研究流程。
-- 第 2 章的探索性数据分析笔记本 `01_us_equities_eda.py` 检查了数据覆盖情况。
-- 其他需要长期美国股市历史、并要求样本包含退市股票的章节，也可使用这套数据。
+- `case_studies/us_equities_panel/` 是使用这一股票池的专门案例，研究流程从第 7 章延续至第 20 章。
+- 第 2 章的探索性数据分析笔记本 `01_us_equities_eda.py` 用于检查数据覆盖情况。
+- 任何需要长期、无幸存者偏差的美国股票历史数据的章节。

@@ -18,6 +18,10 @@ DEFINITIONS = {
 
 
 def _build_master():
+    # 中文说明
+    # 执行笔记本中定义标识解析器的语句，以及构建证券主数据的单元格。
+    #
+    # 这个单元格包括从 `master = SecurityMaster()` 开始、直至显示 `master.entities` 的所有顶层语句。因此测试读取的别名与笔记本实际登记的别名一致。
     """Execute the notebook's resolver definitions and its security-master cell.
 
     The master cell is every top-level statement from `master = SecurityMaster()` up to the
@@ -44,6 +48,10 @@ def _build_master():
 
 
 def test_class_c_ticker_resolves_to_its_own_security():
+    # 中文说明
+    # GOOG（C 类股）和 GOOGL（A 类股）是同一发行人的两种证券。
+    #
+    # 如果将 GOOG 列为 GOOGL 的别名，解析器就会在别名匹配阶段将其解析为 GOOGL。即使没有这个别名，只要 GOOG 没有独立条目，模糊匹配阶段对 "goog" 和 "googl" 给出的匹配分数也会远高于阈值，最终仍将 GOOG 解析为 GOOGL。无论哪种情况，按解析结果连接数据的流水线都会将两种价格和股数各不相同的证券合并。
     """GOOG (Class C) and GOOGL (Class A) are two securities of one issuer.
 
     Listing GOOG among GOOGL's aliases resolves it to GOOGL at the alias stage, and without
@@ -56,6 +64,8 @@ def test_class_c_ticker_resolves_to_its_own_security():
 
 
 def test_class_a_ticker_and_brand_still_resolve_to_class_a():
+    # 中文说明
+    # 对照检查：A 类上市股和 Alphabet 曾用过的公司名仍应解析为 GOOGL。
     """Control: the Class A listing and Alphabet's former names keep resolving to GOOGL."""
     master = _build_master()
     assert master.resolve("GOOGL")["ticker"] == "GOOGL"

@@ -303,7 +303,7 @@ ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(ax.xaxis.get_major_loca
 # 显示文字：决策 K 线上有报价的股票数
 ax.set_ylabel("Symbols quoting at the decision bar")
 ax.legend(frameon=False, fontsize=8, loc="center left")
-# 显示文字：合格股票数超过最低要求，尚有四分之一的余量
+# 显示文字：各决策时点有报价的合格股票均超过所需的 40 只，最多多出 10 只，相当于最低要求的四分之一
 # 显示文字：每根决策 K 线上有报价的股票数：声明的股票池与预先固定的合格名单对比
 add_message_title(
     ax,
@@ -541,7 +541,7 @@ for h in HORIZONS:
 # 这个面板有数百万行，看起来规模庞大，但行数容易让人误判样本量。评估实际能用的是一根根决策 K 线：同一时刻观察到的一百只股票，共同受到当时推动市场变动的因素影响。对于这个共同成分，只有一次观测，不能算作一百次。因此，衡量任何横截面指标时，合理的分母是下文统计的决策 K 线数，它比数据行数小三个数量级。
 
 # %%
-# 显示文字：共 `{len(breadth):,}` 根决策 K 线，覆盖 `{decision_bars['session'].n_unique():,}` 个交易日 | 每根决策 K 线的股票数为 `{breadth['declared'].mean():.0f}`
+# 显示文字：共 `{len(breadth):,}` 根决策 K 线，覆盖 `{decision_bars['session'].n_unique():,}` 个交易日 | 每根决策 K 线平均有 `{breadth['declared'].mean():.0f}` 只股票有报价
 print(
     f"Decision bars {len(breadth):,} over {decision_bars['session'].n_unique():,} sessions "
     f"| symbols per decision bar {breadth['declared'].mean():.0f}"

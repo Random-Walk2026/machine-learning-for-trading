@@ -676,7 +676,7 @@ def test_a_window_survives_a_single_absent_period_and_records_it():
     # 中文说明
     # 缺失一个交易日不再导致随后的 `lookback` 个窗口被丢弃。
     #
-    # 旧规则会剔除所有跨越缺失时段的窗口，因此一个标的只要缺失 4% 的交易日，就会失去大部分窗口。现在，窗口会为缺失时段保留一个单元格，并将其标记为未观测。
+    # 旧规则会剔除所有跨越缺失时段的窗口，因此，一个缺失了 4% 交易日的标的失去了大部分窗口。现在，窗口会为缺失时段保留一个单元格，并将其标记为未观测。
     """One absent session no longer discards the next `lookback` windows.
 
     The old rule rejected every window crossing an absent period, so a symbol
@@ -734,9 +734,9 @@ def test_a_window_missing_more_than_the_declared_fraction_is_rejected():
 
 def test_one_long_outage_is_rejected_where_the_same_count_scattered_is_not():
     # 中文说明
-    # 仅凭观测占比下限无法限定连续缺失的长度。
+    # 观测占比下限无法约束连续缺失的长度。
     #
-    # 回看长度为 60 时，0.90 的下限允许六个单元格缺失。六次零散缺失意味着标的报价稀疏，连续六次缺失则意味着报价中断，模型会把窗口的六分之一读作一整段虚构的数据。
+    # 回看长度为 60 时，0.90 的观测占比下限允许六个单元格缺失。六次零散的缺失反映标的报价稀疏，连续六次缺失则意味着报价中断，模型会把窗口的六分之一读作一整段虚构的数据。（译注：原文写作“六分之一”，按本段给出的数字计算，6/60 实为十分之一。）
     """The consecutive bound is what the fraction floor cannot express.
 
     At lookback 60 a 0.90 floor admits six absent cells. Six scattered absences

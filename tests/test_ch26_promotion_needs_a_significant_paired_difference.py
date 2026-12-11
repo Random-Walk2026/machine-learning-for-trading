@@ -13,6 +13,10 @@ SESSIONS = 63
 
 
 def _run_gate(incumbent_returns: np.ndarray, candidate_returns: np.ndarray) -> dict:
+    # 中文说明
+    # 运行笔记本自己的晋级检查，从计算影子组合统计量一直执行到作出决定。
+    #
+    # 执行的是笔记本原有的语句，包括按字面值给出的设置、计算夏普比率与回撤的函数，以及从 `shadow_stats = ...` 到 `failed = ...` 的所有顶层语句，其中略去显示和打印调用。测试只提供影子组合与两个相似度指标，并将这两个指标都设为远高于各自阈值，使晋级决定取决于夏普比率标准。
     """Run the notebook's own gate, from the shadow statistics to the decision.
 
     The statements executed are the notebook's: its literal settings, its Sharpe and drawdown
@@ -56,6 +60,8 @@ def _run_gate(incumbent_returns: np.ndarray, candidate_returns: np.ndarray) -> d
 
 
 def _with_sharpe_gap(incumbent: np.ndarray, candidate: np.ndarray, gap: float) -> np.ndarray:
+    # 中文说明
+    # 调整候选策略的平均收益，使其年化夏普比率比现行策略高出 `gap`。
     """Shift the candidate's mean so its annualized Sharpe exceeds the incumbent's by `gap`."""
     scale = np.sqrt(252)
     target = scale * incumbent.mean() / incumbent.std(ddof=1) + gap
@@ -63,6 +69,10 @@ def _with_sharpe_gap(incumbent: np.ndarray, candidate: np.ndarray, gap: float) -
 
 
 def test_an_effect_sized_gap_inside_the_paired_noise_is_held():
+    # 中文说明
+    # 即使夏普比率的提升超过 MIN_SHARPE_IMPROVEMENT，如果配对差值无法与噪声区分，候选策略也不应晋级。
+    #
+    # 在 63 个交易时段里，如果两个组合日收益率的相关系数接近 0.4，夏普比率配对差值的 95% 区间就会跨越数个单位，1.0 的差距属于噪声。此前的晋级规则把 0.20 的门槛当作噪声检验，结果放行了这个候选策略。
     """A Sharpe gain above MIN_SHARPE_IMPROVEMENT that the paired difference cannot tell
     from noise must not promote.
 
@@ -83,6 +93,8 @@ def test_an_effect_sized_gap_inside_the_paired_noise_is_held():
 
 
 def test_a_consistent_gain_on_the_same_sessions_still_promotes():
+    # 中文说明
+    # 对照检查：如果候选策略几乎每个交易时段都比现行策略表现更好，且领先幅度远超自身的跟踪噪声，它就应通过所有标准并晋级。
     """Control: a candidate that beats the incumbent on nearly every session by a margin far
     above its own tracking noise clears every criterion and promotes."""
     rng = np.random.default_rng(1)

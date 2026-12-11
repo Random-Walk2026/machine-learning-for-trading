@@ -2287,9 +2287,9 @@ def drift_is_unused_import_only(stamped_blob: str, py: Path) -> tuple[bool, list
     if fixed_old is None or fixed_new is None:
         return False, []
     if fixed_new != new_src:
-        # .py 中仍有 ruff 会移除的未使用导入。拒绝处理能保证标记所述的
-        # “这份源码中已没有未使用的导入”准确无误，也能避免一次只做了一半的清理
-        # from spending the tier twice on the same notebook.
+        # .py 中仍有 ruff 会移除的未使用导入。拒绝同步，才能确保溯源标记所说的“这份源码已无未使用的导入”属实，
+        # 也能避免因一次清理只做了一半，
+        # 就对同一笔记本两次套用这条免于重新执行的规则。
         return False, []
     before = code_cells_only(_comparable(fixed_old, blank_alts=False))
     after = code_cells_only(_comparable(fixed_new, blank_alts=False))
@@ -3130,8 +3130,8 @@ def sync_alt(nb_path: Path) -> str:
             "The file has been left as jupytext wrote it; restore it with `git checkout`."
         )
 
-    # 在 jupytext 刚写入的文件中重新确定计划要修改的目标，因为计划中保存的对象
-    # from the notebook as it was read, and writing into those would be discarded.
+    # 在 jupytext 刚写出的文件中重新定位计划要修改的对象。计划中保存的是最初读取笔记本时取得的对象，
+    # 写入这些旧对象的改动会丢失。
     written = 0
     position = 0
     for cell in updated.get("cells", []):

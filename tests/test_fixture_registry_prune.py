@@ -339,7 +339,7 @@ def _run_dir(case_dir, subdir: str, name: str):
 
 def test_pruning_removes_the_directories_its_rows_named_and_any_no_row_names(case_dir):
     # 中文说明
-    # 一行记录被清理后，其目录却留了下来，导致 `register_training_run` 在下一次生成时拒绝相同的规格哈希值（“不可变训练规格产物冲突”）。因此，cme_futures 夹具在 2026-12-02 生成时停在了 06_linear。
+    # 一条记录被清理后，其目录仍留在磁盘上，导致 `register_training_run` 在下一次生成时拒绝相同的规格哈希值，并报错“immutable training spec artifact conflict”（不可变训练规格产物冲突）。这使 cme_futures 夹具在 2026-12-02 生成时停在了 06_linear。
     """A pruned row's directory, left behind, made `register_training_run` refuse the next
     generation's identical spec hash ("immutable training spec artifact conflict"), which
     stopped the cme_futures fixture at 06_linear on 2026-12-02."""

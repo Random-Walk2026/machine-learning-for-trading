@@ -65,7 +65,7 @@ from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, show_with_alt
 
 # %% tags=["parameters"]
-# 0 = full ETF universe.
+# 0 = 使用完整的 ETF 投资标的池。
 MAX_SYMBOLS = 0
 N_EPOCHS = 200
 SEQ_LEN = 63  # 回看约 3 个月，与第 11 本笔记本一致。

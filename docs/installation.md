@@ -101,7 +101,7 @@ fatal error: Python.h: No such file or directory
 > 那才是本项目经过测试的安装路径。
 
 > **macOS：安装方式取决于芯片类型。** 在 **Apple Silicon** 上请使用本地 `uv`
-> 环境。和 Linux 一样，它借助 Xcode 命令行工具进行原生构建。在这些机器上，只有两类任务值得加装 Docker：
+> 环境。它借助 Xcode 命令行工具进行原生构建。在这些机器上，只有两类任务值得加装 Docker：
 > 十二本没有 arm64 构建的 `ml4t-py312` 笔记本，以及第
 > 2 章使用容器数据库的基准测试。在
 > **Intel Mac** 上，Docker 是唯一选择。PyTorch 已经停止为 macOS x86_64 发布
@@ -303,7 +303,7 @@ Windows 上的 Docker Desktop 在 WSL2 内运行引擎。Docker Desktop 启动�
    ```
    该命令会**弹出对话框**并立即返回终端提示符，下载仍在后台继续。点击 *Install（安装）*、接受许可协议，并**等待对话框显示完成**，一般需要数分钟。如果提前做后续步骤，机器仍没有编译器，`uv sync` 会因 `error: command 'c++' failed` 中止。待 `xcode-select -p` 打印 `/Library/Developer/CommandLineTools` 后再继续。
 
-2. **安装 Homebrew**：如果 `brew --version` 尚未输出对应路径，请先安装。新装 macOS 没有 Homebrew，下文的 `brew install` 需要它：
+2. **安装 Homebrew**：如果 `brew --version` 没有显示版本号，请先安装 Homebrew。新装 macOS 没有 Homebrew，下文的 `brew install` 需要它：
    ```bash
    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
    eval "$(/opt/homebrew/bin/brew shellenv)"   # Intel 芯片使用 /usr/local/bin/brew
@@ -435,30 +435,26 @@ docker compose --profile benchmark down
 
 ## 特定笔记本所用的 Py312 镜像
 
-少数笔记本需要只支持 Python 3.12、在 Python 3.14 上不可用的库：
+少数笔记本需要在 Python 3.12 上可用、在 Python 3.14 上不可用的库：
 
 | 笔记本 | 库 | 章节 |
 | ---------- | --------- | --------- |
-| `01_timegan`,
-`03_sigcwgan_signatures`,
-`07_dp_gan` | signatory，以及 torch 在 Python 3.14 上的 CUDA 问题 | 第 05 章 |
+| `01_timegan`, `03_sigcwgan_signatures`, `07_dp_gan` | signatory，以及 torch 在 Python 3.14 上的 CUDA 问题 | 第 05 章 |
 | `06_path_signatures` | signatory、esig | 第 09 章 |
-| `01_word2vec`,
-`02_asset_embeddings`,
-`03_sentiment_evolution` | gensim | 第 10 章 |
+| `01_word2vec`, `02_asset_embeddings`, `03_sentiment_evolution` | gensim | 第 10 章 |
 | `10_shap_nlp_sentiment` | torch 的 CUDA 问题与 shap | 第 12 章 |
 | `06_conditional_autoencoder` | torch 的 CUDA 问题与 shap | 第 14 章 |
 | `06_fed_announcement_bsts` | tfcausalimpact（TFP BSTS） | 第 15 章 |
 
 ```bash
-# 在 x86（Linux、Windows WSL2、Intel Mac）上，直接按原样运行。在 Apple Silicon 上，
-# 请在每条命令前加 DOCKER_DEFAULT_PLATFORM=linux/amd64，见下文。
+# On x86 (Linux, Windows WSL2, Intel Mac) run these as they stand. On Apple Silicon
+# prefix each with DOCKER_DEFAULT_PLATFORM=linux/amd64, see below.
 docker compose --profile py312 pull py312
 docker compose --profile py312 run --rm py312 python 09_model_based_features/06_path_signatures.py
 docker compose --profile py312 run --rm py312 \
   /opt/bsts/bin/python 15_causal_estimation/06_fed_announcement_bsts.py
 
-# 对六本带 GPU 标记的笔记本，若机器装有 NVIDIA GPU，可使用：
+# The six GPU-tagged notebooks, on a machine with an NVIDIA GPU:
 docker compose --profile py312-gpu run --rm py312-gpu \
   python 05_synthetic_data/03_sigcwgan_signatures.py
 ```
@@ -600,7 +596,7 @@ Docker 能保证运行环境一致，因此是推荐方案。如果希望使用�
 
 <a id="setup"></a>
 
-### 交易设置
+### 安装并配置本地 uv 环境
 
 ```bash
 # 安装 uv 时请使用此安装程序，勿使用 `pip install uv`。许多当前系统要么

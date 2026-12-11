@@ -71,7 +71,7 @@ SKIP = "\033[93mSKIP\033[0m"
 BOLD = "\033[1m"
 RESET = "\033[0m"
 
-results: list[tuple[str, str, str, str]] = []  # (类别, 名称, 状态, 详情)
+results: list[tuple[str, str, str, str]] = []  # (category, name, status, detail)，依次表示类别、名称、状态、详情。
 
 
 def _version(mod: object) -> str:
@@ -734,7 +734,8 @@ def print_summary():
         print(f"     {len(optional_fails)} optional packages not installed (Docker-only extras).")
         # 显示文字：常规使用无需这些包。如需安装，请运行：
         print("     These are not needed for standard usage — install with:")
-        # 显示文字：安装可选依赖的命令：uv sync --extra db-benchmark --extra bayesian --extra agents --extra mlops
+        # 显示文字：安装这些可选依赖可运行以下命令：
+        # uv sync --extra db-benchmark --extra bayesian --extra agents --extra mlops
         print("       uv sync --extra db-benchmark --extra bayesian --extra agents --extra mlops")
     else:
         # 显示文字：`{BOLD}``{FAIL}`  `{len(required_fails)}` 个必需包未通过检查：`{RESET}`

@@ -150,7 +150,7 @@ def roll_spread(close: pl.Series | pl.Expr, window: int = 20) -> pl.Series | pl.
         window
     )
 
-    # Spread = 2 * sqrt(-cov) where cov < 0, else 0
+    # 当 cov < 0 时，价差 = 2 * sqrt(-cov)；其他情况下价差为 0
     neg_cov = (-cov).clip(lower_bound=0)
     return 2 * neg_cov.sqrt()
 

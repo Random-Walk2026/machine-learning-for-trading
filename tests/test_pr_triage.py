@@ -74,7 +74,7 @@ def test_an_ipynb_without_its_py_is_flagged_as_a_hand_edit() -> None:
     ]
     assert found and found[0]["level"] == "block"
     assert "13_regime_as_feature.ipynb" in found[0]["text"]
-    # 成对提交文件时不得提示问题，否则每次修复笔记本都会触发这项检查。
+    # 在这个配对用例中，这项检查不应报出问题，否则每次修复笔记本都会触发它。
     assert "ipynb-without-py" not in ids(COMPLIANT_FILES, COMPLIANT_BODY)
 
 

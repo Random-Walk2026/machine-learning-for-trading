@@ -76,7 +76,7 @@ from utils.style import COLORS, ml4t_diverging, ml4t_palette, show_plotly_with_a
 
 # %% tags=["parameters"]
 # 生产配置的默认值；在持续集成测试中由 Papermill 覆盖
-MAX_SYMBOLS = 0  # 0 = all
+MAX_SYMBOLS = 0  # 0 表示全部
 START_DATE = "2016-01-01"
 END_DATE = "2024-01-01"
 SELECTION_END = "2021-12-31"

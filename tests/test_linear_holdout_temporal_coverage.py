@@ -107,11 +107,9 @@ def test_an_artifact_that_stops_before_the_holdout_window_is_refused() -> None:
 
 def test_the_refusal_does_not_tell_a_reader_to_regenerate_stage_04() -> None:
     # 中文说明
-    # 旧提示要求在锁定前先于阶段 04 生成留出折。
+    # 旧提示要求在阶段 04 中生成留出折，然后再锁定。
     #
-    # 这恰恰是此处不该采取的操作：它会改变当初进行选择时所依据的摘要值，
-    # 换来的却只是一项本检查根本不会读取的声明。拒绝继续时，如果建议的补救措施
-    # 本身就会引入缺陷，还不如只报告拒绝。
+    # 这恰恰是此处不该采取的操作：它会改变当初进行选择时所依据的摘要值，换来的却只是一项本检查根本不会读取的声明。如果拒绝继续时给出的补救建议本身就会引入缺陷，还不如只报告拒绝。
     """The old message said to generate the holdout fold in stage 04 before locking.
 
     That is the one action that is wrong here: it moves a digest the

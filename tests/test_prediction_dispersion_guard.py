@@ -1,3 +1,10 @@
+# 中文说明
+# 预测离散度检查及其适用的运行层级。
+#
+# `_validate_prediction_dispersion` 原先没有独立测试，唯一的调用方是
+# `register_prediction_set`，因此只有运行笔记本时才会检验这个上限。
+# 于是，一个用生产环境中已收敛的拟合结果校准的阈值，
+# 也被用来判定一个只执行两步优化的测试夹具是否通过。
 """The prediction dispersion guard, and what tier it applies at.
 
 `_validate_prediction_dispersion` had no test of its own: its only caller was
@@ -22,6 +29,8 @@ from case_studies.utils.registry.registration import (
 
 
 def _predictions(score_std: float, target_std: float, n: int = 400, folds: int = 2):
+    # 中文说明
+    # 生成两折数据，每折的评分和目标值分别采用指定的离散度。
     """Two folds whose score and target dispersions are the ones asked for."""
     import numpy as np
 
@@ -51,6 +60,8 @@ class TestDispersionBound:
             _validate_prediction_dispersion(_predictions(score_std=5.0, target_std=0.002))
 
     def test_refusing_is_the_default(self):
+        # 中文说明
+        # 任何调用方都不能通过省略参数进入允许放行的分支。
         """No caller may reach the permissive branch by omitting the argument."""
         with pytest.raises(ValueError, match="diverged fold"):
             _validate_prediction_dispersion(
@@ -76,6 +87,8 @@ class TestReducedRun:
         assert "dispersion" not in caplog.text
 
     def test_a_non_finite_score_is_refused_on_a_reduced_run_too(self):
+        # 中文说明
+        # 评分的尺度取决于拟合进行到了哪一步。NaN 评分与拟合进度无关。
         """Scale depends on how far a fit got. A NaN score does not."""
         frame = _predictions(score_std=0.02, target_std=0.01)
         broken = frame.with_columns(
@@ -89,6 +102,8 @@ class TestReducedRun:
 
 
 class TestSamplingReduced:
+    # 中文说明
+    # 五个模型族在不缩减采样时采用的配置形式，取自各模型族写入的规格。
     """The five family no-op shapes, read off the specs each family writes."""
 
     @pytest.mark.parametrize(

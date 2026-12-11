@@ -173,7 +173,7 @@ def _cap_weights(
     if max_weight >= 1.0:
         return df
 
-    for _ in range(20):  # 限制迭代次数，防止不收敛
+    for _ in range(20):  # 防止迭代在未收敛时无限继续
         over = df.filter(pl.col("weight").abs() > max_weight + 1e-9)
         if over.is_empty():
             break

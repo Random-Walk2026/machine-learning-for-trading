@@ -127,7 +127,7 @@ def _first_party_names(root: Path) -> set[str]:
     # 中文说明
     # 扫描目录树，自动识别项目自身的模块名。
     #
-    # 如果 ``root`` 下存在 ``{name}.py`` 文件，或有包目录包含 ``{name}/__init__.py``，
+    # 如果 ``root`` 下存在 ``{name}.py`` 文件，或存在路径为 ``{name}/__init__.py`` 的包初始化文件，
     # 则相应名称属于项目自身的模块（扫描时遵循 SKIP_DIRS）。
     """Auto-detect first-party module names by scanning the tree.
 

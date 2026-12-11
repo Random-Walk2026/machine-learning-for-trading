@@ -1,3 +1,18 @@
+# 中文说明
+# 发布数值时，发布者必须说明计算该数值时使用的数据范围。
+#
+# ``populate_paired_metrics`` 和 ``compute_and_register`` 各写入一张表，
+# 策略分析笔记本会将表中的数据作为自身的结果输出。这两个函数有三个关键字参数，
+# 决定了这些数值涵盖登记库中的哪些行：
+#
+# * ``prediction_hashes`` — 案例研究仍然认可的预测总体，
+# * ``carrier`` — 案例研究报告的策略谱系，而非按原始夏普比率重新排名后选出的谱系，
+# * ``replace_all`` — 本次写入的是完整快照，还是在现有内容上追加数据。
+#
+# 过去每个参数都是可选的，默认取最大范围，因此省略参数也能通过类型检查、
+# 正常运行并得出看似合理的数值。但只要登记库含有笔记本未报告的内容，
+# 这些数值就会出错。下面的测试调用这两个生成结果的函数，
+# 并断言未声明范围的调用根本无法执行。
 """What a published number is computed over has to be stated by its publisher.
 
 ``populate_paired_metrics`` and ``compute_and_register`` each write a table that a
@@ -24,6 +39,8 @@ from case_studies.utils.uncertainty import STAGE_SEQUENCE
 
 
 class _Explorer:
+    # 中文说明
+    # ``BacktestExplorer`` 的最简替身，用于记录每次查询指定的范围。
     """Minimal ``BacktestExplorer`` stand-in that records the scope it was queried under."""
 
     def __init__(self) -> None:
@@ -57,6 +74,8 @@ class _Explorer:
 
 @pytest.fixture
 def offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 中文说明
+    # 让生成结果的函数不访问真实登记库；此处验证的是调用方式，而非计算结果。
     """Keep the producer off the real registry; this is about the call, not the numbers."""
     monkeypatch.setattr(paired_metrics, "_populate_pair", lambda *a, **k: {"kind": a[3]})
     monkeypatch.setattr(paired_metrics, "_aligned_returns", lambda cs, h: None)
@@ -68,6 +87,12 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_the_paired_producer_will_not_run_without_a_stated_scope(offline: None) -> None:
+    # 中文说明
+    # 三个参数全部省略时，调用必须失败，不能退回到使用整个登记库。
+    #
+    # 修复前，这次调用会返回完整的配对记录列表：每个范围参数都默认取最大范围，
+    # 因此笔记本只要漏掉一个参数，发布的数值就会把它未报告的行也纳入计算，
+    # 而且没有任何地方会指出这一点。
     """Omitting all three has to fail, not fall back to the whole registry.
 
     Pre-fix this call returned a full list of pair rows: every scope argument defaulted
@@ -85,6 +110,12 @@ def test_the_paired_producer_will_not_run_without_a_stated_scope(offline: None) 
 
 
 def test_the_cohort_producer_will_not_run_without_a_stated_scope() -> None:
+    # 中文说明
+    # ``compute_and_register`` 根据给定总体计算 K，因此必须向它提供一个总体。
+    #
+    # 修复前，此调用会返回一个计数字典，其中的计数涵盖登记库中的所有预测集，
+    # 包括已退役的各代预测集。笔记本在计数下方输出的折减夏普比率，
+    # 因此也针对案例研究从未报告过的试验作了调整。
     """``compute_and_register`` computes K over its population, so it must be given one.
 
     Pre-fix this returned a populated count dict computed over every prediction set in
@@ -98,6 +129,12 @@ def test_the_cohort_producer_will_not_run_without_a_stated_scope() -> None:
 
 
 def test_the_whole_registry_is_reachable_only_by_naming_it(offline: None) -> None:
+    # 中文说明
+    # 哨兵值不能只是给原来的默认值换个名字：它必须传递到查询环节，让查询读取整个登记库。
+    #
+    # 此测试验证了上述两个测试的前提。如果明确请求整个登记库却不能像以前一样
+    # 读到全部记录，那么将参数改为必填就会改变现有调用方实际计算的内容，
+    # 而不只是改变它们声明范围的方式。
     """The sentinel is not a rename of the default: it has to reach the query as the wide read.
 
     Guards the premise of the two tests above. If asking for the whole registry did not
@@ -133,6 +170,8 @@ def test_the_whole_registry_is_reachable_only_by_naming_it(offline: None) -> Non
 
 @pytest.mark.parametrize("omitted", ["prediction_hashes", "carrier", "replace_all"])
 def test_each_scope_is_required_on_its_own(offline: None, omitted: str) -> None:
+    # 中文说明
+    # 即使已指定三个参数中的两个，第三个仍不可省略。
     """Naming two of the three does not excuse the third."""
     from case_studies.utils.uncertainty import ENTIRE_REGISTRY, NO_CARRIER
 

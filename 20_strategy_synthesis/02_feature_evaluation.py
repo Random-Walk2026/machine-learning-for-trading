@@ -44,7 +44,7 @@ from utils.paths import REPO_ROOT, get_chapter_dir
 from utils.style import COLORS, show_with_alt
 
 # %% tags=["parameters"]
-MAX_CASE_STUDIES = 0  # 0 = all available
+MAX_CASE_STUDIES = 0  # 0 表示全部可用的
 # 用于与筛选记录中的 `fdr_p` 比较的 Benjamini-Hochberg 显著性水平。记录中保存的是校正后的 p 值，而非显著性标记，因此在这里设定阈值，并只应用一次。
 FDR_ALPHA = 0.05
 

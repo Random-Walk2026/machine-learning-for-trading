@@ -83,7 +83,7 @@ def test_crypto_preview_then_canonical_workspace_isolates_symlinked_inputs(
     (case_root / "config").mkdir()
     (case_root / "config" / "setup.yaml").write_text("evaluation: {}\n")
     (release / "case_studies" / "config").mkdir()
-    # 通过环境变量指定发布根目录。现在 `research_workflow.open_study` 不再显式传入模块的 REPO_ROOT，所有调用方按同样顺序解析：先用显式参数，其次 ML4T_RELEASE_ROOT，再其次 REPO_ROOT。测试框架因此可使用模拟检出目录的树，而不会沿工作树的符号链接进入 ~/ml4t/artifacts。
+    # 测试框架通过环境变量指定发布根目录，无须临时改写模块的 REPO_ROOT。`research_workflow.open_study` 不再传入发布根目录参数，因此所有调用方都按相同的顺序确定根目录：优先使用显式参数，其次使用 ML4T_RELEASE_ROOT，最后使用 REPO_ROOT。这样，测试框架可以让一次运行使用具有检出目录结构的目录树，避免沿工作树中的符号链接访问 ~/ml4t/artifacts。
     monkeypatch.setenv("ML4T_RELEASE_ROOT", str(release))
 
     workspace = tmp_path / "workspace"
@@ -246,7 +246,7 @@ def test_crypto_official_population_declares_gpu_and_imbalance_treatment(
 
 def test_crypto_official_population_equals_the_union_of_the_model_notebooks(tmp_path) -> None:
     # 中文说明
-    # 声明与实际产物应一一对应，不能有声明但无人生成，或生成但未声明。
+    # 声明的每一项都必须有笔记本生成，笔记本生成的每一项也都必须有相应声明。
     """Nothing may be declared that no notebook produces, or produced that nothing declares."""
     from case_studies.crypto_perps_funding import research_workflow as rw
 
@@ -896,9 +896,9 @@ def test_neither_half_declared_still_registers_a_row(tmp_path: Path) -> None:
 
 def test_open_study_says_it_read_inputs_in_place(tmp_path: Path, capsys) -> None:
     # 中文说明
-    # `open_study` 可走两条路径，过去没有说明实际选了哪条。
+    # `open_study` 会走两条分支中的一条，过去没有记录实际走了哪一条。
     #
-    # 维护者工作树将生成目录链接到共享产物，所以原地读取输入；CI 检出使用真实目录，改用工作区。决定分支的是检出目录的形状，并非调用者，所以同一本笔记本在两处读取不同的输入，日志却可能没有区分。
+    # 维护者工作树通过符号链接将生成目录指向共享产物，因此会就地读取输入。CI 检出目录使用普通目录，因此会采用工作区。所走的分支取决于检出目录的结构，调用方无法选择。于是，同一本笔记本在两种环境下报告的输入不同，日志中却没有任何信息能区分这两种情况。
     """`open_study` takes one of two branches and used to say nothing about which.
 
     A maintainer worktree symlinks its generated directories to shared artifacts, so it reads
@@ -953,13 +953,13 @@ def test_a_second_study_previewing_into_one_workspace_repoints_the_input_links(
     tmp_path: Path,
 ) -> None:
     # 中文说明
-    # 两个研究对象先后使用同一工作区时，第二个不能继承第一个的输入。
+    # 两个研究对象依次使用同一工作区时，第二个不得继承第一个的输入。
     #
-    # `activate` 将 `labels`、`features` 链接到 `<workspace>/.preview/<case>/`，使预览读取真实输入，只向工作区写。链接应属于当前激活的研究对象。第二个对象若输入目录不同，激活时必须更新链接，否则会在新研究的名下读取上个研究的标签。
+    # `activate` 将 `labels` 和 `features` 链接到 `<workspace>/.preview/<case>/`，使预览能够读取真实输入，同时只向工作区写入。链接应指向当前激活的研究对象的输入。当输入目录不同的第二个研究对象在同一工作区激活时，链接必须随之更新。保留旧链接比直接报错更糟，因为预览会以当前研究的名义读取上一个研究的标签。
     #
-    # 这是曾发布过的问题。`_ensure_input_link` 发现链接指向另一处时就拒绝，而再往下十行的 `_ensure_config_link` 却会修复 `config` 的同一问题。两者应采用修复链接的做法。
+    # 这个问题曾随版本发布。`_ensure_input_link` 遇到指向其他位置的链接就会拒绝继续，而在它下面十行，`_ensure_config_link` 遇到 `config` 的同一问题却会修复链接。两个函数对同一种情况采取了不同做法，其中拒绝继续的做法是错的。
     #
-    # CI 中从未暴露这个问题，因为普通克隆的生成目录为普通目录，所有研究对象都走相同分支，解析相同输入。只有维护者工作树将 `labels`、`features` 和 `run_log` 链接到共享数据，才会触及两个研究对象不一致的路径。失败还依赖顺序：某笔记本单独运行成功，却可能在同会话运行前一本之后失败。
+    # 这个问题从未在 CI 中暴露，其原因值得记住。普通克隆中的生成目录都是普通目录，因此所有研究对象都走同一分支，解析到相同的输入。只有在维护者工作树中，`labels`、`features` 和 `run_log` 才是指向共享数据的符号链接，两个研究对象才会走到输入不同的分支。在这种环境下，故障取决于运行顺序：笔记本单独运行会通过，在同一会话中接着前一本运行就会失败。
     """Two studies, one workspace, in sequence: the second must not inherit the first's inputs.
 
     `activate` links `labels` and `features` into `<workspace>/.preview/<case>/` so a preview
@@ -1168,9 +1168,9 @@ def test_the_environment_names_the_release_root_a_study_reads(tmp_path: Path, mo
 
 def test_a_named_release_root_still_wins_over_the_environment(tmp_path: Path, monkeypatch) -> None:
     # 中文说明
-    # 否则即使调用方已指定自己的根目录，环境变量也会悄然将它重定向。
+    # 否则，即使调用方已经指定了自己的根目录，该环境变量也会在没有提示的情况下将它重定向到别处。
     #
-    # 过去显式传入 `release_root=REPO_ROOT` 的每个 research_workflow 如今依赖默认解析，因此必须检验优先级。
+    # 过去显式传入 `release_root=REPO_ROOT` 的各个 research_workflow 现在都依赖默认解析，因此必须明确写出根目录的优先顺序，不能只靠默认假设。
     """Otherwise the variable would silently redirect a caller that named its own root.
 
     Every research_workflow that used to pass `release_root=REPO_ROOT` explicitly now
@@ -1219,11 +1219,11 @@ def test_a_bare_label_read_keeps_the_tier_the_study_was_opened_at(
     tmp_path: Path, monkeypatch
 ) -> None:
     # 中文说明
-    # `labels.get(name)` 不得把研究对象重新按正式层激活。
+    # `labels.get(name)` 不得在正式执行层级重新激活研究对象。
     #
-    # `LabelCatalog.get` 过去将 `execution_tier` 默认设为 CANONICAL 并传给 `Study.activate`。未显式给出层级的调用会悄然撤销笔记本在 `open_study` 中所作的预览激活。正式激活绕过 `.preview` 路径，也不会将 `labels/` 和 `features/` 链到预览案例目录，最终尝试在无人写入的 `<workspace>/<case_study>/labels/<name>.parquet` 寻找标签，误报文件缺失。
+    # `LabelCatalog.get` 过去将 `execution_tier` 默认为 CANONICAL，并将其直接传给 `Study.activate`。这样一来，调用方只要没有指定层级，就会在没有提示的情况下撤销笔记本调用 `open_study` 时完成的预览激活。按正式层级激活会跳过 `.preview` 这一段路径，也不会将 `labels/` 和 `features/` 链接到预览案例目录。结果，标签被解析到没有任何程序会写入的 `<workspace>/<case_study>/labels/<name>.parquet`，运行随即中止，误报所需产物缺失。
     #
-    # 应断言实际解析路径，因为返回的引用在两种情形下相同，而原问题出在路径上。
+    # 测试对实际解析出的路径作断言，因为两种情况下返回的引用都相同，出错的是路径。
     """`labels.get(name)` must not re-activate the study at canonical.
 
     `LabelCatalog.get` used to default `execution_tier` to CANONICAL and pass it straight to

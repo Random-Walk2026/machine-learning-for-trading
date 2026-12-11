@@ -172,11 +172,9 @@ def test_a_tiny_frozen_share_does_not_read_as_zero():
 @pytest.mark.parametrize(("column", "keyword", "metric"), DRAW_COLUMNS)
 class TestBothDrawColumnsSurviveTheRegistry:
     # 中文说明
-    # 现在也对 t 统计量列断言 `placebo_effects` 已具备的三项性质。
+    # 原先针对 `placebo_effects` 检验的三项性质，现在也要用断言逐一检验 t 统计量列是否具备。
     #
-    # `refutation_placebo_t_json` 是随反驳检验本身一起添加的，但这三项性质当时一项也没有得到验证：
-    # 新增的测试文件只检验了内存中的反驳检验结果字典，到注册表边界就停了下来，
-    # 而设置这一列正是为了让结果能够跨过这道边界。
+    # `refutation_placebo_t_json` 随反驳检验一同引入，当时三项性质一项也不具备。新增的测试文件只检验了内存中的反驳检验结果字典，到了注册表边界就停了下来，而设置这一列正是为了让结果能够跨过这道边界。
     """The three properties `placebo_effects` had, now asserted for the t-statistic column too.
 
     `refutation_placebo_t_json` was added with the refutation itself and had none of them:

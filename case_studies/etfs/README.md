@@ -30,13 +30,13 @@
 | 标签 | [`02_labels`](02_labels.ipynb) | 第 7 章 | 构造 21 天和 5 天远期收益率，按标签窗口的结束时点封存样本。各折由 `setup.yaml` 和标签时间轴推导，不在此处写入 | `labels/fwd_ret_21d.parquet`、`labels/fwd_ret_5d.parquet`，每份文件配有一个 `.digest.json` 文件 |
 | 金融特征 | [`03_financial_features`](03_financial_features.ipynb) | 第 8 章 | 动量、波动率和跨资产排名特征 | `features/financial.parquet` |
 | 时序特征 | [`04_model_based_features`](04_model_based_features.ipynb) | 第 9 章 | 从向前滚动拟合中提取 ARIMA、隐马尔可夫模型（HMM）和频谱特征 | `features/model_based.parquet` |
-| 评估 | [`05_evaluation`](05_evaluation.ipynb) | 第 7-9 章 | 对构造出的全部特征，检验各特征与标签之间的信息系数（IC） | `evaluation/triage_ledger.parquet`、`evaluation/ic_timeseries.parquet` |
+| 评估 | [`05_evaluation`](05_evaluation.ipynb) | 第 7–9 章 | 对构造出的全部特征，检验各特征与标签之间的信息系数（IC） | `evaluation/triage_ledger.parquet`、`evaluation/ic_timeseries.parquet` |
 | 线性模型 | [`06_linear`](06_linear.ipynb) | 第 11 章 | 使用岭回归、LASSO 和弹性网络建立跨资产动量的比较基准 | 训练运行与预测集存入 `run_log/registry.db`；系数在 `run_log/training/{hash}/` 下，评分在 `run_log/predictions/{hash}/` 下 |
 | 梯度提升机（GBM） | [`07_gbm`](07_gbm.ipynb) | 第 12 章 | 使用 LightGBM 与 Optuna 检验非线性交互作用 | 训练运行与预测集；提升模型、`learning_curves.parquet` 和 `fold_metrics.parquet` 保存在 `run_log/training/{hash}/` 下 |
 | 表格深度学习 | [`08_tabular_dl`](08_tabular_dl.ipynb) | 第 12 章 | 采用秩 1 适配器的 TabM 多层感知机集成 | 训练运行与预测集；检查点保存在 `run_log/training/tabular_dl/` 下 |
-| LSTM | [`09_dl_lstm`](09_dl_lstm.ipynb) | 第 13 章 | 在 ETF 收益的连续时间窗口上施加时序门控 | 训练运行与预测集；检查点保存在 `run_log/training/deep_learning/` 下 |
+| LSTM | [`09_dl_lstm`](09_dl_lstm.ipynb) | 第 13 章 | 在 ETF 收益序列窗口上施加时序门控 | 训练运行与预测集；检查点保存在 `run_log/training/deep_learning/` 下 |
 | TSMixer | [`10_dl_tsmixer`](10_dl_tsmixer.ipynb) | 第 13 章 | 沿时间维和特征维混合信息，以识别不同资产的领先–滞后关系 | 训练运行与预测集；检查点保存在 `run_log/training/deep_learning/` 下 |
-| NLinear | [`10a_dl_nlinear`](10a_dl_nlinear.ipynb) | 第 13 章 | 可称为序列模型的最简基准：没有门控、递归或混合层。上面两种较复杂的模型都应当与它比较 | 训练运行与预测集；检查点保存在 `run_log/training/deep_learning/` 下 |
+| NLinear | [`10a_dl_nlinear`](10a_dl_nlinear.ipynb) | 第 13 章 | 最简单的序列模型，没有门控、循环结构或混合层。它是上面两种模型在表现上需要超越的基准 | 训练运行与预测集；检查点保存在 `run_log/training/deep_learning/` 下 |
 | 潜在因子（索引） | [`11_latent_factors`](11_latent_factors.ipynb) | 第 14 章 | 下列五本潜在因子笔记本的索引；打印它们登记的最佳 IC | 仅读取登记库，无写入 |
 | PCA | [`11a_pca`](11a_pca.ipynb) | 第 14 章 | 用主成分作为这组方法中采用稳定标识符的比较基准 | 训练运行与预测集 |
 | IPCA | [`11b_ipca`](11b_ipca.ipynb) | 第 14 章 | 使用工具变量主成分分析，由资产特征决定因子载荷 | 训练运行与预测集 |
@@ -44,10 +44,10 @@
 | 随机折现因子（SDF） | [`11d_stochastic_discount_factor`](11d_stochastic_discount_factor.ipynb) | 第 14 章 | 以横截面资产定价为目标估计因子，构建随机折现因子 | 训练运行与预测集 |
 | 监督式自编码器 | [`11e_supervised_autoencoder`](11e_supervised_autoencoder.ipynb) | 第 14 章 | 以收益率标签作为训练目标，而非重构输入 | 训练运行与预测集 |
 | 因果双重机器学习 | [`12_causal_dml`](12_causal_dml.ipynb) | 第 15 章 | 动量会导致未来 ETF 收益发生变化，还是仅仅反映了混杂因素？ | 在登记库的 `causal_runs` 中新增一行 |
-| 模型分析 | [`13_model_analysis`](13_model_analysis.ipynb) | 第 11-15 章 | 比较不同模型家族的 IC，检验结果对检查点选择的敏感性，以及各折结果的稳定性 | 仅读取登记库，无写入 |
+| 模型分析 | [`13_model_analysis`](13_model_analysis.ipynb) | 第 11–15 章 | 比较不同模型家族的 IC，检验结果对检查点选择的敏感性，以及各折结果的稳定性 | 仅读取登记库，无写入 |
 | 回测 | [`14_backtest`](14_backtest.ipynb) | 第 16 章 | 模拟策略，以等权配置作为证伪检验的比较基准 | 每组预测与入场方案的组合各有一次回测。`daily_returns.parquet`、`weights.parquet`、`trades.parquet`、`fills.parquet`、`equity.parquet`、`portfolio_state.parquet` 和 `spec.json` 保存在 `run_log/backtest/{hash}/` 下 |
 | 投资组合 | [`15_portfolio_management`](15_portfolio_management.ipynb) | 第 17 章 | 按评分加权、风险平价、波动率倒数加权、均值–方差优化（MVO）、层次风险平价（HRP）及保形加权配置 | 每种配置方法各有一次回测，产物目录结构同上 |
-| 风险管理 | [`16_risk_management`](16_risk_management.ipynb) | 第 19 章 | 依据样本内最大不利变动（MAE）的分布，校准持仓层面的固定止损、移动止损和按持有时间退出规则 | 每种叠加风控方案各有一次回测，产物目录结构同上 |
+| 风险管理 | [`16_risk_management`](16_risk_management.ipynb) | 第 19 章 | 依据样本内最大不利变动（MAE）的分布，校准持仓层面的止损、移动止损和按持有时间退出规则 | 每种叠加风控方案各有一次回测，产物目录结构同上 |
 | 交易成本 | [`17_costs`](17_costs.ipynb) | 第 18 章 | 估计交易成本如何影响动量策略的优势 | 每个成本水平各有一次回测，产物目录结构同上 |
 | 留出集预测 | [`18_holdout_predictions`](18_holdout_predictions.ipynb) | 第 20 章 | 仅使用留出窗口开始前的历史数据重新拟合选中的配置 | 在 `split='holdout'` 条件下，`training_runs` 和 `prediction_sets` 中各写入一行 |
 | 留出集回测 | [`19_holdout_backtest`](19_holdout_backtest.ipynb) | 第 20 章 | 按已经确定的仓位、叠加风控和成本参数，模拟交易留出集上的预测 | 在 `stage='holdout'` 条件下，`backtest_runs` 中写入一行 |
@@ -91,17 +91,17 @@ uv run python case_studies/etfs/20_strategy_analysis.py
 
 ## 研究结果
 
-这份 README 说明案例是怎样搭建的。每当整个案例重新计算，结果登记库也会重建，把数值抄到正文里只能保证它在下次重建之前准确。因此，这里不重复列出结果。
+这份 README 说明案例是怎样搭建的。这里不重复列出研究结果：每次重新计算案例时，登记库都会重建，抄入正文的数值只在下一次重建前有效。
 
-[`20_strategy_analysis`](20_strategy_analysis.ipynb) 会重新读取登记库，报告选中的配置，并给出支持这项选择的区间估计。要追溯结果，请查看这本笔记本和它所读取的登记库。
+[`20_strategy_analysis`](20_strategy_analysis.ipynb) 读取登记库，报告入选配置及其表现的区间估计。结果可追溯到这本笔记本及其读取的登记库。
 
-如果只想阅读研究结果，可以直接下载已发布的数据包，其中包含登记库及其对应的研究产物，无需训练模型：
+要在无需训练模型的情况下查看结果，可下载已发布的数据包，其中包含登记库及其对应的研究产物：
 
 ```bash
 uv run python scripts/download_artifacts.py --cs etfs
 ```
 
-目前发布的两个数据包分别属于两代独立的构建。`v3.1.0-artifacts` 是当前版本，也是上面那条命令下载的版本。`v3.0.0-artifacts` 保存的是最初发布的结果。3.1 版重建时，所有按内容寻址的对象都重新计算了哈希值，因此一个数据包里的哈希值无法用于在另一个包中查找对象。
+已发布的两个数据包分别属于两代独立构建。`v3.1.0-artifacts` 是当前版本，也是上述命令下载的版本。`v3.0.0-artifacts` 保存首次发布的结果。3.1 版重建时，所有按内容寻址的对象都换用了新的哈希值，因此在一个数据包中取得的哈希值无法在另一个包中定位对象。
 
 <a id="run-log"></a>
 

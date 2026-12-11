@@ -61,7 +61,7 @@ from utils.paths import REPO_ROOT, get_case_study_source_dir
 from utils.style import COLORS, add_message_title, ml4t_palette, show_with_alt
 
 # %% tags=["parameters"]
-# 0 = all symbols
+# 0 表示全部标的
 MAX_SYMBOLS = 0
 SOURCE_CHECK_DATE = "2026-07-21"
 

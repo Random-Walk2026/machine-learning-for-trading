@@ -13,6 +13,8 @@ DEFINITIONS = {"OrderState", "OrderEvent", "VALID_TRANSITIONS", "StateTransition
 
 
 def _load_state_machine():
+    # 中文说明
+    # 执行笔记本中的状态机定义，跳过数据处理和绘图单元格。
     """Execute the notebook's state-machine definitions, not its data or plotting cells."""
     module = ast.parse(NOTEBOOK.read_text(encoding="utf-8"))
     nodes = [
@@ -43,6 +45,10 @@ def _load_state_machine():
     ],
 )
 def test_a_fill_that_overtakes_its_confirmation_is_accepted(acknowledged, event, qty, expected):
+    # 中文说明
+    # 第 25.5 节：成交回报可能早于订单确认到达，状态机必须接受它。
+    #
+    # 如果状态转换表不允许从 PENDING_NEW 收到成交回报，或不允许从 NEW 收到部分成交回报，就会对经纪商发来的一条正常但顺序异常的消息抛出 ValueError。
     """Section 25.5: a fill may arrive before acknowledgment and must be accepted.
 
     A transition table without fill edges out of PENDING_NEW (or a partial-fill edge out of
@@ -58,6 +64,8 @@ def test_a_fill_that_overtakes_its_confirmation_is_accepted(acknowledged, event,
 
 
 def test_a_terminal_order_still_rejects_events():
+    # 中文说明
+    # 对照检查：扩充早期状态可接受的转换时，仍不得允许从 FILLED 转到其他状态。
     """Control: widening the early states must not open edges out of FILLED."""
     Order, _, OrderEvent = _load_state_machine()
     order = Order(id="T", symbol="SPY", side="buy", qty=100, order_type="market")

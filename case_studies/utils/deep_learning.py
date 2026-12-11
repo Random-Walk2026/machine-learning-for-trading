@@ -102,20 +102,8 @@ from case_studies.utils.preview_fields import (
 )
 
 SEQUENCE_RUNNER_VERSION = 1
-# 2：#767 (174154ad) 改变了序列模型族用于拟合的数据。过去，`np.nan_to_num(..., nan=0.0)`
-# 在 `_build_symbol_arrays` 中先于 `_compute_feature_stats` 执行，因此缺失的特征值
-# 会先被填为原始值零，参与均值和标准差的计算，再像真实观测值一样进行标准化。
-# 在 seoa 的 `garch_cond_vol` 上，缺失值因此落在均值以下 -1.64 个标准差的位置，比所有实测值都低，
-# 也使其他每个标的的归一化结果产生偏差。现在用训练集的特征均值
-# 填补缺失值。这一改动改变了设计矩阵，并非简单更名，因此版本 1 的运行与采用
-# 修正后填补方式的运行必须使用不同的训练标识。
-# 3：现在按面板的预期时段排列窗口，不再按标的自身的数据行顺序排列。因此，即使某个时段
-# 没有该标的的数据行，窗口中也会保留相应位置，并通过模型读取的两个通道描述其状态：
-# `__observed__` 和 `__periods_since_observation__`。窗口的入选条件也随之改变：
-# 有观测值的位置占比须达到 `min_observed_fraction`，且连续缺失长度不得超过
-# `max_consecutive_gap`，而以前要求每个位置都有观测值。窗口的内容和入选的窗口集合
-# 都变了，因此设计矩阵再次发生变化。直接调用 `run_dl_cv` 的代码
-# 通过 `sequence_identity_params` 注册，只能通过这个版本号识别所用策略。
+# 2：#767 (174154ad) 改变了序列模型族用于拟合的数据。过去，`np.nan_to_num(..., nan=0.0)` 在 `_build_symbol_arrays` 中先于 `_compute_feature_stats` 执行，因此缺失的特征值会先在原始尺度上被填为零，参与均值和标准差的计算，再像真实观测值一样被标准化。在 seoa 的 `garch_cond_vol` 特征上，这些填充值的标准化结果为 -1.64，低于所有实际观测值。这种处理也使其他每个标的的归一化结果产生偏差。现在用该特征在训练集上的均值填补缺失值。这一改动改变了设计矩阵，远超更名的影响，因此版本 1 的运行与采用修正后填补方式的运行必须使用不同的训练标识。
+# 3：现在按面板的预期时段排列窗口，取代了按标的自身数据行顺序排列的做法。即使某个时段没有该标的的数据行，窗口中也会保留相应位置，并通过模型读取的两个通道 `__observed__` 和 `__periods_since_observation__` 描述其状态。窗口的入选条件也随之改变：有观测值的位置占比须达到 `min_observed_fraction`，且连续缺失长度不得超过 `max_consecutive_gap`，而以前要求每个位置都有观测值。窗口内容和入选的窗口集合都发生了变化，因此设计矩阵再次改变。直接调用 `run_dl_cv` 的代码通过 `sequence_identity_params` 注册，只能通过这个版本号识别所用策略。
 SEQUENCE_PREPARATION_VERSION = 3
 SEQUENCE_STATE_VERSION = 1
 SEQUENCE_BACKEND_VERSIONS = {"darts": 1, "pytorch": 1}

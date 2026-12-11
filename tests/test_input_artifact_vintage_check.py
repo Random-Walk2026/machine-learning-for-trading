@@ -142,7 +142,7 @@ def test_a_registry_fitted_on_what_is_on_disk_reports_current(artifacts_root):
 
 def test_a_regenerated_artifact_with_no_declaration_is_reported(artifacts_root):
     # 中文说明
-    # `us_equities_panel/06_linear` 在 2026-09-10 作出替换声明前的状态。
+    # `us_equities_panel/06_linear` 在 2026-09-10 的状态，当时尚未作出替换声明。
     """The `us_equities_panel/06_linear` state of 2026-09-10, before the declaration."""
     shas = _on_disk(artifacts_root) | {"model_based": "0" * 64}
     db = artifacts_root / CASE_STUDY / "run_log" / "registry.db"

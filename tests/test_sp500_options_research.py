@@ -101,9 +101,9 @@ def _prediction(
 
 def test_an_empty_config_selection_is_blamed_on_the_caller_not_the_family() -> None:
     # 中文说明
-    # `config_names=[]` 会过滤掉全部行，与模型族的菜单无关。
+    # `config_names=[]` 会过滤掉所有行，原因与模型族的菜单无关。
     #
-    # 调用方通过代码而非参数单元格传入 `config_names`，因此空列表是传参错误。若报告“no declared requests for 'linear'”，读者会误以为菜单里缺少实际已经存在的配置。
+    # 调用方始终在代码中传入 `config_names`，从不通过参数单元格传入，因此这里的空列表不可能表示“选择全部配置”，而是传参错误。若将其报告为“no declared requests for 'linear'”，读者就会到训练菜单里查找一条本来就存在的记录。
     """`config_names=[]` filters every row out, and the family's menu is not why.
 
     The caller passes `config_names` in code, never from a parameters cell, so an empty list
@@ -419,9 +419,9 @@ def test_cash_settlement_and_stateful_delta_hedge(tmp_path: Path) -> None:
 
 def test_lifecycle_rejects_a_missing_contract_leg_date(tmp_path: Path) -> None:
     # 中文说明
-    # 只提供一条腿的报价意味着数据缺陷，不能视为头寸到此结束。
+    # 期权链中只剩一条腿的报价记录，说明数据有缺失，头寸仍未结束。
     #
-    # 若期权链不再列出两条腿，则已停止跟踪该合约；只列一条则说明仍在跟踪但缺了另一腿。两种情形都不能形成配对行，生命周期逻辑必须显式区分，否则一次未写完整的交易日就会提前终止头寸并计入一次平仓。
+    # 如果期权链连两条腿的记录都不再保留，说明它已停止收录该合约。如果仍保留其中一条腿的报价记录，却缺少另一条腿的记录，说明该合约仍在链中，只是数据不完整。两种情形都无法生成配对记录，生命周期逻辑必须明确区分二者，否则某个交易日少写一条腿的记录，就会导致系统提前终止头寸，并记入一笔平仓交易。
     """One quoted leg is a defect, not the end of the position.
 
     A chain that quotes neither leg has stopped carrying the contract; a chain that quotes one
@@ -558,7 +558,7 @@ def test_a_leg_with_no_market_is_an_unmarked_session_not_a_missing_leg(tmp_path:
         cohorts.rename({"timestamp": "feature_date"}), raw_dir
     ).is_empty()
 
-    # 头寸跳过当日估值，到期后结算。
+    # 头寸跳过该交易日的估值，继续持有至到期时结算。
     lifecycle = _load_option_lifecycle(cohorts, raw_dir)
     assert lifecycle.get_column("date").to_list() == [date(2024, 1, 8), date(2024, 1, 10)]
     assert lifecycle.filter(pl.col("liquidated")).is_empty()
@@ -642,11 +642,11 @@ def test_a_shared_option_lifecycle_is_reached_by_the_files_it_was_read_from(
     tmp_path: Path,
 ) -> None:
     # 中文说明
-    # 一次运行共用已加载期权链时，不应直接把数据框交给各请求。
+    # 一次运行中的多个请求共用一份已加载的期权链时，运行程序不能把数据框直接交给各个请求。
     #
-    # 直接传入会让每个请求信任并非自己构造的数据框。调用方另给的来源字典只能检查标签；对照决策虽能排除无关数据框，却无法排除入场报价相同、后续报价已有变化的陈旧框。数据框自身的摘要也不能进入标识，因为规划请求时标识已确定，那时数据框尚不存在。
+    # 直接传入数据框，就要求每个请求信任一份并非由它生成的数据框，而请求内部没有办法消除这个问题。同一调用方提供的来源字典只能核对外部标签。与决策进行比对可以识别无关的数据框，但如果陈旧数据框的入场报价仍然一致，只有后续报价发生了变化，就识别不出来。数据框自身的摘要也无法纳入请求标识，因为标识在规划请求时就已确定，那时数据框尚不存在。
     #
-    # 因而通过读取来源文件的摘要取得数据框，与标识所记录的摘要一致。本测试保证：若请求声明任何其他摘要，包括同一目录内文件修改前的摘要，就不能取到错误的数据框。
+    # 因此，请求使用源文件的摘要来查找从这些文件读出的数据框，请求标识中记录的也是同一摘要。本测试确保，只要请求声明的是其他摘要，包括同一目录中的文件修改前对应的摘要，请求就取不到任何数据框。
     """A run that shares one loaded chain must not hand the frame to the requests.
 
     Handing it over asks each request to trust a frame it did not produce, and nothing inside
@@ -1478,11 +1478,11 @@ def test_an_unquoted_expiration_session_still_settles_against_the_underlying(
     tmp_path: Path,
 ) -> None:
     # 中文说明
-    # 持有至到期的跨式组合按内在价值结算，不论其两腿当日是否有报价。
+    # 持有至到期的跨式组合按内在价值结算，无论到期时两条腿是否有报价。
     #
-    # 内在价值取决于标的收盘与执行价，即便供应方在到期日前停止为该合约报价，结算所需信息仍可能齐全。若只从有报价的腿读取结算价，头寸就会被送入平仓路径，并按上一交易日的期权估值退出；那是持仓期间价格变动前的估值，当日无人能以该价成交。
+    # 内在价值由标的收盘价和执行价决定，因此即使数据供应方在到期交易日前停止为该合约报价，停报本身也不会使结算缺少所需信息。过去只从有报价的期权腿读取结算价格，结果头寸被转入平仓流程，按上一交易日的期权估值记账退出。该估值取自随后那段价格变动之前，而头寸在价格变动期间一直持有，到平仓时谁也无法按那个价格成交。
     #
-    # 到期日所持合约没有报价，但同一标的上策略不会选中的另一执行价合约仍载有当日标的收盘。
+    # 所持合约在到期交易日没有报价，但同一标的还有一份执行价不会被策略选中的合约，其记录仍载有当日的标的收盘价。
     """A straddle held to expiry settles at intrinsic whether or not its legs were quoted.
 
     Intrinsic value is a function of the underlying close and the strike, so a vendor that
@@ -2131,9 +2131,9 @@ def test_a_lifecycle_short_of_the_decision_refuses_before_anything_registers(
 
 def test_the_research_workflow_imports_without_torch() -> None:
     # 中文说明
-    # `test-unit` 作业不安装 torch，而本模块会导入工作流。
+    # `test-unit` 作业不安装 torch，而本测试模块会导入工作流。
     #
-    # `case_studies/utils/deep_learning.py` 在模块顶层导入 torch。从该文件顶层导入任何内容，就会给每次提交必经的测试引入原本有意排除的 torch 依赖。该任务下有 25 个测试文件，每次提交都安装 torch 将耗费数 GB。实际故障会显示本测试文件收集失败，却不指出是哪项导入建立了依赖，因此在潜在依赖的引入位置作断言。
+    # `case_studies/utils/deep_learning.py` 在模块顶层导入 torch。因此，只要工作流模块在自己的顶层从该文件导入任何内容，每次提交都必须通过的测试就会依赖 torch。这项检查有意排除了 torch，因为它涵盖 25 个测试文件，每次提交都安装 torch 将耗费数 GB。故障会在收集测试时出现，错误信息只点名本测试文件，无法指出是哪条导入语句引入了这项依赖，因此测试在可能引入依赖的位置验证这一约束。
     """The `test-unit` job installs no torch, and this module imports the workflow.
 
     `case_studies/utils/deep_learning.py` imports torch at module scope, so a module-scope

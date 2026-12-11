@@ -1,3 +1,5 @@
+# 中文说明
+# 标普 500 期权因果 GJR-GARCH 滤波器的回归测试。
 """Regression tests for the S&P 500 options causal GJR-GARCH filter."""
 
 from __future__ import annotations
@@ -29,6 +31,13 @@ GARCH_FIT_FUNCTIONS = {
 
 
 def _notebook_garch_keys() -> tuple[str, ...]:
+    # 中文说明
+    # 从笔记本源码中读取笔记本为 `GARCH_KW` 选用的键。
+    #
+    # 直接解析源码，无须在此重写键列表。在本文件中另存一份键列表，会在上一层重现
+    # 这个辅助函数要防止的缺陷。此前的故障正是这样发生的：模型设定
+    # 迁入了 `config/setup.yaml::model_based`，而 exec 命名空间仍按自己的清单
+    # 判断笔记本使用哪些键。
     """The keys the notebook itself selects for `GARCH_KW`, read out of its source.
 
     Parsed rather than restated. A second copy of the key list in this file is the defect
@@ -51,6 +60,24 @@ def _notebook_garch_keys() -> tuple[str, ...]:
 
 
 def _declared_garch_kw() -> dict:
+    # 中文说明
+    # 从同样的两个文件中读取笔记本传给 `arch_model` 的 GARCH 模型设定。
+    #
+    # 模型设定从笔记本正文迁入 `config/setup.yaml::model_based`，
+    # 以便从 `05_evaluation` 开始的各个笔记本都能说明自己收到的设定。`garch_walk_segment` 引用了
+    # 笔记本在导入时构建的模块级变量 `GARCH_KW`。命名空间中缺少它时，拟合过程会抛出
+    # `NameError`，但测试无法直接观察到这个异常：
+    # `walk_forward_feature(on_fit_error="skip")` 会吞掉异常，前推过程没有任何输出，
+    # 三个断言却在离故障源更远的下游失败。
+    #
+    # 键取自笔记本，值取自配置声明，因此只需维护一份键列表，
+    # 这个测试桩也不会漏掉笔记本使用的任何键。
+    #
+    # 这里不对参数值作任何断言。在本文件中实测，即使把 `o: 1` 换成 `o: 0`，所有测试仍能通过，
+    # 因为没有一个测试检查拟合时实际使用的模型设定。
+    # 这一结果只说明这些测试的行为，不能据此推断机制本身。对 `us_equities_panel` 的对应测试作同样的改动，
+    # 结果确实会变，变化体现在收敛次数上，与因果性无关。
+    # 因此，不能据此认为“测试套件总是察觉不到更难拟合的模型设定”。
     """The GARCH specification the notebook passes to `arch_model`, from the same two files.
 
     The specification moved out of the notebook body into `config/setup.yaml::model_based` so
@@ -80,6 +107,13 @@ def _declared_garch_kw() -> dict:
 
 
 def _load_garch_walk(namespace_extra: dict):
+    # 中文说明
+    # 使用调用方提供的 `arch_model` 执行笔记本中的 GARCH 前推过程。
+    #
+    # 前推过程定义在笔记本中，而非独立模块中，因此其加载方式与本文件加载其他函数的方式相同：
+    # 先解析源码，提取函数定义，再在测试控制的
+    # 命名空间中执行。`GarchBlockRejected` 是类而非函数，
+    # 因此单独提取。
     """Exec the notebook's GARCH walk with a caller-supplied `arch_model`.
 
     The walk is defined in the notebook rather than in a module, so it is loaded the way
@@ -118,6 +152,16 @@ def _causal_filter(
     backcast: float,
     variance_bounds: tuple[float, float],
 ) -> pd.Series:
+    # 中文说明
+    # 按笔记本的方式传入数据，执行笔记本所用的递推计算。
+    #
+    # 递推本身已不再由这个笔记本单独实现。`garch11_conditional_volatility` 是唯一的实现，
+    # 所有拟合波动率模型的案例研究都共用它，
+    # 这里也直接调用它，无须复制。笔记本特有的是输入和输出的缩放方式：
+    # `arch` 用缩放后的收益率进行估计，因此 mu、omega 和方差上下界都采用缩放后的
+    # 单位，返回波动率时再除以同一缩放因子。下面的测试检查两部分组合后的输出，
+    # 因此两部分都执行实际计算：递推使用生产代码中的函数，
+    # 缩放则用三行代码复现笔记本中 `apply` 的做法。
     """The recursion the notebook runs, fed the way the notebook feeds it.
 
     The recursion itself is no longer this notebook's: `garch11_conditional_volatility` is
@@ -528,9 +572,9 @@ def test_public_temporal_schema_matches_frozen_contract() -> None:
     with pytest.raises(RuntimeError, match="schema"):
         validate(valid.with_columns(pl.col("garch_cond_vol").cast(pl.Float32)))
 
-    # The artifact is fold-free: one value per symbol and session, whichever fold reads it.
-    # A `fold` column reappearing is the per-fold design coming back, so it is rejected by
-    # the column check rather than accepted as an extra.
+    # 这份输出数据与交叉验证折无关：无论哪一折读取，每个标的在每个交易日都只有一个值。
+    # 如果 `fold` 列再次出现，就意味着又采用了逐折生成数据的设计，因此列检查会拒绝该列，
+    # 不会将其作为附加列接受。
     with pytest.raises(RuntimeError, match="columns"):
         validate(valid.with_columns(pl.lit(0, dtype=pl.Int32).alias("fold")))
 
@@ -577,6 +621,13 @@ def test_known_split_jumps_disappear_from_adjusted_returns(
 
 
 def test_nonconverged_garch_block_emits_nothing_and_is_still_counted() -> None:
+    # 中文说明
+    # 若优化器在某个区块上始终未能收敛，该区块就保留为空值，既不填补，也不隐藏。
+    #
+    # 在逐折设计中，一次拟合未收敛就会丢弃整个数据段。在前推过程中，
+    # 未收敛只会导致一个区块缺失，影响范围更小。但这有两个前提：该区块确实
+    # 留空，没有沿用上个月的参数，而且这次拟合尝试仍记入
+    # 诊断表，使分母计数正确。
     """A block the optimizer never converged on is left null, not filled and not hidden.
 
     Under the per-fold design a nonconverged fit dropped the whole segment. Under the walk
@@ -621,12 +672,18 @@ def test_nonconverged_garch_block_emits_nothing_and_is_still_counted() -> None:
     assert diagnostics, "a nonconverged block left no trace in the denominator"
     assert all(record["converged"] is False for record in diagnostics)
     assert all(record["retried"] is True for record in diagnostics)
-    # Two calls per block: the first attempt and the deterministic retry.
+    # 每个区块调用两次，分别是首次尝试和确定性重试。
     assert len(fake_model.fit_calls) == 2 * len(diagnostics)
     assert fake_model.fit_calls[1]["options"]["maxiter"] == 2_000
 
 
 def test_errored_garch_attempt_returns_failed_diagnostic() -> None:
+    # 中文说明
+    # 优化器抛出的异常会先被记录，再被重新抛出。
+    #
+    # `walk_forward_feature(on_fit_error="skip")` 会吞掉异常。如果不事先记录，
+    # 出错的拟合就不会留下任何记录，报告中的分母也只会计入
+    # 运行到足以生成诊断记录的那些区块。
     """An exception out of the optimizer is recorded before it is re-raised.
 
     `walk_forward_feature(on_fit_error="skip")` swallows the exception, so a fit that
@@ -769,6 +826,8 @@ def test_sv_retry_fails_closed_when_second_attempt_misses_gate() -> None:
 
 
 class _FakeVolatility:
+    # 中文说明
+    # `arch` 波动率过程的简化实现，仅保留笔记本实际调用的方法。
     """The `arch` volatility process, reduced to what the notebook actually calls on it."""
 
     @staticmethod
@@ -781,6 +840,16 @@ class _FakeVolatility:
 
 
 def test_the_last_pre_holdout_fit_sees_every_pre_holdout_session_and_no_other() -> None:
+    # 中文说明
+    # `freeze_after` 表示观测数量，而非最后一个观测的索引。
+    #
+    # `walk_forward_feature` 将其与拟合区间的右端点比较，该端点不包含在区间内。两种约定通常给出
+    # 相同的结果，唯一的例外是重新拟合的边界恰好落在留出集起点。此时传入索引，
+    # 会阻止唯一一次恰好用尽留出集之前所有交易日、又不使用此后数据的拟合，
+    # 导致参数冻结在上一次重新拟合的结果上。这个问题不会报错：特征列仍然完整，也仍满足因果性，
+    # 只是用于整个留出集的估计少用了一整个月的可用历史数据，质量因而下降。
+    # 所以这里主动构造这种情形，无须等它偶然出现：将留出集起点设在预热期结束后
+    # 再经过两个重新拟合周期的边界上。
     """`freeze_after` is a count of observations, not the index of the last one.
 
     `walk_forward_feature` compares it against an EXCLUSIVE fit end. The two conventions give
@@ -804,10 +873,10 @@ def test_the_last_pre_holdout_fit_sees_every_pre_holdout_session_and_no_other() 
         def __init__(self, n_train):
             fitted_through.append(n_train)
             self.model = self
-            # `training_garch_filter_state` reaches through `result.model.volatility` for the
-            # backcast and the variance bounds, so the fake has to carry that attribute or
-            # every fit raises and the walk skips every block - which would leave this test
-            # passing its first assertion while measuring nothing.
+            # `training_garch_filter_state` 通过 `result.model.volatility` 获取
+            # 反向估计的初始方差和方差上下界，因此模拟对象必须具备该属性。否则，
+            # 每次拟合都会抛出异常，前推过程会跳过所有区块，导致这个测试
+            # 虽然通过第一条断言，却什么也没测到。
             self.volatility = _FakeVolatility()
 
     class FakeModel:
@@ -822,7 +891,7 @@ def test_the_last_pre_holdout_fit_sees_every_pre_holdout_session_and_no_other() 
         np.linspace(-1, 1, 400),
         index=pd.date_range("2018-01-01", periods=400, freq="D"),
     )
-    n_before_seal = 252 + 2 * 21  # a refit boundary lands exactly here
+    n_before_seal = 252 + 2 * 21  # 重新拟合的边界恰好落在这里
 
     values, _ = namespace["garch_walk_segment"](
         returns, burnin=252, refit_every=21, freeze_after=n_before_seal
@@ -832,7 +901,7 @@ def test_the_last_pre_holdout_fit_sees_every_pre_holdout_session_and_no_other() 
         "the last fit before the seal did not read every session before it"
     )
     assert all(n <= n_before_seal for n in fitted_through), "a fit read a sealed session"
-    # The sealed tail still carries values, produced by that last estimate.
+    # 封存的尾段仍有输出值，这些值由最后一次估计生成。
     assert values.iloc[n_before_seal:].notna().all()
 
 
@@ -850,15 +919,23 @@ def test_count_before_is_the_number_of_sessions_not_the_last_index() -> None:
     )
     index = pd.date_range("2020-01-01", periods=10, freq="D")
 
-    # Five sessions fall before the sixth, so the count is 5 and index[5] is the boundary.
+    # 第六个交易日之前有五个交易日，因此计数为 5，边界是 index[5]。
     assert namespace["count_before"](index, pd.Timestamp("2020-01-06")) == 5
-    # A boundary before everything leaves nothing to fit on, which the walk reads as "never
-    # estimate", and one after everything leaves the walk unfrozen.
+    # 边界若在所有观测之前，就没有数据可供拟合，前推过程将其解释为“始终不做估计”。
+    # 边界若在所有观测之后，整个前推过程都不会冻结参数。
     assert namespace["count_before"](index, pd.Timestamp("2019-01-01")) == 0
     assert namespace["count_before"](index, pd.Timestamp("2021-01-01")) == 10
 
 
 def test_a_later_starting_segment_refits_on_its_own_observations() -> None:
+    # 中文说明
+    # 前推过程按各数据段自身的收益率观测安排重新拟合，不按整个面板的日历安排。
+    #
+    # D 节将波动率变动分为重新拟合时的跳变和普通变动。只有把重新拟合标记落在正确的日期上，
+    # 比较这两组变动才有意义。如果某个数据段对应的证券在面板起始日之后才上市，
+    # 或缺少其他数据段具有的某些交易日观测，它首次重新拟合的日期
+    # 就会与其他数据段不同。此时使用共用日历，会把普通变动标成重新拟合时的跳变，
+    # 又漏掉真正的跳变，而子集检查仍然都能通过。
     """The walk schedules on the segment's returns, not on the panel's calendar.
 
     Section D classifies a move as a refit jump or an ordinary one, and the two populations
@@ -894,7 +971,7 @@ def test_a_later_starting_segment_refits_on_its_own_observations() -> None:
     early = pd.Series(
         np.linspace(-1, 1, 320), index=pd.date_range("2018-01-01", periods=320, freq="D")
     )
-    # Same length, same schedule in observation terms, but it starts a hundred days later.
+    # 序列长度相同，按观测数安排的重新拟合时点也相同，但起始日期晚了一百天。
     late = pd.Series(
         np.linspace(-1, 1, 320), index=pd.date_range("2018-04-11", periods=320, freq="D")
     )
@@ -909,12 +986,14 @@ def test_a_later_starting_segment_refits_on_its_own_observations() -> None:
     assert marks[0][0] != marks[1][0], (
         "two segments refit on the same date despite different starts"
     )
-    # Every mark is a session the segment actually has.
+    # 每个标记都落在该数据段实际有观测的交易日上。
     assert set(marks[0]).issubset(set(early.index))
     assert set(marks[1]).issubset(set(late.index))
 
 
 def _garch_series(n: int = 1300, seed: int = 11) -> np.ndarray:
+    # 中文说明
+    # 生成一条 GARCH(1,1) 路径，使方差呈现上下界会随之变化的聚集特征。
     """A GARCH(1,1) path, so the variance clusters the way the bounds respond to."""
     rng = np.random.default_rng(seed)
     h = np.empty(n)
@@ -927,6 +1006,24 @@ def _garch_series(n: int = 1300, seed: int = 11) -> np.ndarray:
 
 
 def test_the_filter_is_prefix_stable_where_handing_the_fit_back_to_arch_is_not() -> None:
+    # 中文说明
+    # 无论序列前缀有多长，每个时点的输出值都只取决于该时点之前的数据。
+    #
+    # 显式递推正是为了保证这一点。这里需要一个阴性对照，因为最容易想到的替代方法
+    # 看似正确，实际却不满足这一性质。
+    # `arch_model(prefix).fix(params)` 冻结了参数，却没有冻结初始化过程：残差尺度、
+    # 用于初始化 sigma^2_0 的反向估计值以及方差上下界，都会根据传入的样本重新计算，
+    # 因此一旦加入后续观测，先前的输出值就会改变。
+    # `garch11_conditional_volatility` 接收的这三项输入都取自训练窗口，
+    # 因此其输出保持稳定。
+    #
+    # **追加的观测必须足够多，因此这里不在整个前推过程的层面做测试。** 实测表明，
+    # 追加 600 个观测时，`.fix()` 的输出相对变化为 9.0e-04，而追加 5 个观测时仅为 1.7e-16，
+    # 属于浮点噪声。`walk_forward_feature` 对一个区块最多追加
+    # `refit_every` 个交易日，此处为 21 个，因此无论用什么序列，在整个前推过程中做截断检查
+    # 都看不出这一问题。在 UNH 的真实收益率上，追加 258 个观测时测得的相对变化为 1.9e-03，
+    # 与 SPY 报告的 0.19% 一致。这是滤波器本身的性质，
+    # 因此直接测试滤波器。
     """The emission is a function of the past alone, at any prefix length.
 
     This is what the explicit recursion exists for, and it needs a negative control because
@@ -975,16 +1072,16 @@ def test_the_filter_is_prefix_stable_where_handing_the_fit_back_to_arch_is_not()
             dtype=float,
         )
 
-    # The negative control runs first. Without it the assertion below could pass on a series
-    # or an extension where nothing could have moved anyway, which is how a prefix-stability
-    # check ends up decorative.
+    # 先运行阴性对照。否则，如果所用序列或追加的观测原本就不可能引起任何变化，
+    # 下面的断言也可能通过，
+    # 这样一来，前缀稳定性检查就会流于形式。
     arch_short, arch_full = through_arch(short), through_arch(full)
     arch_drift = np.abs(arch_short - arch_full[:short]) / np.abs(arch_short)
-    # 1e-5 is a floor on the evidence, not a fit to the measurement: the separation here is
-    # 9.0e-04, about ninety times it. Two readings if this fires, and a reader should not
-    # assume the first - either `arch` has become prefix-stable and this control is obsolete,
-    # or this series and extension are a stretch where its prefix dependence does not bite,
-    # in which case the number to report is the separation below and not the row count.
+    # 1e-5 是差异足以构成证据的下限，并非按实测结果拟合出来的阈值。此处实测差异为
+    # 9.0e-04，约为下限的九十倍。如果断言失败，有两种可能，不应直接认定是第一种：
+    # 可能是 `arch` 已具备前缀稳定性，使这个对照失去作用，
+    # 也可能是对这段序列追加这些观测时，前缀依赖恰好没有产生明显影响。
+    # 在后一种情况下，应报告下面算出的差异，而非行数。
     assert arch_drift.max() > 1e-5, (
         f"the prefix-dependent emission separated the two prefixes by only "
         f"{arch_drift.max():.2e}, under the 1e-5 floor. Either arch no longer re-derives its "
@@ -1010,6 +1107,18 @@ def test_the_filter_is_prefix_stable_where_handing_the_fit_back_to_arch_is_not()
 
 
 def test_a_rejected_block_leaves_a_gap_rather_than_a_bridged_move() -> None:
+    # 中文说明
+    # 跨过被拒绝区块的变动不属于单个交易日的变动，不能按单日变动计入。
+    #
+    # 当优化器未能收敛时，`garch_walk_segment` 会将该区块留空，因此
+    # 输出序列会出现最长达 `refit_every` 个交易日的缺口。D 节对连续输出的行
+    # 求差，将变动分为重新拟合时的跳变和普通变动。直接求差会跨过
+    # 缺口：缺口后的第一个值会与 22 个交易日之前的值相减，
+    # 所得差值会被算作单日跳变，从而把一个月的累计变动计入
+    # 该节所报告比率的分子。
+    #
+    # 这里检查的是该节所依赖的数据结构：被拒绝的区块确实会在输出索引中留出缺口，
+    # 从而使按交易日序号进行的检查有缺口可检出。
     """A move across a rejected block is not a one-session move and must not count as one.
 
     `garch_walk_segment` leaves a block empty when its optimizer does not converge, so the
@@ -1041,7 +1150,7 @@ def test_a_rejected_block_leaves_a_gap_rather_than_a_bridged_move() -> None:
             pass
 
         def fit(self, **kwargs):
-            # The second block fails both its attempt and its retry; every other converges.
+            # 第二个区块的首次拟合和重试都失败，其余区块均收敛。
             attempts["n"] += 1
             return FakeResult(1 if attempts["n"] in (3, 4) else 0)
 
@@ -1060,14 +1169,14 @@ def test_a_rejected_block_leaves_a_gap_rather_than_a_bridged_move() -> None:
         "no block was rejected, so this test is not exercising the gap it exists for"
     )
 
-    # The hole: some consecutive pair of emitted rows is more than one session apart.
+    # 检查缺口：至少有一对相邻的输出行相隔超过一个交易日。
     positions = returns.index.get_indexer(emitted.index)
     assert (np.diff(positions) > 1).any(), (
         "a rejected block did not leave a hole in the emitted series, so a plain diff over "
         "emitted rows could not bridge one and the guard in section D would be unnecessary"
     )
 
-    # And the exclusion: the section-D classifier must drop the move that spans the hole.
+    # 再检查排除逻辑：D 节的分类器必须剔除跨过缺口的变动。
     classify = _load_move_classifier()
     panel = pl.DataFrame(
         {
@@ -1096,7 +1205,7 @@ def test_a_rejected_block_leaves_a_gap_rather_than_a_bridged_move() -> None:
 
     moves = classify(panel, session_numbers, no_refits)
 
-    # One row per emitted session bar the first, minus the ones whose predecessor is missing.
+    # 除首个有输出的交易日外，其余有输出的交易日各计一行，再减去前一交易日没有输出的那些行。
     bridged = int((np.diff(positions) > 1).sum())
     assert moves.height == len(emitted) - 1 - bridged, (
         "the classifier kept a move whose predecessor is not the previous session"

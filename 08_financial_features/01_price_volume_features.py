@@ -1188,7 +1188,7 @@ cs_mom = cs_etfs.with_columns(
 # 逐日计算横截面排名
 cs_ranked = cs_mom.with_columns(
     [
-        # Rank: 0 = lowest momentum, 1 = highest
+        # 排名：0 = 动量最低，1 = 动量最高
         (
             pl.col("mom_21d").rank().over("timestamp") / pl.col("symbol").count().over("timestamp")
         ).alias("mom_rank"),
@@ -1401,7 +1401,7 @@ risk_df.select(
 from ml4t.engineer.features.fdiff import ffdiff
 
 # 分数阶差分在实现平稳性的同时保留序列的记忆性
-# d=0.5 is a common starting point; use find_optimal_d() for data-driven choice
+# d=0.5 是常用的起点，可用 find_optimal_d() 根据数据选择差分阶数
 ffd_df = spy.with_columns(
     [
         ffdiff("close", d=0.5).alias("close_ffd_05"),

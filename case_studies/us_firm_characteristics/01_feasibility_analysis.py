@@ -333,7 +333,7 @@ ax.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=1))
 # 显示文字：公司间的月度收益率差（对数刻度）
 ax.set_ylabel("Spread across firms in one month (log scale)")
 ax.legend(frameon=False, fontsize=8, loc="lower left")
-# 显示文字：多空排序所依据的股票间收益率差始终远高于往返交易成本
+# 显示文字：多空排序策略所面对的股票间月度收益率差始终远高于往返交易成本
 # 显示文字：每月第 90 与第 10 百分位公司之间的收益率差
 add_message_title(
     ax,

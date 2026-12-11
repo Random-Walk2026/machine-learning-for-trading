@@ -1,3 +1,7 @@
+# 中文说明
+# 第 24 章研究智能体辅助函数的单元测试。
+#
+# ``extract_key_findings`` 读取模型在作答理由中逐项列出的内容。具体格式由模型自行选择。这里用测试固定了实际出现的两种形式：每行一项，或在一句话中连续写出 ``(1) ... (2) ...``。测试还涵盖带缩写的情况，因为缩写可能影响最后一个行内条目的结束位置。
 """Unit tests for the Chapter 24 research-agent helpers.
 
 ``extract_key_findings`` reads the items a model enumerated in its rationale. Models

@@ -683,7 +683,7 @@ def test_a_second_name_supersedes_nothing_and_retires_no_other_name(tmp_path: Pa
     replacement = CandidateSet.create(study, "signal", [first, second], supersedes=signal.hash)
     live = CandidateSet.one(study, name="signal")
     assert live.hash == replacement.hash
-    # 解析后的绑定应报告该名称自己的谱系。
+    # 解析后的名称绑定应报告该名称自身的谱系，不能用标识行的谱系代替。
     assert live.supersedes == signal.hash
     still = CandidateSet.one(study, name="pre-overlay")
     assert still.hash == signal.hash

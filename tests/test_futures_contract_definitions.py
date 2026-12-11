@@ -1,3 +1,7 @@
+# 中文说明
+# 验证 ``data/futures/market/databento_individual.py`` 中获取合约定义的步骤。
+#
+# ``06_futures_continuous`` 会读取 ``futures/market/contract_definitions.parquet``。在加入 ``--definitions`` 之前，仓库的任何步骤都不会生成该文件。此处在 ``get_range`` 和 ``get_cost`` 两个入口用测试替身模拟 Databento，因此运行测试无须密钥，也不会消耗额度。
 """The contract-definitions step of ``data/futures/market/databento_individual.py``.
 
 ``06_futures_continuous`` reads ``futures/market/contract_definitions.parquet``,
@@ -48,10 +52,7 @@ def _record(symbol, instrument_class, expiration):
     }
 
 
-# What Databento lists for ES.FUT on two of the snapshot days: in 2016 the March
-# 2016 contract, a contract that is still listed a year later, and a calendar
-# spread; in 2017 that same contract again; in 2025 the March 2026 contract, whose
-# symbol is the March 2016 contract's.
+# 以下是 Databento 在其中两个快照日为 ES.FUT 列出的内容。2016 年列出了 2016 年 3 月合约、一份一年后仍挂牌的合约，以及一份日历价差合约。2017 年再次列出了那份仍挂牌的合约。2025 年列出了 2026 年 3 月合约，其交易代码与 2016 年 3 月合约相同。（译注：原文写的是“两个快照日”，但列举的快照涉及三个不同年份。）
 SNAPSHOTS = {
     "2016-01-04": [
         _record("ESH6", "F", dt.datetime(2016, 3, 18, 13, 30, tzinfo=UTC)),
@@ -96,6 +97,8 @@ def _config():
 
 
 def test_a_symbol_reused_a_decade_later_stays_two_contracts():
+    # 中文说明
+    # 若只按代码去重，就会只保留一个 ESH6，丢掉另一个十年对应的合约。
     """Deduplicating on symbol alone would keep one ESH6 and lose the other decade."""
     defs = di.download_definitions(_FakeClient(), _config(), ["ES"])
 
@@ -124,6 +127,8 @@ def test_every_yearly_snapshot_in_the_window_is_requested_once():
 
 
 def test_the_cli_writes_the_file_the_notebook_reads(tmp_path, monkeypatch):
+    # 中文说明
+    # 06_futures_continuous 按此路径读取这些列，并筛选 ES。
     """06_futures_continuous reads this path and these columns, filtered to ES."""
     import databento
 
@@ -186,6 +191,8 @@ def _write_existing(tmp_path, products):
 
 
 def test_a_file_holding_other_products_does_not_skip_the_requested_one(tmp_path, monkeypatch):
+    # 中文说明
+    # 只有 CL 的合约定义文件不能算作已经包含 ES。
     """A definitions file with CL alone must not count as having ES."""
     _write_existing(tmp_path, ["CL"])
 
@@ -199,6 +206,8 @@ def test_a_file_holding_other_products_does_not_skip_the_requested_one(tmp_path,
 
 
 def test_a_single_product_download_keeps_the_other_products(tmp_path, monkeypatch):
+    # 中文说明
+    # 强制更新 ES 时，必须替换 ES 的数据行，同时保留 CL 的数据行。
     """Forcing ES must replace ES's rows and leave CL's alone."""
     _write_existing(tmp_path, ["CL", "ES"])
 
@@ -225,6 +234,8 @@ def test_a_single_product_download_keeps_the_other_products(tmp_path, monkeypatc
     ],
 )
 def test_a_window_is_covered_from_its_start(start, end, first):
+    # 中文说明
+    # 如果请求窗口位于两次年度快照之间，也必须取得窗口起始时生效的快照。
     """A window between yearly snapshots must still get the snapshot in force at its start."""
     config = _config()
     config.start, config.end = start, end
@@ -233,6 +244,8 @@ def test_a_window_is_covered_from_its_start(start, end, first):
 
 
 def test_an_off_schedule_day_is_requested_over_a_week_and_a_scheduled_one_over_a_day():
+    # 中文说明
+    # 1 月 1 日是假期，只请求这一天会得不到任何合约定义。
     """1 January is a holiday: a one-day request for it returns no definitions."""
     client = _FakeClient()
     config = _config()
@@ -248,6 +261,8 @@ def test_an_off_schedule_day_is_requested_over_a_week_and_a_scheduled_one_over_a
 
 
 def test_an_inverted_window_is_refused_before_any_request(tmp_path, monkeypatch):
+    # 中文说明
+    # 过去即使起始日期晚于结束日期，程序仍会选取并下载起始年份的快照。
     """A start after the end used to select the start year's snapshot and download it."""
     import databento
 

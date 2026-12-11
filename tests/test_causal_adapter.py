@@ -210,7 +210,7 @@ def test_causal_pins_the_thread_pool_and_records_it_in_identity(tmp_path, monkey
     assert numerics["thread_limit"] == causal.DML_THREAD_LIMIT
     assert numerics["deterministic_reduction"] is True
 
-    # 线程上限必须纳入标识，因为改变线程数可能改变结果。
+    # 线程上限必须纳入结果标识。只要线程数不同，就必须将两次运行登记为不同的结果，不能将它们视为同一结果的两种计算方式。
     other = deepcopy(resolved.spec)
     other["computation"]["numerics"]["thread_limit"] = causal.DML_THREAD_LIMIT + 1
     assert training_hash_from_spec(other) != training_hash_from_spec(resolved.spec)
@@ -844,9 +844,9 @@ def test_holdout_seal_counts_each_entity_own_observations(tmp_path, monkeypatch)
 
 def test_one_entity_exiting_early_does_not_truncate_the_others(tmp_path, monkeypatch) -> None:
     # 中文说明
-    # 某品种远在留出期前就退出时，只让它自身提前截止。
+    # 某个品种若早在留出期开始前就停止交易，只有该品种的数据需要提前截断。
     #
-    # 若取各实体截止点最小值，并对整个面板应用这个值，其他品种都将被截到该品种退出之日，损失远超过防止泄漏所必需。
+    # 若取各实体截止点中的最早值，并将其用于整个面板，其他所有品种的数据也会被截到该品种的退出日。这样丢弃的观测数量远多于原本会造成泄漏的观测数量。
     """A product that stops trading long before the holdout seals only itself.
 
     Collapsing the per-entity cutoffs to their minimum and applying it panel-wide would
@@ -952,9 +952,9 @@ def test_the_bandwidth_takes_the_outcome_horizon_and_the_block_takes_the_buffer(
 
 def test_a_horizon_longer_than_its_buffer_is_refused(tmp_path, monkeypatch) -> None:
     # 中文说明
-    # 安慰剂区组和按实体封存都假设缓冲是较长的那个量。
+    # 安慰剂区组和逐实体封存都假定缓冲跨度至少与结果跨度一样长。
     #
-    # 两项数值在 setup.yaml 中分别手工填写，彼此没有约束，过去由结构保证的顺序现在取决于配置。若反转，安慰剂区组会短于应保留的相依尺度，封存也可能留下一直延伸进留出期的结果，两者都可能不明显报错。
+    # 这两个值在 setup.yaml 中分别手工填写，彼此没有约束。过去由结构保证的长短关系，现在取决于配置。若缓冲跨度短于结果跨度，安慰剂区组就不足以覆盖它要保留的依赖关系，逐实体封存后也仍会保留一些观测，其结果要到留出期内才能确定。这两种问题都不会显露出来。
     """The placebo block and the per-entity seal assume the buffer is the longer one.
 
     Both values are hand-authored in setup.yaml and nothing pairs them, so the

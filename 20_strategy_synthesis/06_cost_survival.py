@@ -55,7 +55,7 @@ from utils.style import show_with_alt
 pl.Config.set_tbl_rows(20)
 
 # %% tags=["parameters"]
-# 0 = all
+# 0 表示全部
 MAX_CASE_STUDIES = 0
 
 # %%

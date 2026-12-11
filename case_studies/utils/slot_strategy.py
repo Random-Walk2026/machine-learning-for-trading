@@ -1,3 +1,45 @@
+# 中文说明
+# 用于日内交易执行的持久持仓槽位策略，按信号平仓。
+#
+# 槽位机制是第 11-19 章所用标准选股方法
+# ``eq_w_topk`` 的一种变体，在实际交易执行中有其合理性。该机制面向
+# 具有以下特点的市场微观结构案例研究（nasdaq100）：
+#
+#   - 预测按一个时间间隔到达（例如每 1 分钟一次），而交易执行时的调仓
+#     间隔更长（例如每 15 分钟一次）
+#   - 各标的的得分分布不同（AAPL 得 0.6 分与 AMZN
+#     得 0.6 分并不等价），因此开仓依据各标的自身的
+#     滚动分位数，而非横截面排名
+#   - 本章需要说明*按信号平仓*的方法，即在得分回落至继续持仓阈值以下时
+#     平仓。这一规则无论是 ``eq_w_topk``
+#     还是 ``risk_controls.position``（第 19 章）都无法表达
+#
+# 运行机制：
+#   1. 通过向过去查找最近匹配值的 asof 连接，将预测与价格网格的时间戳对齐
+#      （取 ``pred_freshness_max_min`` 时限内的最新预测）。
+#   2. 以 ``long_q`` 分位数计算各标的的滚动开仓阈值
+#      （由 ``signals.per_symbol_rolling_percentile_signal`` 完成）。
+#   3. 也可按分位数计算各标的的滚动续持阈值，所用分位数满足
+#      ``exit_signal_q`` < ``long_q``。
+#   4. 按时间顺序遍历 K 线，维护 ``open_slots: dict[sym -> entry_bar]``。
+#      对每根 K 线：
+#        (a) 若已持有的 K 线数 >= ``hold_bars``，则平仓并释放槽位（持仓期限上限）
+#        (b) 若当前得分 < stay_threshold，则平仓并释放槽位（信号平仓）
+#        (c) 若相对开仓价的收益率触及 ``take_profit`` / ``stop_loss``，则平仓并释放槽位
+#        (d) 将候选标的按得分降序排列，取前 ``max_slots - len(open_slots)`` 个
+#            标的开仓，占用新槽位
+#        (e) 为当前持有的每个 (ts, sym) 输出权重 ``weight_per_slot``
+#
+#   止盈和止损是各槽位独立的平仓条件，分别以该槽位的开仓价为基准判断。
+#   两者是槽位机制中事件驱动持仓期的固有组成部分
+#   （开仓 -> 首次触发平仓条件时退出），这与第 19 章的
+#   ``risk_controls.position`` 叠加规则不同，后者作用于持续调仓的
+#   权重序列。沙盒实验（nasdaq100 v4）发现，
+#   信号平仓与止盈单独使用时均能改善样本外表现，叠加使用却没有改善，
+#   因此调用方在参数扫描中将两者作为互斥的平仓方案分别测试。
+#
+# 输出采用 ``[timestamp, symbol, weight]`` 结构，
+# ``backtest_runner._run_engine`` 将其作为 ``weights`` 读入。
 """Persistent-slot signal-exit strategy for intraday execution.
 
 The slot mechanism is the operationally-defensible variant of the canonical
@@ -65,6 +107,15 @@ def _run_slot_simulation(
     take_profit: float | None = None,
     stop_loss: float | None = None,
 ) -> tuple[pl.DataFrame, dict]:
+    # 中文说明
+    # 仅模拟槽位运行机制的模拟器，可选用信号平仓和止盈/止损。
+    #
+    # 按顺序遍历 ``all_bars_sorted``。返回仅含多头头寸的权重数据框，以及
+    # 按平仓原因统计次数的字典。每根 K 线上的平仓优先级依次为：
+    # 达到持仓期限上限、信号平仓、止盈、止损。止盈/止损判断
+    # 需要比较当前 K 线价格与槽位开仓价，因此需要提供
+    # ``price_by_ts_sym``。若缺少当前价格或开仓价，则跳过止盈/止损判断
+    # （槽位仍遵循持仓期限上限和信号平仓规则）。
     """Pure-mechanism slot simulator with optional signal-exit and TP/SL.
 
     Walks ``all_bars_sorted`` in order. Returns long-only weights frame and
@@ -99,7 +150,7 @@ def _run_slot_simulation(
     n_exits_sl = 0
 
     for i, ts in enumerate(all_bars_sorted):
-        # 1. Expire slots — max-hold, then signal-exit, then TP, then SL
+        # 1. 平仓并释放槽位 — 依次检查持仓期限上限、平仓信号、止盈和止损
         to_close: list[tuple[str, str]] = []
         for sym, slot in open_slots.items():
             if i - slot["entry_i"] >= hold_bars:
@@ -137,7 +188,7 @@ def _run_slot_simulation(
             else:
                 n_exits_sl += 1
 
-        # 2. New entries — sorted by score desc, capacity-limited
+        # 2. 新开仓 — 按得分降序排列，开仓数量受可用槽位数限制
         candidates = signals_by_ts.get(ts, [])
         if candidates:
             fresh = [(s, sc) for s, sc in candidates if s not in open_slots]
@@ -148,7 +199,7 @@ def _run_slot_simulation(
                 open_slots[sym] = {"entry_i": i, "entry_px": entry_px}
                 n_entries += 1
 
-        # 3. Emit weights for currently-held symbols
+        # 3. 输出现有持仓中各标的的权重
         for sym in open_slots:
             rows.append({"timestamp": ts, "symbol": sym, "weight": weight_per_slot})
 
@@ -181,6 +232,17 @@ def _align_predictions_to_bars(
     time_col: str,
     asset_col: str,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 通过向过去查找最近匹配值的 asof 连接，将预测与 (symbol, timestamp) K 线网格对齐。
+    #
+    # ``bar_grid`` 给出调仓时间表。对于每一行 (sym, bar_ts)，
+    # 取满足 timestamp <= bar_ts 且与该 K 线时间戳相差
+    # 不超过 ``pred_freshness_max_min`` 分钟的最新预测。超出容许时差的
+    # 预测不予匹配，对应行的 ``y_score`` 为空值，
+    # 随后滤除这些行。
+    #
+    # 当 ``pred_freshness_max_min`` 为 None 时，asof 匹配的容许时差
+    # 没有上限（预测与价格的更新频率相同时通常如此）。
     """Backward-asof align predictions to a (symbol, timestamp) bar grid.
 
     ``bar_grid`` carries the rebalance schedule. For each (sym, bar_ts) row,
@@ -212,6 +274,9 @@ def _signals_to_lookup(
     time_col: str,
     asset_col: str,
 ) -> dict[datetime, list[tuple[str, float]]]:
+    # 中文说明
+    # 将 ``per_symbol_rolling_percentile_signal`` 的输出（signal==1 的行）
+    # 转换为 ``dict[ts -> list[(sym, score)]]``，供槽位模拟器使用。
     """Convert ``per_symbol_rolling_percentile_signal`` output (signal==1 rows)
     to ``dict[ts -> list[(sym, score)]]`` for the slot simulator.
     """
@@ -245,6 +310,35 @@ def build_persistent_slot_weights_hybrid(
     asset_col: str = "symbol",
     price_col: str = "close",
 ) -> tuple[pl.DataFrame, dict]:
+    # 中文说明
+    # 采用持久持仓槽位和信号平仓的选股方法在库中的入口。
+    #
+    # 处理流程：
+    #   1. 通过向过去查找最近匹配值的 asof 连接，将 ``predictions`` 与 ``prices`` 网格对齐。
+    #   2. 以 ``long_q`` 分位数计算各标的的滚动开仓阈值，
+    #      当 y_score > 阈值时产生开仓信号。
+    #   3. 若设置了 ``exit_signal_q``（< ``long_q``），则以该分位数计算各标的的
+    #      滚动续持阈值。
+    #   4. 运行槽位模拟，槽位容量为 ``max_slots``，持仓期限上限为 ``hold_bars`` 根 K 线，
+    #      还可为各槽位启用 ``take_profit`` / ``stop_loss`` 平仓条件
+    #      （按 K 线收盘价相对该槽位开仓价的收益率判断）。
+    #   5. 根据 ``direction`` 设置权重符号 — ``short_only`` 将权重取反。
+    #
+    # ``take_profit`` / ``stop_loss`` 以小数表示（0.005 = 0.5%）。任一条件触发即释放
+    # 槽位，权重序列随即停止输出该标的的权重，直到出现新的
+    # 开仓信号。这是槽位机制本身的重新开仓规则，引擎层的
+    # ``risk_controls.position`` 规则作用于稠密的目标权重序列时，无法表达
+    # 这一规则。nasdaq100 v4 沙盒实验发现，信号平仓与止盈
+    # 单独使用时均能改善样本外表现，叠加使用却没有改善，因此调用方在每组配置中
+    # 至多传入 ``exit_signal_q`` / ``take_profit`` 之一。
+    #
+    # 返回 ``(weights_df, stats_dict)``。``weights_df`` 的结构为
+    # ``[timestamp, symbol, weight]``，与 ``_run_engine`` 的输入一致。
+    #
+    # 注意：不支持 long_short — 槽位组合本身只支持单一持仓方向
+    # （同一标的不能同时占用一个多头槽位和一个空头
+    # 槽位）。跨资产多空策略由
+    # ``eq_w_topk`` / ``quintile_long_short`` 实现。
     """Library entry point for the persistent-slot signal-exit selection method.
 
     Pipeline:

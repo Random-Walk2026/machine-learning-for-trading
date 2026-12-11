@@ -1,3 +1,14 @@
+# 中文说明
+# 让测试夹具的 ``run_log`` 准确记录夹具实际包含的内容。
+#
+# CI 测试夹具的注册库完整复制自生产环境，而配套产物只取了子样本，
+# 因此注册库中锁定的部分文件从未包含在夹具中。本模块提供的操作
+# 可使夹具注册库重新与自身的目录树一致。调用方有两个：
+# :mod:`tests.generate_intermediates` 在注册前清理过期记录，
+# ``tests/reconcile_fixture_registry.py`` 则校正已经提交的夹具。
+#
+# ``generate_intermediates.py`` 会导入本模块，而且无需 pytest 即可独立运行，
+# 因此本模块中的任何代码都不得从 ``conftest`` 或 pytest 导入内容。
 """Keep a fixture's ``run_log`` describing what the fixture actually ships.
 
 The CI fixture registries were copied whole from production while the artifacts beside
@@ -18,16 +29,16 @@ import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
 
-#: The directories under a case study whose parquets a training run pins by whole-file
-#: sha256. ``utils.modeling`` builds ``input_data_spec.artifacts`` from exactly these:
-#: ``financial`` and ``model_based`` from ``features/``, ``label`` and ``eval_label``
-#: from ``labels/``.
+# : 案例研究下的这些目录存放 Parquet 文件，训练运行通过整个文件的 sha256 锁定它们。
+# : ``utils.modeling`` 构建 ``input_data_spec.artifacts`` 时只使用以下产物：
+# : ``financial`` 和 ``model_based`` 来自 ``features/``，``label`` 和 ``eval_label``
+# : 来自 ``labels/``。
 PINNED_ARTIFACT_DIRS = ("features", "labels")
 
-#: Every table that hangs off a training run, in the order they must be deleted so no
-#: statement removes a row another still needs to find its own. Each entry is
-#: ``(table, column, key)`` where *key* names which set of hashes the column is matched
-#: against: ``training``, ``prediction`` or ``backtest``.
+# : 所有依赖训练运行的表，按必须执行的删除顺序排列，以免某条语句先删掉另一条语句
+# : 定位待删行时仍需要的记录。每个条目的形式为
+# : ``(table, column, key)``，其中 *key* 指明该列要与哪个哈希集合匹配：
+# : ``training``、``prediction`` 或 ``backtest``。
 _CASCADE: tuple[tuple[str, str, str], ...] = (
     ("backtest_paired_metrics", "challenger_hash", "backtest"),
     ("backtest_paired_metrics", "benchmark_hash", "backtest"),
@@ -59,6 +70,14 @@ def sha256_file(path: Path) -> str:
 
 
 def shipped_artifact_shas(case_dir: Path) -> dict[str, str]:
+    # 中文说明
+    # 将此案例研究下夹具所含文件的每个 sha256 映射到对应文件。
+    #
+    # 这里特意用摘要而非产物名称作键。训练运行将
+    # ``label`` 锁定到 ``labels/<its own label>.parquet``，将 ``financial`` 锁定到
+    # ``features/financial.parquet``。如果按名称查找锁定的文件，就得在这里再实现一遍
+    # 这套映射，原映射一变，这里的实现就会过时。本模块只关心一个更具体、
+    # 与名称无关的问题：夹具中是否包含这次运行拟合时所用的字节数据？
     """Every sha256 the fixture ships under this case study, to the file carrying it.
 
     Keyed by digest rather than by artifact name on purpose. A training run pins
@@ -75,6 +94,20 @@ def shipped_artifact_shas(case_dir: Path) -> dict[str, str]:
 
 
 def pinned_input_shas(spec_json: str | dict | None) -> dict[str, str]:
+    # 中文说明
+    # 训练运行的规格中锁定的 ``{artifact name: sha256}``，哈希值采用不带前缀的十六进制表示。
+    #
+    # 这里直接调用 ``case_studies.utils.registry.registration._input_artifact_shas``，
+    # 不再重复实现其逻辑。以前两处各有一份实现，后来校验逻辑增加了对
+    # ``deep_learning`` 和 ``latent_factors`` 结构的支持，两份实现都得随之扩展。
+    # 如果每次修改原实现都得同步修改副本，
+    # 两者终究会失去同步。本模块不得从
+    # ``conftest`` 或 pytest 导入内容，因为 ``generate_intermediates.py`` 会独立运行本模块。
+    # ``registration`` 不属于这两者，将导入放在函数内部，只是为了让从不执行清理的调用方
+    # 能以较小的开销导入本模块。
+    #
+    # ``files`` 结构所需的前缀剥离现在也在那里完成。由于共用同一实现，这里返回的值
+    # 必然就是数据版本校验所用的比对值，无需靠两处实现保持一致。
     """The ``{artifact name: sha256}`` a training run's spec pins, hex and unprefixed.
 
     Delegates to ``case_studies.utils.registry.registration._input_artifact_shas`` rather
@@ -95,6 +128,12 @@ def pinned_input_shas(spec_json: str | dict | None) -> dict[str, str]:
 
 
 def stale_training_runs(db: sqlite3.Connection, case_dir: Path) -> dict[str, dict[str, str]]:
+    # 中文说明
+    # 找出拟合时使用了本夹具未包含的输入产物的训练运行。
+    #
+    # 针对缺失的锁定产物返回 ``{training_hash: {artifact name: pinned sha}}``，
+    # 这样调用方就能指出每条记录需要哪个文件，而不只是报告
+    # 删除了多少条记录。
     """Training runs fitted on input artifacts this fixture does not ship.
 
     Returns ``{training_hash: {artifact name: pinned sha}}`` for the pins that are
@@ -130,6 +169,14 @@ def _in_batches(values: Iterable[str], size: int = 500):
 
 
 def delete_training_runs(db: sqlite3.Connection, training_hashes: set[str]) -> dict[str, int]:
+    # 中文说明
+    # 删除这些训练运行及其所有依赖记录。
+    #
+    # 除非连接显式启用外键约束，否则 SQLite 不会执行数据库模式中定义的外键约束。
+    # 因此，如果只删除 ``training_runs`` 中的记录，预测集、指标和回测
+    # 仍会指向已经不存在的行，下游会认为注册库已损坏，而不是经过了清理。
+    # :data:`_CASCADE` 明确列出了级联删除操作，执行时
+    # 先删除叶节点。
     """Remove these training runs and everything that hangs off them.
 
     SQLite does not enforce the schema's foreign keys unless the connection asks it to,
@@ -183,6 +230,20 @@ def delete_training_runs(db: sqlite3.Connection, training_hashes: set[str]) -> d
 
 
 def prune_stale_training_runs(case_dir: Path) -> dict:
+    # 中文说明
+    # 删除拟合时使用了本夹具已不再包含的产物的训练运行。
+    #
+    # 夹具生成器在进入首个注册阶段前立即调用此函数。
+    # 此时阶段 01-05 已重写 ``features/`` 和 ``labels/``，所以锁定旧版数据的记录
+    # 描述的是夹具已不再包含的总体。
+    # ``register_training_run`` 中的数据版本校验会阻止即将开始的训练运行
+    # 加入该总体。声明用新产物取代旧产物并不是绕过校验的正确做法：
+    # 这会在记录中表明，夹具的子样本文件有意在同一个延续至今的总体内
+    # 替换了生产文件，而这两个文件从未属于同一个
+    # 总体。
+    #
+    # 返回清理摘要，列出每个表删除的行数，并举出一个被锁定产物的例子。
+    # 如果案例研究尚无注册库，则返回 ``{}``。
     """Drop this fixture's training runs that were fitted on artifacts it no longer has.
 
     Called by the fixture generator immediately before its first registering stage. By
@@ -218,8 +279,8 @@ def prune_stale_training_runs(case_dir: Path) -> dict:
     }
 
 
-#: Each ``run_log`` subdirectory whose entries are named by a registry hash, with the
-#: table and column that address them.
+# : 列出条目以注册库哈希值命名的各个 ``run_log`` 子目录，
+# : 以及可定位这些条目的表和列。
 _RUN_DIRS: tuple[tuple[str, str, str], ...] = (
     ("training", "training_runs", "training_hash"),
     ("predictions", "prediction_sets", "prediction_hash"),
@@ -228,6 +289,13 @@ _RUN_DIRS: tuple[tuple[str, str, str], ...] = (
 
 
 def unaddressed_run_dirs(case_dir: Path) -> dict[str, list[str]]:
+    # 中文说明
+    # 按子目录列出 ``run_log`` 中没有任何注册库记录引用的产物目录。
+    #
+    # 清理记录后，对应目录仍会保留。如果某个规格的哈希在磁盘上已经对应一个
+    # 内容不同的 ``spec.json`` 文件，``register_training_run`` 就会拒绝注册该规格。
+    # 因此，下次生成会在首个注册阶段因一个没有任何记录可引用的产物
+    # 而中止。如果案例研究没有注册库，则返回 ``{}``。
     """The ``run_log`` artifact directories no registry row names, per subdirectory.
 
     A pruned row leaves its directory behind, and ``register_training_run`` refuses to
@@ -260,6 +328,8 @@ def unaddressed_run_dirs(case_dir: Path) -> dict[str, list[str]]:
 
 
 def remove_unaddressed_run_dirs(case_dir: Path) -> dict[str, int]:
+    # 中文说明
+    # 删除 :func:`unaddressed_run_dirs` 找到的目录，并按子目录返回删除数量。
     """Delete the directories :func:`unaddressed_run_dirs` finds; the count per subdir."""
     removed: dict[str, int] = {}
     for subdir, names in unaddressed_run_dirs(case_dir).items():
@@ -269,8 +339,8 @@ def remove_unaddressed_run_dirs(case_dir: Path) -> dict[str, int]:
     return removed
 
 
-#: The tables a prediction set carries with it. Ordered parent first so a re-insert
-#: never writes a child before the row its foreign key names.
+# : 与预测集关联的各个表。父表排在前面，确保重新插入时
+# : 总是先写入外键引用的父记录，再写入子记录。
 _PREDICTION_TABLES: tuple[tuple[str, str], ...] = (
     ("training_runs", "training_hash"),
     ("prediction_sets", "prediction_hash"),
@@ -285,6 +355,16 @@ def _table_columns(db: sqlite3.Connection, table: str) -> list[str]:
 
 
 def capture_backed_prediction_rows(db_path: Path, case_dir: Path) -> dict:
+    # 中文说明
+    # 描述本夹具实际包含的预测产物的注册库记录。
+    #
+    # 重新采样时会用生产数据重写注册库，而 ``run_log/predictions/`` 保持原样，
+    # 因此生成过程中写入的每个产物都会失去引用它的记录：etfs 下有 6 个这样的目录，
+    # fx_pairs 下有 10 个，sp500_equity_option_analytics 下有 39 个，之后都无法再通过注册库
+    # 定位。在重写前保存这些记录，再在重写后将其恢复，
+    # 就能继续通过注册库找到夹具自身的产物。
+    #
+    # 返回 ``{table: (columns, rows)}``，尚无注册库时返回空字典。
     """The registry rows describing prediction artifacts this fixture actually ships.
 
     A re-sample rewrites the registry from production and leaves ``run_log/predictions/``
@@ -340,6 +420,12 @@ def capture_backed_prediction_rows(db_path: Path, case_dir: Path) -> dict:
 
 
 def restore_backed_prediction_rows(db_path: Path, captured: dict) -> dict[str, int]:
+    # 中文说明
+    # 恢复先前保存的记录，替换重建后的注册库中所有对应记录。
+    #
+    # 遇到已有记录时应替换而非忽略：如果生产环境也有相同的哈希，其指标描述的是
+    # 生产产物，而夹具包含的文件是子样本。
+    # 引用夹具所含产物的记录必须反映针对该产物测得的结果。
     """Put captured rows back, replacing whatever the rebuilt registry holds for them.
 
     Replace rather than ignore: where production also carries the hash, its metrics
@@ -377,12 +463,19 @@ def restore_backed_prediction_rows(db_path: Path, captured: dict) -> dict[str, i
     return restored
 
 
-#: The column carrying the realized outcome, in both conventions the fixture ships.
+# : 夹具所用的两种命名约定中，存放实际结果的列名。
 TARGET_COLUMNS = ("actual", "y_true")
 ENTITY_COLUMNS = ("symbol", "product")
 
 
 def panel_signature(frame, entity: str) -> tuple:
+    # 中文说明
+    # 判定两个预测产物是否属于同一横截面的依据。
+    #
+    # 判断依据是行数、实体和时间戳。评分由各自的预测过程产生，本就不同，因此不参与判断。
+    # 目标值也不参与判断，调用方随后才会检查它们是否一致。标识符
+    # 会转换为字符串，因为这里只需比较它们是否相等，而且对含有空值的列调用
+    # ``sorted()`` 会引发异常。
     """What makes two prediction artifacts the same cross-section.
 
     Height, entities and timestamps - not the scores, which differ by construction, and
@@ -398,6 +491,17 @@ def panel_signature(frame, entity: str) -> tuple:
 
 
 def choose_reference_panel(by_signature: dict, hash_of=lambda entry: entry[0]) -> tuple:
+    # 中文说明
+    # 为 ``(split, label)`` 组生成数据所用的面板：优先选产物最多的面板，其次选行数最多的面板。
+    #
+    # 若仍并列，则选哈希值最小的面板，确保每次重新生成时
+    # 都会选中同一个面板。``tests/fixtures/seed_results.py`` 在该面板上生成合成预测集，
+    # 这样它们不仅能彼此连接，还能与复制来的产物连接。
+    # 因此，这套规则只实现一次，两个调用方共用同一实现。
+    #
+    # *by_signature* 将 :func:`panel_signature` 返回的签名映射到对应条目。*hash_of* 从单个条目中
+    # 读取预测哈希，因为两个调用方分别用元组和映射表示条目。
+    # 返回选中的 ``(signature, entries)`` 对。
     """The panel a ``(split, label)`` group is seeded onto: most artifacts, then largest.
 
     Ties break on the lowest hash so the choice comes out the same on every
@@ -416,6 +520,19 @@ def choose_reference_panel(by_signature: dict, hash_of=lambda entry: entry[0]) -
 
 
 def prediction_panels(case_dir: Path) -> dict:
+    # 中文说明
+    # 按 ``(split, label)`` 列出夹具中各组包含的不同横截面。
+    #
+    # ``us_equities_panel`` 的 ``(validation, fwd_ret_1d)`` 组有两个横截面：四个 ``gbm`` 产物
+    # 覆盖 8 个标的，以 ``Float32`` 存储目标值；三个 ``linear`` 产物覆盖 56 个标的，
+    # 以 ``Float64`` 存储目标值。在 16,744 个键中，两个横截面共有 5,212 个键，
+    # 这些键上的实际目标值相差 2.6e-08。这个差值与配对拒绝阈值 1e-10 之比为 260x，
+    # 该阈值由 ``14_latent_factors/09_case_study_insights::paired_daily_ic`` 使用。
+    # 笔记本最终使用哪个面板取决于注册库中的指标，
+    # 所以这里返回各面板及其差异，不作判定。
+    #
+    # 返回 ``{(split, label): {"panels": [...], "cross_panel_target_gap": float|None}}``，
+    # 其中每个面板都包含其哈希值、实体数量、目标值的数据类型和一个数据帧。
     """Per ``(split, label)``, the distinct cross-sections this fixture ships for it.
 
     ``us_equities_panel`` ``(validation, fwd_ret_1d)`` ships two: four ``gbm`` artifacts
@@ -493,6 +610,8 @@ def prediction_panels(case_dir: Path) -> dict:
 
 
 def _cross_panel_gap(panels: list) -> float | None:
+    # 中文说明
+    # 两个面板在共有键上的目标值最大绝对差。
     """The largest target disagreement between two panels, over the keys they share."""
     import itertools
 
@@ -519,6 +638,12 @@ def _cross_panel_gap(panels: list) -> float | None:
 
 
 def within_panel_target_gap(panel: dict) -> float:
+    # 中文说明
+    # 同一横截面内各产物之间的目标值最大绝对差。
+    #
+    # 唯一可接受的值是零。这些产物具有相同的键，因此差值非零意味着，
+    # 即使覆盖广度和键的检查全部通过，其中两个产物的评分依据
+    # 仍是不同的实际结果。
     """The largest target disagreement between artifacts of one cross-section.
 
     Zero is the only acceptable value: these artifacts carry the same keys, so a
@@ -545,6 +670,21 @@ def within_panel_target_gap(panel: dict) -> float:
 
 
 def unbacktested_populations(case_dir: Path) -> list[dict]:
+    # 中文说明
+    # 本夹具中所有成员均无信号回测的总体。
+    #
+    # 总体限定了 `14_backtest` 的排名范围：有生效的总体时，笔记本通过
+    # `explorer.best(stage="signal", prediction_hashes=members)` 读取结果；没有总体时，读取结果
+    # 则不限定范围。因此，如果夹具发布了总体，却没有为其成员提供回测，这次读取
+    # 就会返回空数据帧。在公开的 #849 之前，对这个空数据帧执行的首个运算就是除法。
+    # 问题当时就是这样出现的：一次阶段 08 的重新生成基于 30 个新预测集创建了两个
+    # 总体，而夹具中的所有回测引用的都是两周前的预测，
+    # 于是下一次 CI 运行发生了除零错误。
+    #
+    # 生成过程无法避免这种情况：模型阶段会声明总体，但回测从阶段 14 才开始，
+    # `--through-stage 8` 根本不会运行到这些阶段。因此，生成过程应当报告
+    # 夹具在生成结束时处于这种状态，而不能等到下一次 CI 运行
+    # 才发现。
     """Populations in this fixture whose members carry no signal backtest.
 
     A population scopes what `14_backtest` ranks: with one in force the notebook reads

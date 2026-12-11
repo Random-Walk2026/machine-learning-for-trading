@@ -422,7 +422,7 @@ cluster_features = [f for f in kept_after_corr if f in ic_scores]
 surv_idx = [all_feature_cols.index(f) for f in cluster_features]
 surv_corr = corr_np[np.ix_(surv_idx, surv_idx)]
 
-# Distance = 1 - |ρ| (NaN correlations treated as uncorrelated → distance 1.0)
+# 距离 = 1 - |ρ|（相关系数为 NaN 时按不相关处理 → 距离为 1.0）
 dist_matrix = 1 - np.abs(np.nan_to_num(surv_corr, nan=0.0))
 np.fill_diagonal(dist_matrix, 0)
 dist_matrix = (dist_matrix + dist_matrix.T) / 2

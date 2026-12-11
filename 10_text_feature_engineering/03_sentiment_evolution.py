@@ -101,8 +101,8 @@ warnings.filterwarnings("ignore", category=UserWarning, module="transformers")
 # %% tags=["parameters"]
 # 生产环境的默认设置 - Papermill 可覆盖这些设置以加快 CI 运行。
 SEED = 42
-MAX_SAMPLES = 0  # 0 = use the full sentences_allagree subset
-FINBERT_TEST_SAMPLES = 0  # 0 = run FinBERT on the entire stratified test split
+MAX_SAMPLES = 0  # 0 = 使用完整的 sentences_allagree 子集
+FINBERT_TEST_SAMPLES = 0  # 0 表示对整个分层抽取的测试集运行 FinBERT
 
 # %% [markdown]
 # `set_global_seeds` 为 Python、NumPy 和 Torch 设置随机种子。transformers 管道使用自己的随机数生成器，需要单独设置种子，否则运行结果无法复现。

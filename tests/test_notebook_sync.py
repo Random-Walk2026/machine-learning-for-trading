@@ -1,3 +1,13 @@
+# 中文说明
+# 提交检查：提交的笔记本必须是用生产参数执行当前 .py 文件所得的结果。
+#
+# 带有溯源标记的笔记本通过 ``metadata.ml4t_provenance`` 记录运行时所用的配对 ``.py`` 文件的 Git blob，以及该次运行是否使用了生产参数。只要有一个*带标记的*笔记本已过期（其 ``.py`` 在执行后发生了变化）、提交的是 TEST 模式的运行结果，或其标记与所提交笔记本中的 ``injected-parameters`` 单元格相矛盾，本测试就会失败。
+#
+# 此检查允许未带标记的笔记本通过（标记将逐步采用，每当笔记本按标准流程重新运行时，就为其添加标记）。添加和检查标记的工具见 ``.github/scripts/notebook_provenance.py``。添加标记的命令如下::
+#
+#     uv run python .github/scripts/notebook_provenance.py stamp <nb.ipynb>         --executor <env> --production
+#
+# 执行器显式声明参数（``--production`` 或 ``--parameters '<json>'``），因为 ``metadata.papermill.parameters`` 可能是上次运行遗留的记录：不指定参数重新运行时，papermill 不会清除它，而 ``jupytext --sync`` 会删除 ``injected-parameters`` 单元格，却保留这项元数据。下面的测试验证替代机制的两项约定：标记记录执行器的声明，而提交的参数注入单元格可以否决该声明。
 """Gate: a committed notebook must be its current .py executed in production.
 
 Stamped notebooks carry ``metadata.ml4t_provenance`` recording the git blob of the
@@ -79,6 +89,10 @@ def test_production_parameters_allow_only_full_run_cache_bypasses():
 
 
 def test_an_identity_bearing_override_is_production() -> None:
+    # 中文说明
+    # 按标准流程运行时，有时必须传入参数。
+    #
+    # 如果重新运行会改变总体，research/population.py 要求明确指定新总体取代的是哪个总体，否则就拒绝运行。这个值由人显式设定。这仍是生产运行，因为覆盖参数只是补充了一项声明，并未减少计算工作。
     """A canonical run may be required to carry a parameter.
 
     research/population.py refuses a re-run into a changed population unless it names
@@ -90,6 +104,12 @@ def test_an_identity_bearing_override_is_production() -> None:
 
 
 def test_a_candidate_set_declaration_is_production() -> None:
+    # 中文说明
+    # 这项声明与 ``SUPERSEDES_POPULATION`` 形式相同，而且必须能在启动时传入。
+    #
+    # 如果某一代候选集尚未声明，替代关系检查会提示读者先声明这一代，再启动会迁移其成员的运行。凡是已运行过、用于冻结候选集的笔记本都带有标记，因此把声明写进源文件会得到 STALE，必须完整重新渲染。冻结当前有效的十二代候选集的五个 ``us_equities_panel`` 笔记本合计需要 44.15 h。启动时传入声明无需这笔额外开销，但前提是这次运行仍算生产运行。否则，运行会使用临时副本，而读者看到的笔记本仍会显示已被本次运行取代的旧结果。
+    #
+    # 这里不检查声明的值，因为 ``candidate_set_supersedes`` 只会传递能解析到最新一代的值，而 ``CandidateSet.create`` 会拒绝它未要求提供的值。这与上文总体声明的分工相同。
     """The same shape as ``SUPERSEDES_POPULATION``, and it has to be launchable.
 
     The supersedes gate tells a reader to declare an undeclared candidate-set generation
@@ -108,13 +128,16 @@ def test_a_candidate_set_declaration_is_production() -> None:
     assert production_parameters(
         {"SUPERSEDES_SETS": {"a-v1": "live", "a-diagnostics-v1": "live"}, "FORCE_RETRAIN": True}
     )
-    # It declares; it cannot reduce. Beside anything that removes work the run is not
-    # production, which is what stops this admitting a reduced run through the new name.
+    # 这个参数只作声明，无法缩减工作量。如果同时传入任何会减少工作量的参数，该次运行就不算生产运行。这样，缩减规模的运行就不能借这个新参数名通过检查。
     assert not production_parameters({"SUPERSEDES_SETS": {"a-v1": "live"}, "MAX_SYMBOLS": 8})
     assert not production_parameters({"SUPERSEDES_SETS": {"a-v1": "live"}, "USE_CACHE": True})
 
 
 def test_waiving_the_value_check_does_not_admit_a_reduced_run() -> None:
+    # 中文说明
+    # 豁免只对指定的参数名生效，其他检查照常执行。
+    #
+    # 只有用于标明身份的覆盖参数才免于在此检查其值，值的正确性由使用它的代码保证。只要有参数名不在列表中，该次运行就不算生产运行，即使同时传入了列表中的参数也是如此。
     """The waiver is per name, not a general relaxation.
 
     Only the value of an identity-bearing override goes unchecked - its correctness is
@@ -127,6 +150,8 @@ def test_waiving_the_value_check_does_not_admit_a_reduced_run() -> None:
 
 
 def test_numeric_and_string_bools_are_the_same_override() -> None:
+    # 中文说明
+    # JSON 声明中的 ``1`` 与 ``papermill -p`` 传入的 ``"1"`` 表示同一次运行。
     """``1`` from a JSON declaration and ``"1"`` from ``papermill -p`` are one run."""
     assert production_parameters({"FORCE_REBACKTEST": 1})
     assert production_parameters({"USE_CACHE": 0})
@@ -139,6 +164,8 @@ def test_numeric_and_string_bools_are_the_same_override() -> None:
 
 
 def test_bool_coercion_does_not_reach_ordinary_numeric_parameters() -> None:
+    # 中文说明
+    # ``MAX_SYMBOLS = 1`` 表示计数而非布尔标志，因此不得与 ``true`` 匹配。
     """``MAX_SYMBOLS = 1`` is a count, not a flag, so it must not match ``true``."""
     nb = _notebook([_injected_cell("# Parameters\nMAX_SYMBOLS = 1\n")])
     assert contradicts_injected_cell(nb, {"MAX_SYMBOLS": "1"}) is None
@@ -147,6 +174,8 @@ def test_bool_coercion_does_not_reach_ordinary_numeric_parameters() -> None:
 
 
 def test_large_integers_do_not_collapse_onto_each_other() -> None:
+    # 中文说明
+    # 数值超过 2**53 时，转为浮点数再转回会使两个不同的值比较起来相等。
     """Above 2**53 a float round-trip would make two distinct values compare equal."""
     nb = _notebook([_injected_cell("# Parameters\nSEED = 9007199254740993\n")])
     assert contradicts_injected_cell(nb, {"SEED": 9007199254740993}) is None
@@ -161,6 +190,10 @@ def test_float_matches_its_decimal_string() -> None:
 
 
 def test_non_finite_values_reach_one_normal_form() -> None:
+    # 中文说明
+    # Decimal 类型的 NaN 不等于自身，因此这些值必须按文本比较。
+    #
+    # 单元格中的源码就是 papermill 2.7 的 ``PythonTranslator`` 实际为非有限浮点数生成的代码：它使用 ``float(...)`` 调用，而非字面量。
     """A Decimal NaN does not equal itself, so these have to compare as text.
 
     The cell source is what papermill 2.7's ``PythonTranslator`` actually emits for
@@ -173,6 +206,8 @@ def test_non_finite_values_reach_one_normal_form() -> None:
 
 
 def test_papermill_translator_still_spells_non_finite_floats_as_a_call() -> None:
+    # 中文说明
+    # 验证上一个测试所依据的假设，以便在 papermill 改变这一行为时让测试失败。
     """Pins the assumption the test above encodes, so it fails if papermill changes."""
     papermill_translators = pytest.importorskip("papermill.translators")
 
@@ -187,7 +222,7 @@ def test_string_parameters_compare_by_value() -> None:
 
 
 # -----------------------------------------------------------------------------
-# The injected-parameters cell — the record that belongs to the execution
+# injected-parameters 单元格——本次运行的参数记录
 # -----------------------------------------------------------------------------
 
 
@@ -197,18 +232,22 @@ def test_injected_parameters_reads_the_cell_papermill_wrote() -> None:
 
 
 def test_injected_parameters_is_none_without_the_cell() -> None:
+    # 中文说明
+    # 缺少这个单元格只说明没有证据，不能据此认定这是一次生产运行。
     """No cell is no evidence — not evidence of a production run."""
     assert injected_parameters(_notebook([])) is None
 
 
 def test_injected_parameters_accepts_a_source_list() -> None:
+    # 中文说明
+    # nbformat 既常用字符串保存单元格源码，也同样常用按行组织的列表保存。
     """nbformat stores cell source as a list of lines as often as a string."""
     nb = _notebook([_injected_cell(["# Parameters\n", "MAX_SYMBOLS = 5\n"])])
     assert injected_parameters(nb) == {"MAX_SYMBOLS": 5}
 
 
 # -----------------------------------------------------------------------------
-# The stamp declares; the injected cell can veto
+# 标记记录声明，参数注入单元格可以否决声明
 # -----------------------------------------------------------------------------
 
 
@@ -222,12 +261,16 @@ def test_declaration_matching_the_injected_cell_does_not_contradict() -> None:
 
 
 def test_papermill_string_coercion_does_not_look_like_a_contradiction() -> None:
+    # 中文说明
+    # ``-p FORCE_RETRAIN true`` 传到单元格时，参数值是字符串，传到 CLI 时则是布尔值。
     """``-p FORCE_RETRAIN true`` reaches the cell as a string and the CLI as a bool."""
     nb = _notebook([_injected_cell('# Parameters\nFORCE_RETRAIN = "true"\n')])
     assert contradicts_injected_cell(nb, {"FORCE_RETRAIN": True}) is None
 
 
 def test_claiming_production_over_an_injected_cell_contradicts() -> None:
+    # 中文说明
+    # 依赖遗留元数据会导致这样的误判：把 TEST 模式的运行标记为生产运行。
     """The false positive the fossil allowed: a TEST run stamped as production."""
     nb = _notebook([_injected_cell("# Parameters\nMAX_SYMBOLS = 5\n")])
     conflict = contradicts_injected_cell(nb, {})
@@ -246,6 +289,10 @@ def test_stamp_refuses_to_contradict_the_injected_cell(tmp_path, monkeypatch) ->
 
 
 def test_stamp_records_the_declaration_not_the_papermill_fossil(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 新机制修复的缺陷。
+    #
+    # 不指定参数重新运行时，Papermill 会保留 ``metadata.papermill.parameters``，而 ``jupytext --sync`` 会删除 ``injected-parameters`` 单元格，却保留这项元数据。如果笔记本恰好处于这种状态，即元数据中留有过期的 TEST 参数，但没有参数注入单元格，过去就会依据遗留记录给它打上 ``production=False`` 标记，导致真正的生产运行未能通过检查。
     """The defect this replaced.
 
     Papermill leaves ``metadata.papermill.parameters`` in place across an
@@ -264,7 +311,7 @@ def test_stamp_records_the_declaration_not_the_papermill_fossil(tmp_path, monkey
 
     assert stamp["production"] is True
     assert stamp["parameters"] == {}
-    # The fossil is overwritten, so it cannot outlive the stamp and disagree.
+    # 写入标记时会覆盖遗留记录，避免旧值继续保留并与标记冲突。
     written = json.loads(nb_path.read_text())
     assert written["metadata"]["papermill"]["parameters"] == {}
 
@@ -282,7 +329,7 @@ def test_stamp_records_declared_overrides_as_test_mode(tmp_path, monkeypatch) ->
 
 
 # -----------------------------------------------------------------------------
-# The gate over the committed tree
+# 对已提交文件树的检查
 # -----------------------------------------------------------------------------
 
 
@@ -321,6 +368,10 @@ def test_stamped_notebooks_are_current_and_production() -> None:
 
 
 def test_no_notebook_loses_a_provenance_stamp_it_already_had() -> None:
+    # 中文说明
+    # “此检查允许未带标记的笔记本通过”留下的漏洞。
+    #
+    # 允许未带标记的笔记本通过是有意为之，但这意味着删除标记就能关闭对该文件的检查，而不会触发失败。检查对象缺失反倒让检查通过，九月的验收就是这种情况。fx_pairs 在阶段 03 期间两次丢失标记，之后才有检查指出这个问题。标记应当只增不减，因此，如果笔记本在 HEAD 版本带有标记、现在却没有，就是一次回归。
     """The hole in "unstamped notebooks are not failed here".
 
     Not failing an unstamped notebook is deliberate, and it means dropping a stamp
@@ -336,14 +387,9 @@ def test_no_notebook_loses_a_provenance_stamp_it_already_had() -> None:
 
 
 # -----------------------------------------------------------------------------
-# Alt-text-only drift
+# 仅涉及替代文本的变动
 #
-# The stamp records the .py blob, so any edit to the .py moves it and the gate reads
-# a corrected figure description as a notebook needing re-execution. For alt text
-# that is wrong: show_plotly_with_alt puts the string in output metadata and takes
-# the image from fig._repr_mimebundle_(), which never sees it, so no re-run can
-# produce different outputs. nasdaq100_microstructure/04 is 90 minutes to restate
-# four sentences. These pin the carve-out and its edges.
+# 标记记录 .py 文件的 blob，所以对 .py 的任何修改都会改变 blob，检查也就会把修正图表描述判定为需要重新执行笔记本。对替代文本而言，这一判断有误：show_plotly_with_alt 把字符串写入输出元数据，图像则取自 fig._repr_mimebundle_()，后者根本接触不到该字符串，因此重新运行也不会产生不同的图像输出。对 nasdaq100_microstructure/04 来说，仅仅改写四句话就要花 90 分钟。以下测试明确了这项例外及其适用范围。
 # -----------------------------------------------------------------------------
 
 
@@ -354,6 +400,8 @@ def _alt_cell(
     carried: str | None = None,
     call: str = "show_plotly_with_alt",
 ) -> dict:
+    # 中文说明
+    # 一个调用 *call* 的代码单元格，生成一个带有 *carried* 的 png 输出。
     """A code cell calling *call* with one png output carrying *carried*."""
     return {
         "cell_type": "code",
@@ -370,6 +418,8 @@ def _alt_cell(
 
 
 def _drift(tmp_path, monkeypatch, old_src: str, new_src: str, nb: dict) -> bool:
+    # 中文说明
+    # 运行 alt_text_only_drift，以 *old_src* 作为标记记录的 blob，以 *new_src* 作为磁盘上的源码。
     """Run alt_text_only_drift with *old_src* as the stamped blob and *new_src* on disk."""
     import subprocess
 
@@ -396,6 +446,10 @@ def test_correcting_only_the_alt_text_is_not_stale(tmp_path, monkeypatch) -> Non
 
 
 def test_correcting_alt_text_on_a_qualified_call_is_not_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 使用 ``import utils.style as style`` 导入后，调用形式为 ``style.show_plotly_with_alt(...)``。
+    #
+    # 这项例外原本只匹配直接使用 ``ast.Name`` 的调用，因此不适用于带限定名的写法。整个笔记本集合中，只有 ``case_studies/etfs/05_evaluation.py`` 采用这种调用方式，而 ``import utils.style as style`` 共出现 19 次。
     """``import utils.style as style`` gives ``style.show_plotly_with_alt(...)``.
 
     The exception matched only bare ``ast.Name`` calls, so the qualified form fell
@@ -409,6 +463,8 @@ def test_correcting_alt_text_on_a_qualified_call_is_not_stale(tmp_path, monkeypa
 
 
 def test_a_code_change_beside_a_qualified_alt_change_is_still_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 即使能够识别带限定名的调用，也不能放过同时发生的常量改动。
     """Recognising the qualified form must not also forgive a changed constant."""
     old = 'fig = build(n=5)\nstyle.show_plotly_with_alt(fig, "old words")\n'
     new = 'fig = build(n=20)\nstyle.show_plotly_with_alt(fig, "new words")\n'
@@ -417,6 +473,8 @@ def test_a_code_change_beside_a_qualified_alt_change_is_still_stale(tmp_path, mo
 
 
 def test_a_code_change_beside_an_alt_change_is_still_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 这正是设置标记的目的。哪怕只改了一个常量，也不能随替代文本改动一起放行。
     """The whole point of the stamp. One changed constant must not ride along."""
     old = 'fig = build(n=5)\nshow_plotly_with_alt(fig, "old words")\n'
     new = 'fig = build(n=20)\nshow_plotly_with_alt(fig, "new words")\n'
@@ -425,6 +483,8 @@ def test_a_code_change_beside_an_alt_change_is_still_stale(tmp_path, monkeypatch
 
 
 def test_alt_text_the_outputs_do_not_carry_is_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 只有源文件发生了修改。输出仍沿用原来的图表描述。
     """A source-only edit. The outputs still describe the figure the old way."""
     old = 'fig = build()\nshow_plotly_with_alt(fig, "old words")\n'
     new = 'fig = build()\nshow_plotly_with_alt(fig, "new words")\n'
@@ -433,6 +493,8 @@ def test_alt_text_the_outputs_do_not_carry_is_stale(tmp_path, monkeypatch) -> No
 
 
 def test_a_trailing_semicolon_is_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 末尾的分号会抑制单元格的自动显示，但抽象语法树（AST）完全相同。
     """A semicolon suppresses a cell's automatic display and leaves the AST identical."""
     old = '# %%\nfig = build()\nshow_plotly_with_alt(fig, "words")\nsummary\n'
     new = '# %%\nfig = build()\nshow_plotly_with_alt(fig, "words")\nsummary;\n'
@@ -441,6 +503,8 @@ def test_a_trailing_semicolon_is_stale(tmp_path, monkeypatch) -> None:
 
 
 def test_moving_a_cell_boundary_is_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 哪些代码被划入同一个单元格，决定了哪个值会成为该单元格最后一个表达式的值。
     """Which code shares a cell decides which value is its last expression."""
     old = "# %%\nfig = build()\n\n# %%\nsummary\n"
     new = "# %%\nfig = build()\nsummary\n"
@@ -448,6 +512,8 @@ def test_moving_a_cell_boundary_is_stale(tmp_path, monkeypatch) -> None:
 
 
 def test_retagging_a_cell_is_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 单元格标记包含标签，因此即使是 Markdown 单元格，也要比较其标记。
     """The marker carries cell tags, so it is compared even for a markdown cell."""
     old = "# %% [markdown]\n# words\n"
     new = '# %% [markdown] tags=["results"]\n# words\n'
@@ -455,6 +521,8 @@ def test_retagging_a_cell_is_stale(tmp_path, monkeypatch) -> None:
 
 
 def test_rewrapping_the_alt_literal_is_not_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # ruff format 会调整较长替代文本字符串的换行方式，比较时只需看字符串的值，无须考虑如何换行。
     """ruff format rewraps a long alt string; the value is what matters, not the wrapping."""
     old = '# %%\nshow_plotly_with_alt(fig, "one two three")\n'
     new = '# %%\nshow_plotly_with_alt(\n    fig,\n    "one two "\n    "three",\n)\n'
@@ -463,6 +531,8 @@ def test_rewrapping_the_alt_literal_is_not_stale(tmp_path, monkeypatch) -> None:
 
 
 def test_a_comment_only_change_is_not_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # Markdown 单元格在 jupytext 的 .py 文件中以注释形式保存，不会影响输出。
     """Markdown cells are comments in a jupytext .py and cannot affect outputs."""
     old = "# %% [markdown]\n# the last row is the holdout\n\n# %%\nfig = build()\n"
     new = "# %% [markdown]\n# the top row is the holdout\n\n# %%\nfig = build()\n"
@@ -504,6 +574,10 @@ def test_papermill_cleanup_requires_the_exact_filter(tmp_path, monkeypatch) -> N
 
 
 def test_code_appended_into_a_markdown_cell_is_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 只有当 Markdown 单元格的正文全部由注释构成时，才能忽略正文。
+    #
+    # 在实际笔记本中验证时，最后一个单元格是 `# %% [markdown]`，所以追加的 `fig;` 落在了 Markdown 正文里。在检查开始比较正文之前，这项改动一直被放行。
     """A markdown body is only ignorable while it is all comments.
 
     Measured against the real notebook: its last cell is `# %% [markdown]`, so appending
@@ -537,6 +611,10 @@ def test_a_stamped_blob_this_repo_does_not_have_is_stale(tmp_path, monkeypatch) 
 
 
 def test_prose_edit_beside_a_computed_alt_is_not_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 八个案例研究使用 f 字符串把排名第一的配置写入替代文本。
+    #
+    # 仅凭源码无法确定这段替代文本的最终内容，因此无法将它与输出中保存的文本比较。此前仍强制进行比较，导致两边的计数不一致，笔记本未能通过检查。于是，那些从数据框读取数值来描述图表的笔记本始终无法适用这项例外，而这恰恰是最初为它们设置的。
     """Eight case studies write the leading configuration into their alt with an f-string.
 
     That alt is not knowable from the source, so it cannot be compared against what the
@@ -585,6 +663,12 @@ def _computed_alt_cell(source_alt: str, carried: str) -> dict:
 
 
 def test_rewording_a_computed_alt_the_output_carries_is_allowed(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 这正是允许仅修改替代文本的规则所针对的情形。
+    #
+    # 用计算结果编写替代文本，可以使描述始终与图表一致。过去，只改措辞也要完整地重新执行一次，因为用于比较的转储内容保留了整个 f 字符串，任何修改都会导致笔记本被判定为过期。相邻的普通字符串字面量若作同样的措辞修改，却会被视为可接受的差异。
+    #
+    # 这里与处理字面量的分支采用相同条件：只有输出元数据也包含改写后的文本，改动才会被接受。
     """The case the alt-text-only drift rule was written for.
 
     Writing alt text against computed values is what stops a description drifting from
@@ -603,6 +687,10 @@ def test_rewording_a_computed_alt_the_output_carries_is_allowed(tmp_path, monkey
 
 
 def test_rewording_a_computed_alt_the_output_does_not_carry_is_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 如果修改了 .py 文件，而执行结果中的替代文本仍沿用旧措辞，笔记本就已过期。
+    #
+    # 缺少这项检查时，放宽规则就会让图表描述与源码不一致的笔记本通过，而设置整个检查机制正是为了拒绝这种状态。
     """Editing the .py and leaving the executed alt saying the old thing is stale.
 
     Without this the loosening would forgive a notebook whose figure description and
@@ -616,6 +704,10 @@ def test_rewording_a_computed_alt_the_output_does_not_carry_is_stale(tmp_path, m
 
 
 def test_changing_what_a_computed_alt_reads_is_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 只有措辞修改可以放行，插值表达式的修改不能放行。
+    #
+    # 从 `{leader}` 改为 `{runner_up}` 会改变替代文本对数据所作的陈述，因此必须触发重新运行。实际也确实如此，因为用于比较的转储内容保留了表达式部分。
     """Only the prose is forgiven; the interpolated expressions are not.
 
     `{leader}` to `{runner_up}` changes what the alt asserts about the data, so it has
@@ -631,6 +723,10 @@ def test_changing_what_a_computed_alt_reads_is_stale(tmp_path, monkeypatch) -> N
 def test_an_implicit_concatenation_of_a_literal_and_an_f_string_is_handled(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 这种写法曾导致最初的实现失效。
+    #
+    # `"Boosting curve, " f"{n} below zero"` 构成一个 JoinedStr，其首个常量是一个完整的带引号字面量，最后一个常量则是花括号之间不带引号的文字。要在源码文本中把它们清空，两者各自需要不同的占位符。选错就会生成无法解析的源码，但这不会直接报错，只会使该笔记本无法适用例外规则，从而被判定为过期。文件树中有八个笔记本采用这种写法。
     """The shape that broke the first attempt at this.
 
     `"Boosting curve, " f"{n} below zero"` is one JoinedStr whose first constant is a
@@ -657,6 +753,8 @@ def test_an_implicit_concatenation_of_a_literal_and_an_f_string_is_handled(
 
 
 def test_a_computed_alt_the_output_does_not_carry_is_stale(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 替代文本是在执行后才添加的：输出中有图像，却没有替代文本元数据。
     """An alt added since execution: the image is there and no alt metadata is."""
     old = '# %% [markdown]\n# one\n\n# %%\nfig = build()\nshow_plotly_with_alt(fig, f"{leader}")\n'
     new = '# %% [markdown]\n# two\n\n# %%\nfig = build()\nshow_plotly_with_alt(fig, f"{leader}")\n'
@@ -676,6 +774,10 @@ def test_a_computed_alt_the_output_does_not_carry_is_stale(tmp_path, monkeypatch
 
 
 def test_every_row_the_scan_returns_is_one_of_the_files_it_was_given() -> None:
+    # 中文说明
+    # 检查范围必须限定为传入的文件，不能扩展到整个工作树。
+    #
+    # 正因为 `check_all` 会扫描所有文件，共享工作树中一个会话对笔记本的未提交修改才会阻塞其他所有无关提交。修复后的约定适用于工作树的任何状态：所有结果类别都只能列出 `only` 指定的笔记本。未暂存的内容无法进入 main，因此缩小扫描范围不会削弱保护。
     """The gate must answer for the files it is given, not for the working tree.
 
     `check_all` scanning everything is what let one session's dirty notebook block
@@ -699,6 +801,8 @@ def test_every_row_the_scan_returns_is_one_of_the_files_it_was_given() -> None:
 
 
 def test_the_paired_py_selects_its_notebook() -> None:
+    # 中文说明
+    # pre-commit 暂存的是 `.py` 文件，因此指定该文件时，检查必须覆盖同目录下与其配对的 `.ipynb` 文件。
     """pre-commit stages the `.py`, so naming it has to reach the `.ipynb` beside it."""
     everything = check_all()
     all_rows = sorted({r for category in everything for r in category})
@@ -709,11 +813,19 @@ def test_the_paired_py_selects_its_notebook() -> None:
 
 
 def test_an_empty_restriction_still_scans_everything() -> None:
+    # 中文说明
+    # `only=None` 表示扫描整个文件树，CI 就是这样调用的，这一行为必须保留。
     """`only=None` is the whole tree, which is what CI calls and must not change."""
     assert check_all(only=None) == check_all()
 
 
 def test_check_reports_and_fails_a_stamp_over_an_empty_output_set(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 如果检测机制失效，上面对整个笔记本集合的断言仍会因为没有检出任何问题而通过。
+    #
+    # `test_every_committed_notebook_is_its_current_py` 对实际文件树断言 `not result.hollow`。无论确实没有空壳笔记本，还是根本检测不出空壳笔记本，结果都会显示通过。促使我们添加此测试的故障是：两个笔记本没有任何输出，却带有 `production: True` 标记，而 `check` 报告一切正常。原本要查出虚报运行的渲染结果，检查机制却没有查看输出。
+    #
+    # 因此，这里特意构造了这样的渲染结果，并验证两个行为：相应的结果类别列出该笔记本，CLI 也因此以非零状态码退出。
     """The corpus assertion above passes vacuously if the detection is broken.
 
     `test_every_committed_notebook_is_its_current_py` asserts `not result.hollow` over the
@@ -762,6 +874,10 @@ def test_check_reports_and_fails_a_stamp_over_an_empty_output_set(tmp_path, monk
 
 
 def test_check_passes_the_same_notebook_once_it_has_an_output(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 这是上一个测试的对照，验证只有输出集为空才会使检查失败。
+    #
+    # 如果缺少这个对照，即使 `hollow` 将每个带标记的笔记本都判为空壳，上一个测试仍会通过，整个笔记本集合却都会被拦下。
     """The control for the test above: only the empty output set makes it fail.
 
     Without it, a `hollow` that fired on every stamped notebook would still turn that
@@ -800,17 +916,11 @@ def test_check_passes_the_same_notebook_once_it_has_an_output(tmp_path, monkeypa
 
 
 # -----------------------------------------------------------------------------
-# The cleared state
+# 已清空状态
 #
-# Before this existed the gate had no legal way to land a correction to a notebook
-# that had already been executed: keeping the stale stamp read as STALE and dropping
-# it read as DE-STAMPED, and clearing either one needed the production run that the
-# uncommitted correction was a prerequisite for. Work accumulated in worktrees
-# instead - 177 uncommitted files across 24 of them on 2026-08-23.
+# 在引入这一状态之前，对已执行笔记本的修正无法通过检查并提交：保留过期标记会被判为 STALE，删除标记则会被判为 DE-STAMPED。要解除任一状态，都必须先执行生产运行，但这次生产运行又以提交该修正为前提。于是改动积压在工作树中：截至 2026-08-23，24 个工作树中共有 177 个未提交文件。
 #
-# A cleared notebook (no stamp, no outputs) asserts nothing about a run, so there is
-# nothing for the gate to catch it lying about. What still fails is the render that
-# looks cleared but claims a run: a stamp over an empty output set.
+# 已清空的笔记本既无标记也无输出，没有声称执行过某次运行，检查自然无从判定它虚报运行。看似已清空却仍声称运行过的渲染结果依然无法通过检查：其输出集为空，却带有标记。
 # -----------------------------------------------------------------------------
 
 
@@ -837,6 +947,10 @@ def test_a_notebook_whose_code_never_ran_was_not_executed() -> None:
 
 
 def test_a_silent_cell_with_an_execution_count_was_executed() -> None:
+    # 中文说明
+    # 只做赋值或写文件的单元格可以正常运行，而不显示任何内容。
+    #
+    # 内核仍会记录 ``execution_count``，因此这个笔记本不算空壳。
     """A cell that only assigns or writes a file runs fine and displays nothing.
 
     The kernel still stamps ``execution_count``, so the notebook is not hollow.
@@ -847,6 +961,8 @@ def test_a_silent_cell_with_an_execution_count_was_executed() -> None:
 
 
 def test_a_blank_code_cell_does_not_count_as_unexecuted_code() -> None:
+    # 中文说明
+    # jupytext 会在末尾留下空单元格，不能因此把已实际运行的笔记本判为空壳。
     """jupytext leaves empty trailing cells; they must not make a live notebook hollow."""
     assert was_executed(_notebook([_code("print(1)", [_stdout("1")]), _code("   ")]))
 
@@ -868,6 +984,8 @@ def test_a_notebook_keeping_its_outputs_is_not_cleared(tmp_path) -> None:
 
 
 def test_a_stamped_notebook_is_not_cleared_even_with_no_outputs(tmp_path) -> None:
+    # 中文说明
+    # 空壳渲染结果：它声称执行了生产运行，却没有任何结果可以佐证。
     """The hollow render: it claims a production run and has nothing to show for it."""
     nb = tmp_path / "hollow.ipynb"
     nb.write_text(
@@ -883,6 +1001,8 @@ def test_a_stamped_notebook_is_not_cleared_even_with_no_outputs(tmp_path) -> Non
 
 
 def test_clearing_a_notebook_makes_it_committable(tmp_path) -> None:
+    # 中文说明
+    # 端到端验证过去无法走通的流程：给笔记本添加标记，编辑后再清空。
     """End to end on the state that used to be unreachable: stamped, edited, cleared."""
     nb = tmp_path / "nb.ipynb"
     nb.write_text(
@@ -911,6 +1031,10 @@ def test_clearing_a_notebook_makes_it_committable(tmp_path) -> None:
 
 
 def test_stamp_refuses_a_notebook_that_never_ran(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 应在添加标记时就报错，不能等到两步之后提交时才失败。
+    #
+    # 如果在执行与添加标记之间运行 `jupytext --sync`，就可能给未执行的笔记本加上标记：由于 .py 文件较新，.ipynb 会根据它重新生成，原有输出随之消失。在添加标记时拒绝操作，就能指出出错的步骤。
     """Fail at the stamp, not two steps later at the commit.
 
     The way an unexecuted notebook gets stamped is a `jupytext --sync` between the run
@@ -937,12 +1061,9 @@ def test_stamp_accepts_a_notebook_whose_cells_only_have_execution_counts(
     assert stamp_notebook(nb, "local-uv", parameters={})["production"] is True
 
 
-# --- The merge gate's scope: what a change is answerable for ------------------
+# --- 合并检查的范围：一次变更应对哪些文件负责 ------------------
 #
-# `check --since <base>` is what CI runs, so these cover the diff parse the scope is
-# built from. They use a real git repo because the mechanism *is* a `git diff`
-# invocation - rename detection, -z quoting and --diff-filter are the behaviour under
-# test, and a mocked diff would only assert that the mock returns what it was told to.
+# CI 运行的是 `check --since <base>`，所以下面的测试涵盖如何解析差异以确定检查范围。测试使用真实的 Git 仓库，因为这套机制*本身就是*一次 `git diff` 调用。要验证的是重命名检测、-z 对路径引用的处理以及 --diff-filter 的行为；模拟差异只能验证模拟对象返回了预设的结果。
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -969,6 +1090,10 @@ def _repo_with_a_paired_notebook(tmp_path: Path) -> Path:
 
 
 def test_deleting_the_source_and_keeping_the_notebook_is_reported(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 受其设计所限，check_all 无法检测到这种情况。
+    #
+    # 其 ``paired_py() is None`` 分支无法区分刚失去配对源文件的笔记本和从未配对的笔记本，而受版本控制的笔记本中确实有些是有意不配对的，因此必须依据差异来区分。
     """check_all cannot see this by construction.
 
     Its ``paired_py() is None`` branch cannot tell a notebook that was just orphaned
@@ -988,6 +1113,10 @@ def test_deleting_the_source_and_keeping_the_notebook_is_reported(tmp_path, monk
 
 
 def test_moving_the_source_leaves_the_notebook_orphaned(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 这正是需要 --no-renames 的情形。
+    #
+    # 启用重命名检测时，Git 只报告目标路径，不会提及从旧路径渲染出的笔记本。
     """The case --no-renames exists for.
 
     With rename detection on, git reports only the destination and the notebook
@@ -1005,6 +1134,8 @@ def test_moving_the_source_leaves_the_notebook_orphaned(tmp_path, monkeypatch) -
 
 
 def test_deleting_both_halves_is_not_an_orphan(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 按规定移除笔记本的变更必须仍能合并。
     """Retiring a notebook properly must stay merge-able."""
     repo = _repo_with_a_paired_notebook(tmp_path)
     _git(repo, "rm", "-q", "chapter/demo.py", "chapter/demo.ipynb")
@@ -1024,6 +1155,10 @@ def test_editing_a_paired_notebook_is_not_an_orphan(tmp_path, monkeypatch) -> No
 
 
 def test_a_notebook_name_with_a_space_survives_the_diff_parse(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 单独使用 --name-only 时，Git 会给这样的路径加上引号。
+    #
+    # 此时若按空白字符拆分，路径就会被拆成无法匹配任何目标后缀的片段，笔记本因而脱离检查范围，未经检查就被放行。这是检查机制绝不能允许的情况。
     """git quotes such a path under plain --name-only.
 
     Splitting on whitespace then tears it into fragments matching no suffix - the
@@ -1045,6 +1180,8 @@ def test_a_notebook_name_with_a_space_survives_the_diff_parse(tmp_path, monkeypa
 
 
 def test_editing_the_paired_py_puts_the_notebook_in_scope(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 修改 .py 源文件，正是导致已渲染笔记本过期的原因。
     """Changing the .py is exactly what makes the rendered notebook stale."""
     repo = _repo_with_a_paired_notebook(tmp_path)
     (repo / "chapter" / "demo.py").write_text("# %%\nX = 2\n")
@@ -1059,6 +1196,8 @@ def test_editing_the_paired_py_puts_the_notebook_in_scope(tmp_path, monkeypatch)
 
 
 def test_a_notebook_nobody_touched_is_out_of_scope(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 限定范围的目的就在于此：其他地方过期的笔记本应由相应的负责人处理。
     """The whole point of scoping: one stale notebook elsewhere is somebody else's."""
     repo = _repo_with_a_paired_notebook(tmp_path)
     (repo / "unrelated.txt").write_text("hello\n")
@@ -1073,6 +1212,10 @@ def test_a_notebook_nobody_touched_is_out_of_scope(tmp_path, monkeypatch) -> Non
 def test_a_force_push_reverting_a_notebook_is_seen_only_against_the_previous_tip(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 这正是需要 ``--no-merge-base`` 的情形。
+    #
+    # 拉取请求关注的是分支在其基线之上增加了哪些改动，因此以合并基点为参照比较差异。推送关注的是已发布的文件树*变成了什么样*。相对于被取代的旧分支顶端，强制推送可能回退一个笔记本，但以合并基点为参照却完全看不到这次回退，因为新旧分支顶端的合并基点是两者的共同祖先，而在那个版本上回退尚未发生。
     """The case ``--no-merge-base`` exists for.
 
     A pull request asks what a branch adds on top of its base, so it diffs the merge
@@ -1088,8 +1231,7 @@ def test_a_force_push_reverting_a_notebook_is_seen_only_against_the_previous_tip
     _git(repo, "commit", "-qam", "the edit that was published")
     previous_tip = _git(repo, "rev-parse", "HEAD").strip()
 
-    # The force-push: main is rewound past the edit and re-grown, so the new tip does
-    # not descend from the old one and carries demo.py back at X = 1.
+    # 这次强制推送先将 main 回退到那次修改之前，再从那里创建新的提交，因此新的分支顶端并非旧顶端的后代，其中的 demo.py 也恢复为 X = 1。
     _git(repo, "reset", "-q", "--hard", fork)
     (repo / "unrelated.txt").write_text("hello\n")
     _git(repo, "add", "-A")

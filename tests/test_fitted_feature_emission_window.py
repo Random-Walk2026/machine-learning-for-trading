@@ -99,9 +99,7 @@ def test_no_configured_label_validates_into_the_holdout(case_study: str) -> None
     # 中文说明
     # 配置中每个标签的各折都在留出集开始前结束。
     #
-    # 这一要求适用于主标签以外的所有标签。输出窗口取所有标签中最晚的结束日期，因此，
-    # 一旦某个变体越过留出集边界，拟合估计值也会随之进入留出集。这正是折划分约束
-    # 要防止的数据泄漏，却可能通过该约束未检查的标签发生。
+    # 检查范围包括主标签及其所有变体。特征输出窗口取所有标签中最晚的结束日期，因此，只要某个变体的窗口越过留出集起点，拟合得到的估计值就会延伸到留出集内。折划分约束原本要防止的正是这种数据泄漏，而未纳入该约束检查的标签却可能引入它。
     """Every configured label's folds end before the holdout opens.
 
     Not just the primary one. The emission window takes the maximum over all of them, so a

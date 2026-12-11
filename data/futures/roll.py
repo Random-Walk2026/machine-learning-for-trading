@@ -36,21 +36,13 @@ def roll_factors(hourly: pl.DataFrame) -> pl.DataFrame:
     # 中文说明
     # 对每个 (product, tenor) 序列，每次换月返回一行。
     #
-    # ``hourly`` 存储连续合约的小时 K 线，包含 ``product``、``tenor``、``timestamp``、
-    # ``instrument_id``、``open`` 和 ``close``。如果某行的 ``instrument_id``
-    # 与同一序列上一行的值不同，该行即为换月行。结果中的 ``timestamp`` 是该行的时间戳，
-    # 也是应用 ``ratio`` 的分界点：在此之前的 K 线价格都要乘以这个比率。
+    # ``hourly`` 存储连续合约的小时 K 线，包含 ``product``、``tenor``、``timestamp``、``instrument_id``、``open`` 和 ``close``。如果某行的 ``instrument_id`` 与同一序列上一行的值不同，该行即为换月行。结果中的 ``timestamp`` 是换月行的时间戳，也是应用 ``ratio`` 的分界点：此前的 K 线价格都要乘以该比率。
     #
-    # 该比率等于同一小时内新合约的收盘价除以旧合约的收盘价，所用价格可取自
-    # 该品种的任一期限序列：
+    # 该比率等于同一小时内新合约的收盘价除以旧合约的收盘价，所用价格可取自该品种任一合约序位的序列：
     #
-    # - 如果新合约在旧合约于序列中的最后一根 K 线所在的小时内有成交，就采用该小时的收盘价；
-    #   此时，跨越换月时点的收益率等于新合约的收益率；
-    # - 否则，如果旧合约在新合约首根 K 线所在的小时内有成交，就采用该小时的收盘价；
-    #   此时，跨越换月时点的收益率等于旧合约的收益率；
-    # - 否则，``hourly`` 中没有同一小时的配对价格，改用新合约的首个开盘价
-    #   除以旧合约的最后一个收盘价来计算比率，并将 ``basis`` 设为
-    #   ``"different_times"``，用 ``gap_hours`` 表示这两个价格在时间上相隔多少小时。
+    # - 如果新合约在旧合约于该序列中的最后一根 K 线所在的小时内有成交，就取该小时的收盘价。此时跨换月时点的收益率等于新合约的收益率；
+    # - 否则，如果旧合约在新合约首根 K 线所在的小时内有成交，就取该小时的收盘价。此时跨换月时点的收益率等于旧合约的收益率；
+    # - 否则，``hourly`` 中没有同一小时的配对价格，改用新合约的首个开盘价除以旧合约的最后一个收盘价，并将 ``basis`` 设为 ``"different_times"``，用 ``gap_hours`` 表示这两个价格相隔多少小时。
     """Return one row per contract switch in each (product, tenor) series.
 
     ``hourly`` holds continuous hourly bars with ``product``, ``tenor``, ``timestamp``,

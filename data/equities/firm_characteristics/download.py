@@ -531,7 +531,7 @@ def convert_to_parquet(data_dir: Path) -> bool:
     all_path = output_dir / "firm_characteristics_all.parquet"
     pl.concat([pl.scan_parquet(path) for path in split_paths]).sink_parquet(all_path)
     all_count = sum(split_counts.values())
-    # 显示文字：合计：`{all_count:,}` 行（`{all_path.stat().st_size / 1000000.0:.1f}` MB）
+    # 显示文字：全量文件（all）：`{all_count:,}` 行（`{all_path.stat().st_size / 1000000.0:.1f}` MB）
     print(f"    all: {all_count:,} rows ({all_path.stat().st_size / 1e6:.1f} MB)")
 
     # 在这里写入数据概况，因为只有这个转换器会生成

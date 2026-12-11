@@ -109,10 +109,10 @@ def cross_sectional_ic_mean(y_true, y_pred, dates, symbols):
 
 
 # %% tags=["parameters"]
-# 0 = all folds
+# 0 表示全部分折
 MAX_FOLDS = 0
 TABM_EPOCHS = 200
-# 0 = all symbols
+# 0 表示全部标的
 MAX_SYMBOLS = 0
 SEED = 42
 

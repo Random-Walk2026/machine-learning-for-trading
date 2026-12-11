@@ -14,43 +14,56 @@
 # ---
 
 # %% [markdown]
-# # Deep Hedging: From Rules to Learned Risk Controls
-# **Docker image**: `ml4t-gpu`
+# <a id="deep-hedging-from-rules-to-learned-risk-controls"></a>
 #
-# **Chapter 19: Risk Management**
-# **Section Reference**: Section 19.7 (Adaptive Risk Controls)
+# # 深度对冲：从预设规则到学习风险控制
+# **Docker 镜像**：`ml4t-gpu`
 #
-# ## Purpose
-# This notebook demonstrates deep hedging (Buehler et al., 2019): a neural network learns
-# hedging positions that minimize CVaR of terminal losses under transaction costs. Where
-# Section 19.7 builds adaptive risk controls from rules (vol targeting, regime caps, stops),
-# this notebook optimizes a related tail-risk objective end-to-end with a neural network, linking
-# measurement (Section 19.3) to learned control without claiming that the two approaches are
-# equivalent.
+# **第 19 章：风险管理**
+# **对应小节**：第 19.7 节（自适应风险控制）
 #
-# ## Learning Objectives
-# After completing this notebook, you will be able to:
-# - Simulate GBM paths and compute Black-Scholes delta as a rule-based benchmark
-# - Build a semi-recurrent neural network that outputs hedging positions
-# - Train the hedger using a differentiable CVaR loss objective
-# - Compare learned hedging to delta hedging under transaction costs
-# - Examine learned inaction conditional on distance from the delta benchmark
+# <a id="purpose"></a>
 #
-# ## Prerequisites
-# - Familiarity with option payoffs and Black-Scholes delta hedging
-# - Prior exposure to CVaR from Section 19.3
-# - The pinned CUDA environment declared above
+# ## 目的
 #
-# ## Cross-References
-# - **Upstream**: VaR/CVaR measurement (Section 19.3, [`01_var_cvar`](01_var_cvar.ipynb))
-# - **This chapter**: Adaptive controls (Section 19.7), SHAP diagnostics ([`05_trade_shap_diagnostics`](05_trade_shap_diagnostics.ipynb))
-# - **Downstream**: Full RL treatment (Chapter 21), production integration ([`10_ml4t_backtest_risk_demo`](10_ml4t_backtest_risk_demo.ipynb))
-# - **Reference**: Buehler et al. (2019), "Deep Hedging"
+# 本笔记本演示深度对冲（Buehler 等，2019）：神经网络在存在交易成本的情况下学习对冲头寸，使终端损失的条件风险价值（CVaR）最小。第 19.7 节用波动率目标、按市场状态设定敞口上限和止损等规则构建自适应风险控制；本例则用神经网络端到端地优化一个相关的尾部风险目标，将第 19.3 节的风险度量与学习型控制连接起来。两种方法有联系，但并不等价。
+#
+# <a id="learning-objectives"></a>
+#
+# ## 学习目标
+#
+# 完成本笔记本后，你将能够：
+# - 模拟几何布朗运动（GBM）路径，计算 Black-Scholes 的 Delta 作为规则型基准；
+# - 构建输出对冲头寸的半递归神经网络；
+# - 使用可微的 CVaR 损失目标训练对冲模型；
+# - 在存在交易成本时比较学习型对冲与 Delta 对冲；
+# - 根据与 Delta 基准的距离，观察模型在什么条件下选择不调整头寸。
+#
+# <a id="prerequisites"></a>
+#
+# ## 预备知识
+#
+# - 熟悉期权到期支付及 Black-Scholes Delta 对冲；
+# - 已了解第 19.3 节介绍的 CVaR；
+# - 使用上文指定版本的 CUDA 环境。
+#
+# <a id="cross-references"></a>
+#
+# ## 交叉参考
+#
+# - **上游**：VaR/CVaR 度量（第 19.3 节，[`01_var_cvar`](01_var_cvar.ipynb)）。
+# - **本章**：自适应控制（第 19.7 节）、SHAP 诊断（[`05_trade_shap_diagnostics`](05_trade_shap_diagnostics.ipynb)）。
+# - **下游**：完整的强化学习方法（第 21 章）、生产环境集成（[`10_ml4t_backtest_risk_demo`](10_ml4t_backtest_risk_demo.ipynb)）。
+# - **参考文献**：Buehler 等（2019），《深度对冲》（“Deep Hedging”）。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 环境设置
 
 # %%
+# 中文说明
+# 在存在交易成本的情况下，以尾部风险为目标实施深度对冲。
 """Deep hedging under transaction costs and a tail-risk objective."""
 
 import os
@@ -70,7 +83,7 @@ from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, show_plotly_with_alt
 
 # %% tags=["parameters"]
-# Production defaults
+# 正式运行的默认参数
 N_PATHS = 50_000
 N_STEPS = 30
 S0 = 100.0
@@ -94,8 +107,7 @@ VALIDATION_FRACTION = 0.15
 SIGNIFICANT_TRADE_THRESHOLD = 0.01
 
 # %% [markdown]
-# The publication path is fail-closed on CUDA and enables PyTorch's strict deterministic mode.
-# The pinned runner supplies the process-level cuBLAS and hash settings before Python starts.
+# 正式生成发布结果时采用严格模式：CUDA 不可用就停止，同时启用 PyTorch 的严格确定性模式。锁定版本的运行器会在启动 Python 前设置进程级的 cuBLAS 与哈希参数。
 
 # %%
 if os.environ.get("CUBLAS_WORKSPACE_CONFIG") != ":4096:8":
@@ -114,6 +126,7 @@ torch.backends.cudnn.benchmark = False
 set_global_seeds(SEED)
 device = torch.device("cuda:0")
 
+# 显示文字：GPU 设备核验（GPU_DEVICE_PROOF）：device_index=`{torch.cuda.current_device()}`，device_name=`{torch.cuda.get_device_name(0)!r}`，deterministic_algorithms=True，cpu_fallback=False
 print(
     "GPU_DEVICE_PROOF "
     f"device_index={torch.cuda.current_device()} device_name={torch.cuda.get_device_name(0)!r} "
@@ -121,36 +134,36 @@ print(
 )
 
 # %% [markdown]
-# ## The Hedging Problem
+# <a id="the-hedging-problem"></a>
 #
-# Section 19.7 presented rule-based adaptive controls: volatility targeting scales
-# positions by estimated vol, regime caps reduce exposure in stress, and stop-losses
-# exit at predefined thresholds. Each rule encodes human judgment about how positions
-# should respond to market conditions.
+# ## 对冲问题
 #
-# Deep hedging asks: what if we optimize the position-adjustment function *directly*?
-# Instead of designing rules, we define an objective: minimize CVaR of terminal losses,
-# and let a neural network learn the mapping from market information to positions.
+# 第 19.7 节介绍了基于规则的自适应控制：波动率目标根据估计波动率调整头寸，市场状态上限在压力时期收缩敞口，止损规则则在预定阈值退出。每条规则都编码了人们对于持仓应如何随市场条件变化的判断。
 #
-# ### Formalization
+# 深度对冲问的是：如果*直接*优化调整头寸的函数，会怎样？这里先规定目标，即尽量降低终端损失的 CVaR，再让神经网络学习从市场信息到头寸的映射。
 #
-# A market maker sells a European call option, receiving premium $p_0$, and hedges by
-# trading the underlying at discrete times $t_0, \ldots, t_{n-1}$. The terminal PnL is:
+# <a id="formalization"></a>
+#
+# ### 形式化描述
+#
+# 做市商卖出一份欧式看涨期权，收取权利金 $p_0$，并在离散时点 $t_0, \ldots, t_{n-1}$ 交易标的资产进行对冲。终端损益为：
 #
 # $$PL_T = p_0 - Z + \sum_{k=0}^{n-1} \delta_k (S_{k+1} - S_k) - C_T(\delta)$$
 #
-# where $Z = \max(S_T - K, 0)$ is the option payoff, $\delta_k$ is the hedge position,
-# and $C_T(\delta)$ charges the initial trade, every rebalance, and liquidation of the final
-# underlying position at $S_T$. The call is cash settled, so the hedge inventory must be closed.
-# Perfect hedging ($PL_T = 0$ for every path) is impossible under discrete rebalancing and costs.
-# The goal is to control the left tail of terminal PnL.
+# 其中 $Z = \max(S_T - K, 0)$ 为期权到期支付，$\delta_k$ 为对冲头寸，$C_T(\delta)$ 则对初始建仓、每次调仓以及在 $S_T$ 平掉剩余标的头寸全部收费。因为看涨期权以现金结算，所以必须平掉对冲库存。在离散再平衡且存在成本的情况下，完美对冲（每条路径都满足 $PL_T = 0$）不可能实现。目标是控制终端损益分布的左尾。
 
 # %% [markdown]
-# ### Simulate GBM Paths
+# <a id="simulate-gbm-paths"></a>
+#
+# ### 模拟 GBM 价格路径
 
 
 # %%
 def simulate_gbm_paths(s0, mu, sigma, n_paths, n_steps, dt, seed=None):
+    # 中文说明
+    # 模拟几何布朗运动的价格路径。
+    #
+    # 返回形状为 (n_paths, n_steps + 1) 的张量。
     """Simulate geometric Brownian motion price paths.
 
     Returns tensor of shape (n_paths, n_steps + 1).
@@ -171,14 +184,21 @@ def simulate_gbm_paths(s0, mu, sigma, n_paths, n_steps, dt, seed=None):
 
 # %%
 paths = simulate_gbm_paths(S0, MU, SIGMA, N_PATHS, N_STEPS, DT, seed=SEED)
+# 显示文字：已模拟 `{N_PATHS:,}` 条路径、`{N_STEPS}` 个时间步，形状为 `{tuple(paths.shape)}`
 print(f"Simulated {N_PATHS:,} paths, {N_STEPS} steps: shape {tuple(paths.shape)}")
 
 # %% [markdown]
-# ### Black-Scholes Pricing and Delta
+# <a id="black-scholes-pricing-and-delta"></a>
+#
+# ### Black-Scholes 定价与 Delta
 
 
 # %%
 def bs_price_delta(spot, strike, tau, sigma, r=0.0):
+    # 中文说明
+    # 向量化计算 Black-Scholes 看涨期权价格与 Delta。
+    #
+    # 所有输入均为 numpy 数组或标量。返回的 (price, delta) 均为 numpy 数组。
     """Vectorized Black-Scholes call price and delta.
 
     All inputs are numpy arrays or scalars. Returns (price, delta) as numpy arrays.
@@ -200,27 +220,31 @@ def bs_price_delta(spot, strike, tau, sigma, r=0.0):
 
 
 # %% [markdown]
-# Compute Black-Scholes delta at each rebalancing date for all paths.
+# 对所有路径，在每个再平衡日计算 Black-Scholes Delta。
 
 # %%
-# Time to maturity at each step (decreasing)
+# 每一步的剩余到期时间（逐步递减）
 tau_grid = np.array([(N_STEPS - k) * DT for k in range(N_STEPS)], dtype=np.float32)
 
-# BS delta for each path and step: shape (n_paths, n_steps)
+# 各条路径、各时间步的 BS Delta，形状为 (n_paths, n_steps)
 spot_np = paths[:, :-1].cpu().numpy()
 tau_broadcast = np.broadcast_to(tau_grid, spot_np.shape)
 _, bs_delta = bs_price_delta(spot_np, STRIKE, tau_broadcast, SIGMA, R)
 bs_delta_t = torch.tensor(bs_delta, device=device)
 
-# Option premium (BS price at t=0)
+# 期权权利金（t=0 时的 BS 价格）
 premium_scalar, _ = bs_price_delta(S0, STRIKE, N_STEPS * DT, SIGMA, R)
 premium = torch.full((N_PATHS,), float(premium_scalar), device=device)
 
+# 显示文字：BS 权利金（t=0）：`{premium_scalar:.4f}`
 print(f"BS premium (t=0): {premium_scalar:.4f}")
+# 显示文字：BS Delta 范围：[`{bs_delta.min():.4f}`, `{bs_delta.max():.4f}`]
 print(f"BS delta range: [{bs_delta.min():.4f}, {bs_delta.max():.4f}]")
 
 # %% [markdown]
-# ### Visualize Sample Paths with Delta Overlay
+# <a id="visualize-sample-paths-with-delta-overlay"></a>
+#
+# ### 对照查看样本价格路径与 Delta
 
 # %%
 fig = make_subplots(
@@ -241,7 +265,7 @@ path_colors = [
 ]
 
 # %% [markdown]
-# Matching colors link each solid price path to its dotted delta path.
+# 相同颜色将每条实线价格路径与相应的点线 Delta 路径关联起来。
 
 # %%
 for i in range(n_show):
@@ -271,33 +295,46 @@ for i in range(n_show):
     )
 
 # %% [markdown]
-# The strike reference and axis units complete the two-panel diagnostic.
+# 在这幅双面板诊断图上，还分别标出行权价参考线及坐标轴的单位。
 
 # %%
 fig.add_hline(y=STRIKE, line_dash="dash", line_color=COLORS["silver_muted"], row=1, col=1)
+# 显示文字：标的价格（货币单位）
 fig.update_yaxes(title_text="Underlying price (currency units)", row=1, col=1)
+# 显示文字：对冲比率（每份看涨期权持有的标的股数）
 fig.update_yaxes(title_text="Hedge ratio (shares per call)", range=[0, 1], row=2, col=1)
+# 显示文字：再平衡时间步
 fig.update_xaxes(title_text="Rebalancing step", row=2, col=1)
+# 显示文字：一一对应的价格路径与 Black-Scholes Delta 轨迹
 fig.update_layout(
     title="Matched price and Black-Scholes delta trajectories",
     height=540,
     margin=dict(t=90, b=50),
 )
+# 显示文字：图中展示若干模拟价格路径，并在另一坐标轴上叠加各自的 Black-Scholes Delta。随着到期临近，若某条路径以实值结束，Delta 趋向一；若未以实值结束，Delta 则趋向零。
 show_plotly_with_alt(
     fig,
     "Sample simulated price paths with the Black-Scholes delta for each overlaid on a second axis, showing delta rising toward one as a path finishes in the money and falling toward zero when it does not.",
 )
 
 # %% [markdown]
-# ## Baseline: Black-Scholes Delta Hedging
+# <a id="baseline-black-scholes-delta-hedging"></a>
 #
-# The analytical delta formula comes from a continuous, frictionless, constant-volatility model.
-# The implemented benchmark applies that formula on this notebook's discrete grid and charges the
-# same opening, rebalancing, and liquidation costs as the learned hedge.
+# ## 基准：Black-Scholes Delta 对冲
+#
+# 解析 Delta 公式来自连续交易、无摩擦且波动率恒定的模型。本例的基准策略在离散时间网格上应用该公式，并与学习型策略一样承担初始建仓、再平衡和最终清仓的费用。
 
 
 # %%
 def compute_hedge_pnl(positions, paths, payoff, premium, cost_rate=0.0):
+    # 中文说明
+    # 计算对冲策略的终端损益。
+    #
+    # positions：(n_paths, n_steps)，每个区间持有的标的股数。
+    # paths：(n_paths, n_steps + 1)，包括终端价格。
+    # payoff：(n_paths,)，期权到期现金结算支付。
+    # premium：(n_paths,)，卖出期权收取的权利金。
+    # cost_rate：按交易金额比例收取的成本率。
     """Compute terminal PnL for a hedging strategy.
 
     positions: (n_paths, n_steps), shares held over each interval
@@ -309,7 +346,7 @@ def compute_hedge_pnl(positions, paths, payoff, premium, cost_rate=0.0):
     price_changes = paths[:, 1:] - paths[:, :-1]
     hedging_gains = (positions * price_changes).sum(dim=1)
 
-    # Include opening, every rebalance, and terminal liquidation.
+    # 计入初始建仓、每次再平衡与最后清仓。
     position_changes = torch.diff(
         torch.cat(
             [
@@ -330,11 +367,15 @@ def compute_hedge_pnl(positions, paths, payoff, premium, cost_rate=0.0):
 payoff = torch.relu(paths[:, -1] - STRIKE)
 
 # %% [markdown]
-# ### Reporting Helpers
+# <a id="reporting-helpers"></a>
+#
+# ### 辅助报告函数
 
 
 # %%
 def compute_cvar(pnl, tail_probability=0.05):
+    # 中文说明
+    # 计算损失（等于 -PnL）的样本 CVaR，即预期损失（expected shortfall）。
     """Sample CVaR (expected shortfall) of losses = -PnL."""
     losses = -pnl
     k = max(int(round(tail_probability * len(losses))), 1)
@@ -343,12 +384,13 @@ def compute_cvar(pnl, tail_probability=0.05):
 
 
 # %% [markdown]
-# These helper summaries keep the reporting comparable across the unhedged, delta-hedged, and
-# learned strategies.
+# 这些汇总函数统一了不对冲、Delta 对冲以及学习型对冲三种策略的报告口径。
 
 
 # %%
 def pnl_stats(pnl, label=""):
+    # 中文说明
+    # 返回包含各项损益统计量的字典。
     """Return dict of PnL statistics."""
     return {
         "strategy": label,
@@ -360,26 +402,27 @@ def pnl_stats(pnl, label=""):
     }
 
 
-# The strategy comparison waits until the test split is used, at the end.
+# 在最后启用测试集时，才进行策略之间的比较。
 
 # %% [markdown]
-# ## The Deep Hedger
+# <a id="the-deep-hedger"></a>
 #
-# Following Buehler et al. (2019), we parameterize the hedge position at each step as:
+# ## 深度对冲模型
+#
+# 遵循 Buehler 等（2019）的做法，将每个时间步的对冲头寸参数化为：
 #
 # $$\delta_k = F_k(I_k, \delta_{k-1})$$
 #
-# where $I_k$ is the information set (moneyness, time-to-maturity, implied vol, log return)
-# and $\delta_{k-1}$ is the previous position. Each timestep has its own MLP $F_k$, making
-# the architecture *semi-recurrent*: positions feed forward, but there is no shared hidden
-# state or backpropagation through time beyond the position variable.
+# 其中 $I_k$ 为信息集，包括价内外程度、剩余到期时间、隐含波动率和对数收益率，$\delta_{k-1}$ 为上一步的头寸。每个时间步都有自己的多层感知机（MLP）$F_k$，形成*半递归*架构：头寸向后续时间步传递，但各步不共享隐藏状态；除头寸变量外，也没有其他跨时间的反向传播通道。
 
 # %% [markdown]
-# Each rebalancing step uses the same compact network shape but retains separate weights.
+# 各再平衡时点采用相同的紧凑网络结构，但其权重分别训练、互不共享。
 
 
 # %%
 def make_step_network(input_size, hidden_size):
+    # 中文说明
+    # 为一个时间步构造头寸决策网络。
     """Build one timestep's position network."""
     return nn.Sequential(
         nn.Linear(input_size, hidden_size),
@@ -391,11 +434,13 @@ def make_step_network(input_size, hidden_size):
 
 
 # %% [markdown]
-# The hedger carries the previous position forward, making trading friction part of the state.
+# 模型将上一步头寸传给下一步，使交易摩擦成为决策状态的一部分。
 
 
 # %%
 class DeepHedger(nn.Module):
+    # 中文说明
+    # 用于深度对冲的半递归网络。
     """Semi-recurrent deep hedging network."""
 
     def __init__(self, n_steps, n_features, hidden_size=32, max_position=1.5):
@@ -408,6 +453,8 @@ class DeepHedger(nn.Module):
         self.max_position = max_position
 
     def forward(self, info):
+        # 中文说明
+        # 将市场信息映射为各区间的对冲头寸。
         """Map market information to interval hedge positions."""
         batch = info.shape[0]
         positions = []
@@ -423,26 +470,25 @@ class DeepHedger(nn.Module):
 
 
 # %% [markdown]
-# ## CVaR as Differentiable Training Objective
+# <a id="cvar-as-differentiable-training-objective"></a>
 #
-# In Section 19.3 we defined CVaR as a coherent risk measure for evaluating tail losses.
-# Now we use it as a *loss function* for training. The key is the Rockafellar-Uryasev
-# representation:
+# ## 将 CVaR 用作可微训练目标
+#
+# 在第 19.3 节，我们将 CVaR 定义为评估尾部损失的一致性风险度量。现在把它用作训练的*损失函数*。关键在于 Rockafellar-Uryasev 表示：
 #
 # $$\text{CVaR}_{1-q}(L) = \min_w \left[ w + \frac{1}{q} \mathbb{E}\left[(L - w)_+\right] \right]$$
 #
-# where $L = -PL_T$ and $q$ is the tail probability set by `CVAR_TAIL_PROBABILITY`. The threshold
-# $w$ is learned jointly with the hedge rather than being computed from a quantile, which is what
-# makes the objective differentiable and therefore trainable.
+# 其中 $L = -PL_T$，$q$ 为 `CVAR_TAIL_PROBABILITY` 所规定的尾部概率。阈值 $w$ 与对冲策略一同学习，而不必预先计算分位数。这种写法使目标可微，从而能用于训练。
 #
-# The number this expression minimizes is not the same as the sample CVaR reported on the
-# validation and test paths. The optimization solves for a $w$ that is optimal in expectation; the
-# reported figure is the mean of the worst outcomes actually observed. They converge as the sample
-# grows and are not interchangeable at any finite size.
+# 这个表达式最小化的量，与验证和测试路径上报告的样本 CVaR 并不完全相同。优化过程求的是在期望意义下最优的 $w$；报告值则是实际观察到的最差结果的平均数。两者随样本扩大才会趋于一致，在任何有限样本下都不能直接互换。
 
 
 # %%
 class CVaRLoss(nn.Module):
+    # 中文说明
+    # 使用优化确定性等价（OCE）表示计算可微 CVaR 损失。
+    #
+    # 在使目标最小的解处，可学习阈值 w 对应一个 VaR 分位数。
     """Differentiable CVaR loss via the OCE representation.
 
     At a minimizing solution, the learnable threshold w corresponds to a VaR quantile.
@@ -454,6 +500,8 @@ class CVaRLoss(nn.Module):
         self.w = nn.Parameter(torch.tensor(0.0))
 
     def forward(self, pnl):
+        # 中文说明
+        # 计算损失（等于 -pnl）的 CVaR。
         """Compute CVaR of losses = -pnl."""
         losses = -pnl
         excess = torch.relu(losses - self.w)
@@ -461,22 +509,28 @@ class CVaRLoss(nn.Module):
 
 
 # %% [markdown]
-# ## Prepare Training Data
+# <a id="prepare-training-data"></a>
 #
-# The information set $I_k$ at each step includes:
-# - **Log-moneyness**: $\log(S_k / K)$, where the option is relative to the strike
-# - **Time-to-maturity**: $\tau_k$, the normalized remaining time
-# - **Implied vol proxy**: constant $\sigma$ under GBM (real data would use market IV)
-# - **Log return**: $\log(S_k / S_{k-1})$, the recent price move
+# ## 准备训练数据
+#
+# 每一步的信息集 $I_k$ 包括：
+# - **对数价内外程度**：$\log(S_k / K)$，表示相对于行权价的位置；
+# - **剩余到期时间**：$\tau_k$，表示归一化后的剩余期限；
+# - **隐含波动率代理变量**：在 GBM 模型中为常数 $\sigma$（真实数据会使用市场隐含波动率）；
+# - **对数收益率**：$\log(S_k / S_{k-1})$，描述最近一次价格变动。
 
 
 # %%
 def prepare_info(paths, strike, sigma, n_steps, dt):
+    # 中文说明
+    # 为深度对冲模型构造信息张量。
+    #
+    # 返回形状为 (n_paths, n_steps, 4) 的张量。
     """Build the information tensor for the deep hedger.
 
     Returns tensor of shape (n_paths, n_steps, 4).
     """
-    spot = paths[:, :-1]  # (n_paths, n_steps)
+    spot = paths[:, :-1]  # 形状为 (n_paths, n_steps)
 
     log_moneyness = torch.log(spot / strike)
     tau = (
@@ -495,17 +549,13 @@ def prepare_info(paths, strike, sigma, n_steps, dt):
 
 # %%
 info = prepare_info(paths, STRIKE, SIGMA, N_STEPS, DT)
+# 显示文字：信息张量：`{tuple(info.shape)}` [log_moneyness, tau, vol, log_return]，分别表示对数价内外程度、剩余期限、波动率及对数收益率
 print(f"Information tensor: {tuple(info.shape)} [log_moneyness, tau, vol, log_return]")
 
 # %% [markdown]
-# The simulator produces independent paths, so the three splits differ only in what each is used
-# for. Training fits the policy. Validation monitors the optimization and carries the exploratory
-# cost sweep. The test paths are not touched until the main policy is fixed, and are then used
-# once.
+# 模拟器生成独立路径，因此三份数据的区别只在于用途。训练集用于拟合策略。验证集用于监控优化并开展探索性的成本扫描。在主策略固定前不接触测试路径，确定策略后只评估一次。
 #
-# No purge is needed here, and it is worth being clear why: a purge exists to stop a
-# forward-looking label from reaching across a boundary in time. These paths are independent draws
-# rather than one series cut into pieces, so no such overlap exists. On real data it would.
+# 这里无须在分组边界清除样本，原因是这种清除通常旨在避免前瞻标签跨越时间边界。本例各条路径是独立抽样得到的，不是将同一条序列切成几段，因而不存在这种重叠。在真实时间序列数据中则可能存在。
 
 # %%
 n_train = int(TRAIN_FRACTION * N_PATHS)
@@ -522,21 +572,24 @@ payoff_validation, payoff_test = payoff[validation_idx], payoff[test_idx]
 premium_train = premium[train_idx]
 premium_validation, premium_test = premium[validation_idx], premium[test_idx]
 
+# 显示文字：训练：`{n_train:,}` 条 | 验证：`{n_validation:,}` 条 | 测试：`{n_test:,}` 条路径
 print(f"Train: {n_train:,} | Validation: {n_validation:,} | Test: {n_test:,} paths")
 
 # %% [markdown]
-# ## Training
+# <a id="training"></a>
 #
-# Every publication run trains from scratch. The notebook has no cache or checkpoint branch.
-# Adam updates the policy and OCE threshold together; gradient clipping limits the influence of
-# extreme batches.
+# ## 训练
+#
+# 每次生成发布结果均从头训练，没有缓存或检查点分支。Adam 同时更新策略和 OCE 阈值，梯度裁剪则限制极端批次的影响。
 
 # %% [markdown]
-# Resetting all model and shuffle state makes each cost-sweep treatment comparable.
+# 重置模型及打乱样本顺序所用的全部随机状态，使成本扫描中的各组具备可比性。
 
 
 # %%
 def reset_torch_training_state(seed):
+    # 中文说明
+    # 在构造模型前重置 CPU 与 CUDA 的随机数生成器。
     """Reset CPU and CUDA generators before constructing a model."""
     random.seed(seed)
     np.random.seed(seed)
@@ -545,11 +598,13 @@ def reset_torch_training_state(seed):
 
 
 # %% [markdown]
-# One training epoch uses an explicit CUDA generator for a reproducible path order.
+# 每轮训练都显式使用 CUDA 随机数生成器，使路径顺序可重现。
 
 
 # %%
 def train_one_epoch(model, criterion, optimizer, tensors, cost_rate, generator):
+    # 中文说明
+    # 运行一轮打乱样本顺序的训练，返回 OCE 损失均值。
     """Run one shuffled training epoch and return mean OCE loss."""
     info_set, paths_set, payoff_set, premium_set = tensors
     model.train()
@@ -574,11 +629,13 @@ def train_one_epoch(model, criterion, optimizer, tensors, cost_rate, generator):
 
 
 # %% [markdown]
-# Evaluation reports empirical sample CVaR rather than reusing the learned OCE threshold.
+# 评估阶段报告经验样本 CVaR，不复用训练所得的 OCE 阈值。
 
 
 # %%
 def evaluate_hedger(model, info_set, paths_set, payoff_set, premium_set, cost_rate):
+    # 中文说明
+    # 在不更新模型状态的前提下返回头寸及终端损益。
     """Return positions and terminal PnL without updating model state."""
     model.eval()
     with torch.no_grad():
@@ -600,12 +657,15 @@ validation_cvar_losses = []
 
 if next(model.parameters()).device != device or info_train.device != device:
     raise RuntimeError("Model and training tensors must reside on cuda:0")
+# 显示文字：PyTorch 模型设备核验（TORCH_MODEL_DEVICE_PROOF）：model=`{next(model.parameters()).device}`，data=`{info_train.device}`
 print(f"TORCH_MODEL_DEVICE_PROOF model={next(model.parameters()).device} data={info_train.device}")
+# 显示文字：模型参数量：`{sum((p.numel() for p in model.parameters())):,}`
 print(f"Model parameters: {sum(p.numel() for p in model.parameters()):,}")
+# 显示文字：架构：`{N_STEPS}` 个多层感知机，每个的层宽为 (`{N_FEATURES}`+1) → `{HIDDEN_SIZE}` → `{HIDDEN_SIZE}` → 1
 print(f"Architecture: {N_STEPS} MLPs, each ({N_FEATURES}+1) -> {HIDDEN_SIZE} -> {HIDDEN_SIZE} -> 1")
 
 # %% [markdown]
-# Validation is used only to monitor the frozen training schedule, not to choose an epoch.
+# 验证集仅用于监控预先固定的训练安排，不用于选择训练轮次。
 
 # %%
 for epoch in range(N_EPOCHS):
@@ -624,18 +684,21 @@ for epoch in range(N_EPOCHS):
     train_oce_losses.append(train_loss)
     validation_cvar_losses.append(validation_cvar)
     if (epoch + 1) % 20 == 0 or epoch == 0:
+        # 显示文字：第 `{epoch + 1:3d}`/`{N_EPOCHS}` 轮 | 训练 OCE：`{train_loss:.4f}` | 验证样本 CVaR：`{validation_cvar:.4f}`
         print(
             f"Epoch {epoch + 1:3d}/{N_EPOCHS} | Train OCE: {train_loss:.4f} | "
             f"Validation sample CVaR: {validation_cvar:.4f}"
         )
 
+# 显示文字：主训练计算核验（MAIN_TRAINING_COMPUTE_PROOF）：epochs=`{N_EPOCHS}`，cache_used=False，device=`{device}`
 print(f"MAIN_TRAINING_COMPUTE_PROOF epochs={N_EPOCHS} cache_used=False device={device}")
 
 # %% [markdown]
-# ### Learning Curves
+# <a id="learning-curves"></a>
 #
-# A log scale shows proportional changes across the optimization path. The two lines measure related
-# but different quantities: minibatch OCE during fitting and sample CVaR on validation.
+# ### 学习曲线
+#
+# 对数刻度便于观察整个优化过程中数值的相对变化。两条线度量的是相关但不同的量：拟合时小批次上的 OCE，以及验证集上的样本 CVaR。
 
 # %%
 all_curve_losses = np.array(train_oce_losses + validation_cvar_losses)
@@ -653,6 +716,9 @@ fig.add_trace(
         line=dict(color=COLORS["copper"]),
     )
 )
+# 显示文字：尾部损失迅速下降，随后趋于平缓
+# 显示文字：训练轮次
+# 显示文字：尾部损失（损益单位，对数刻度）
 fig.update_layout(
     title="Tail loss falls quickly and then flattens",
     xaxis_title="Training epoch",
@@ -661,17 +727,20 @@ fig.update_layout(
     height=380,
     margin=dict(t=90, b=55),
 )
+# 显示文字：图中以对数刻度绘制训练与验证尾部损失随轮次的变化。训练曲线的起点比验证曲线高数倍，两者都在最初二十轮快速下降，随后几乎重合并趋平。
 show_plotly_with_alt(
     fig,
     "Training and validation tail loss against epoch on a log scale. The training curve starts several times higher than the validation curve, both fall steeply over the first twenty epochs, and from there the two run together and flat.",
 )
 
 # %% [markdown]
-# Significant-trade counts include opening, every rebalance, and terminal liquidation.
+# 统计达到显著规模的成交时，包含建仓、每次再平衡及最后清仓。
 
 
 # %%
 def mean_significant_trades(positions, threshold):
+    # 中文说明
+    # 统计每条路径在整个持仓周期内绝对规模超过指定阈值的交易笔数，再取平均。
     """Count mean lifecycle trades whose absolute size exceeds a threshold."""
     zeros = torch.zeros(positions.shape[0], 1, device=positions.device, dtype=positions.dtype)
     lifecycle = torch.cat([zeros, positions, zeros], dim=1)
@@ -679,12 +748,11 @@ def mean_significant_trades(positions, threshold):
 
 
 # %% [markdown]
-# ## Transaction Cost Sensitivity
+# <a id="transaction-cost-sensitivity"></a>
 #
-# The sweep trains a fresh policy at each cost level on the same training paths and scores it on
-# the validation paths. Initialization and minibatch order are reset before every model, so the
-# difference between two cost levels is the cost and not where the random stream happened to be.
-# The test paths are not used here.
+# ## 对交易成本的敏感性
+#
+# 在相同训练路径上，为每个成本水平从头训练一个策略，再用验证路径评分。每次构造模型前都重置初始权重与小批次顺序，使两个成本水平之间的差异来自成本本身，而不是偶然处于随机序列的不同位置。这里不使用测试路径。
 
 # %%
 cost_levels = [0.0, 0.0001, 0.0005, 0.001, 0.005]
@@ -695,14 +763,17 @@ sweep_training_tensors = (
     payoff_train[:sweep_n_train],
     premium_train[:sweep_n_train],
 )
+# 显示文字：成本扫描训练：`{sweep_n_train:,}` 条路径，每个成本水平训练 `{COST_SWEEP_EPOCHS}` 轮
 print(f"Cost sweep training: {sweep_n_train:,} paths, {COST_SWEEP_EPOCHS} epochs per cost")
 
 # %% [markdown]
-# Each treatment returns both tail loss and a matched delta trade-count benchmark.
+# 每组都返回尾部损失，以及采用相同条件的 Delta 策略交易笔数基准。
 
 
 # %%
 def train_cost_level(cost_rate):
+    # 中文说明
+    # 用匹配的随机种子训练某一成本设置，并在验证路径上评估。
     """Train one matched-seed cost treatment and evaluate it on validation paths."""
     reset_torch_training_state(SWEEP_SEED)
     generator = torch.Generator(device="cuda").manual_seed(SWEEP_SEED)
@@ -743,18 +814,20 @@ def train_cost_level(cost_rate):
 # %%
 cost_results = []
 for cost in cost_levels:
+    # 显示文字：成本扫描模型开始（COST_SWEEP_MODEL_START）：cost=`{cost:.4f}`，seed=`{SWEEP_SEED}`
     print(f"COST_SWEEP_MODEL_START cost={cost:.4f} seed={SWEEP_SEED}")
     result = train_cost_level(cost)
     cost_results.append(result)
+    # 显示文字：成本扫描单模型计算核验（COST_SWEEP_MODEL_COMPUTE_PROOF）：cost=`{cost:.4f}`，seed=`{SWEEP_SEED}`，deep_cvar=`{result['deep_cvar']:.4f}`，deep_trades=`{result['deep_mean_trades']:.2f}`
     print(
         f"COST_SWEEP_MODEL_COMPUTE_PROOF cost={cost:.4f} seed={SWEEP_SEED} "
         f"deep_cvar={result['deep_cvar']:.4f} deep_trades={result['deep_mean_trades']:.2f}"
     )
+# 显示文字：成本扫描计算核验（COST_SWEEP_COMPUTE_PROOF）：models=`{len(cost_results)}`，cache_used=False
 print(f"COST_SWEEP_COMPUTE_PROOF models={len(cost_results)} cache_used=False")
 
 # %% [markdown]
-# The cost levels are categorical basis-point treatments, not a continuous fitted curve. The short
-# matched-budget sweep diagnoses cost response; it is not a ranking of converged policies.
+# 各档以基点计的成本水平是离散实验组，图中并未拟合连续曲线。统一使用较小训练预算的扫描用于诊断模型对成本的反应，无法为已经充分收敛的策略排定优劣。
 
 # %%
 cost_labels = [f"{10_000 * row['cost']:.0f}" for row in cost_results]
@@ -783,26 +856,32 @@ fig.add_trace(
     row=1,
     col=2,
 )
+# 显示文字：交易成本（基点）
 fig.update_xaxes(title_text="Transaction cost (basis points)", type="category")
+# 显示文字：95% CVaR 损失（损益单位）
 fig.update_yaxes(title_text="95% CVaR loss (PnL units)", row=1, col=1)
+# 显示文字：每条路径全周期内的显著交易笔数
 fig.update_yaxes(title_text="Significant lifecycle trades per path", row=1, col=2)
+# 显示文字：匹配初始权重与批次顺序，单独观察成本设置的影响
 fig.update_layout(
     title="Matched initialization and batch order isolate the cost treatment",
     barmode="group",
     height=430,
     margin=dict(t=95, b=60),
 )
+# 显示文字：图中比较各成本水平下从头训练的策略，成本越高，尾部损失越大；在较高成本水平上，学习型策略相对于 Delta 对冲的优势扩大。
 show_plotly_with_alt(
     fig,
     "Tail loss against cost level for freshly trained policies, rising as costs rise, with the learned policy's advantage over the delta hedge widening at the higher cost levels.",
 )
 
 # %% [markdown]
-# The computed sweep commentary distinguishes an observed endpoint change from monotonic behavior.
+# 根据计算结果生成的扫描说明，区分了两个端点之间的变化以及中间各水平是否单调变化。
 
 # %% tags=["results"]
 trade_differences = np.diff(deep_trades_by_cost)
 monotone_text = "monotone" if np.all(trade_differences <= 0) else "not monotone"
+# 显示文字：在这次统一随机种子的简短验证扫描中，深度策略在每条路径全周期内的显著交易笔数从 **`{deep_trades_by_cost[0]:.1f}`** 变为 **`{deep_trades_by_cost[-1]:.1f}`**，中间各成本水平上的变化为 **`{monotone_text}`**。训练预算有限，因此这是敏感性诊断，不足以证明该策略具有稳健的绩效优势。
 display(
     Markdown(
         f"Across this short matched-seed validation sweep, deep-policy activity changes from "
@@ -814,16 +893,13 @@ display(
 )
 
 # %% [markdown]
-# ## Results: The Three-Way Comparison
+# <a id="results-the-three-way-comparison"></a>
 #
-# Fitting and exploration are finished and the policy is fixed. It is now scored once on the test
-# paths, alongside an unhedged option and a Black-Scholes delta hedge charged the same costs.
+# ## 结果：三种策略的比较
 #
-# What this can establish is how the three behave on paths drawn from the model the delta hedge
-# assumes. That is the fairest possible ground for the benchmark and the least informative about
-# real markets: geometric Brownian motion has no jumps, no volatility clustering and no drift in
-# its volatility, which are the conditions under which a learned hedge would be expected to differ
-# most from a formula.
+# 拟合与探索现已结束，策略已经固定。现在将它与未对冲的期权头寸及支付相同交易成本的 Black-Scholes Delta 对冲一起，在测试路径上评估一次。
+#
+# 这能说明三种策略在符合 Delta 对冲模型假设的路径上表现如何。对基准而言，这是尽可能公平的环境；对真实市场而言，提供的信息却很有限。几何布朗运动没有跳跃、波动率聚集或波动率水平的漂移，而这些恰好是学习型对冲最可能不同于解析公式的情形。
 
 # %%
 deep_positions, pnl_deep = evaluate_hedger(
@@ -838,10 +914,11 @@ results = [
     pnl_stats(pnl_delta_test, f"Delta Hedge (cost={COST_RATE})"),
     pnl_stats(pnl_deep, f"Deep Hedge (cost={COST_RATE})"),
 ]
+# 显示文字：封存测试集开启核验（SEALED_TEST_OPEN_PROOF）：paths=`{n_test}`，evaluations=1，post_selection=True
 print(f"SEALED_TEST_OPEN_PROOF paths={n_test} evaluations=1 post_selection=True")
 
 # %% [markdown]
-# The exact test metrics are generated from the result object so they cannot drift from a rerun.
+# 测试指标的确切数值从结果对象动态生成，确保再次运行后不会与计算结果脱节。
 
 # %% tags=["results"]
 result_lines = [
@@ -855,15 +932,16 @@ for row in results:
 display(Markdown("\n".join(result_lines)))
 
 # %% [markdown]
-# An empirical CDF avoids the large no-hedge point mass obscuring the two hedged distributions.
-# The right panel magnifies the hedged strategies' worst decile, where CVaR differences matter.
+# 使用经验累积分布函数，可避免不对冲策略的大量相同结果遮蔽两种对冲策略的分布。右图放大两种对冲策略最差的十分之一结果，以观察 CVaR 差异集中的区域。
 
 # %% [markdown]
-# Sorting terminal PnL supplies coordinates for the empirical distribution function.
+# 对终端损益排序，得到绘制经验分布函数所需的坐标。
 
 
 # %%
 def empirical_cdf(values):
+    # 中文说明
+    # 返回排序后的观测值及其经验累积概率。
     """Return sorted observations and empirical cumulative probabilities."""
     x = np.sort(values.detach().cpu().numpy())
     return x, np.arange(1, len(x) + 1) / len(x)
@@ -889,29 +967,31 @@ for pnl_data, name, color in distribution_series:
         )
 
 # %% [markdown]
-# The dashed vertical line separates gains from losses. The dotted line marks the tail the CVaR
-# objective is computed over.
+# 竖虚线分隔盈利和亏损。点线标出计算 CVaR 目标所用的尾部范围。
 
 # %%
 for column in (1, 2):
     fig.add_vline(x=0, line_dash="dash", line_color=COLORS["silver_muted"], row=1, col=column)
 fig.add_hline(y=0.05, line_dash="dot", line_color=COLORS["silver_muted"], row=1, col=2)
+# 显示文字：终端损益（货币单位）
 fig.update_xaxes(title_text="Terminal PnL (currency units)")
+# 显示文字：累积概率
 fig.update_yaxes(title_text="Cumulative probability", range=[0, 1], row=1, col=1)
 fig.update_yaxes(title_text="Cumulative probability", range=[0, 0.10], row=1, col=2)
+# 显示文字：三种策略在分布下尾的差异最明显
 fig.update_layout(
     title="The lower tail is where the three strategies differ most",
     height=420,
     margin=dict(t=95, b=60),
 )
+# 显示文字：图中绘制不对冲期权、Delta 对冲和深度对冲的终端损益累积分布，第二幅图放大下尾。不对冲策略的分布宽得多，两种对冲策略的差别主要集中在尾部。
 show_plotly_with_alt(
     fig,
     "Cumulative distributions of terminal profit and loss for the unhedged option, the delta hedge and the deep hedge, with the lower tail magnified in a second panel. The unhedged curve is far wider; the two hedged curves separate mainly in the tail.",
 )
 
 # %% [markdown]
-# The reading below is computed from the test result rather than typed out, so it cannot drift
-# from the numbers above it.
+# 下方解读直接从测试结果生成，避免手工撰写的描述与上方数值不一致。
 
 # %% tags=["results"]
 deep_result = results[2]
@@ -919,6 +999,7 @@ delta_result = results[1]
 mean_relation = "higher" if deep_result["mean"] > delta_result["mean"] else "lower"
 dispersion_relation = "wider" if deep_result["std"] > delta_result["std"] else "narrower"
 tail_relation = "lower" if deep_result["cvar_95"] < delta_result["cvar_95"] else "higher"
+# 显示文字：在测试路径上，与 Delta 对冲相比，深度对冲的平均损益**`{mean_relation}`**，标准差**`{dispersion_relation}`**，预期尾部损失**`{tail_relation}`**。这三项可以各自变化：以降低尾部损失为目标训练的策略可以接受分布其他部位出现更多离散。若只报告其中一项，就会掩盖它所作的取舍。
 display(
     Markdown(
         f"On the test paths, the deep hedge has **{mean_relation} mean PnL**, a "
@@ -930,18 +1011,20 @@ display(
 )
 
 # %% [markdown]
-# ## Conditional Inaction Diagnostic
+# <a id="conditional-inaction-diagnostic"></a>
 #
-# Proportional costs can make inaction economically useful. Here Black-Scholes delta is only a
-# benchmark, not the learned policy's unobserved frictionless target. Conditioning adjustment size on
-# distance from that benchmark describes association; it does not identify an optimal no-trade band.
+# ## 检查在什么条件下不调整头寸
+#
+# 存在比例交易成本时，不交易可能具有经济价值。这里的 Black-Scholes Delta 只是比较基准，并不等于学习型策略在没有成本时的潜在目标头寸。按照当前持仓与该基准的距离考察调整幅度，可以描述两者的关联，但不能据此识别最优的不交易区间。
 
 # %% [markdown]
-# Fixed benchmark-gap bins make the conditional summary comparable across reruns.
+# 将与基准的差距按固定边界分箱，使不同运行的条件汇总结果可比。
 
 
 # %%
 def conditional_inaction_diagnostic(positions, benchmark_delta, threshold):
+    # 中文说明
+    # 按头寸与 Delta 基准的距离，汇总学习到的调整幅度及不调整的频率。
     """Summarize learned adjustment and inaction conditional on a delta benchmark gap."""
     zeros = torch.zeros(positions.shape[0], 1, device=positions.device, dtype=positions.dtype)
     previous = torch.cat([zeros, positions[:, :-1]], dim=1)
@@ -1012,11 +1095,14 @@ _ = fig.add_trace(
 )
 
 # %% [markdown]
-# The share axis and title disclose the configured threshold and the endpoint comparison.
+# 比例轴与标题披露所用阈值，并给出两端分组的比较。
 
 # %%
+# 显示文字：交易前相对 Delta 基准的绝对差距
 fig.update_xaxes(title_text="Absolute pre-trade gap from delta benchmark")
+# 显示文字：调整幅度（每份看涨期权对应的股数）
 fig.update_yaxes(title_text="Adjustment (shares per call)", row=1, col=1)
+# 显示文字：调整幅度 <= `{SIGNIFICANT_TRADE_THRESHOLD:.2f}` 的比例
 fig.update_yaxes(
     title_text=f"Share with adjustment <= {SIGNIFICANT_TRADE_THRESHOLD:.2f}",
     tickformat=".0%",
@@ -1030,15 +1116,17 @@ fig.update_layout(
     showlegend=False,
     margin=dict(t=95, b=60),
 )
+# 显示文字：图中按与 Delta 基准的距离分组，展示未发生显著头寸变动的时间步比例。当策略持仓接近基准时，不调整的比例最高；距离变大时，这一比例下降。
 show_plotly_with_alt(
     fig,
     "Share of steps with no significant position change, bucketed by distance from the delta benchmark. Inaction is highest when the policy sits close to the benchmark and falls as the gap widens.",
 )
 
 # %% [markdown]
-# The statement below reports the computed association, sample sizes, and its identification limit.
+# 下面报告由数据计算的关联、各组样本量，以及这一结果不能识别什么。
 
 # %% tags=["results"]
+# 显示文字：以所披露的 **`{SIGNIFICANT_TRADE_THRESHOLD:.2f}` 股阈值**衡量，差距最小组的不调整比例为 **`{small_gap_inaction:.1%}`**（n=`{inaction_df[0, 'observations']:,}`），差距最大组为 **`{large_gap_inaction:.1%}`**（n=`{inaction_df[-1, 'observations']:,}`）。这种条件关联不足以识别一个不交易区间。整个持仓周期内，深度策略和 Delta 策略每条路径的显著交易笔数分别平均为 **`{deep_mean_trades:.1f}`** 和 **`{delta_mean_trades:.1f}`**。
 display(
     Markdown(
         f"At the disclosed **{SIGNIFICANT_TRADE_THRESHOLD:.2f}-share threshold**, inaction is "
@@ -1051,70 +1139,47 @@ display(
 )
 
 # %% [markdown]
-# ### Deployment Notes
+# <a id="deployment-notes"></a>
 #
-# Two things separate this from something deployable. The policy was trained on paths from a model
-# it was also benchmarked against, so nothing here tests it against the behaviour real prices show
-# and this one does not - jumps, volatility that clusters, a spread that widens exactly when the
-# hedge needs to trade. And a learned policy has no guarantees outside the states it saw: it will
-# emit a position for an input unlike anything in training, and that position is unconstrained
-# unless something outside the network constrains it.
+# ### 部署说明
 #
-# So a production wrapper logs every input and every emitted position, validates on market data
-# strictly later than anything it was fitted on, refits only under a stated trigger rather than on
-# a schedule, and keeps the policy inside hard exposure, stop-loss and daily-loss limits that do
-# not depend on the network agreeing. Section 19.8 covers that framework.
+# 距离实际部署还差两方面。首先，用于训练策略的路径来自与比较基准相同的模型，因此并未检验这套方法如何应对模型中缺少的真实价格特征，例如跳跃、波动率聚集、恰在需要调整对冲时扩大买卖价差。其次，学习型策略对于训练中没见过的状态没有保证。它仍会对陌生输入给出一个头寸，如果没有网络外部的约束，该头寸的大小就不受限制。
+#
+# 因此生产系统应记录每一组输入及其输出头寸，使用时间严格晚于所有拟合数据的市场数据验证，只在满足明确触发条件时重新拟合，并用独立于网络的硬性敞口、止损及每日损失限额约束策略。第 19.8 节介绍这一框架。
 
 # %%
+# 显示文字：路径数：`{N_PATHS:,}` | 时间步数：`{N_STEPS}` | 成本率：`{COST_RATE}`
 print(f"Paths: {N_PATHS:,} | Steps: {N_STEPS} | Cost rate: {COST_RATE}")
+# 显示文字：训练轮数：`{N_EPOCHS}` | 模型参数量：`{sum((p.numel() for p in model.parameters())):,}`
 print(f"Training epochs: {N_EPOCHS} | Model params: {sum(p.numel() for p in model.parameters()):,}")
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **A risk measure has to be differentiable before a network can be trained on it.** CVaR as
-#    normally computed is a mean over the worst outcomes, which needs a quantile and gives no
-#    gradient. The optimized-certainty-equivalent form replaces the quantile with a threshold the
-#    optimizer solves for, which turns the same quantity into an objective. That rewriting is the
-#    step that makes the whole notebook possible.
+# ## 要点回顾
 #
-# 2. **Report the empirical measure, not the objective's value.** The number being minimized is an
-#    expectation over a learned threshold; the number worth reporting is the mean of the worst
-#    outcomes actually observed. They converge only in the limit and quoting the first as if it
-#    were the second overstates what was achieved.
+# 1. **网络训练需要能提供梯度的风险目标。** 按通常算法，CVaR 对最差的一组结果取平均，须先求分位数，无法直接按这里的做法获得训练梯度。优化确定性等价表示将分位数改写为优化器需要求解的阈值，让同一风险量成为可优化的目标。这次改写使整个笔记本的方法得以成立。
 #
-# 3. **Charge costs over the whole lifecycle, including the final liquidation.** A hedging policy
-#    that is not charged for closing its position at expiry is rewarded for carrying one, and the
-#    comparison against a benchmark that does close silently favours it.
+# 2. **报告经验风险度量。** 训练中最小化的是针对可学习阈值计算的期望；值得报告的是实际观察到的最差结果的平均值。两者只在极限下趋于相同，直接把前者充作后者会夸大实际成效。
 #
-# 4. **Train and benchmark on the same generator and the comparison is at its least informative.**
-#    These paths come from the model the delta hedge is derived under, which is the fairest ground
-#    the benchmark can be given. The conditions where a learned policy would be expected to differ -
-#    jumps, clustered volatility, spreads that widen when the hedge must trade - are all absent by
-#    construction.
+# 3. **计入整个生命周期的成本，包括最终平仓。** 如果对冲策略在到期日无需为平掉头寸付费，它便会因留有头寸而获益；若比较基准却照常平仓，结果会在不显眼处偏袒前者。
 #
-# 5. **Read mean, dispersion and tail together.** A policy trained to minimize the tail may accept
-#    more variance elsewhere to get it. That is the trade it was asked to make, and reporting any
-#    one of the three alone conceals it.
+# 4. **训练与基准评估共享同一生成模型时，比较能提供的信息最有限。** 本例的路径来自推导 Delta 对冲所用的模型，这对基准极为公平。原本最可能令学习型策略有不同表现的条件，例如价格跳跃、波动率聚集和必须调整对冲时扩大的价差，都被模拟方法排除在外。
 #
-# 6. **An emergent behaviour is an association until something identifies it.** The policy trades
-#    less when it sits close to the delta benchmark, which resembles the no-transaction band the
-#    theory predicts. Resembling it is not the same as being it, and nothing here separates the two.
+# 5. **一起解读均值、离散程度与尾部。** 专为降低尾部损失而训练的策略可能接受其他区域更大的方差。这正是目标允许它作出的取舍，只报告其中一项就无法看出全貌。
 #
-# ### Known limitations
+# 6. **观察到的行为在得到识别前，只能说明关联。** 当头寸接近 Delta 基准时，策略交易得更少，这与理论预测的不交易区间相似。但相似并不能证明那就是最优不交易区间，这里的实验无法区分两者。
 #
-# - Every path is simulated from geometric Brownian motion. Real returns have fatter tails,
-#   volatility that clusters and jumps, and the policy has never seen any of them.
-# - Costs are a fixed proportional rate. Real costs rise with size and with volatility, which is
-#   precisely when a hedge trades most, so the cost model is easiest exactly where it should bite.
-# - One option, one strike, one maturity, one volatility. Nothing here says how the policy behaves
-#   as any of those change.
-# - The cost sweep trains at reduced epochs and path counts, so its levels are indicative of the
-#   direction and not comparable with the main policy's.
-# - The comparison is a single test draw. It is large, but it is one sample from one generator.
+# <a id="known-limitations"></a>
 #
-# **Next**: Chapter 21 develops the policy-optimization methods this notebook borrows from, with
-# the exploration and credit-assignment machinery a single-shot objective does not need.
+# ### 已知局限
 #
-# **Book reference**: Chapter 19, Section 19.7; Buehler, H., Gonon, L., Teichmann, J., and Wood, B.,
-# "Deep Hedging", *Quantitative Finance* 19(8), 1271-1291.
+# - 所有路径都由几何布朗运动模拟生成。真实收益的尾部更厚，还有波动率聚集与跳跃，这些情况策略在训练中都没有见过。
+# - 交易成本按固定比例计算。现实成本会随规模和波动率上升，而这恰恰是对冲交易通常最多的时候，模型却在成本最该产生约束时给出了相对宽松的假设。
+# - 这里只有一种期权、一个行权价、一个到期日和一个波动率。它们变化时策略如何响应，无法由本例得知。
+# - 成本扫描减少了训练轮次与路径数，因此所得水平只能提示变化方向，不能与主策略的数值直接比较。
+# - 比较基于一次测试抽样。样本虽大，却仍只来自一个生成模型的一次抽样。
+#
+# **下一步**：第 21 章系统介绍本例借鉴的策略优化方法，并加入本例单一目标所不需要的探索机制与贡献归因方法。
+#
+# **对应书中内容与文献**：第 19 章第 19.7 节；Buehler, H.、Gonon, L.、Teichmann, J. 与 Wood, B.，《深度对冲》（“Deep Hedging”），*Quantitative Finance* 19(8)，1271-1291。

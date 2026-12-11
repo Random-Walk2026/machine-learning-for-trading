@@ -14,34 +14,45 @@
 # ---
 
 # %% [markdown]
-# # Position Sizing and MAE/MFE Analysis
-# **Docker image**: `ml4t`
+# <a id="position-sizing-and-maemfe-analysis"></a>
 #
-# ## Purpose
-# Connect path-risk theory to trade construction by implementing fixed-fractional
-# and inverse-volatility sizing, then evaluating stop and target diagnostics on
-# calibration and future excursion samples.
+# # 仓位管理与 MAE/MFE 分析
+# **Docker 镜像**：`ml4t`
 #
-# ## Learning Objectives
-# After completing this notebook, you will be able to:
-# - Implement fixed-fractional sizing with concentration caps and reconciled stop risk
-# - Build lagged inverse-volatility allocations without implying covariance-aware risk parity
-# - Analyze MAE/MFE distributions without confusing class separation with financial value
-# - Compare full-exit and scale-out policies on a common entry set
-# - Translate horizon-conditional excursion percentiles into pre-trade TP/SL levels
+# <a id="purpose"></a>
 #
-# ## Book reference
-# Chapter 19 §19.4 (drawdowns and path risk) and §19.7 (adaptive risk controls);
-# Figure 19.4 (stop-loss exit distribution) and Figure 19.8 (MAE/MFE calibration).
+# ## 目的
+# 将路径风险理论用于具体交易：先实现固定风险比例法和波动率倒数加权法，再分别利用校准期和未来期的价格偏移样本，评估止损位和止盈目标的诊断结果。
 #
-# ## Prerequisites
-# Complete [`02_exit_strategies`](02_exit_strategies.ipynb) first for the stop-rule
-# taxonomy this notebook calibrates.
+# <a id="learning-objectives"></a>
+#
+# ## 学习目标
+# 完成本笔记本后，你将能够：
+# - 实现固定风险比例法，设置集中度上限，并核对实际止损风险与风险预算
+# - 用滞后波动率的倒数配置资产，并区分这种方法与考虑协方差的风险平价法
+# - 分析 MAE/MFE 分布，区分对盈亏交易的区分能力与实际经济价值
+# - 在同一组入场点上比较一次性平仓和分批平仓策略
+# - 将给定持有期的价格偏移百分位数转换为交易前的止盈/止损位
+#
+# <a id="book-reference"></a>
+#
+# ## 书中对应内容
+# 第 19 章 §19.4（回撤与路径风险）和 §19.7（自适应风险控制）；
+# 图 19.4（止损平仓分布）和图 19.8（MAE/MFE 校准）。
+#
+# <a id="prerequisites"></a>
+#
+# ## 前置要求
+# 请先完成 [`02_exit_strategies`](02_exit_strategies.ipynb)，了解本笔记本要校准的各类止损规则。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 环境准备
 
 # %%
+# 中文说明
+# 实现仓位计算，并评估基于交易期间价格偏移的诊断结果。
 """Implement position sizing and evaluate trade-excursion diagnostics."""
 
 from dataclasses import dataclass
@@ -58,7 +69,7 @@ from utils.paths import get_output_dir
 from utils.style import COLORS, ml4t_palette, show_plotly_with_alt
 
 # %% tags=["parameters"]
-# Production defaults; Papermill injects overrides for CI
+# 生产环境默认值；在持续集成中由 Papermill 注入参数以覆盖默认值
 CALIBRATION_END = "2021-12-31"
 HOLDING_PERIOD = 20
 MAX_HOLDING_DAYS = 30
@@ -68,10 +79,12 @@ OUTPUT_DIR = get_output_dir(19, "position_sizing_mae_mfe")
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # %% [markdown]
-# ## 1. Data Preparation
+# <a id="1-data-preparation"></a>
+#
+# ## 1. 数据准备
 
 # %%
-# Load from canonical ETF universe
+# 从标准 ETF 标的池加载数据
 SYMBOLS = ["SPY", "QQQ", "IWM", "TLT"]
 START_DATE = "2018-01-01"
 END_DATE = "2024-01-01"
@@ -109,19 +122,19 @@ assert close_prices.columns.equals(high_prices.columns) and close_prices.columns
 )
 assert not prices_wide.isna().any().any(), "Aligned OHLC panel contains missing values"
 
+# 显示文字：已从标准数据中加载 `{len(close_prices):,}` 根对齐的日 K 线
 print(f"Loaded {len(close_prices):,} aligned daily bars from canonical data")
 
 # %% [markdown]
-# **Interpretation**: The sample keeps the notebook tied to liquid ETFs with long
-# histories, so the MAE/MFE examples reflect diversified risk assets rather than a
-# single idiosyncratic name.
+# **解读**：本笔记本选用交易历史长、流动性好的 ETF，因此 MAE/MFE 示例反映的是分散投资的风险资产表现，而非单一标的的特有波动。
 
 # %% [markdown]
-# ### Volatility, Lagged
+# <a id="volatility-lagged"></a>
 #
-# Every weight below is dated to a session and computed from a window ending the session before.
-# Without that shift, a weight for day t would be built from day t's own volatility - which is only
-# known once the day has closed, by which point the position it sizes has already been held.
+# ### 滞后波动率
+#
+# 下文的每个权重都对应一个交易日，计算窗口截至前一个交易日。
+# 如果不做滞后处理，第 t 日的权重就会用到第 t 日自身的波动率。这个波动率要到当天收盘后才知道，而届时按该权重配置的头寸已经持有了一天。
 
 # %%
 returns = close_prices.pct_change()
@@ -129,43 +142,43 @@ volatility = returns.rolling(20, min_periods=20).std().shift(1) * np.sqrt(252)
 latest_volatility = volatility.dropna().iloc[-1]
 volatility_as_of = volatility.dropna().index[-1]
 
+# 显示文字：在 `{volatility_as_of.date()}` 之前可获得的年化波动率：
 print(f"\nAnnualized volatility available before {volatility_as_of.date()}:")
 print(latest_volatility.round(3))
 
 # %% [markdown]
-# **Interpretation**: The lagged estimate makes the event order explicit: the
-# displayed allocation can be decided before the dated session begins. A fixed
-# share count would otherwise misstate risk across assets with different volatility.
+# **解读**：滞后估计明确了事件的先后顺序：图示配置可以在对应交易日开盘前确定。如果对波动率不同的资产一律采用固定股数，就会错误反映各资产的风险。
 
 # %% [markdown]
-# ## 2. Fixed Fractional Position Sizing
+# <a id="2-fixed-fractional-position-sizing"></a>
 #
-# Risk a fixed percentage of portfolio per trade. The share count is the
-# risk budget divided by the per-share risk (the entry-to-stop distance):
+# ## 2. 固定风险比例仓位法
+#
+# 每笔交易承担的风险按投资组合价值的固定比例设定。股数等于风险预算除以每股风险（即入场价与止损价之差的绝对值）：
 #
 # $$\text{shares} = \frac{V \cdot r}{\lvert P_{\text{entry}} - P_{\text{stop}} \rvert},
 #   \qquad \text{risk budget } = V \cdot r,$$
 #
-# where $V$ is portfolio value and $r$ is the risk-per-trade fraction.
+# 其中，$V$ 为投资组合价值，$r$ 为每笔交易的风险比例。
 
 
 # %% [markdown]
-# The configuration object isolates the two risk-budget choices for fixed-fractional
-# sizing: how much capital to risk and how much concentration to allow.
+# 配置对象单独列出固定风险比例法中的两项风险预算决策：每笔交易愿意拿多少资金承担风险，以及允许单一头寸占多大比例。
 
 
 # %%
 @dataclass
 class FixedFractionalConfig:
+    # 中文说明
+    # 固定风险比例仓位法的配置。
     """Fixed fractional position sizing configuration."""
 
-    risk_per_trade: float = 0.01  # 1% risk per trade
-    max_position_pct: float = 0.25  # Max 25% in any position
+    risk_per_trade: float = 0.01  # 每笔交易的风险为组合价值的 1%
+    max_position_pct: float = 0.25  # 任一头寸最多占组合价值的 25%
 
 
 # %% [markdown]
-# The sizing function converts the stop distance into shares and enforces the
-# concentration cap so that wide stops do not create oversized bets.
+# 仓位计算函数根据止损距离换算股数，并执行集中度上限，以免在止损距离较宽时建立过大的头寸。
 
 
 # %%
@@ -175,6 +188,10 @@ def calculate_fixed_fractional_size(
     stop_price: float,
     config: FixedFractionalConfig,
 ) -> dict:
+    # 中文说明
+    # 使用固定风险比例法计算仓位。
+    #
+    # Shares = (portfolio_value * risk_per_trade) / |entry - stop|，头寸价值上限为投资组合价值的 max_position_pct。
     """Calculate position size using the fixed-fractional method.
 
     Shares = (portfolio_value * risk_per_trade) / |entry - stop|, capped at
@@ -210,10 +227,10 @@ def calculate_fixed_fractional_size(
 
 
 # %%
-# Example: Fixed fractional sizing
+# 示例：用固定风险比例法计算仓位
 portfolio = 100_000
-entry = 450.0  # SPY entry
-stop_levels = [445.0, 440.0, 435.0, 430.0]  # Different stop distances
+entry = 450.0  # SPY 入场价
+stop_levels = [445.0, 440.0, 435.0, 430.0]  # 不同的止损距离
 
 fixed_fractional_rows = []
 for stop in stop_levels:
@@ -231,31 +248,29 @@ fixed_fractional_df = pl.DataFrame(fixed_fractional_rows)
 fixed_fractional_df
 
 # %% [markdown]
-# **Interpretation**: The table separates the target risk budget from realized
-# stop risk. When the concentration limit binds, integer shares keep both position
-# value and stop risk below their limits; wider stops eventually make risk budget
-# the binding constraint.
+# **解读**：表中分别列出目标风险预算和按实际股数计算的止损风险。当集中度上限起约束作用时，向下取整后的股数使头寸价值和止损风险都不超过各自的上限。随着止损距离扩大，最终起约束作用的将是风险预算。
 
 # %% [markdown]
-# ## 3. Inverse-Volatility Allocation
+# <a id="3-inverse-volatility-allocation"></a>
 #
-# A normalized inverse-volatility heuristic assigns smaller weights to assets with
-# higher lagged standalone volatility:
+# ## 3. 波动率倒数加权配置
+#
+# 将各资产波动率的倒数归一化后，单项资产的滞后波动率越高，分配到的权重就越小：
 #
 # $$\widetilde w_i = \frac{1}{\widehat\sigma_{i,t-1}}, \qquad
 # w_i = \frac{\widetilde w_i}{\sum_j \widetilde w_j}.$$
 #
-# This is not portfolio-volatility targeting or equal risk contribution because it
-# does not use the covariance matrix.
+# 这种启发式方法不使用协方差矩阵，因此既不是组合波动率目标法，也不是等风险贡献法。
 
 
 # %% [markdown]
-# The helper validates the estimates and normalizes inverse volatility to a fully
-# invested long-only allocation.
+# 该辅助函数检查估计值是否有效，再将各资产波动率的倒数归一化，得到资金全部投入的纯多头配置。
 
 
 # %%
 def calculate_inverse_volatility_weights(asset_volatility: pd.Series) -> pd.Series:
+    # 中文说明
+    # 将各资产自身波动率的倒数归一化。
     """Normalize inverse standalone volatility across assets."""
     if asset_volatility.empty or not np.isfinite(asset_volatility).all():
         raise ValueError("asset volatility must be finite and non-empty")
@@ -278,9 +293,7 @@ assert np.isclose(inverse_volatility_weights.sum(), 1.0)
 inverse_volatility_df
 
 # %% [markdown]
-# **Interpretation**: The normalized weights sum to one by construction. The least volatile ETF
-# receives the largest allocation, but correlations are absent, so this remains a
-# standalone-volatility heuristic rather than a risk-parity solution.
+# **解读**：归一化使各项权重之和为一。波动率最低的 ETF 获得最大权重。由于没有考虑资产之间的相关性，这仍是基于各资产自身波动率的启发式方法，并非风险平价方案。
 
 # %%
 top_inverse_vol_symbol = inverse_volatility_df["symbol"][0]
@@ -293,6 +306,8 @@ fig = go.Figure(
     )
 )
 
+# 显示文字：按滞后波动率配置时，`{top_inverse_vol_symbol}` 的权重最大
+# 显示文字：投资组合配置比例 (%)
 fig.update_layout(
     title=f"Lagged volatility gives {top_inverse_vol_symbol} the largest allocation",
     xaxis_title="Portfolio allocation (%)",
@@ -300,55 +315,54 @@ fig.update_layout(
     height=400,
     yaxis={"categoryorder": "total ascending"},
 )
+# 显示文字：条形表示每只 ETF 按波动率倒数分配得到的权重。波动率最低的基金对应最长的条形，波动率最高的基金对应最短的条形。
 show_plotly_with_alt(
     fig,
     "Bars of inverse-volatility weight per ETF, tallest for the least volatile fund and shortest for the most volatile.",
 )
 
 # %% [markdown]
-# **Interpretation**: The chart makes the ranking and budget constraint visible.
-# It should be read as a transparent heuristic; a covariance-aware allocator can
-# produce materially different weights when correlations are high.
+# **解读**：图中直观地呈现了权重排序和预算约束。这是一种计算过程透明的启发式方法。当资产间的相关性较高时，考虑协方差的配置方法可能给出明显不同的权重。
 
 # %% [markdown]
-# ## 4. Kelly Criterion (Cross-Reference)
+# <a id="4-kelly-criterion-cross-reference"></a>
 #
-# Kelly sizing is covered in Chapter 17 (`04_kelly_criterion`), where it
-# integrates with portfolio construction. Here we focus on volatility-based
-# and MAE/MFE methods specific to risk management.
+# ## 4. 凯利准则（参见相关章节）
 #
-# **Key insight**: Kelly optimizes geometric growth but requires accurate
-# estimates of win rate and payoff ratio. In practice, use fractional Kelly
-# (½ or ¼) to account for estimation error. See Chapter 17 for implementation.
+# 第 17 章（`04_kelly_criterion`）在投资组合构建中介绍了凯利仓位法。这里重点讨论风险管理中的波动率方法和 MAE/MFE 方法。
+#
+# **要点**：凯利准则以几何增长率为优化目标，但需要准确估计胜率和盈亏比。实务中，采用分数凯利法（½ 或 ¼）来应对估计误差。具体实现见第 17 章。
 
 # %% [markdown]
-# ## 5. Partial Exits / Scale Out
+# <a id="5-partial-exits--scale-out"></a>
 #
-# Exit positions in tranches to balance profit-taking and trend-following.
+# ## 5. 部分平仓 / 分批退出
 #
-# **Example Strategy**:
-# - Exit 1/3 at first target (lock in profits)
-# - Exit 1/3 at second target (capture more upside)
-# - Move the stop on the remainder to break-even after a target fires
+# 分批平仓，兼顾获利了结与跟随趋势。
+#
+# **策略示例**：
+# - 达到第一个目标时平掉原头寸的 1/3（锁定利润）
+# - 达到第二个目标时平掉原头寸的 1/3（获取更多上涨收益）
+# - 触及止盈目标后，将剩余头寸的止损位移至盈亏平衡点
 
 
 # %% [markdown]
-# Scale-out logic needs a configuration for the profit targets before we simulate
-# how the remaining position evolves over time.
+# 在模拟剩余头寸如何随时间变化之前，需要先为分批平仓设定各档止盈目标。
 
 
 # %%
 @dataclass
 class ScaleOutConfig:
+    # 中文说明
+    # 分批退出（部分平仓）的配置。
     """Scale out (partial exit) configuration."""
 
     tranches: list[tuple[float, float]]  # (profit_target, exit_fraction)
-    # Example: [(0.02, 0.33), (0.04, 0.33), (0.08, 0.34)]
+    # 示例：[(0.02, 0.33), (0.04, 0.33), (0.08, 0.34)]
 
 
 # %% [markdown]
-# This helper keeps the scale-out simulator compact by recording each tranche exit
-# in a consistent structure.
+# 该辅助函数以统一的结构记录每一批平仓，使分批平仓模拟器保持简洁。
 
 
 # %%
@@ -374,7 +388,7 @@ def _append_exit(
 
 
 # %% [markdown]
-# This helper applies the tranche targets once price has moved in our favor.
+# 价格向有利方向移动后，该辅助函数按各档目标执行平仓。
 
 
 # %%
@@ -388,8 +402,7 @@ def apply_scale_out_targets(
     exits: list[dict],
     executed_targets: set[int],
 ) -> tuple[float, float]:
-    # A tranche fires on its first crossing only. Without the guard, a target that stays above its
-    # level on later bars re-fires every bar and drains the position.
+    # 每一档只在首次触及目标时触发。如果没有这项检查，只要后续 K 线上的收益率仍高于该档目标，每根 K 线都会再次触发平仓，直至头寸全部平掉。
     for tranche_idx, (target_return, exit_fraction) in enumerate(config.tranches):
         if (
             tranche_idx in executed_targets
@@ -409,8 +422,7 @@ def apply_scale_out_targets(
 
 
 # %% [markdown]
-# Stop and timeout exits share the same weighted-return accounting, so a small
-# helper keeps that closeout invariant in one place.
+# 止损平仓和持有期届满平仓都按同一方式计算加权收益率，因此用一个小型辅助函数统一处理这项平仓计算。
 
 
 # %%
@@ -428,8 +440,7 @@ def close_remaining_position(
 
 
 # %% [markdown]
-# A single bar step enforces stop priority before checking the profit targets and
-# returns whether the position has closed.
+# 处理每根 K 线时，先检查止损，再检查止盈目标，并返回头寸是否已平仓。
 
 
 # %%
@@ -467,8 +478,7 @@ def process_scale_out_bar(
 
 
 # %% [markdown]
-# The simulator applies a close-based stop first, then profit targets. After a target
-# fires, the stop ratchets once to break-even; this is not a trailing stop.
+# 模拟器先按收盘价检查止损，再检查止盈目标。触及止盈目标后，止损位仅上调一次，移至盈亏平衡点，并不随价格继续上移。
 
 
 # %%
@@ -513,8 +523,7 @@ def simulate_scale_out(
 
 
 # %% [markdown]
-# The boundary separates calibration from future evaluation. Entry candidates are
-# spaced beyond the longest holding period, and a 30-bar embargo follows the boundary.
+# 分界点将校准期与后续评估期隔开。候选入场点之间的间隔超过最长持有期，分界点之后另设 30 根 K 线的隔离期。
 
 # %%
 spy_prices = close_prices["SPY"].to_numpy()
@@ -536,14 +545,14 @@ future_entry_indices = np.arange(
 )
 assert calibration_entry_indices[-1] + MAX_HOLDING_DAYS <= calibration_end_idx
 assert future_entry_indices[0] > calibration_end_idx + MAX_HOLDING_DAYS
+# 显示文字：校准期入场次数：`{len(calibration_entry_indices)}`，截至 `{CALIBRATION_END}`；未来期入场次数：`{len(future_entry_indices)}`，起点在 `{MAX_HOLDING_DAYS}` 根 K 线的隔离期之后
 print(
     f"Calibration entries: {len(calibration_entry_indices)} through {CALIBRATION_END}; "
     f"future entries: {len(future_entry_indices)} after a {MAX_HOLDING_DAYS}-bar embargo"
 )
 
 # %% [markdown]
-# This helper applies one fixed exit policy to a supplied entry set, keeping the
-# calibration and future samples explicit at the call site.
+# 该辅助函数对给定的一组入场点应用固定的平仓策略，调用时明确指定使用校准期样本还是未来期样本。
 
 
 # %%
@@ -586,12 +595,10 @@ exit_comparison = pl.DataFrame(
 exit_comparison
 
 # %% [markdown]
-# **Interpretation**: The future-sample table reports the trade-off without assuming
-# that partial exits smooth returns. The common, non-overlapping entry set isolates
-# exit-policy differences, while the small sample remains a limitation.
+# **解读**：未来期样本表展示了两种策略的取舍，并未预设部分平仓会让收益更平稳。两种策略使用相同的入场点，且各笔交易的持有期互不重叠，由此可以单独比较平仓策略的差异，但样本量小仍是一项局限。
 
 # %%
-# Visualize return distributions
+# 绘制收益率分布图
 fig = go.Figure()
 
 fig.add_trace(
@@ -618,6 +625,9 @@ full_exit_mean = np.mean(full_exit_returns) * 100
 scale_out_mean = np.mean(scale_out_returns) * 100
 leading_policy = "Full exits" if full_exit_mean >= scale_out_mean else "Scale-outs"
 mean_return_gap = abs(full_exit_mean - scale_out_mean)
+# 显示文字：分批平仓使收益率分布的两端收窄
+# 显示文字：单笔交易收益率 (%)
+# 显示文字：未来期交易笔数
 fig.update_layout(
     title="Scaling out narrows the return distribution at both ends",
     xaxis_title="Trade Return (%)",
@@ -626,24 +636,24 @@ fig.update_layout(
     height=400,
 )
 fig.add_vline(x=0, line_dash="dash", line_color=COLORS["neutral"])
+# 显示文字：同一坐标系中展示一次性平仓和分批平仓的收益率分布。分批平仓的分布在两端都更窄。
 show_plotly_with_alt(
     fig,
     "Two return distributions on shared axes, full exits against scale-outs. The scale-out distribution is narrower at both ends.",
 )
 
 # %% [markdown]
-# **Interpretation**: The zero line and common bins show whether the policy changes
-# downside mass or mainly gives up upside. The computed title records the observed
-# mean difference without hardcoding a result that can drift after execution.
+# **解读**：借助零线和相同的分箱，可以看出策略究竟改变了亏损交易的占比，还是主要牺牲了上涨收益。图标题根据计算结果显示实际观察到的均值差异，避免把可能随运行结果变化的数值写死。
 
 # %% [markdown]
-# ## 6. MAE/MFE Analysis
+# <a id="6-maemfe-analysis"></a>
 #
-# **MAE (Maximum Adverse Excursion)**: Largest drawdown during a trade
-# **MFE (Maximum Favorable Excursion)**: Largest gain during a trade
+# ## 6. MAE/MFE 分析
 #
-# MAE/MFE analysis describes realized paths and supplies calibration evidence; it
-# does not identify a financially optimal stop without a PnL objective.
+# **MAE（最大不利偏移）**：交易期间相对入场价的最大回撤
+# **MFE（最大有利偏移）**：交易期间相对入场价的最大收益
+#
+# MAE/MFE 分析描述实际发生的价格路径，并为校准提供依据。如果没有设定盈亏目标函数，就无法据此确定经济上最优的止损位。
 
 
 # %%
@@ -654,6 +664,11 @@ def calculate_mae_mfe(
     exit_idx: int,
     entry_price: float,
 ) -> dict:
+    # 中文说明
+    # 计算单笔交易的 MAE 和 MFE。
+    #
+    # MAE：最大不利偏移（交易期间相对入场价的最大回撤）
+    # MFE：最大有利偏移（交易期间相对入场价的最大收益）
     """
     Calculate MAE and MFE for a trade.
 
@@ -663,7 +678,7 @@ def calculate_mae_mfe(
     if exit_idx <= entry_idx:
         return {"mae": 0, "mfe": 0, "mae_pct": 0, "mfe_pct": 0}
 
-    # A close entry cannot experience the entry bar's earlier high or low.
+    # 收盘时才建立的头寸不会经历入场当根 K 线上更早出现的最高价或最低价。
     trade_lows = lows[entry_idx + 1 : exit_idx + 1]
     trade_highs = highs[entry_idx + 1 : exit_idx + 1]
 
@@ -684,8 +699,7 @@ def calculate_mae_mfe(
 
 
 # %% [markdown]
-# The trade builder keeps the calibration and future entry sets separate and
-# records entry/exit timestamps so every statistic is traceable to its split.
+# 构建交易记录时，函数分别处理校准期和未来期的入场点，并记录入场和平仓时间戳，使每项统计量都可追溯到所属的样本区间。
 
 
 # %%
@@ -741,7 +755,7 @@ mae_mfe_df = pl.concat(
     ]
 )
 
-# Persist MAE/MFE trade-level data for the figure-19.8 publication script (left panel).
+# 保存逐笔交易的 MAE/MFE 数据，供生成出版用图 19.8 左图的脚本使用。
 mae_mfe_df.write_parquet(OUTPUT_DIR / "mae_mfe_trades.parquet")
 
 # %%
@@ -761,9 +775,7 @@ excursion_summary = (
 excursion_summary
 
 # %% [markdown]
-# **Interpretation**: The split-specific table shows whether the calibration pattern
-# holds on trades the calibration never saw. MAE/MFE remains a post-hoc diagnostic: the future
-# outcome label organizes the evidence but never enters a pre-trade feature.
+# **解读**：按样本区间分别汇总，可以看出校准期观察到的规律是否也适用于未参与校准的交易。MAE/MFE 仍是事后诊断工具：未来的盈亏标签只用于整理证据，绝不进入交易前的特征。
 
 # %%
 future_excursions = mae_mfe_df.filter(pl.col("split") == "future").with_columns(
@@ -775,6 +787,7 @@ future_mae_gap = abs(
     future_mae_by_outcome.filter(pl.col("outcome") == "Loser")["mae_pct"][0]
 ) - abs(future_mae_by_outcome.filter(pl.col("outcome") == "Winner")["mae_pct"][0])
 
+# 显示文字：亏损交易在平仓前相对入场价的不利偏移更大
 fig = px.scatter(
     future_excursions_pd,
     x="mae_pct",
@@ -789,15 +802,14 @@ fig.add_hline(y=0, line_dash="dash", line_color=COLORS["neutral"])
 fig.add_vline(x=0, line_dash="dash", line_color=COLORS["neutral"])
 
 fig.update_layout(height=450)
+# 显示文字：散点图以最大不利偏移为横轴、交易收益率为纵轴，用颜色区分盈亏。亏损交易集中在不利偏移较深的位置，两组交易在中间区域有较大重叠。
 show_plotly_with_alt(
     fig,
     "A scatter of trade return against maximum adverse excursion, coloured by outcome. Losing trades cluster at deeper adverse excursions and the two groups overlap substantially in the middle.",
 )
 
 # %% [markdown]
-# **Interpretation**: The future scatter tests whether adverse excursion remains
-# associated with the realized outcome after calibration. It does not imply that a
-# stop at any particular MAE would improve PnL.
+# **解读**：未来期散点图用于检验校准期过后，不利偏移是否仍与最终盈亏相关。这并不意味着在某个特定 MAE 水平止损就能改善盈亏表现。
 
 # %%
 future_mfe_by_outcome = future_excursions.group_by("outcome").agg(pl.col("mfe_pct").mean())
@@ -805,6 +817,7 @@ future_mfe_gap = (
     future_mfe_by_outcome.filter(pl.col("outcome") == "Winner")["mfe_pct"][0]
     - (future_mfe_by_outcome.filter(pl.col("outcome") == "Loser")["mfe_pct"][0])
 )
+# 显示文字：盈利交易在平仓前的有利偏移更大
 fig = px.scatter(
     future_excursions_pd,
     x="mfe_pct",
@@ -818,29 +831,23 @@ fig = px.scatter(
 fig.add_hline(y=0, line_dash="dash", line_color=COLORS["neutral"])
 
 fig.update_layout(height=450)
+# 显示文字：散点图以最大有利偏移为横轴、交易收益率为纵轴，用颜色区分盈亏。盈利交易的有利偏移更大，两组交易在原点附近有重叠。
 show_plotly_with_alt(
     fig,
     "A scatter of trade return against maximum favorable excursion, coloured by outcome. Winning trades reach further in their favour, with overlap near the origin.",
 )
 
 # %% [markdown]
-# **Interpretation**: The favorable-excursion gap describes the future sample. It
-# can inform a take-profit prior, but a deployable threshold still needs a frozen
-# PnL objective and cost-aware forward evaluation.
+# **解读**：两组交易的有利偏移之差描述的是未来期样本。它可以为初步设定止盈位提供参考，但要得到可用于实盘的阈值，仍需预先固定盈亏目标函数，并在后续时段计入成本进行评估。
 
 # %% [markdown]
-# ### Choosing a Stop Distance from Adverse Excursions
+# <a id="choosing-a-stop-distance-from-adverse-excursions"></a>
 #
-# A stop distance is worth setting where the trades that end badly have already travelled past it
-# and the trades that end well mostly have not. For each candidate distance, the code below counts
-# the share of eventually-losing trades whose worst excursion breached it, and the share of
-# eventually-profitable trades that also breached it. The difference between those two shares says
-# how much the distance discriminates.
+# ### 根据不利偏移选择止损距离
 #
-# What that difference is not is a profit. It counts breaches, not the money a stop would have
-# saved or the gains it would have cut short, and a distance that discriminates well can still lose
-# money once execution is priced. The distance is chosen on the calibration trades and then frozen,
-# so the future column is a test rather than a second look.
+# 值得考虑的止损距离，是最终亏损的交易曾经触及、而最终盈利的交易大多未曾触及的距离。对于每个候选距离，下面的代码分别统计两个比例：最终亏损的交易中，有多少交易的最大不利偏移触及该距离；最终盈利的交易中，又有多少交易也曾触及该距离。两个比例之差衡量该距离区分盈亏交易的能力。
+#
+# 这个差值并不是利润。它只统计触及阈值的情况，没有计算止损本可以挽回多少损失，也没有计算它会让交易错过多少收益。即使某个距离的区分能力很强，计入执行成本后仍可能亏损。止损距离用校准期交易选定，此后保持固定，因此未来期一栏是一次检验，而不是再次择优的机会。
 
 
 # %%
@@ -849,6 +856,8 @@ def analyze_stop_separation(
     stop_distances: np.ndarray,
     split: str,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 比较在不同止损距离下，亏损交易和盈利交易各自触及阈值的比例。
     """Compare loser and winner breach rates across stop distances."""
     results = []
     losers = excursions.filter(~pl.col("is_winner"))
@@ -889,10 +898,7 @@ stop_analysis.write_parquet(OUTPUT_DIR / "stop_calibration_tradeoff.parquet")
 threshold_summary
 
 # %% [markdown]
-# **Interpretation**: The first row is the distance that discriminated best on the calibration
-# trades. The second applies that same distance, unchanged, to trades from a later period. If the
-# two rows are close, the distance describes something about how this instrument moves rather than
-# something about the particular trades it was chosen on. Neither row prices the stop.
+# **解读**：第一行给出在校准期交易中区分盈亏能力最强的距离。第二行将这一距离原样应用于后续时段的交易。如果两行结果接近，说明这一距离反映了该标的价格走势的某些特征，而非仅仅反映选取该距离时所用交易的特征。两行都没有计算执行止损的盈亏。
 
 # %%
 fig = go.Figure()
@@ -921,33 +927,33 @@ fig.add_vline(
     line_color=COLORS["neutral"],
     annotation_text=f"Calibration choice: {selected_stop_distance:.1f}%",
 )
+# 显示文字：校准期选出的止损距离在未来期交易中仍能区分盈亏
+# 显示文字：止损距离 (%)
+# 显示文字：阈值触及率之差（亏损交易减盈利交易，百分点）
 fig.update_layout(
     title="The distance chosen on calibration still separates on future trades",
     xaxis_title="Stop distance (%)",
     yaxis_title="Loser minus winner breach rate (percentage points)",
     height=450,
 )
+# 显示文字：两条曲线分别展示校准期和未来期的区分度得分如何随止损距离变化，竖直点线标出校准期选定的距离。两条曲线均上升至较宽的峰顶，未来期曲线的波动更大。
 show_plotly_with_alt(
     fig,
     "Two curves of separation score against stop distance, calibration and future, with a dotted line at the distance chosen on calibration. Both rise to a broad maximum and the future curve is the noisier of the two.",
 )
 
 # %% [markdown]
-# **Interpretation**: A stable future separation supports the threshold as a
-# diagnostic prior, not as an executable optimum. A cost-aware stop simulation is
-# still required before the distance can be judged by return or utility.
+# **解读**：如果该阈值在未来期的区分能力保持稳定，就有依据将其用作初步诊断的参考，但不能就此认定它是实盘最优值。要用收益或效用评价这一距离，仍需进行计入成本的止损模拟。
 
 # %% [markdown]
-# ### Excursion Percentiles by Horizon
+# <a id="excursion-percentiles-by-horizon"></a>
 #
-# The trade-level MAE/MFE analysis above uses intraday highs and lows for specified
-# entries. The complementary close-path distribution uses only bars after a close
-# entry and estimates its percentiles on the calibration window. The future window
-# tests whether those descriptive priors remain representative.
+# ### 不同持有期的价格偏移百分位数
+#
+# 上文对单笔交易的 MAE/MFE 分析从指定入场点出发，使用盘中最高价和最低价。作为补充，收盘价路径分布只使用收盘入场之后的 K 线，其百分位数在校准窗口内估计。未来窗口用于检验这些描述性的先验估计是否仍具代表性。
 
 # %% [markdown]
-# The builder records horizon-specific adverse and favorable close-path excursions.
-# It excludes the entry bar, matching the close-entry event order used above.
+# 该函数按持有期记录收盘价路径上的不利偏移和有利偏移。它排除入场当根 K 线，与上文收盘入场的事件顺序一致。
 
 
 # %%
@@ -1006,9 +1012,7 @@ excursion_level_df = pl.DataFrame(level_rows).sort(["horizon", "split"])
 excursion_level_df
 
 # %% [markdown]
-# **Interpretation**: Calibration levels are historical priors, not labels attached
-# to the current bar. The future rows reveal distribution drift and prevent a
-# full-sample percentile from being presented as a pre-trade rule.
+# **解读**：校准得到的水平是基于历史数据的先验参考值，并非当前 K 线的标签。未来期各行显示分布的漂移情况，也避免把全样本百分位数当作交易前就能使用的规则。
 
 # %%
 fig = make_subplots(
@@ -1040,49 +1044,55 @@ for col_idx, side in [(1, "mfe"), (2, "mae")]:
 future_60 = excursion_level_df.filter(
     (pl.col("split") == "future") & (pl.col("horizon") == 60)
 ).row(0, named=True)
+# 显示文字：持有期（K 线根数）
 fig.update_xaxes(title_text="Horizon (bars)")
 fig.update_yaxes(title_text="Excursion (%)")
 fig.add_hline(y=0, line_dash="dot", line_color=COLORS["neutral"])
+# 显示文字：两侧偏移均随持有期延长而扩大，但扩大幅度并不对称
 fig.update_layout(
     title="Both excursions widen with the horizon, and not symmetrically",
     height=430,
 )
+# 显示文字：价格偏移的百分位区间随持有期延长而展宽。有利偏移位于零线上方，不利偏移位于零线下方，且不利一侧展宽得更快。
 show_plotly_with_alt(
     fig,
     "Excursion percentile bands widening with the holding horizon, favorable above zero and adverse below, with the adverse side widening faster.",
 )
 
 # %% [markdown]
-# **Interpretation**: Solid calibration curves and dashed future curves make the
-# stability test visible. A strategy may use the calibration quantiles as starting
-# values, but it still needs a cost-aware PnL objective before deployment.
+# **解读**：实线表示校准期，虚线表示未来期，对照两组曲线即可直观看到稳定性检验的结果。策略可将校准期分位数用作初始值，但在实盘部署前仍需设定计入成本的盈亏目标函数。
 
 # %% [markdown]
-# **Trade-level vs path-level analysis**:
+# **交易层面与路径层面的分析对比**：
 #
-# | Aspect | Trade MAE/MFE | Close-path percentiles |
+# | 比较项 | 单笔交易 MAE/MFE | 收盘价路径百分位数 |
 # |---|---|---|
-# | Purpose | Post-hoc trade diagnostics | Horizon-conditioned historical priors |
-# | Input | Entry, exit, future highs/lows | Close paths after a close entry |
-# | Output | Per-trade MAE/MFE | Calibration and future percentile matrices |
-# | Use | Explain realized trade paths | Test whether threshold priors remain stable |
+# | 目的 | 事后诊断交易 | 估计给定持有期的历史先验值 |
+# | 输入 | 入场点、平仓点及入场后的最高价和最低价 | 收盘入场后的收盘价路径 |
+# | 输出 | 每笔交易的 MAE/MFE | 校准期和未来期的百分位数矩阵 |
+# | 用途 | 解释实际发生的交易路径 | 检验阈值的先验估计是否保持稳定 |
 #
-# Neither diagnostic establishes stop-policy value without explicit execution,
-# transaction-cost, and PnL conventions.
+# 如果不明确交易执行方式、交易成本和盈亏计算口径，这两种诊断都无法确定止损策略的价值。
 
 # %% [markdown]
-# ## 7. Dynamic Position Sizing Based on Conviction
+# <a id="7-dynamic-position-sizing-based-on-conviction"></a>
 #
-# Adjust position size based on signal strength or conviction score.
+# ## 7. 根据信心程度动态调整仓位
+#
+# 根据信号强度或信心评分调整仓位大小。
 
 
 # %%
 def calculate_conviction_based_size(
     base_position_pct: float,
-    conviction_score: float,  # 0 to 1
+    conviction_score: float,  # 0 到 1
     min_multiplier: float = 0.2,
     max_multiplier: float = 2.0,
 ) -> float:
+    # 中文说明
+    # 根据信心程度调整仓位大小。
+    #
+    # Position = base × (min_multiplier + conviction × (max_multiplier - min_multiplier))
     """
     Scale position size by conviction.
 
@@ -1099,7 +1109,7 @@ def calculate_conviction_based_size(
 
 
 # %%
-# Example: Conviction-based sizing
+# 示例：根据信心程度计算仓位
 conviction_scores = np.linspace(0, 1, 11)
 base_pct = 0.05
 
@@ -1118,86 +1128,66 @@ fig = go.Figure(
         marker_color=COLORS["blue"],
     )
 )
+# 显示文字：信心程度使仓位在基准仓位的一半到两倍之间变化
+# 显示文字：信心评分
+# 显示文字：仓位大小（占组合价值的 %）
 fig.update_layout(
     title="Conviction scales the position between half and double the base",
     xaxis_title="Conviction score",
     yaxis_title="Position size (% of portfolio)",
     height=350,
 )
+# 显示文字：条形图展示仓位占组合价值的比例如何随信心评分变化。在整个评分范围内，随着信心由低到高，仓位占比稳步上升。
 show_plotly_with_alt(
     fig,
     "Bars of position size as a share of the portfolio against conviction score, rising steadily from the lowest conviction to the highest across the full range of scores.",
 )
 
 # %% [markdown]
-# **Interpretation**: The mapping is a deterministic function of the score, bounded above and
-# below so that no single conviction reading can concentrate the book. What it cannot supply is
-# the score. A conviction number that has not been shown to relate to realized outcomes will size
-# positions confidently in the wrong direction, and the bounds are what limit the damage.
+# **解读**：给定评分，这个函数就能唯一确定仓位。仓位设有上下限，以免单次信心评分导致组合过度集中。函数本身无法提供评分。如果一个信心分数与实际交易结果的关系未经验证，用它确定仓位就会在错误的方向上加大押注，此时能限制损失的是仓位上下限。
 
 # %% [markdown]
-# ## 8. Conformal Prediction Intervals and Position Sizing
+# <a id="8-conformal-prediction-intervals-and-position-sizing"></a>
 #
-# Conformal prediction (Chapter 11) produces calibrated uncertainty intervals
-# for return forecasts. Wider intervals can motivate smaller allocations, but the
-# interval provenance and calibration boundary are part of the sizing contract.
+# ## 8. 共形预测区间与仓位管理
 #
-# **Concept**: Scale position inversely to conformal interval width:
+# 共形预测（第 11 章）为收益率预测提供经过校准的不确定性区间。区间越宽，越有理由降低配置比例，但区间的来源和校准期的边界也必须在仓位规则中明确。
+#
+# **思路**：按共形预测区间宽度的倒数调整仓位：
 #
 # $$w_t = w_{\text{base}} \times \frac{\Delta_{\text{median}}}{\Delta_t}$$
 #
-# where $\Delta_t$ is the conformal interval width at time $t$.
+# 其中，$\Delta_t$ 是 $t$ 时刻的共形预测区间宽度。
 #
-# See Chapter 17 (`07_conformal_position_sizing`) for the versioned implementation and
-# its data contract. This notebook deliberately does not load a case-study prediction
-# artifact: an opaque or unavailable conformal run cannot support a teaching result.
+# 带版本记录的实现及其数据约定见第 17 章（`07_conformal_position_sizing`）。本笔记本有意不加载案例研究的预测结果：如果共形预测的运行过程不透明，或其结果无法取得，就无法为教学结论提供依据。
 
 # %% [markdown]
-# ## 9. Key Takeaways
+# <a id="9-key-takeaways"></a>
 #
-# 1. **Size a position from the loss you will accept, not the gain you hope for.** Fixed-fractional
-#    sizing starts from a stop distance and a risk budget and solves for the share count. That
-#    ordering is what makes the risk per trade a decision rather than a consequence.
+# ## 9. 要点总结
 #
-# 2. **Round to whole shares before reporting the risk.** The share count that can actually be sent
-#    is an integer, and rounding it changes both the position's value and the loss the stop would
-#    realize. Reporting the unrounded figure overstates how precisely the risk budget was hit.
+# 1. **根据能承受的损失确定仓位，而非根据期待的收益确定仓位。** 固定风险比例法先确定止损距离和风险预算，再计算股数。按这个顺序，每笔交易承担多少风险就是事先作出的决策，而非建仓之后才得知的结果。
 #
-# 3. **Name a sizing heuristic by what it does.** Weighting by the inverse of each asset's own
-#    volatility equalizes standalone risk contributions and ignores the correlations between them.
-#    That is a different thing from risk parity, and calling it risk parity implies a covariance
-#    calculation nobody performed.
+# 2. **先将股数取整，再报告风险。** 实际下单的股数必须是整数，取整会同时改变头寸价值和止损时的损失。报告未经取整的结果，会让人高估实际风险与预算的吻合程度。
 #
-# 4. **Lag every input to an adaptive control.** A weight dated to a session must be computed from
-#    a window ending the session before, because the session's own volatility is not known until it
-#    has closed.
+# 3. **按实际做法为仓位计算方法命名。** 按各资产自身波动率的倒数加权，可以使各资产单独计算的风险贡献相等，却没有考虑资产之间的相关性。这与风险平价不同。称其为风险平价，会让人以为已经计算过协方差，而实际上并未计算。
 #
-# 5. **Measure excursions from the bar after entry.** A position opened at the close cannot
-#    experience that bar's earlier high or low, and including them inflates both excursions and
-#    makes every stop look more likely to have been hit than it was.
+# 4. **自适应风险控制的每项输入都要做滞后处理。** 某个交易日的权重必须使用截至前一个交易日的窗口计算，因为当日自身的波动率要到收盘后才能知道。
 #
-# 6. **Separation is not profit.** Counting how much more often losing trades breach a distance
-#    than winning ones says whether the distance discriminates. It says nothing about what
-#    executing the stop would have earned or cost, which needs the trades re-run with the rule
-#    applied and its costs charged.
+# 5. **从入场后的下一根 K 线开始计算价格偏移。** 收盘时建立的头寸不会经历当根 K 线上更早出现的最高价或最低价。计入这些价格会夸大有利和不利偏移，也会高估各个止损位被触及的可能性。
 #
-# 7. **Choose a threshold on one window and test it on a later one.** Reporting the distance that
-#    scored best on the trades used to pick it is not evidence about anything. The value of the
-#    calibration-then-future structure here is that the second column can disappoint.
+# 6. **区分度不等于利润。** 统计亏损交易触及某一距离的比例比盈利交易高多少，可以判断该距离能否区分两类交易。这个差值无法说明执行止损本会带来多少收益或成本。要得出答案，必须应用该规则重新模拟这些交易，并计入相应成本。
 #
-# ### Known limitations
+# 7. **在一个窗口选取阈值，在后续窗口检验。** 仅报告某个止损距离在用于选取它的交易中得分最高，说明不了什么。先校准、后验证的价值在于，第二列完全可能给出令人失望的结果。
 #
-# - The excursion analysis runs on one symbol from a four-ETF panel, over one calibration window
-#   and one future window. A single future window can agree with the calibration by chance.
-# - Trades are opened on a fixed schedule and held for a fixed number of sessions, so the
-#   excursion distributions describe holding periods rather than a strategy's actual trades.
-# - No cost is charged anywhere in this notebook. A scale-out policy that exits in three tranches
-#   pays three times the fixed costs of a single exit, which is enough to reverse the comparison in
-#   Section 5 at realistic cost levels.
-# - The conviction mapping is a stated function of a score the notebook does not produce or
-#   validate. It bounds the position; it does not make the score informative.
-# - Inverse-volatility weights use a trailing window and are reported at one date, so they show the
-#   construction rather than how the allocation would have turned over.
+# <a id="known-limitations"></a>
 #
-# **Next**: [`04_factor_exposure`](04_factor_exposure.ipynb) asks what a portfolio sized this way is
-# actually exposed to, which is a different question from how much of it to hold.
+# ### 已知局限
+#
+# - 价格偏移分析仅选取四只 ETF 面板中的一只，只覆盖一个校准窗口和一个未来窗口。单个未来窗口的结果可能只是碰巧与校准结果一致。
+# - 交易按固定时间表开仓，持有的交易日数也固定，因此偏移分布描述的是这些持有期内的价格变化，而非某个策略的实际交易。
+# - 本笔记本所有计算均未计入成本。分三批平仓的策略承担的固定成本是一次性平仓的三倍。按现实中的成本水平，这一差异足以逆转第 5 节的比较结果。
+# - 从信心评分到仓位的映射是一个预先给定的函数，本笔记本既不生成评分，也不验证评分。该函数能限制仓位，却不会让评分本身具有信息价值。
+# - 波动率倒数权重使用向后回看的窗口计算，而且只报告一个日期的结果，因此展示的是权重的构建方式，无法看出这种配置会产生怎样的换手。
+#
+# **下一篇**：[`04_factor_exposure`](04_factor_exposure.ipynb) 探讨按这种方式确定仓位的投资组合实际承担了哪些风险敞口。这与应持有多大仓位是两个不同的问题。

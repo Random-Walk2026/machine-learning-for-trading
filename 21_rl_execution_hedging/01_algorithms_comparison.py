@@ -14,53 +14,50 @@
 # ---
 
 # %% [markdown]
-# # RL Algorithm Comparison: DQN, PPO and A2C on One Trading Environment
+# <a id="rl-algorithm-comparison-dqn-ppo-and-a2c-on-one-trading-environment"></a>
 #
-# **Chapter 21: Reinforcement Learning for Execution and Hedging**
+# # 强化学习算法比较：在同一交易环境中运行 DQN、PPO 和 A2C
 #
-# ## Purpose
+# **第 21 章：用强化学习执行交易与对冲风险**
 #
-# Three reinforcement-learning algorithms are trained on the same trading
-# environment with the same interaction budget, then evaluated on the same
-# episodes. The point of running them side by side is not to rank them. It is
-# to show that a single average reward says almost nothing about what a policy
-# actually does, and that a second diagnostic - which positions the policy
-# chooses, and how often it changes them - separates policies that the reward
-# number leaves indistinguishable.
+# <a id="purpose"></a>
 #
-# ## Learning objectives
+# ## 目的
 #
-# After working through this notebook you will be able to:
+# 三种强化学习算法在相同的交易环境中接受训练，与环境交互的步数预算一致，最后在同一批回合上评估。并列运行的目的不是给算法排座次，而是说明单看平均奖励几乎无法判断策略实际在做什么。再观察策略选择了哪些仓位、多久换一次仓，就能区分那些单凭奖励数值无法区分的策略。
 #
-# - Fit a GARCH(1,1) volatility model to hourly cryptocurrency returns and use
-#   its coefficients to drive a simulated return series that keeps the
-#   clustering of the source data.
-# - Write a Gymnasium trading environment whose reward pays the position chosen
-#   one step earlier, so that an action can never earn the return that was
-#   visible when it was taken.
-# - Train a value-based agent (DQN) and two actor-critic agents (PPO, A2C) with
-#   Stable-Baselines3 on identical inputs, and evaluate them on a fixed list of
-#   episode seeds so all three face the same price paths.
-# - Read a policy's behaviour off the distribution of positions it chooses,
-#   and say why an average reward cannot tell you whether a policy is trading
-#   or standing still.
+# <a id="learning-objectives"></a>
 #
-# ## Book reference
+# ## 学习目标
 #
-# Section 21.3, *Core algorithms - From DQN to actor-critic*.
+# 完成本笔记本后，你将能够：
 #
-# ## Prerequisites
+# - 对加密货币小时收益拟合 GARCH(1,1) 波动率模型，用其系数模拟一条保留原始数据波动聚集特征的收益序列。
+# - 编写 Gymnasium 交易环境，按上一步选定的仓位发放本步奖励，确保智能体无法利用决策时已看到的收益获利。
+# - 用 Stable-Baselines3 在相同输入上训练一个基于价值的智能体（DQN）和两个行动者–评论者智能体（PPO、A2C），再利用固定的回合种子列表评估，使三者面对同一批价格路径。
+# - 根据所选仓位的分布解读策略行为，并解释为何平均奖励无法区分持续交易与持仓不动。
 #
-# - `stable-baselines3` and `gymnasium`, both in the repository environment.
-# - Hourly perpetual-futures bars for `BTCUSDT`, read through
-#   `data.load_crypto_perps`, which the GARCH calibration in section 1 fits.
-#   The environment itself is simulated; only the volatility model is estimated
-#   from market data.
+# <a id="book-reference"></a>
+#
+# ## 书中位置
+#
+# 第 21.3 节，*核心算法：从 DQN 到行动者–评论者*。
+#
+# <a id="prerequisites"></a>
+#
+# ## 预备条件
+#
+# - 仓库环境中已包含 `stable-baselines3` 与 `gymnasium`。
+# - 通过 `data.load_crypto_perps` 读取 `BTCUSDT` 的小时级永续期货行情，用于第 1 节的 GARCH 校准。交易环境本身是模拟的，只有波动率模型使用市场数据估计。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 设置
 
 # %%
+# 中文说明
+# 强化学习算法比较：DQN、PPO 和 A2C 共用一个经 GARCH 校准的交易环境。
 """RL algorithm comparison - DQN, PPO and A2C on one GARCH-calibrated trading environment."""
 
 import warnings
@@ -73,9 +70,7 @@ from gymnasium import spaces
 from IPython.display import Markdown, display
 from plotly.subplots import make_subplots
 
-# Deprecation notices from these two dependencies repeat on every environment
-# construction and say nothing about this run. Convergence, overflow and
-# invalid-value warnings stay visible: they report a condition results depend on.
+# 每次构建环境，这两个依赖都会重复发出弃用提示，与本次运行无关。收敛、溢出和无效值警告仍会显示，因为它们指出可能影响结果的情况。
 warnings.filterwarnings("ignore", category=DeprecationWarning, module="gymnasium")
 warnings.filterwarnings("ignore", category=DeprecationWarning, module="stable_baselines3")
 warnings.filterwarnings("ignore", category=UserWarning, module="stable_baselines3")
@@ -90,28 +85,24 @@ from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, show_plotly_with_alt
 
 # %% tags=["parameters"]
-CALIBRATION_SYMBOL = "BTCUSDT"  # perpetual-futures symbol the GARCH model is fitted to
-STEPS_PER_EPISODE = 252  # one step is one hour, so an episode is ~10.5 days of trading
-TOTAL_TIMESTEPS = 50_000  # environment steps each algorithm may consume while learning
-TRADING_COST_BPS = 10  # cost of moving the position by one unit, in basis points
-EVAL_EPISODES = 10  # episodes each trained policy is scored on
-VOL_WINDOW = 20  # steps in the observation's volatility estimate
-MOM_WINDOW = 5  # steps in the observation's momentum sum
+CALIBRATION_SYMBOL = "BTCUSDT"  # 用于拟合 GARCH 模型的永续期货标的
+STEPS_PER_EPISODE = 252  # 每步一小时，因此每个回合约覆盖 10.5 天的交易
+TOTAL_TIMESTEPS = 50_000  # 各算法在训练中允许与环境交互的步数
+TRADING_COST_BPS = 10  # 每变动一个单位仓位的成本，单位为基点
+EVAL_EPISODES = 10  # 用于给每个训练完成的策略评分的回合数
+VOL_WINDOW = 20  # 观测中估计波动率所用的步数
+MOM_WINDOW = 5  # 观测中为计算动量而累加收益的步数
 SEED = 314
 
 # %%
 set_global_seeds(SEED)
 
 # %% [markdown]
-# ### What the settings decide
+# <a id="what-the-settings-decide"></a>
 #
-# Two of these settings do most of the work. `TOTAL_TIMESTEPS` is the number of
-# environment steps each algorithm is allowed to consume before it is frozen and
-# scored, and it is held equal across the three so that any difference in what
-# they learn is a difference in how they learn rather than in how much practice
-# they had. `TRADING_COST_BPS` is charged on every unit of position change, so
-# it is what makes standing still a defensible policy: an agent that flips
-# between long and short every step pays it twice as often as one that holds.
+# ### 这些设置决定什么
+#
+# 两个设置影响最大。`TOTAL_TIMESTEPS` 决定算法在冻结并评分前可以使用多少环境步。三者的预算相同，因此学到的行为若有差异，反映的是学习方式不同，无法用练习机会多少来解释。`TRADING_COST_BPS` 按仓位变动的单位数收取，这使持仓不动也有可能是合理策略：每一步都从多仓翻为空仓或从空仓翻为多仓，需要支付两个单位的费用；维持原仓位则不会产生新的调仓费用。
 
 # %%
 display(
@@ -130,40 +121,24 @@ display(
 )
 
 # %% [markdown]
-# ## 1. The market the agents trade
+# <a id="1-the-market-the-agents-trade"></a>
 #
-# The agents interact with a simulator rather than with recorded prices,
-# because an agent's actions have to change what it sees next and a fixed price
-# series cannot respond. What the simulator must not do is invent a market
-# whose statistics no real market has. The return process is therefore a
-# **GARCH(1,1)** model estimated on real data.
+# ## 1. 智能体交易的市场
 #
-# GARCH(1,1) models the variance of a return series as a function of its own
-# recent history:
+# 智能体与模拟器交互。它的动作需要能改变之后看到的状态，而固定不变的历史价格序列本身不会作出响应。模拟器也不应凭空创造出统计特征与任何真实市场都不相符的市场，因此收益过程采用在真实数据上估计的 **GARCH(1,1)** 模型。
+#
+# GARCH(1,1) 用收益序列近期的历史来描述方差：
 #
 # $$\sigma_t^2 = \omega + \alpha \, r_{t-1}^2 + \beta \, \sigma_{t-1}^2$$
 #
-# The variance at each step is a constant $\omega$, plus a reaction $\alpha$ to
-# the size of the last return, plus a persistence term $\beta$ carrying forward
-# the previous variance. When $\alpha$ and $\beta$ sum close to one, a large
-# return raises the variance and the variance decays only slowly, so large
-# moves arrive in runs. That property is called **volatility clustering**, and
-# it is the single most robust statistical regularity in speculative price
-# series: quiet hours follow quiet hours and violent hours follow violent ones,
-# even though the direction of the next move stays unpredictable.
+# 每一步的方差由常数 $\omega$、对上一步收益大小的反应项（系数 $\alpha$），以及将上一步方差传递下来的持续项（系数 $\beta$）构成。当 $\alpha$ 与 $\beta$ 的和接近一时，一次较大的收益变动会推高方差，方差随后缓慢衰减，因此较大的价格变动常会接连出现。这一性质称为**波动聚集**，是投机性价格序列最稳健的统计规律：平静时段之后多为平静时段，剧烈波动时段之后往往仍剧烈波动，尽管下一次价格变动的方向依然难以预测。
 
 # %% [markdown]
-# ### Fit the volatility model
+# <a id="fit-the-volatility-model"></a>
 #
-# `CryptoMarketCalibrator` loads the hourly bars, takes log returns of the
-# close, and fits GARCH(1,1) with the `arch` package. It then imposes one
-# constraint the raw fit does not: if $\alpha + \beta$ comes back at or above
-# the stationarity ceiling it enforces, both coefficients are scaled down so
-# their sum sits exactly on that ceiling. An estimated persistence of one or
-# more would mean a variance process with no long-run level, which would make a
-# simulated path wander to arbitrary scale instead of reverting to the
-# volatility the data shows. The table below prints the persistence that
-# survived, so the reader can see whether the ceiling bound.
+# ### 拟合波动率模型
+#
+# `CryptoMarketCalibrator` 读取小时行情，按收盘价计算对数收益，再用 `arch` 包拟合 GARCH(1,1)。随后，它另外施加一项原始拟合不包含的约束：若估计的 $\alpha + \beta$ 达到或超过设定的平稳性上限，就等比例缩小这两个系数，使其和恰好落在上限。若估计的持续性达到或超过一，方差过程就没有长期水平，模拟路径的波动尺度可能任意漂移，而不会回归到数据所显示的波动水平。下表列出约束后的持续性，可据此判断上限是否实际起作用。
 
 # %%
 calibrator = CryptoMarketCalibrator(CALIBRATION_SYMBOL)
@@ -175,7 +150,9 @@ GARCH_OMEGA, GARCH_ALPHA, GARCH_BETA = garch.omega, garch.alpha, garch.beta
 UNCOND_VOL = garch.unconditional_vol
 
 # %% [markdown]
-# ### What the calibration read, and what came out
+# <a id="what-the-calibration-read-and-what-came-out"></a>
+#
+# ### 校准读取的数据与得到的结果
 
 # %%
 display(
@@ -197,15 +174,17 @@ The unconditional hourly volatility implied by these coefficients is
 )
 
 # %% [markdown]
-# ### Simulate a return path
+# <a id="simulate-a-return-path"></a>
 #
-# One path is drawn by stepping the variance recursion forward and taking a
-# normal draw at each step. The path starts at the long-run variance, so no
-# burn-in is needed for the level; only the clustering has to build up.
+# ### 模拟收益路径
+#
+# 逐步推进方差递推式，并在每一步从正态分布中抽样，即可生成一条路径。路径从长期方差出发，因而无需预热便能得到合适的方差水平；只有波动聚集的形态需要逐步形成。
 
 
 # %%
 def garch_return_path(n_steps: int, rng: np.random.Generator) -> np.ndarray:
+    # 中文说明
+    # 根据校准后的 GARCH(1,1) 系数模拟一条收益路径。
     """Simulate one return path from the calibrated GARCH(1,1) coefficients."""
     returns = np.zeros(n_steps)
     variance = UNCOND_VOL**2
@@ -217,19 +196,17 @@ def garch_return_path(n_steps: int, rng: np.random.Generator) -> np.ndarray:
 
 
 # %% [markdown]
-# ### Does the simulator keep the clustering?
+# <a id="does-the-simulator-keep-the-clustering"></a>
 #
-# Volatility clustering shows up as autocorrelation in *squared* returns: if
-# the size of a move predicts the size of the next one, then $r_t^2$ and
-# $r_{t-k}^2$ are correlated even though $r_t$ and $r_{t-k}$ are not. The
-# figure below puts the source data next to a simulated path of the same
-# length. The left panel shows the realised hourly volatility of the market
-# data over the sample, which is what "clustering" looks like as a time series;
-# the right panel measures it, on the market data and on the simulator.
+# ### 模拟器是否保留了波动聚集？
+#
+# 波动聚集体现为*收益平方*的自相关：若一次变动的幅度能预示下一次变动的幅度，则即使 $r_t$ 与 $r_{t-k}$ 互不相关，$r_t^2$ 与 $r_{t-k}^2$ 仍然相关。下图对照原始市场数据与一条等长的模拟路径。左图展示样本期间市场数据的实际小时波动率，让读者看到“聚集”在时间序列中的样貌；右图则分别用市场数据和模拟数据对其加以测量。
 
 
 # %%
 def squared_return_acf(returns: np.ndarray, max_lag: int) -> np.ndarray:
+    # 中文说明
+    # 计算收益平方在滞后 1 至最大滞后阶数时的自相关。
     """Autocorrelation of squared returns at lags 1..max_lag."""
     squared = returns**2 - np.mean(returns**2)
     denom = np.dot(squared, squared)
@@ -285,59 +262,49 @@ fig.add_trace(
     col=2,
 )
 fig.add_hline(y=0, line=dict(color=COLORS["neutral"], width=1, dash="dot"), row=1, col=2)
+# 显示文字：小时波动率（%）
 fig.update_yaxes(title_text="Hourly volatility (%)", row=1, col=1)
+# 显示文字：日期
 fig.update_xaxes(title_text="Date", row=1, col=1)
 fig.update_yaxes(title_text="Autocorrelation", row=1, col=2)
+# 显示文字：滞后（小时）
 fig.update_xaxes(title_text="Lag (hours)", row=1, col=2)
+# 显示文字：市场数据中的波动呈聚集状态，模拟器保留了这一特征
 fig.update_layout(
     title="Volatility clusters in the market data, and the simulator keeps it",
     height=420,
     legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
 )
+# 显示文字：两幅图。左图为样本内 BTCUSDT 小时收益的 24 小时滚动标准差，可见持续较长的平静期被一簇簇高波动打断。右图比较市场数据与一条模拟 GARCH 路径的收益平方，在滞后 1 至 48 小时的整个范围内，两者的自相关都明显高于零。
 show_plotly_with_alt(
     fig,
     "Two panels. Left: a 24-hour rolling standard deviation of hourly BTCUSDT returns over the sample, showing long quiet stretches broken by clusters of high volatility. Right: the autocorrelation of squared returns at lags of one to forty-eight hours for the market data and for one simulated GARCH path, both staying well above zero across the whole range.",
 )
 
 # %% [markdown]
-# The autocorrelation of squared returns stays positive for tens of hours in
-# both series, which is the property the agents need their market to have. It
-# is also the only property this simulator has: given the current variance, the
-# next return is drawn around zero, so its expected value is zero whatever the
-# volatility state is. With a nonnegative trading cost on top, no policy in this
-# environment has a positive expected reward. A policy that ends an evaluation
-# above zero got there through sampling variation; what the volatility state can
-# genuinely change is the size of the exposure a policy takes and the cost it
-# pays for changing it, not the sign of what it earns.
+# 两组序列的收益平方在滞后数十小时时仍呈正自相关，这正是智能体的交易环境需要具备的特征。这也是模拟器唯一保留的这类市场特征：给定当前方差，下一步收益仍围绕零抽样，因此无论波动状态如何，期望收益都是零。再加上非负交易成本，这个环境中没有策略能取得正的期望奖励。某个策略评估结束时若奖励为正，只是抽样变异所致。波动状态真正能改变的是策略承担的敞口大小，以及调整敞口所付的成本，无法决定收益的正负方向。
 
 # %% [markdown]
-# ## 2. The trading environment
+# <a id="2-the-trading-environment"></a>
 #
-# The environment is a Gymnasium `Env` with three discrete actions - short
-# (-1), flat (0) and long (+1) - and a five-element observation. Two design
-# decisions in it matter more than the rest.
+# ## 2. 交易环境
 #
-# **The reward pays the position that was already held.** At step $t$ the agent
-# sees the return $r_t$ that has just happened. The reward it collects is
-# $p_{t-1} r_t$, the return earned by the position chosen at the *previous*
-# step, minus the cost of any change. The action taken now is installed for
-# $t+1$. Without this ordering the agent could act on a return it has already
-# observed, which is the look-ahead that makes a simulated trading result
-# meaningless.
+# 环境是 Gymnasium 的 `Env`，具有三个离散动作，即做空（-1）、空仓（0）和做多（+1），以及一个五维观测向量。其中两项设计尤为重要。
 #
-# **The observation is scaled to comparable magnitudes.** Hourly returns are a
-# small fraction of a percent, and a neural network with default weight
-# initialisation handles inputs of order one far better than inputs three orders
-# of magnitude smaller. The volatility and momentum features are therefore
-# multiplied by ten before they enter the observation, which changes nothing
-# about their information content.
+# **奖励按此前已持有的仓位计算。**在第 $t$ 步，智能体看到刚实现的收益 $r_t$。它得到的奖励为 $p_{t-1} r_t$，即*上一步*选择的仓位所赚取的收益，再减去调仓成本。当前选定的动作从 $t+1$ 开始生效。如果没有这个顺序，智能体就可以针对已经观测到的收益下单，这种前视偏差会使交易模拟失去意义。
+#
+# **将各观测量调整到可比的数量级。**小时收益率通常远小于一个百分点。相较于小三个数量级的输入，默认权重初始化的神经网络更容易处理数量级接近一的输入。因此波动率和动量特征在进入观测向量前乘以十，这不会改变它们所含的信息。
 
 # %% [markdown]
-# ### The observation
+# <a id="the-observation"></a>
+#
+# ### 观测向量
 
 
 # %%
 def build_observation(returns: np.ndarray, idx: int, position: int) -> np.ndarray:
+    # 中文说明
+    # 构建第 `idx` 步的五维观测，不使用 `idx` 之后的任何收益。
     """Build the five-element observation for step `idx`, using no return after `idx`."""
     ret = returns[idx]
     ret_lag = returns[idx - 1] if idx > 0 else 0.0
@@ -347,17 +314,18 @@ def build_observation(returns: np.ndarray, idx: int, position: int) -> np.ndarra
 
 
 # %% [markdown]
-# The five elements are the current return, the previous return, the standard
-# deviation of the last `VOL_WINDOW` returns, the sum of the last `MOM_WINDOW`
-# returns, and the position currently held. Every window ends at `idx`, so
-# nothing after the current step enters the observation.
+# 五个分量分别为当前收益、前一步收益、最近 `VOL_WINDOW` 个收益的标准差、最近 `MOM_WINDOW` 个收益的总和，以及当前持仓。所有时间窗口均止于 `idx`，因此不会有当前步骤之后的信息进入观测。
 
 # %% [markdown]
-# ### The environment
+# <a id="the-environment"></a>
+#
+# ### 构建环境
 
 
 # %%
 class SimpleTradingEnv(gym.Env):
+    # 中文说明
+    # 在模拟 GARCH 收益路径上运行的三动作交易环境。
     """Three-action trading environment over a simulated GARCH return path."""
 
     def __init__(
@@ -381,7 +349,7 @@ class SimpleTradingEnv(gym.Env):
         return build_observation(self.returns, self.step_idx, self.position), {}
 
     def step(self, action: int):
-        reward_position = self.position  # chosen last step; this is what earns r_t
+        reward_position = self.position  # 这是上一步选定、因而可以赚取 r_t 的仓位
         new_position = action - 1
         trade = abs(new_position - reward_position)
         strategy_return = reward_position * self.returns[self.step_idx] - trade * self.trading_cost
@@ -403,43 +371,28 @@ class SimpleTradingEnv(gym.Env):
 
 
 # %% [markdown]
-# The reward is the step return in percent rather than as a fraction. The scale
-# of a reward changes the effective size of every gradient step, and a raw
-# hourly return is small enough that the default learning rates in
-# Stable-Baselines3 make almost no progress within the budget set here.
+# 奖励使用以百分数而非小数表示的单步收益。奖励的尺度会改变每一步梯度更新的实际幅度，而未经缩放的小时收益很小，在这里设定的训练预算内，使用 Stable-Baselines3 默认学习率几乎不会取得进展。
 
 # %% [markdown]
-# ## 3. Train the three algorithms
+# <a id="3-train-the-three-algorithms"></a>
 #
-# The three algorithms differ in where their learning signal comes from.
+# ## 3. 训练三种算法
 #
-# **DQN** is *value-based* and *off-policy*. It learns an action-value function
-# $Q(s, a)$, the expected discounted reward from taking action $a$ in state $s$
-# and behaving greedily afterwards, and acts by taking the highest-valued
-# action. Because $Q$ can be updated from any past transition, DQN stores its
-# experience in a replay buffer and re-uses it, which is what *off-policy*
-# means and why it needs fewer fresh environment steps per unit of progress.
+# 三种算法的区别在于学习信号的来源。
 #
-# **PPO** is an *actor-critic* method and *on-policy*. It holds an explicit
-# policy, updates it directly with a policy-gradient step, and uses a learned
-# value function only to reduce the variance of that gradient. On-policy means
-# each batch of experience is collected under the current policy and discarded
-# after use. PPO's contribution is the clipped objective: an update that would
-# move the action probabilities more than `clip_range` away from the policy
-# that collected the data is truncated, which is what keeps it stable.
+# **DQN** 是*基于价值*的*离策略*方法。它学习动作价值函数 $Q(s, a)$，也就是在状态 $s$ 下采取动作 $a$、随后按贪心方式行动时的期望折现奖励，并选择估值最高的动作。由于可以从过去任意一次状态转移更新 $Q$，DQN 会将经验存入回放缓冲区反复使用。这体现了*离策略*学习，也使它每取得一定进展所需的新环境交互较少。
 #
-# **A2C** is the same actor-critic idea without the clipping, updating from
-# very short rollouts. It is the cheaper and less stable member of the family,
-# and it is here because the action space is discrete: SAC, the usual
-# actor-critic reference point, requires continuous actions.
+# **PPO** 是*同策略*的*行动者–评论者*方法。它明确维护一个策略，直接通过策略梯度更新，并用学到的价值函数降低梯度估计的方差。同策略意味着每一批经验都由当前策略采集，用完后舍弃。PPO 的特色是裁剪目标：如果某次更新相对采集数据时的策略，会让动作概率的变化超过 `clip_range`，目标中的这部分更新就会受到裁剪，从而维持稳定。
 #
-# All three are given the same environment, the same seed and the same budget.
-# Each gets its own environment instance so one algorithm's training cannot
-# advance the random state the next one starts from.
+# **A2C** 同样采用行动者–评论者思路，但没有裁剪，并根据很短的采样轨迹进行更新。它的开销较低，稳定性也相对较差。选择它参与比较，是因为这里的动作空间离散，而通常用作行动者–评论者参照的 SAC 要求连续动作。
+#
+# 三者使用相同环境、随机种子和交互预算。每种算法都获得独立的环境实例，避免某个算法的训练推进下一个算法起步时的随机状态。
 
 
 # %%
 def make_env(seed: int):
+    # 中文说明
+    # 工厂函数返回一个新环境并设置种子，以生成可复现的路径。
     """Factory returning a fresh environment seeded for reproducible paths."""
 
     def _init():
@@ -450,8 +403,7 @@ def make_env(seed: int):
     return _init
 
 
-# The MLP policies here have a few thousand parameters. On networks this small the
-# cost of moving a batch to a GPU exceeds the cost of the arithmetic, so CPU is faster.
+# 这里的多层感知机策略仅有数千个参数。网络如此小时，将一批数据送到 GPU 的开销高于算术计算本身，因此 CPU 更快。
 model_dqn = DQN(
     "MlpPolicy",
     DummyVecEnv([make_env(seed=SEED)]),
@@ -492,17 +444,18 @@ model_a2c = A2C(
 # %%
 models = {"DQN": model_dqn, "PPO": model_ppo, "A2C": model_a2c}
 for name, model in models.items():
+    # 显示文字：正在训练 `{name}`，共 `{TOTAL_TIMESTEPS:,}` 步……
     print(f"Training {name} for {TOTAL_TIMESTEPS:,} steps...")
     model.learn(total_timesteps=TOTAL_TIMESTEPS)
+# 显示文字：训练完成
 print("Training complete")
 
 # %% [markdown]
-# ## 4. Evaluate on held-out episodes
+# <a id="4-evaluate-on-held-out-episodes"></a>
 #
-# Each policy is scored on the same explicit list of episode seeds, so all
-# three face byte-identical price paths and the comparison is paired. A fresh
-# `DummyVecEnv` is built for every seed, which stops one policy's evaluation
-# from advancing the random state the next policy would start from.
+# ## 4. 在留出回合上评估
+#
+# 在同一份明确指定的回合种子列表上为每个策略评分，这样三者面对逐字节完全相同的价格路径，可以成对比较。每个种子都新建 `DummyVecEnv`，避免前一个策略的评估使后一个策略的初始随机状态前移。
 
 # %%
 eval_seeds = list(range(123, 123 + EVAL_EPISODES))
@@ -515,16 +468,17 @@ for name, model in models.items():
         mean_reward, _ = evaluate_policy(model, eval_env, n_eval_episodes=1, deterministic=True)
         rewards.append(float(mean_reward))
     episode_rewards[name] = np.array(rewards)
+    # 显示文字：`{name}`：在 `{EVAL_EPISODES}` 个回合中奖励均值为 `{np.mean(rewards):+.2f}`，标准差为 `{np.std(rewards):.2f}`
     print(
         f"{name}: {np.mean(rewards):+.2f} mean, {np.std(rewards):.2f} std over {EVAL_EPISODES} episodes"
     )
 
 # %% [markdown]
-# ### Reward against episode-to-episode spread
+# <a id="reward-against-episode-to-episode-spread"></a>
 #
-# The bar heights are the averages just printed and the whiskers are one
-# standard deviation of the ten episode rewards. The spread is what decides
-# whether a difference between two bars is worth reading.
+# ### 对照回合间离散程度解读奖励
+#
+# 柱高是刚刚输出的平均值，误差线表示十个回合奖励的一个标准差。是否值得解读两根柱之间的差异，需要对照回合间的离散程度。
 
 # %%
 fig = go.Figure(
@@ -539,29 +493,32 @@ fig = go.Figure(
         marker=dict(color=COLORS["blue"]),
     )
 )
+# 显示文字：留出回合的平均奖励，误差线为一个标准差
+# 显示文字：回合奖励
 fig.update_layout(
     title="Mean reward across held-out episodes, with one standard deviation",
     xaxis_title="Algorithm",
     yaxis_title="Episode reward",
     height=400,
 )
+# 显示文字：每根柱表示一种算法在留出评估回合中的平均奖励，误差线表示各回合奖励的一个标准差。与柱高之间的差别相比，误差线较长。
 show_plotly_with_alt(
     fig,
     "A bar per algorithm giving its mean reward over the held-out evaluation episodes, with a whisker of one standard deviation of the per-episode rewards. The whiskers are long relative to the differences between the bar heights.",
 )
 
 # %% [markdown]
-# ## 5. What the policies actually do
+# <a id="5-what-the-policies-actually-do"></a>
 #
-# A mean reward is one number per policy. To see the behaviour behind it, each
-# policy is run once more on a single shared episode and its whole trajectory
-# is recorded: the position that earned each step's return, the position it
-# chose for the next step, the reward, and the net asset value (**NAV**, the
-# value of one unit of capital compounded by the step returns).
+# ## 5. 策略实际在做什么？
+#
+# 平均奖励只为每个策略提供一个数字。为了观察这个数值背后的行为，让各策略在同一个回合上再运行一次，记录完整轨迹：在每一步赚取收益的仓位、为下一步选择的仓位、奖励，以及资产净值（**NAV**，即一个单位初始资本按逐步收益复利累积后的价值）。
 
 
 # %%
 def run_episode(model, env) -> dict:
+    # 中文说明
+    # 运行一个采用确定性决策的回合并收集完整轨迹。
     """Run one deterministic episode and collect the full trajectory."""
     obs, done = env.reset(), False
     reward_positions, chosen_positions, rewards, navs, total_trades = [], [], [], [1.0], 0
@@ -593,10 +550,11 @@ trajectories = {
 }
 
 # %% [markdown]
-# ### The trajectories side by side
+# <a id="the-trajectories-side-by-side"></a>
 #
-# All three panels are drawn from the same episode, so the return series is
-# identical and every difference between the lines is a difference in policy.
+# ### 并排比较轨迹
+#
+# 三幅图来自同一个回合，收益序列完全相同，因此线条间的差异都来自策略本身。
 
 # %%
 styles = {
@@ -631,28 +589,32 @@ for name, traj in trajectories.items():
     )
 
 fig.add_hline(y=1.0, line=dict(color=COLORS["neutral"], width=1, dash="dot"), row=1, col=1)
+# 显示文字：净值（起点 = 1.0）
 fig.update_yaxes(title_text="NAV (start = 1.0)", row=1, col=1)
+# 显示文字：仓位
 fig.update_yaxes(title_text="Position", tickvals=[-1, 0, 1], row=2, col=1)
+# 显示文字：累计奖励
 fig.update_yaxes(title_text="Cumulative reward", row=3, col=1)
+# 显示文字：时间步（小时）
 fig.update_xaxes(title_text="Step (hours)", row=3, col=1)
+# 显示文字：同一回合的净值、仓位与累计奖励
 fig.update_layout(
     title="NAV, position and cumulative reward on one shared episode",
     height=800,
     legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
 )
+# 显示文字：三张纵向排列的图共用时间步横轴，每种算法在同一回合对应一条线。依次展示从一开始的资产净值、在每一步赚取收益的仓位（从负一到正一），以及累计奖励。
 show_plotly_with_alt(
     fig,
     "Three stacked panels sharing a step axis, one line per algorithm on the same episode: net asset value starting at one, the position earning each step's return between minus one and plus one, and cumulative reward.",
 )
 
 # %% [markdown]
-# ### The distribution of chosen positions
+# <a id="the-distribution-of-chosen-positions"></a>
 #
-# The middle panel above is hard to read once two policies sit on the same
-# line. Counting how many steps each policy spends in each position says the
-# same thing without the overplotting, and it is the diagnostic that separates
-# a policy that is trading from one that has settled on a single position and
-# stopped.
+# ### 所选仓位的分布
+#
+# 当两个策略的线重合时，上面的中图难以辨读。统计各策略停留在每种仓位上的步数，既能传达同样的信息，也不会因重叠而难以区分。这正是判断一个策略在积极交易，还是已经固定持有一种仓位后停止交易的诊断指标。
 
 # %%
 fig = go.Figure()
@@ -670,6 +632,8 @@ for name, traj in trajectories.items():
             ),
         )
     )
+# 显示文字：同一回合中各算法停留在每种仓位上的步数
+# 显示文字：选定仓位
 fig.update_layout(
     title="Steps spent in each position over one episode, by algorithm",
     xaxis_title="Chosen position",
@@ -677,17 +641,18 @@ fig.update_layout(
     barmode="group",
     height=400,
 )
+# 显示文字：分组柱统计各算法在同一回合中持有空头、空仓和多头的步数。
 show_plotly_with_alt(
     fig,
     "Grouped bars counting how many steps of one episode each algorithm spent short, flat and long.",
 )
 
 # %% [markdown]
-# ### Trajectory summary
+# <a id="trajectory-summary"></a>
 #
-# `Turnover` counts units of position change over the episode: a policy that
-# never moves scores zero, and one that flips between long and short every step
-# scores twice the episode length.
+# ### 轨迹汇总
+#
+# `Turnover` 统计一个回合内的仓位变动单位数：始终不动的策略计零，每一步都在多头和空头之间反转的策略则计为回合长度的两倍。
 
 # %%
 pl.DataFrame(
@@ -704,19 +669,11 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## 6. Key takeaways
+# <a id="6-key-takeaways"></a>
 #
-# The three algorithms were scored on the same list of seeds, so each pair of
-# reward series is matched episode by episode and the difference can be taken
-# within an episode. The paired standard error that comes out of that difference
-# is the correct one to judge it by, because it carries the covariance between
-# the two arms whatever its sign. What it does *not* guarantee is a narrower
-# interval: pairing changes the variance of a difference by
-# $-2\,\mathrm{cov}(a, b)$, so matching helps when the arms move together and
-# hurts when they move against each other, and two policies holding opposite
-# positions on the same price path move against each other. The
-# independent-samples standard error is therefore reported alongside, not to be
-# used for inference but to make visible how much the matching changed.
+# ## 6. 要点回顾
+#
+# 三种算法在同一批种子上评分，因此每两组奖励序列都能按回合匹配，在回合内部取差。用这种差值计算的配对标准误才是衡量差异的正确参照，因为它考虑了两组结果之间的协方差，不论其符号如何。配对*并不保证*区间更窄：配对使差值方差改变 $-2\,\mathrm{cov}(a, b)$，两组同向运动时有益，反向运动时反而使方差变大；而在同一条价格路径上持有相反仓位的策略，表现恰好反向。因此还会同时列出将两样本视为独立时的标准误，用来说明配对使结果改变了多少，不用于作推断。
 
 # %%
 switch_counts = {
@@ -730,6 +687,8 @@ highest_mean = max(episode_rewards, key=lambda name: episode_rewards[name].mean(
 
 
 def comparison_row(reference: str, other: str) -> str:
+    # 中文说明
+    # 每行比较两个策略组，并列列出配对标准误和非配对标准误。
     """One line comparing two arms, with the paired and unpaired standard errors side by side."""
     a, b = episode_rewards[reference], episode_rewards[other]
     difference = a - b

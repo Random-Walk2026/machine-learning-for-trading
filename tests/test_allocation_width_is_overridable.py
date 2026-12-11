@@ -1,3 +1,30 @@
+# 中文说明
+# 每个配置笔记本都必须采用启动器传入的宽度。
+#
+# Papermill 会把收到的所有参数注入一个单独的单元格，因此参数名在运行时总会绑定到值。
+# 覆盖值是否生效，取决于笔记本是否读取它。四个配置笔记本无条件调用
+# `get_top_n_predictions`，却从未读取 `TOP_N_PREDICTIONS`，所以即使传入了覆盖值，
+# 运行时仍按 `setup.yaml` 声明的宽度扫描，只在几百行输出中打印一行
+# `Passed unknown parameter` 提示，随后**以退出码 0 结束**。注册表新增了记录，
+# 每项标识与隔离检查都通过了，没有任何信息表明宽度毫无变化。
+# 2026-09-18，这个问题导致一次完整的规范层级 `sp500_options` 扫描白跑了：
+# 启动时宽度设为 999，有 46 个预测集进入该阶段。只是因为一项私有断言
+# 记录了一个扫描始终未达到的数值，问题才被发现。
+#
+# 需要三项断言，因为每一项都可能放过另两项能查出问题的笔记本：
+#
+# - 参数单元格必须绑定该参数名。Papermill 注入的单元格位于参数单元格之后，
+#   因此，如果笔记本自身没有绑定这个名称，就只能靠注入来定义它。任何未传入该参数的运行
+#   都会抛出 `NameError`；
+# - papermill 的检查器必须能在参数单元格中识别该名称。覆盖值能否生效并不取决于这一点：
+#   2026-09-19 的实测表明，包含 `X: int | None = None` 的单元格仍能接收 `X = 111` 并打印其值。
+#   但 `Passed unknown parameter` 警告由检查器触发。如果检查器无法解析某个名称，
+#   即使笔记本确实采用了这个参数，也会打印这条警告。这是该故障在运行时唯一的提示，
+#   而误报比没有提示更糟；
+# - `TOP_N_PREDICTIONS` 必须影响读取声明宽度的语句，否则覆盖值绑定后又会被覆盖。
+#   这正是缺陷所在。`fx_pairs` 以前就是如此：该名称虽然已绑定，
+#   却只有判断是否缩小范围的条件会读取它，实际宽度则来自
+#   `TOP_N_CONFIGS`。
 """Every allocation notebook has to honour a width the launcher passes.
 
 Papermill injects every parameter it is given into a cell of its own, so the name is always
@@ -58,6 +85,12 @@ def _parameter_cell_spans(source: str) -> list[tuple[int, int]]:
 
 
 def _depends_on_the_override(tree: ast.Module, call: ast.Call) -> bool:
+    # 中文说明
+    # `TOP_N_PREDICTIONS` 是否影响读取声明宽度的语句。
+    #
+    # 一种情况是外层 `if` 对该参数作判断，声明宽度只用作后备值；另一种情况是参数出现在
+    # 赋值表达式本身，声明宽度只是其中一个分支的取值。如果调用既不受该参数控制，
+    # 也不引用它，启动器传入的值就会被覆盖。
     """Whether `TOP_N_PREDICTIONS` reaches the statement that reads the declared width.
 
     Either an enclosing `if` tests it, so the declared width is the fallback, or it is in the
@@ -84,6 +117,8 @@ def _depends_on_the_override(tree: ast.Module, call: ast.Call) -> bool:
 
 
 def test_every_case_study_has_an_allocation_notebook_to_check() -> None:
+    # 中文说明
+    # 下方所有检查都针对通配模式匹配到的文件；如果一个文件都没匹配到，这些检查就会全部通过。
     """The glob is the subject of everything below, so an empty one would pass it all."""
     found = {path.parent.name for path in _allocation_notebooks()}
     expected = {path.name for path in CASE_STUDIES.iterdir() if (path / "config").is_dir()}
@@ -105,6 +140,8 @@ def test_the_parameters_cell_binds_the_width(notebook: Path) -> None:
     "notebook", _allocation_notebooks(), ids=lambda p: f"{p.parent.name}/{p.stem}"
 )
 def test_papermill_can_see_the_width(notebook: Path) -> None:
+    # 中文说明
+    # 这样，`Passed unknown parameter` 才能准确提示未知参数，不会对笔记本实际采用的参数误报。
     """So `Passed unknown parameter` stays a true signal, not one fired on a honoured name."""
     assert notebook.with_suffix(".ipynb").exists(), f"{notebook} has no paired notebook"
     visible = _papermill_visible(notebook)

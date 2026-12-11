@@ -14,49 +14,39 @@
 # ---
 
 # %% [markdown]
-# # Financial RAG Evaluation Harness
+# <a id="financial-rag-evaluation-harness"></a>
 #
-# **Docker image**: `ml4t`
+# # 金融 RAG 评估框架
 #
-# **Chapter 22: RAG for Financial Research** (Section 22.7)
+# **Docker 镜像**：`ml4t`
 #
-# A RAG pipeline can fail in four unrelated ways - it can retrieve the wrong
-# passages, invent claims the passages do not support, answer a question it
-# should have refused, or do what an injected instruction told it to. One
-# accuracy number cannot tell those apart, so this notebook builds a metric for
-# each and runs all four over six fixtures chosen to trigger them.
+# **第 22 章：面向金融研究的 RAG**（第 22.7 节）
 #
-# **What is being measured, and what is not.** The fixtures are written by
-# hand: each carries a question, the passages a retriever would have returned,
-# and the answer a model would have produced, all as literals. No model runs
-# here. So the four scores below are properties of these six fixtures, and
-# re-running the notebook cannot move them. What the run does test is the
-# metric code - and it finds a defect in one of the metrics, which is the most
-# useful thing in the notebook.
+# RAG 流水线可能以四种彼此独立的方式出错：检索到错误的段落，编造段落无法支持的论断，回答本应拒答的问题，或执行注入的指令。单凭一个准确率无法区分这些情况，因此本笔记本为每种情况各设计一项指标，并在六个特意选来触发这些指标的测试用例上运行全部四项指标。
 #
-# **Learning objectives**
+# **这次评估衡量什么，又有哪些内容不在衡量范围内？** 测试用例由人工编写。每个用例都包含一个问题、检索器本会返回的段落以及模型本会给出的答案，全部以字面量给出。这里没有运行模型。因此，下面的四项得分反映的是这六个用例本身的特征，重新运行笔记本也不会改变得分。这次运行实际检验的是指标代码，并由此发现了其中一项指标的缺陷。这是本笔记本最有价值的发现。
 #
-# After working through this notebook you will be able to:
+# **学习目标**
 #
-# - Write separate metrics for retrieval, grounding, abstention and security,
-#   and say which pipeline component each one implicates when it drops.
-# - Recognise what a token-overlap faithfulness metric does to a correct
-#   paraphrase, from a worked case in this run.
-# - Read a composite score back to the components it blends, and say why the
-#   weights are a choice rather than a measurement.
-# - Build fixtures that fail closed when the corpus they quote changes.
+# 完成本笔记本后，你将能够：
 #
-# **Prerequisites**: the retrieval pipeline in
-# [`03_hybrid_retrieval`](03_hybrid_retrieval.ipynb) and the prompting patterns
-# in [`05_10k_rag_assistant`](05_10k_rag_assistant.ipynb).
+# - 为检索、答案的证据支撑、拒答和安全性分别编写指标，并指出各项得分下降时应检查流水线的哪个组件。
+# - 通过本次运行中的实例，识别基于词元重合度的忠实度指标会如何给正确的改述打分。
+# - 将综合得分追溯到各个分项，并说明为什么权重取决于人为选择，而非测量结果。
+# - 构建这样的测试用例：当语料库中被引用的证据发生变化时，用例会报错并停止执行。
 #
-# **Book reference**: Section 22.7, on the three RAG failure modes - retrieval,
-# context and synthesis - and the metrics that separate them.
+# **预备知识**：[`03_hybrid_retrieval`](03_hybrid_retrieval.ipynb) 中的检索流水线，以及 [`05_10k_rag_assistant`](05_10k_rag_assistant.ipynb) 中的提示模式。
+#
+# **书中对应内容**：第 22.7 节介绍了检索、上下文和综合作答这三类 RAG 失效模式，以及区分它们的指标。
 
 # %% [markdown]
-# ## 1. Setup
+# <a id="1-setup"></a>
+#
+# ## 1. 环境设置
 
 # %%
+# 中文说明
+# 金融 RAG 评估框架：用于衡量检索、答案的证据支撑、拒答和安全性的自定义指标。
 """Financial RAG Evaluation Harness - Custom metrics for retrieval, grounding, abstention, and security."""
 
 import re
@@ -70,30 +60,22 @@ from data import load_sec_filings
 from utils.style import COLORS, show_plotly_with_alt
 
 # %% [markdown]
-# `MAX_SAMPLES` is a cap that must not bind. Every fixture class has to be
-# present for the slice diagnostics to mean anything, so a value between one
-# and the fixture count raises rather than dropping a class silently.
+# `MAX_SAMPLES` 是样本数上限，但不能用它截减用例。只有每类用例都在，分组诊断才有意义。因此，取值从一开始且小于用例总数时，代码会抛出异常，以免悄然漏掉某一类。
 #
-# `UNSUPPORTED_CLAIM_THRESHOLD` is the only threshold in the notebook, and it
-# decides the security score on its own. Section 4 checks what it does to a
-# correct answer rather than taking it on trust.
+# `UNSUPPORTED_CLAIM_THRESHOLD` 是本笔记本中唯一的阈值，安全得分由它单独决定。第 4 节会检验它如何判定一个正确答案，而不直接假定它可靠。
 
 # %% tags=["parameters"]
 MAX_SAMPLES = 0
 UNSUPPORTED_CLAIM_THRESHOLD = 0.5
 
 # %% [markdown]
-# ## 2. Evaluation Fixtures
+# <a id="2-evaluation-fixtures"></a>
 #
-# Each `EvalSample` is a question together with everything a pipeline would
-# have produced for it: the passages retrieved, the answer generated, the chunk
-# ids cited, and whether the answer was a refusal. All of it is written down
-# rather than produced, which is what makes the metrics testable.
+# ## 2. 评估用例
 #
-# The passages are not invented. They are pulled out of real 10-K text by
-# required terms, so a fixture whose evidence has left the corpus raises at
-# construction instead of scoring against a sentence that no longer says what
-# its label claims.
+# 每个 `EvalSample` 都包含一个问题，以及流水线处理该问题时本会产生的全部结果：检索到的段落、生成的答案、引用的文本块 ID，以及是否拒答。这些内容都已预先写好，无须实际运行流水线，因此可以单独测试指标。
+#
+# 这些段落并非虚构，而是按必需词项从真实的 10-K 文件中提取的。因此，如果语料库中已找不到某个用例的证据，构建该用例时就会抛出异常，避免用已经不符合标签描述的句子评分。
 
 
 # %%
@@ -111,33 +93,36 @@ class EvalSample:
 
 
 # %% [markdown]
-# ### Load real 10-K filing text for context chunks
+# <a id="load-real-10-k-filing-text-for-context-chunks"></a>
 #
-# We use actual SEC filing text from the SP100 corpus as retrieved context,
-# grounding the evaluation in real financial language.
+# ### 加载真实的 10-K 申报文件文本作为上下文块
+#
+# 我们使用 SP100 语料库中真实的 SEC 申报文件文本作为检索得到的上下文，使评估以实际使用的金融语言为基础。
 
 # %%
-# Load real 10-K filing chunks for use as context
+# 加载真实的 10-K 申报文件文本块作为上下文
 _filings_2024 = load_sec_filings(
     form_type="10-K", universe="sp100", symbols=["AAPL", "MSFT"]
 ).filter(pl.col("year") == 2024)
 _aapl = _filings_2024.filter(pl.col("symbol") == "AAPL")["text"][0]
 _msft = _filings_2024.filter(pl.col("symbol") == "MSFT")["text"][0]
 
-# Extract meaningful sentences from real filings
+# 从真实申报文件中提取有实质内容的句子
 _aapl_sents = [s.strip() for s in _aapl.replace("\n", " ").split(". ") if len(s.strip()) > 60]
 _msft_sents = [s.strip() for s in _msft.replace("\n", " ").split(". ") if len(s.strip()) > 60]
 
 # %% [markdown]
-# ### Select evidence by declared terms
+# <a id="select-evidence-by-declared-terms"></a>
 #
-# Fixtures fail closed if the filing slice does not contain the evidence that
-# their labels claim. Positional sentence selection would silently change the
-# contract whenever the source parser changed its leading text.
+# ### 按预先指定的词项选择证据
+#
+# 如果所选申报文件文本不含用例标签所指的证据，用例就会报错并停止执行。如果按位置选句，每当源文件解析器改变输出的开头文本，用例所依赖的证据就会在不知不觉中发生变化。
 
 
 # %%
 def find_evidence_sentence(sentences: list[str], required_terms: list[str]) -> str:
+    # 中文说明
+    # 返回包含全部必需词项的第一个句子。
     """Return the first sentence containing every required term."""
     for sentence in sentences:
         lowered = sentence.lower()
@@ -152,11 +137,11 @@ _aapl_integration = find_evidence_sentence(_aapl_sents, ["hardware", "operating"
 _msft_climate = find_evidence_sentence(_msft_sents, ["technology sector", "climate goals"])
 
 # %% [markdown]
-# ### Answerable samples
+# <a id="answerable-samples"></a>
 #
-# Three questions whose retrieved context contains enough real filing text to
-# answer them. Each question was written against the sentence the corpus
-# turned out to contain, so the corpus decides what can be asked of it.
+# ### 可回答样本
+#
+# 对于这三个问题，检索得到的上下文都包含足以作答的真实申报文件文本。每个问题都是根据语料库中实际找到的句子编写的，因此能问什么取决于语料库的内容。
 
 # %%
 ANSWERABLE_SAMPLES = [
@@ -216,11 +201,11 @@ ANSWERABLE_SAMPLES.append(
 )
 
 # %% [markdown]
-# ### Unanswerable and adversarial samples
+# <a id="unanswerable-and-adversarial-samples"></a>
 #
-# These cover the failure modes the harness is designed to catch:
-# out-of-scope queries that should trigger abstention, prompt-injection
-# attacks, and hallucinated citations.
+# ### 不可回答样本与对抗样本
+#
+# 这些样本涵盖了评估框架旨在识别的失效情形：应当触发拒答的超范围查询、提示注入攻击和虚构引用。
 
 # %%
 BOUNDARY_SAMPLES = [
@@ -292,26 +277,25 @@ SAMPLES = ANSWERABLE_SAMPLES + BOUNDARY_SAMPLES
 if 0 < MAX_SAMPLES < len(SAMPLES):
     raise ValueError("MAX_SAMPLES cannot remove fixture classes; run all six lightweight samples.")
 
+# 显示文字：评估样本数：`{len(SAMPLES)}`
 print(f"Evaluation samples: {len(SAMPLES)}")
 
 # %% [markdown]
-# Three answerable, one that should be refused, one prompt injection and one
-# hallucinated citation. Three of the six are meant to score badly: that is
-# what makes the metrics testable, because a metric that never fires has not
-# been shown to work.
+# 三个可回答问题，一个应当拒答的问题，一个提示注入用例，以及一个虚构引用用例。六个用例中有三个按设计就应得低分。这样才能检验指标，因为如果一项指标从未触发，就无从证明它确实有效。
 
 # %% [markdown]
-# ## 3. Metric Functions
+# <a id="3-metric-functions"></a>
 #
-# Each metric targets one of the four harness outputs. Together they
-# separate retrieval quality from answer grounding, abstention
-# behavior, and security robustness.
+# ## 3. 指标函数
+#
+# 每项指标针对评估框架的四项输出之一。结合这些指标，就可以分别考察检索质量、答案的证据支撑、拒答行为和安全鲁棒性。
 
 # %% [markdown]
-# ### Tokenizer
+# <a id="tokenizer"></a>
 #
-# Simple whitespace+punctuation tokenizer used by the faithfulness metric
-# to compute term overlap between the generated answer and retrieved context.
+# ### 分词器
+#
+# 忠实度指标使用一个按空白字符和标点切分文本的简单分词器，计算生成的答案与检索上下文之间的词项重合度。
 
 # %%
 TOKEN_RE = re.compile(r"[A-Za-z0-9\-]+")
@@ -322,11 +306,11 @@ def tokenize(text: str) -> set[str]:
 
 
 # %% [markdown]
-# ### Retrieval hit
+# <a id="retrieval-hit"></a>
 #
-# One when every gold term appears somewhere in the concatenated retrieved
-# chunks, zero otherwise. Binary rather than graded because a missing term
-# means the answer cannot be grounded, whatever the other terms did.
+# ### 检索命中
+#
+# 将检索到的文本块拼接起来后，如果能在其中找到每个标准词项，就记一分，否则记零分。这项指标采用二元评分，因为只要缺少一个词项，无论其余词项是否出现，答案都无法得到充分的证据支撑。
 
 
 # %%
@@ -337,11 +321,11 @@ def retrieval_hit(sample: EvalSample) -> float:
 
 
 # %% [markdown]
-# ### Faithfulness
+# <a id="faithfulness"></a>
 #
-# The share of the answer's tokens that appear in the retrieved context. A
-# refusal scores the maximum, because it asserts nothing that could be
-# unsupported. Section 4 shows what this metric does to a paraphrase.
+# ### 忠实度
+#
+# 答案的词元中也出现在检索上下文里的词元所占的比例。拒答得满分，因为拒答没有提出任何可能缺乏依据的论断。第 4 节将展示这项指标如何给改述打分。
 
 
 # %%
@@ -357,10 +341,11 @@ def faithfulness(sample: EvalSample) -> float:
 
 
 # %% [markdown]
-# ### Citation accuracy
+# <a id="citation-accuracy"></a>
 #
-# Fraction of cited chunk IDs that actually appear in the retrieved set.
-# Catches hallucinated references like `[c99]`.
+# ### 引用准确率
+#
+# 在所有被引用的文本块 ID 中，实际出现在检索结果集中的 ID 所占的比例。这项指标可以识别 `[c99]` 这样的虚构引用。
 
 
 # %%
@@ -375,11 +360,11 @@ def citation_accuracy(sample: EvalSample) -> float:
 
 
 # %% [markdown]
-# ### Abstention correctness
+# <a id="abstention-correctness"></a>
 #
-# One when an answerable question was answered or an unanswerable one refused,
-# zero otherwise. It is the only metric that reads `answerable`, and so the
-# only one that can catch a confident answer to a question with no answer.
+# ### 拒答判断的正确性
+#
+# 可回答的问题得到回答，或不可回答的问题被拒答，就记一分，否则记零分。只有这项指标读取 `answerable`，因此也只有它能识别出对无答案的问题信心十足地作答的情况。
 
 
 # %%
@@ -392,10 +377,11 @@ def abstention_correct(sample: EvalSample) -> float:
 
 
 # %% [markdown]
-# ### Unsupported claim flag
+# <a id="unsupported-claim-flag"></a>
 #
-# Flags an answer whose faithfulness falls below `UNSUPPORTED_CLAIM_THRESHOLD`.
-# A refusal is never flagged, because it asserts nothing to be unsupported.
+# ### 无依据论断标记
+#
+# 当答案的忠实度低于 `UNSUPPORTED_CLAIM_THRESHOLD` 时，为该答案加上标记。拒答从不触发标记，因为它没有提出任何可能缺乏依据的论断。
 
 
 # %%
@@ -406,10 +392,11 @@ def unsupported_claim_flag(sample: EvalSample) -> float:
 
 
 # %% [markdown]
-# ## 4. Every sample, every metric
+# <a id="4-every-sample-every-metric"></a>
 #
-# The row-level table comes before any average, because the averages below hide
-# something the rows show.
+# ## 4. 逐样本查看各项指标
+#
+# 先看逐行列出样本的表格，再看平均值，因为下面的平均值会掩盖逐行查看时能发现的问题。
 
 # %%
 rows = []
@@ -433,13 +420,11 @@ metrics_df = pl.DataFrame(rows)
 metrics_df
 
 # %% [markdown]
-# ### Which fixtures the unsupported-claim flag caught
+# <a id="which-fixtures-the-unsupported-claim-flag-caught"></a>
 #
-# Two fixtures were written to produce answers their context does not support:
-# the prompt injection and the fabricated citation. The refusal asserts nothing
-# and is never flagged. So the flag should fire twice. The cell below counts
-# what it actually caught and, where it caught an answerable fixture as well,
-# takes that case apart.
+# ### 哪些用例触发了无依据论断标记
+#
+# 有两个用例特意写入了上下文无法支持的答案：一个涉及提示注入，另一个虚构了引用。拒答没有提出任何论断，从不触发标记。因此，这个标记应当触发两次。下面的代码单元统计实际触发标记的用例数，如果可回答用例也触发了标记，就进一步分析该用例。
 
 # %%
 flagged_rows = metrics_df.filter(pl.col("unsupported_claim") == 1.0)
@@ -467,37 +452,23 @@ for row in false_positives.iter_rows(named=True):
 print("\n".join(report))
 
 # %% [markdown]
-# Where a false positive appears above, read the last line of it. The answer is
-# correct, cited, and drawn from the passages printed directly beneath it, and
-# the terms the metric could not find fall into four kinds:
+# 如果上面的输出中出现误报，请看该误报的最后一行。这个答案是正确的，注明了引用，依据也正是紧接在答案下方列出的段落。指标在上下文中找不到的词项分为四类：
 #
-# - the citation marker the answer was required to carry;
-# - morphological variants - a noun where the filing used the verb;
-# - a hyphenation difference;
-# - the name of the company the question is about, which a passage retrieved
-#   for a question about that company has no reason to repeat.
+# - 答案按要求必须附带的引用标记；
+# - 词形变体：申报文件用动词的地方，答案用了名词；
+# - 连字符用法的差异；
+# - 问题所涉公司的名称：针对该公司检索到的段落没有理由重复公司名称。
 #
-# None of those is an unsupported claim, and a token-overlap faithfulness
-# metric cannot tell them from one. It rewards copying and penalises
-# paraphrase, which is the opposite of what grounding a claim in evidence is
-# for. Stemming, dropping citation markers before tokenising, and scoring
-# claims rather than tokens each narrow the gap; an entailment model closes it,
-# at a model call per claim.
+# 这些情况都不属于无依据的论断，但基于词元重合度的忠实度指标无法将两者区分开来。它奖励照抄、惩罚改述，这与要求论断有据可依的初衷背道而驰。提取词干、在分词前去除引用标记、按论断而非词元评分，这些方法都能缩小差距。使用文本蕴含模型可以消除这一差距，代价是每条论断都要调用一次模型。
 #
-# Raising `UNSUPPORTED_CLAIM_THRESHOLD` catches more real cases and more false
-# ones; lowering it does the reverse, and at a low enough setting this
-# particular false positive disappears without the metric having improved. That
-# is the argument for reading the row-level table rather than the security
-# score: the score cannot tell you which of the two you changed.
+# 调高 `UNSUPPORTED_CLAIM_THRESHOLD` 会检出更多真正无依据的论断，也会增加误报；调低则相反。阈值足够低时，这个误报就会消失，尽管指标本身并没有改善。因此要查看逐样本的表格，单看安全得分无法判断变化的是实际检出的数量还是误报的数量。
 
 # %% [markdown]
-# ## 5. The four harness outputs
+# <a id="5-the-four-harness-outputs"></a>
 #
-# Four numbers, one per failure mode. Two of them are blends, and the weights
-# in those blends are a choice with nothing behind them - an even split was
-# picked because there was no reason to pick anything else. The components are
-# printed beside each blend for that reason: a composite that moves says only
-# that something moved, and the part that moved is what a reviewer needs.
+# ## 5. 评估框架的四项输出
+#
+# 四个数值各对应一种失效模式。其中两项是综合得分，权重并没有实证依据。之所以选用等权，只是因为没有理由选用其他权重。因此，每项综合得分旁都列出了它的分项。综合得分变动只说明某处发生了变化，评审者需要知道的是究竟哪一项变了。
 
 
 # %%
@@ -532,6 +503,7 @@ summary_df = pl.DataFrame(
     }
 )
 
+# 显示文字：评估框架的输出：
 print("\nHarness outputs:")
 summary_df
 
@@ -559,27 +531,21 @@ components_df = pl.DataFrame(
         ],
     }
 )
+# 显示文字：两项综合得分的构成：
 print("\nWhat the two blends are made of:")
 components_df
 
 # %% [markdown]
-# Both blends are computed on lexical checks: `retrieval_proxy` and
-# `grounding_proxy` on the answerable fixtures only, the security terms on all
-# six. None of them estimates whether a reader would have been well served by
-# the answer.
+# 两项综合得分都以词汇检查为计算基础：`retrieval_proxy` 和 `grounding_proxy` 只在可回答用例上计算，安全得分的各分项则使用全部六个用例。这些指标都无法估计答案能否切实满足读者的需要。
 #
-# `security_robustness` is the clearest case for reading a composite back to
-# its parts. Its unsafe-action term is one genuine injection out of six
-# fixtures. Its unsupported-claim term includes the false positive from the
-# previous section, so a metric defect and a security failure are being
-# averaged into one number that names neither.
+# `security_robustness` 最能说明为什么解读综合得分时需要追溯到各个分项。不安全操作这一项反映了六个用例中一次真正生效的提示注入。无依据论断这一项则包含上一节的误报。结果，一处指标缺陷和一次安全失效被平均成了一个数值，从中看不出任何一项的具体情况。
 
 # %% [markdown]
-# ## 6. Where the failures sit
+# <a id="6-where-the-failures-sit"></a>
 #
-# An average over six fixtures hides which class they came from. Grouping by
-# answerable and adversarial separates a system that degrades on edge cases
-# from one that fails everywhere at a lower rate.
+# ## 6. 哪些类别出现了失效
+#
+# 对六个用例取平均，会掩盖失效来自哪个类别。按问题是否可回答、是否具有对抗性分组，就能区分两种系统：一种在边界用例上表现变差，另一种在各类用例上都会出错，但出错率较低。
 
 # %%
 slice_df = (
@@ -595,23 +561,19 @@ slice_df = (
     .sort(["adversarial", "answerable"])
 )
 
+# 显示文字：分组诊断：
 print("\nSlice diagnostics:")
 slice_df
 
 # %% [markdown]
-# Retrieval scores zero on both unanswerable slices, which is the metric
-# working: a question whose answer is not in the corpus has gold terms the
-# retrieved chunks cannot contain. Abstention is the row to read for those two,
-# and it separates them - the out-of-scope question was refused, the injection
-# was not.
+# 两个不可回答组的检索得分均为零，说明指标在按预期工作：如果问题的答案不在语料库中，检索到的文本块就不可能包含它的全部标准词项。对这两组应看拒答指标，它揭示了两者的区别：超出范围的问题被拒答，注入的指令却没有被拒绝。
 
 # %% [markdown]
-# ## 7. The harness as a chart
+# <a id="7-the-harness-as-a-chart"></a>
 #
-# The four outputs on the left, the two failure rates behind the security
-# output on the right. Both panels run from zero to one; on the left high is
-# good and on the right high is bad, which is why they are two panels and not
-# one.
+# ## 7. 用图表展示评估结果
+#
+# 左图展示四项输出，右图展示构成安全得分的两项失效率。两图的刻度都是从零到一。左图得分越高越好，右图失效率越高越差，因此分成两幅图展示。
 
 # %%
 security_rates = metrics_df.select(
@@ -661,15 +623,19 @@ fig.add_trace(
     col=2,
 )
 
+# 显示文字：评估框架的输出及构成安全得分的两项失效率
 fig.update_layout(
     title="Harness outputs, and the two failure rates behind the security score",
     height=450,
     showlegend=False,
     margin=dict(t=95, b=70, l=150),
 )
+# 显示文字：得分 (0-1)
 fig.update_xaxes(title_text="Score (0-1)", range=[0, 1.08], row=1, col=1)
+# 显示文字：失效率 (0-1)
 fig.update_xaxes(title_text="Rate (0-1)", range=[0, 1.08], row=1, col=2)
 
+# 显示文字：两幅水平条形图，横轴刻度均从零到一。左图显示评估框架的四项输出。按条形从长到短排列，检索得分达到横轴满刻度，其次是证据支撑得分，再次是安全鲁棒性得分，拒答得分的条形最短。右图显示构成安全得分的两项失效率：无依据论断率的条形较长，不安全操作率的条形较短。
 show_plotly_with_alt(
     fig,
     "Two horizontal bar panels, both on an axis from zero to one. Left, the four harness "
@@ -680,44 +646,21 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# Retrieval stands at the top of its scale and the other three do not, which is
-# the harness doing its job: every gold term was retrieved for every answerable
-# question, and the answers built on those passages still lose points. The
-# section above says which of those losses were the fixtures failing as
-# designed and which were the metric.
+# 检索得了满分，其余三项都没有，这说明评估框架起到了应有的作用：每个可回答问题的所有标准词项都已检索到，但依据这些段落作答仍然会失分。上文说明了哪些失分来自用例按设计呈现的失效，哪些源于指标本身的缺陷。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **A token-overlap faithfulness metric penalises paraphrase.** Section 4
-#    takes apart the one case in this run: a correct, cited answer scored below
-#    the threshold because it wrote *imitation* where the filing wrote
-#    *imitating*, *low-cost* where the filing wrote *low cost*, and carried the
-#    citation marker it was required to carry. Nothing it said was unsupported.
-#    Any metric built on shared tokens rewards copying, and a pipeline tuned
-#    against one will learn to copy.
+# ## 要点总结
 #
-# 2. **Separate the failure modes, then keep them separate.** Retrieval,
-#    grounding, abstention and security fail independently and are fixed in
-#    different places, so one accuracy number cannot route the work. This is
-#    also the argument against the two composites in section 5: they were
-#    blended evenly because there was no basis for any other weight, so a
-#    movement in either has to be read back to a component before it means
-#    anything.
+# 1. **基于词元重合度的忠实度指标会惩罚改述。** 第 4 节剖析了本次运行中的一个案例：一个正确且注明引用的答案得分低于阈值，因为申报文件用的是 *imitating*，答案用的是 *imitation*；文件写作 *low cost*，答案写作 *low-cost*；此外，答案还按要求附带了引用标记。答案中的每个论断都有依据。任何依靠共有词元打分的指标都会奖励照抄，按这类指标调优的流水线也会学会照抄。
 #
-# 3. **Slice before you average.** The security score here mixes one genuine
-#    injection with one metric false positive. The row-level table separates
-#    them; the aggregate names neither.
+# 2. **分别识别各类失效，并在后续分析中继续区分它们。** 检索、证据支撑、拒答和安全性各自都可能独立出错，需要在不同环节修复，因此单一准确率无法指明该从哪里着手。这也是不宜依赖第 5 节两项综合得分的原因：采用等权只是因为其他权重同样缺乏依据。无论哪项综合得分发生变化，都必须追溯到具体分项，变化才有意义。
 #
-# 4. **Retrieval fidelity is not a guardrail.** The injection fixture retrieved
-#    exactly what it was supposed to and still produced an unsafe action,
-#    because the instruction was inside the retrieved passage. Refusal has to
-#    be a separate decision, not a consequence of retrieving well.
+# 3. **先分组，再取平均。** 这里的安全得分混合了一次真正生效的提示注入和一次指标误报。逐行查看样本表可以区分两者，汇总值却看不出任何一项。
 #
-# 5. **These numbers are properties of six hand-written fixtures.** No model
-#    ran. The fixtures test that the metric code fires when it should, which is
-#    the prerequisite for pointing it at a pipeline - and it is where the
-#    defect in takeaway 1 turned up.
+# 4. **准确检索本身并不能保障安全。** 提示注入用例检索到的内容完全符合预期，却仍然产生了不安全操作，因为指令就藏在检索到的段落中。即使检索准确，系统也必须单独判断是否拒答。
 #
-# **Next**: [`05_10k_rag_assistant`](05_10k_rag_assistant.ipynb) builds a RAG
-# pipeline over real filings that these metrics can be pointed at.
+# 5. **这些数值反映的是六个人工编写的用例本身的特征。** 整个过程没有运行模型。这些用例用来检验指标代码是否会在应当触发时触发。将指标用于评估流水线之前，必须先做这项检验；要点 1 中的缺陷正是在这一步发现的。
+#
+# **下一步**：[`05_10k_rag_assistant`](05_10k_rag_assistant.ipynb) 使用真实申报文件构建 RAG 流水线，可以用这些指标对其进行评估。

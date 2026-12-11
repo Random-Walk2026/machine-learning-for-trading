@@ -14,63 +14,74 @@
 # ---
 
 # %% [markdown]
-# # Profiling a Filing Corpus Before You Index It
+# <a id="profiling-a-filing-corpus-before-you-index-it"></a>
 #
-# **Chapter 22: RAG for Financial Research**
+# # 建立索引前先分析申报文件语料库
 #
-# ## Purpose
+# **第 22 章：面向金融研究的 RAG**
 #
-# Seven notebooks in this chapter retrieve over one corpus of annual reports.
-# Everything they can demonstrate is bounded by what that corpus contains, and
-# four of its properties change how an index should be built. None of the four
-# is visible from a row count.
+# <a id="purpose"></a>
 #
-# The first is a timing property every financial document has: a 10-K describes a
-# fiscal year that ended weeks before the document became public, so the date to
-# filter on is not the date the report is about. The second is a keying property:
-# one company can reach the corpus under two ticker symbols, and a retriever
-# keyed on the symbol will return one document twice. The third is a coverage
-# property: a symbol-year that is absent produces no error at query time, only a
-# confident answer drawn from a different company's filing. The fourth is what
-# the stored text is: not the filing, and not its opening pages, but a window
-# the download chose by searching the document for one word.
+# ## 目的
 #
-# ## Learning objectives
+# 本章有七个笔记本在同一个年报语料库上进行检索。
+# 它们能展示什么，取决于语料库收录了什么。其中有四个特征会影响索引的构建方式，
+# 仅凭行数，
+# 一个也看不出来。
 #
-# After working through this notebook you will be able to:
+# 第一个特征关乎时间，是所有财务文件共有的：10-K 报告所述的
+# 财政年度在文件公开数周前就已结束，因此，筛选文件时应依据的日期
+# 并非报告所述期间的截止日期。第二个特征关乎键的选择：
+# 同一家公司的文件可能以两个股票代码进入语料库，以股票代码为键的检索器
+# 会把同一份文件返回两次。第三个特征关乎覆盖范围：
+# 某个股票代码在某年缺少文件，查询时并不会报错，系统只会根据
+# 另一家公司的申报文件给出一个看似笃定的答案。第四个特征关乎
+# 实际保存的文本：既不是整份申报文件，也不是开头几页，而是下载程序
+# 通过在文件中搜索某个词选取的一段文本。
 #
-# - Read the shipped 10-K corpus with `data.load_sec_filings` and describe what
-#   it holds: how many filings, over which issuers, across what span of years.
-# - Measure the reporting lag between the fiscal period a filing covers and the
-#   date it became public, and say which of those two dates a point-in-time
-#   filter has to use.
-# - Find the documents that reach the corpus under more than one symbol, explain
-#   why the accession number rather than the ticker is a filing's identity, and
-#   say what an index keyed on the wrong one does at retrieval time.
-# - Identify the symbol-years the corpus does not cover, and explain why a
-#   missing document is more dangerous to a retrieval system than a malformed
-#   one.
-# - Establish from the text itself which window of each filing the corpus
-#   carries, and say what a topic-selected excerpt bounds in every retrieval
-#   result measured over it.
-# - State the trade-off between text-first and structure-aware parsing as a
-#   design contract, without attaching quality numbers no measurement supports.
+# <a id="learning-objectives"></a>
 #
-# ## Book reference
+# ## 学习目标
 #
-# Section 22.3, *Intelligent document ingestion*.
+# 完成本笔记本后，你将能够：
 #
-# ## Prerequisites
+# - 使用 `data.load_sec_filings` 读取随附的 10-K 语料库，并说明其内容：
+#   有多少份申报文件、涉及哪些发行人、覆盖哪些年份。
+# - 衡量申报文件所述财务期间的截止日期与文件公开日期之间的报告时滞，
+#   并指出按时点筛选时必须使用哪个日期。
+# - 找出以多个股票代码进入语料库的文件，解释为什么标识一份申报文件的是
+#   申报编号而非股票代码，并说明选错索引键会给检索结果
+#   带来什么影响。
+# - 找出语料库未覆盖的股票代码与年份组合，并解释为什么对检索系统而言，
+#   文件缺失比文件格式有误更危险。
+# - 根据文本本身确定语料库保留了每份申报文件的哪一段，并说明按主题选取的
+#   摘录如何限定基于这些摘录测得的每项检索结果的适用范围。
+# - 明确文本优先解析与结构感知解析在设计上各自保留什么、牺牲什么，
+#   不给出未经测量的质量指标数值。
 #
-# - The shipped 10-K corpus, read through `data.load_sec_filings`. It is
-#   downloaded by `data/equities/fundamentals/filings_download.py`; nothing here
-#   contacts the SEC, so no EDGAR identity is needed and the notebook produces
-#   the same values on every run.
+# <a id="book-reference"></a>
+#
+# ## 对应书中章节
+#
+# 第 22.3 节，*智能文档摄取*。
+#
+# <a id="prerequisites"></a>
+#
+# ## 前置条件
+#
+# - 随附的 10-K 语料库，通过 `data.load_sec_filings` 读取。语料库由
+#   `data/equities/fundamentals/filings_download.py` 下载。本笔记本的运行过程
+#   无需连接美国证券交易委员会（SEC），因此无需提供 EDGAR 身份信息，
+#   每次运行得到的数值也都相同。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 环境设置
 
 # %%
+# 中文说明
+# 分析申报文件语料库——在建立索引前检查时间、键和覆盖范围。
 """Profiling a filing corpus - timing, keys and coverage before an index is built."""
 
 import warnings
@@ -79,9 +90,9 @@ import plotly.graph_objects as go
 import polars as pl
 from IPython.display import Markdown, display
 
-# polars emits a repeating FutureWarning from its own deprecations and it says
-# nothing about this run. Convergence, overflow and invalid-value warnings stay
-# visible: they report conditions the results depend on.
+# polars 会因自身的功能弃用而反复发出 FutureWarning，这类警告
+# 与本次运行无关。保留收敛、溢出和无效值警告，
+# 因为它们反映了会影响结果的情况。
 warnings.filterwarnings("ignore", category=FutureWarning, module="polars")
 
 import utils  # noqa: F401  - sets the Plotly renderer so figures carry a static PNG
@@ -89,23 +100,33 @@ from data import load_sec_filings
 from utils.style import COLORS, show_plotly_with_alt
 
 # %% tags=["parameters"]
-FORM_TYPE = "10-K"  # annual reports; the loader also serves 10-Q and 8-K
-UNIVERSE = "sp100"  # the symbol universe the corpus was downloaded for
-ANCHOR_TERM = "supplier"  # the word the download searches for to place the excerpt
-ANCHOR_WINDOW_CHARS = 12_000  # width of the excerpt taken around the first occurrence
-ANCHOR_LEAD_CHARS = 3_000  # characters of lead-in kept before the occurrence
-FALLBACK_WINDOW_CHARS = 15_000  # width of the excerpt taken when there is no occurrence
+FORM_TYPE = "10-K"  # 年度报告；加载器也支持 10-Q 和 8-K
+UNIVERSE = "sp100"  # 下载该语料库时选定的股票代码集合
+ANCHOR_TERM = "supplier"  # 下载程序为确定摘录位置而搜索的词
+ANCHOR_WINDOW_CHARS = 12_000  # 围绕该词首次出现的位置截取的摘录长度
+ANCHOR_LEAD_CHARS = 3_000  # 在该词首次出现的位置之前保留的字符数
+FALLBACK_WINDOW_CHARS = 15_000  # 未找到该词时截取的摘录长度
 
 # %% [markdown]
-# ## 1. What the corpus holds
+# <a id="1-what-the-corpus-holds"></a>
 #
-# The loader returns one row per filing, carrying the document text alongside
-# the metadata that identifies it. Nothing is fetched here: the corpus is on
-# disk, so the numbers below are the same on every run.
+# ## 1. 语料库收录了什么
+#
+# 加载器为每份申报文件返回一行，其中包含文档文本以及
+# 标识该文档的元数据。语料库已保存在磁盘上，此处无需下载，
+# 因此每次运行得到的下列数值都相同。
 
 # %%
 filings = load_sec_filings(FORM_TYPE, universe=UNIVERSE).sort("symbol", "filing_date")
 
+# 显示文字：共计 **`{filings.height:,}`** 份 `{FORM_TYPE}` 申报文件，涉及 **`{filings['symbol'].n_unique()}`** 个股票代码，
+# 提交日期介于 `{filings['filing_date'].min():%Y-%m-%d}` 和
+# `{filings['filing_date'].max():%Y-%m-%d}` 之间。每列均已填充，语料库的所有字段中
+# 都没有空值。
+#
+# 需要准确理解最后一点，以免将其误当成质量检验结果。
+# 语料库的构建方式决定了它一定能通过这项完整性检查，即使存在其他问题，
+# 也依然会通过。接下来四节的检查则有可能发现问题。
 display(
     Markdown(f"""
 **{filings.height:,}** {FORM_TYPE} filings from **{filings["symbol"].n_unique()}** ticker
@@ -120,17 +141,19 @@ wrong with it. The four sections that follow ask questions that can fail.
 )
 
 # %% [markdown]
-# ## 2. The date a filing is about is not the date you may use it
+# <a id="2-the-date-a-filing-is-about-is-not-the-date-you-may-use-it"></a>
 #
-# A 10-K reports on a fiscal year that has already ended. `period_end` is the
-# last day of that year; `filing_date` is the day the document reached EDGAR and
-# became public. Between them sits the time the company spent closing its books
-# and its auditors spent signing them off.
+# ## 2. 报告期截止日期不同于申报文件可供使用的日期
 #
-# The distinction is the whole of point-in-time discipline for filings. A
-# backtest that joins a 10-K to the market on `period_end` is reading a document
-# that did not exist on that date, and the size of the error is the reporting
-# lag.
+# 10-K 报告所述的财政年度在申报时已经结束。`period_end` 是该财政年度的
+# 最后一天，`filing_date` 是文件提交至 EDGAR 并向公众
+# 公开的日期。两个日期之间的这段时间，是公司结账和审计师
+# 完成审核签字所用的时间。
+#
+# 对申报文件执行时点约束，关键就在于区分这两个日期。
+# 如果回测按 `period_end` 将 10-K 报告与市场数据关联，就会用到一份
+# 当天尚不存在的文件。回测把文件可用日期提前了多久，
+# 就取决于报告时滞有多长。
 
 # %%
 filings = filings.with_columns(
@@ -139,6 +162,13 @@ filings = filings.with_columns(
 lag = filings["reporting_lag_days"]
 lag_min, lag_max, lag_median = int(lag.min()), int(lag.max()), float(lag.median())
 
+# 显示文字：报告时滞从 **`{lag_min}`** 天到 **`{lag_max}`** 天，中位数为
+# **`{lag_median:.0f}`** 天。语料库中没有一份申报文件的时滞小于或等于零。这正是
+# 需要检查的地方：时滞非正意味着文件日期不晚于其所述期间的截止日期，
+# 这要么是解析错误，要么会埋下前视偏差的隐患。
+#
+# 因此，按 `period_end` 关联会使每份申报文件的可用日期都提前，
+# 平均提前一个半月，时滞最长的则提前近两个月。
 display(
     Markdown(f"""
 The reporting lag runs from **{lag_min}** to **{lag_max}** days, with a median of
@@ -164,12 +194,15 @@ fig.add_vline(
     line=dict(color=COLORS["copper"], width=2, dash="dash"),
     annotation_text="median",
 )
+# 显示文字：从财政年度结束到申报文件公开的天数
+# 显示文字：报告时滞（天）
 fig.update_layout(
     title="Days between the end of the fiscal year and the filing becoming public",
     xaxis_title="Reporting lag (days)",
     yaxis_title="Filings",
     height=400,
 )
+# 显示文字：语料库中申报文件的报告时滞直方图，每两天为一组。时滞大多集中在约三十至六十天之间，竖直虚线标出中位数。没有一份申报文件的时滞小于或等于零。
 show_plotly_with_alt(
     fig,
     "A histogram of the reporting lag across the corpus, in two-day bins. The mass sits "
@@ -178,12 +211,14 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## 3. A filing's identity is its accession number, not its ticker
+# <a id="3-a-filings-identity-is-its-accession-number-not-its-ticker"></a>
 #
-# The SEC assigns every submission an **accession number**, unique across all
-# filers and all time. A ticker symbol is not unique in the same way: a company
-# with two share classes reaches a symbol universe under both, and the single
-# annual report it files arrives once for each.
+# ## 3. 申报文件的唯一标识是申报编号，而非股票代码
+#
+# SEC 为每次提交的文件分配一个**申报编号**，无论申报人是谁、何时提交，
+# 编号都不重复。股票代码不具备这种唯一性：一家拥有两类股份的公司
+# 会以两个代码进入股票代码集合，而它只提交一份年报，
+# 这份年报却会在每个代码下各收录一次。
 
 # %%
 by_accession = filings.group_by("accession_no").agg(
@@ -195,6 +230,9 @@ shared = by_accession.filter(pl.col("rows") > 1).sort("company")
 shared_rows = int(shared["rows"].sum())
 distinct_documents = by_accession.height
 
+# 显示文字：语料库中有 **`{shared.height}`** 份申报文件对应多个股票代码，
+# 在全部 `{filings.height:,}` 行中占 **`{shared_rows}`** 行。去重后的文档数为
+# **`{distinct_documents:,}`**。
 display(
     Markdown(f"""
 **{shared.height}** filings in the corpus arrive under more than one symbol, accounting for
@@ -209,25 +247,28 @@ shared.select(
 )
 
 # %% [markdown]
-# ### What that costs a retriever
+# <a id="what-that-costs-a-retriever"></a>
 #
-# Chunk the corpus row by row and each of these documents enters the index
-# twice. The duplicate is not detectable at query time by similarity, because
-# the two copies are identical: a retriever asked for the top five passages can
-# return the same passage twice and count it as two pieces of corroborating
-# evidence. An answer then cites two sources that are one source.
+# ### 重复收录对检索器的影响
 #
-# Deduplicating on `accession_no` before chunking removes it. Deduplicating on
-# `symbol` and `year` does not, because the two rows differ in exactly that
-# field.
+# 如果逐行对语料库分块，这些文件就会各自进入索引
+# 两次。两个副本完全相同，查询时无法凭相似度识别这种重复：
+# 当检索器被要求返回排名前五的段落时，它可能把同一段落
+# 返回两次，并将其算作两条相互印证的证据。
+# 这样，答案引用的两个来源实际上是同一个来源。
+#
+# 在分块前按 `accession_no` 去重即可消除重复。按
+# `symbol` 和 `year` 组合去重则无效，因为这两行恰好在股票代码字段上不同。
 
 # %% [markdown]
-# ## 4. What the corpus does not have
+# <a id="4-what-the-corpus-does-not-have"></a>
 #
-# A retrieval system fails differently from a database. Ask a database for a row
-# it does not hold and it returns nothing; ask a retriever for a document it
-# does not hold and it returns the nearest thing it does hold, with a similarity
-# score that looks unremarkable. The absence has to be found before query time.
+# ## 4. 语料库缺少什么
+#
+# 查询的内容缺失时，检索系统和数据库的表现不同。向数据库查询一行
+# 不存在的数据，它会返回空结果。向检索器查询一份未收录的文档，
+# 它会返回已有文档中最相近的内容，给出的相似度分数
+# 看起来也很正常。因此，必须在查询之前找出缺失的文档。
 
 # %%
 coverage = (
@@ -239,6 +280,15 @@ full_span = int(coverage["years_covered"].max())
 partial = coverage.filter(pl.col("years_covered") < full_span)
 per_year = filings.group_by("year").len().sort("year")
 
+# 显示文字：除 **`{partial.height}`** 个股票代码外，其余代码都覆盖了完整的 **`{full_span}`** 年，
+# 各年的申报文件数量也基本持平：`{', '.join((f"{row['year']} 年 {row['len']} 份" for row in per_year.iter_rows(named=True)))}`。
+# 例外的是
+# ``{', '.join((f"`{row['symbol']}`，仅覆盖 {row['years_covered']} 年" for row in partial.iter_rows(named=True)))}``。
+#
+# 如果基于这个语料库询问该发行人早年的年报，系统会依据
+# 嵌入空间中距离最近的文档作答。答案不会提示所问的申报文件缺失，
+# 相似度分数也无法让人区分这个答案和依据正确文档
+# 给出的答案。
 display(
     Markdown(f"""
 All but **{partial.height}** of the symbols carry the full **{full_span}** years, and the
@@ -254,31 +304,33 @@ document.
 )
 
 # %% [markdown]
-# ## 5. What the stored text is
+# <a id="5-what-the-stored-text-is"></a>
 #
-# The stored text is not a truncated filing. A real 10-K runs to hundreds of
-# thousands of characters, and the corpus stores one window per filing rather
-# than the document. `extract_10k_excerpt` in
-# `data/equities/fundamentals/filings_download.py` chooses the window by the
-# first of three rules that applies:
+# ## 5. 实际存储的是什么文本
 #
-# | Condition on the full filing | Window stored | Width |
+# 保存的文本并非简单截短的申报文件。一份实际的 10-K 报告长达数十万
+# 个字符，语料库只保存每份文件中的一个文本窗口，而非全文。
+# `data/equities/fundamentals/filings_download.py` 中的 `extract_10k_excerpt`
+# 按顺序检查以下三条规则，根据第一条适用的规则
+# 选取窗口：
+#
+# | 申报文件全文满足的条件 | 保存的窗口 | 长度 |
 # |---|---|---|
-# | the word "supplier" occurs | from 3,000 characters before the first occurrence | 12,000 |
-# | no occurrence, filing longer than 35,000 characters | characters 20,000 through 35,000 | 15,000 |
-# | no occurrence, filing shorter than that | the opening | up to 15,000 |
+# | 出现单词“supplier” | 从该词首次出现位置之前 3,000 个字符处开始 | 12,000 |
+# | 未出现该词，文件长于 35,000 个字符 | 第 20,000 至 35,000 个字符 | 15,000 |
+# | 未出现该词，文件短于上述长度 | 文件开头 | 最多 15,000 |
 #
-# Which rule fired is not recorded against the row. One of the three leaves a
-# signature in the text that survived it, and the other two do not - which is
-# itself worth measuring rather than assuming.
+# 每行记录都没有注明实际采用了哪条规则。三条规则中，
+# 有一条会在保留下来的文本中留下可辨认的痕迹，另外两条则不会。
+# 这一点本身就值得实际检验，不能想当然。
 #
-# One measurement detail decides whether the check below works at all. Polars
-# `str.find` reports a **byte** offset, and this text carries typographic quotes
-# and currency signs, so a byte offset drifts past the character position it
-# should report wherever the preceding text is not pure ASCII, which is most of
-# these filings. The download slices Python strings, which count
-# characters, so the check measures the character length of the text that
-# precedes the first occurrence.
+# 下面的检查能否奏效，取决于一个测量细节。Polars 的
+# `str.find` 返回的是**字节**偏移量，而这些文本含有弯引号
+# 和货币符号。只要前面的文本不全是 ASCII 字符，字节偏移量
+# 就会大于所需的字符偏移量。大多数申报文件都是如此。
+# 下载程序对 Python 字符串进行切片，按字符计数，
+# 因此检查时要统计该词首次出现之前的文本
+# 有多少个字符。
 
 # %%
 lowered = pl.col("text").str.to_lowercase()
@@ -314,7 +366,9 @@ its suppliers and the pages around it. Not the annual report, and not its openin
 )
 
 # %% [markdown]
-# ### The other two rules cannot be told apart
+# <a id="the-other-two-rules-cannot-be-told-apart"></a>
+#
+# ### 无法区分另外两条规则
 
 # %%
 display(
@@ -337,52 +391,56 @@ out of the middle of a document. Nothing in the stored corpus carries that colum
 )
 
 # %% [markdown]
-# ### What a topic-selected corpus bounds
+# <a id="what-a-topic-selected-corpus-bounds"></a>
 #
-# Every chunking, embedding and retrieval result later in the chapter is
-# computed over this material. The comparisons stay valid as comparisons,
-# because each one runs the alternatives over the same text - but what they
-# compare is retrieval over procurement and supply-chain prose, not retrieval
-# over annual reports.
+# ### 按主题选材如何限定检索结果的适用范围
 #
-# Two consequences follow for reading the numbers downstream. A retriever that
-# does well here has done well on one topic, so a domain embedding model's
-# margin over a general-purpose one is a margin on that topic and does not
-# transfer to a corpus about, say, revenue recognition. And a question this
-# corpus cannot answer is not always a coverage hole in the sense of section 4:
-# the filing may well be present and simply have been cut somewhere else.
+# 本章后续的每项分块、嵌入和检索结果都基于
+# 这些材料计算。各项比较本身依然有效，因为参与同一项比较的方案
+# 使用的是相同的文本。但它们比较的是在采购和供应链相关段落上
+# 的检索效果，而非在年报全文上的检索效果。
 #
-# The selection is not accidental. `23_knowledge_graphs/02_supply_chain_kg_construction`
-# reads this same corpus through the same loader call and extracts supplier,
-# customer and competitor relationships from it, which is work the anchored
-# window puts the text in front of.
+# 这对解读后续数值有两层影响。检索器在这里表现出色，
+# 说明它在一个主题上表现出色。因此，领域专用嵌入模型相对通用模型的
+# 领先幅度仅适用于这个主题，不能推广到收入确认等其他主题的语料库。
+# 此外，语料库回答不了某个问题，也不一定意味着存在第 4 节
+# 所说的覆盖缺口：所需的申报文件很可能已经收录，
+# 只是摘录取自文件的其他位置。
+#
+# 这样选材有其用意。`23_knowledge_graphs/02_supply_chain_kg_construction`
+# 以同样的方式调用加载器，读取同一语料库，从中提取供应商、
+# 客户和竞争对手关系。按锚点截取窗口，恰好为这项工作
+# 提供了相关文本。
 
 # %% [markdown]
-# ## 6. The parser-mode contract
+# <a id="6-the-parser-mode-contract"></a>
 #
-# Metadata decides which documents an index may serve. How each document is
-# broken into retrievable units is the next decision, and two strategies bound
-# the space:
+# ## 6. 解析模式的设计约定
 #
-# - **Text-first** parsing strips structure and emits a single character stream.
-#   Fast and uniform, but tables fragment, headings detach from their sections,
-#   and chunking has nothing structural to anchor to.
-# - **Structure-aware** parsing preserves tables, headings and list hierarchy.
-#   Slower per page, but chunking can respect semantic units and a citation can
-#   resolve to a section rather than to a character offset.
+# 元数据决定索引可以返回哪些文档。接下来要决定如何将每份文档
+# 划分为可检索的单元。可选策略的两个端点是：
 #
-# | Parser mode | Preserves | Primary risk |
+# - **文本优先**解析会移除结构，输出单一的字符流。
+#   这种方式速度快、输出形式统一，但表格会被拆散，标题会与所属章节脱节，
+#   分块时也没有结构可供参照。
+# - **结构感知**解析会保留表格、标题和列表层级。
+#   每页解析耗时较长，但分块时可以保留完整的语义单元，引用也可以
+#   定位到具体章节，而不只是某个字符偏移量。
+#
+# | 解析模式 | 保留的内容 | 主要风险 |
 # |---|---|---|
-# | Text-first | Linear prose | Tables and section hierarchy may be lost |
-# | Structure-aware | Prose, tables, headings, lists | More extraction complexity |
+# | 文本优先 | 按线性顺序排列的正文 | 可能丢失表格和章节层级 |
+# | 结构感知 | 正文、表格、标题、列表 | 提取过程更复杂 |
 #
-# This notebook attaches no quality or latency number to either mode, because it
-# measures neither. A comparison that could support one needs a labelled sample
-# of prose, tables, headings and footnotes, and a runtime measured on the same
-# documents.
+# 本笔记本没有测量两种模式的质量或延迟，因此也不给出
+# 相应数值。要通过比较得出有依据的数值，需要一组标注过的样本，
+# 涵盖正文、表格、标题和脚注，还需要在同一批文档上测量
+# 两种模式的运行时间。
 
 # %% [markdown]
-# ## 7. Key takeaways
+# <a id="7-key-takeaways"></a>
+#
+# ## 7. 要点回顾
 
 # %%
 display(

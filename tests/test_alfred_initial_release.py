@@ -1,3 +1,5 @@
+# 中文说明
+# ALFRED 首次发布数据物化时须满足的约定。
 """Contracts for the ALFRED initial-release materialization."""
 
 from __future__ import annotations

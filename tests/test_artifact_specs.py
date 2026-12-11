@@ -65,6 +65,15 @@ def test_crypto_modeling_splits_use_label_clock_before_feature_join(
 
 
 def test_us_equities_pilot_helpers_preserve_current_outputs(seeded_output_dir) -> None:
+    # 中文说明
+    # 试点案例的辅助函数返回的结果仍与案例声明一致。
+    #
+    # ``seeded_output_dir`` 是必需的测试夹具。它负责将
+    # ml4t/third-edition-test-data 中的 ``intermediates/<case study>/`` 复制到
+    # ``get_case_study_dir`` 解析出的目录。缺少这个夹具时，加载器会在源码树中查找，
+    # 找不到 ``features/`` 或 ``labels/``，因而抛出异常。这个异常曾被误解为
+    # 这两项测试都在等待工作站完成重建，因此 ``test-unit-data`` 作业一直将它们排除在外，
+    # 直到 2026-09-10。
     """The pilot helpers still return what the case study declares.
 
     ``seeded_output_dir`` is required, not incidental. It is the fixture that copies
@@ -90,8 +99,8 @@ def test_us_equities_pilot_helpers_preserve_current_outputs(seeded_output_dir) -
     assert mds.date_col == "timestamp"
     assert mds.entity_cols == ["symbol"]
     assert mds.join_cols == ["symbol", "timestamp"]
-    # 62 financial + 9 temporal. `03_financial_features` dropped `size_rank`, which was a
-    # bit-for-bit duplicate of `liq_rank`, and both artifacts on disk carry the new counts.
+    # 62 个金融特征 + 9 个时间特征。`03_financial_features` 移除了 `size_rank`，因为它与
+    # `liq_rank` 逐比特相同。磁盘上的两个产物都已反映更新后的特征数。
     assert len(mds.feature_names) == 71
     assert len(mds.splits) == 16
     assert mds.label_buffer == "1D"
@@ -99,6 +108,15 @@ def test_us_equities_pilot_helpers_preserve_current_outputs(seeded_output_dir) -
 
 
 def test_microstructure_pilot_helpers_preserve_current_outputs(seeded_output_dir) -> None:
+    # 中文说明
+    # 试点案例的辅助函数返回的结果仍与案例声明一致。
+    #
+    # ``seeded_output_dir`` 是必需的测试夹具。它负责将
+    # ml4t/third-edition-test-data 中的 ``intermediates/<case study>/`` 复制到
+    # ``get_case_study_dir`` 解析出的目录。缺少这个夹具时，加载器会在源码树中查找，
+    # 找不到 ``features/`` 或 ``labels/``，因而抛出异常。这个异常曾被误解为
+    # 这两项测试都在等待工作站完成重建，因此 ``test-unit-data`` 作业一直将它们排除在外，
+    # 直到 2026-09-10。
     """The pilot helpers still return what the case study declares.
 
     ``seeded_output_dir`` is required, not incidental. It is the fixture that copies
@@ -113,22 +131,22 @@ def test_microstructure_pilot_helpers_preserve_current_outputs(seeded_output_dir
     mds = load_modeling_dataset("nasdaq100_microstructure", "fwd_ret_15m", max_symbols=2)
 
     assert bt.primary_label == "fwd_ret_15m"
-    # 16min, not 15. The purge is the horizon PLUS ONE BAR, because the label's exit leg reads
-    # a quote one bar past the horizon its name states, so a 15-minute buffer would leave the
-    # last bar of every training window inside the first validation label's window. #737 made
-    # that the declared value and this assertion was not moved with it.
+    # 缓冲期是 16min，不是 15。剔除区间要在预测期的基础上再加一根 K 线，因为计算标签的平仓价时，
+    # 读取的是标签名称所示预测期结束后下一根 K 线的报价。因此，如果缓冲期只有 15 分钟，
+    # 每个训练窗口的最后一根 K 线仍会落在首个验证标签的窗口内。#737 已将声明值改为 16min，
+    # 当时这条断言却没有同步更新。
     #
-    # It went unreported because `test-unit-data` deselected this test by node id, on the
-    # grounds that it needed stage 01-05 artifacts the nasdaq rebuild had not produced. That
-    # was never true of this line, which reads the repo config and no data, and the deselect
-    # itself is gone as of 2026-09-10: the fixture had the artifacts all along and the test
-    # was not asking for them. See the docstring above.
+    # 这个问题一直没有报出来，因为 `test-unit-data` 按节点 ID 排除了这项测试，
+    # 理由是它需要 nasdaq 重建尚未生成的 01-05 阶段产物。这个理由从来就不适用于
+    # 这一行，它只读取仓库配置，不读取数据。自 2026-09-10 起，这项测试已不再被排除。
+    # 测试夹具一直备有所需产物，只是测试没有请求这个夹具。
+    # 见上面的文档字符串。
     assert bt.label_buffer == "16min"
     assert bt.calendar == "NYSE"
     assert bt.cadence == "15_minute"
 
-    # Microstructure carries OHLCV + bid/ask OHLC so the backtest engine can
-    # cost spread-aware fills.
+    # 微观结构数据包含 OHLCV + 买价和卖价各自的 OHLC，以便回测引擎
+    # 在计算成交成本时计入买卖价差。
     required_cols = ["symbol", "timestamp", "open", "high", "low", "close", "volume"]
     assert all(c in prices.columns for c in required_cols)
     assert "bid_close" in prices.columns and "ask_close" in prices.columns
@@ -140,11 +158,23 @@ def test_microstructure_pilot_helpers_preserve_current_outputs(seeded_output_dir
     assert mds.join_cols == ["symbol", "timestamp"]
     assert len(mds.feature_names) == 88
     assert len(mds.splits) == 2
-    assert mds.label_buffer == "16min"  # same buffer, same reason as above
+    assert mds.label_buffer == "16min"  # 缓冲期与上文相同，原因也相同
     assert mds.task_type == "regression"
 
 
 def test_universe_reduction_breaks_row_count_ties_on_entity_name() -> None:
+    # 中文说明
+    # 行数并列时，每次调用都必须筛选出相同的标的集合。
+    #
+    # ``max_symbols`` 选择行数最多的实体。如果在入选边界上出现行数并列，
+    # 不稳定排序可能导致两个调用方将同一数据集缩减到相同规模时，
+    # 选出不同的标的。例如，缩小规模运行的阶段 04 和下游同样缩小规模的
+    # 模型笔记本就可能选出不同的标的。只被其中一方选中的标的，
+    # 其基于模型生成的特征就会是空值。程序照常运行，结果却是错的。
+    #
+    # 这个面板中每个标的的行数都相同，因此哪些标的入选完全取决于
+    # 如何处理并列。随后重新排列数据框的行，验证筛选结果
+    # 不取决于数据框的行序。
     """Tied row counts must reduce to the same universe on every call.
 
     ``max_symbols`` picks the entities with the most rows. When counts tie at the
@@ -177,6 +207,8 @@ def test_universe_reduction_breaks_row_count_ties_on_entity_name() -> None:
 
 
 def test_universe_reduction_prefers_history_over_name() -> None:
+    # 中文说明
+    # 始终优先选择行数更多的实体，只有行数并列时才按名称取舍。
     """The name is the tie-break, never the criterion: more rows still wins."""
     import polars as pl
 

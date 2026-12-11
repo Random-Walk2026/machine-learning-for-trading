@@ -1,3 +1,9 @@
+# 中文说明
+# 值摘要必须能反映数据值的变化，同时不受其他因素影响。
+#
+# 如果调整行序就会改变摘要，那么每次重新运行都可能触发警报。如果数据值变了，
+# 摘要却不变，那它作为数据血缘记录就毫无价值。这两种故障都不会自行报错，
+# 因此都需要测试。
 """The value digest has to be sensitive to values and blind to everything else.
 
 A digest that changed when rows were reordered would fire on every re-run; one that
@@ -107,6 +113,14 @@ def test_write_artifact_round_trips(frame: pl.DataFrame, tmp_path) -> None:
 def test_metadata_reaches_the_sidecar_and_the_reader_that_needs_it(
     frame: pl.DataFrame, tmp_path
 ) -> None:
+    # 中文说明
+    # 如果没有这份元数据，读取方就看不到 `generate_cv_splits` 未生成的折。
+    #
+    # 如果伴随文件中有 `fold_geometry`，`temporal_artifact_fold_boundaries` 就从中读取该字段，
+    # 否则会根据标签时间线重新生成各折，这样只能得到交叉验证折。
+    # 因此，在缺少这份元数据时，阶段 04 的产物即便包含一个留出集折，
+    # 各个使用方也只能看到八折，而 Parquet 文件中实际有九折，
+    # 且数据框中没有任何信息可以说明各折的边界。
     """A fold `generate_cv_splits` does not produce is invisible without this.
 
     `temporal_artifact_fold_boundaries` reads `fold_geometry` off the sidecar when it is
@@ -135,7 +149,7 @@ def test_metadata_reaches_the_sidecar_and_the_reader_that_needs_it(
 
     assert record["fold_geometry"] == geometry
     assert read_digest(path)["fold_geometry"] == geometry
-    # The record's own fields survive the merge rather than being displaced by it.
+    # 合并后，记录原有的字段仍然保留，不会被覆盖。
     assert record["digest"] == value_digest(frame)
     assert record["n_rows"] == frame.height
 
@@ -143,6 +157,11 @@ def test_metadata_reaches_the_sidecar_and_the_reader_that_needs_it(
 def test_real_date_boundaries_reach_the_sidecar_as_iso_strings(
     frame: pl.DataFrame, tmp_path
 ) -> None:
+    # 中文说明
+    # 产物生成方以日期形式保存各折的边界，而 `json.dumps` 不接受这些日期对象。
+    #
+    # 如果等到 Parquet 文件写完才进行序列化，一旦序列化失败，新文件旁边就会留着上一次运行的伴随文件，
+    # 导致数据文件与摘要描述的是两份不同的数据。
     """Producers hold fold boundaries as dates, and `json.dumps` refuses them.
 
     Serializing after the parquet was written would leave the new file beside the previous
@@ -191,6 +210,8 @@ def test_an_unserializable_record_leaves_no_parquet_without_its_sidecar(
 
 
 def test_metadata_may_not_redefine_the_record_it_is_merged_into(frame: pl.DataFrame) -> None:
+    # 中文说明
+    # 如果允许覆盖 `digest`，伴随文件就可能用一份文件算出的摘要来描述另一份文件。
     """Overwriting `digest` would let a sidecar describe a file it was not computed from."""
     with pytest.raises(ValueError, match="digest"):
         digest_sidecar(

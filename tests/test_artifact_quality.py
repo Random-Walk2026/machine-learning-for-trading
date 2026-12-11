@@ -1,3 +1,5 @@
+# 中文说明
+# 阶段输出的统计概况必须揭示哪些单靠空值检查发现不了的问题。
 """What the stage-output profile has to catch that a null check does not."""
 
 from __future__ import annotations
@@ -28,6 +30,11 @@ def _panel(symbols: list[str], n: int, *, value: float = 0.01) -> pl.DataFrame:
 
 
 def test_a_complete_frame_that_is_a_thousandth_of_the_universe_reports_the_shortfall():
+    # 中文说明
+    # 整个模块就是为了发现这种故障：没有空值，但本应存在的数据几乎都不在。
+    #
+    # 某个阶段本应输出 10,000 行，即使只输出 10 行，也能通过所有值级检查，
+    # 因为这 10 个值本身都没有问题。只有检查覆盖率才能发现缺口。
     """The failure the whole module exists for: no nulls, and almost nothing there.
 
     A stage emitting 10 of 10,000 owed rows passes every value-level check, because
@@ -47,9 +54,11 @@ def test_a_complete_frame_that_is_a_thousandth_of_the_universe_reports_the_short
 
 
 def test_missing_keys_separate_an_absent_symbol_from_an_interior_hole():
+    # 中文说明
+    # 仅凭一个百分比，无法区分缺失源于证券范围受限还是预热期，检查缺失的键就能区分。
     """A percentage cannot tell a universe restriction from a warm-up; the keys can."""
     expected = _panel(["AAA", "BBB"], 10)
-    # AAA is absent entirely; BBB is missing its first three timestamps.
+    # AAA 完全缺失，BBB 则缺少最初三个时间戳。
     produced = expected.filter((pl.col("symbol") == "BBB") & (pl.col("timestamp") >= 3))
 
     missing = coverage_against(produced, expected, keys=["symbol", "timestamp"])["missing"]
@@ -68,6 +77,8 @@ def test_a_column_produced_but_never_owed_is_reported_rather_than_ignored():
 
 
 def test_nulls_and_infinities_are_counted_apart():
+    # 中文说明
+    # 观测值缺失和计算溢出的原因不同。
     """An absent observation and an overflowed computation have different causes."""
     frame = pl.DataFrame({"symbol": ["A"] * 4, "x": [1.0, None, float("inf"), float("nan")]})
     row = profile_columns(frame, key_columns=["symbol"]).row(0, named=True)
@@ -77,6 +88,8 @@ def test_nulls_and_infinities_are_counted_apart():
 
 
 def test_a_legitimately_zero_heavy_column_is_not_flagged_and_a_constant_one_is():
+    # 中文说明
+    # 方向标签有一半为零很正常，每一行都取相同的值则不正常。
     """Half zeros is what a direction label looks like; every row equal is not."""
     frame = pl.DataFrame(
         {
@@ -115,6 +128,10 @@ def test_quality_report_carries_coverage_only_when_a_universe_is_declared():
 
 
 def test_a_key_dtype_mismatch_is_named_rather_than_silently_making_everything_missing():
+    # 中文说明
+    # 在 sp500_equity_option_analytics 上实测发现，标签产物中的键
+    # ``timestamp`` 为 Date 类型，预测集中的同一键为 Datetime 类型。如果对两者做反连接，
+    # 就会把所有声明应有的行都报为缺失。
     """Measured against sp500_equity_option_analytics: the label artifact keys
     ``timestamp`` as Date and the prediction set as Datetime, and an anti-join across
     the two would report every declared row missing."""
@@ -132,6 +149,13 @@ def _span(symbol: str, first: int, last: int) -> pl.DataFrame:
 
 
 def test_a_burn_in_and_an_interior_hole_are_the_same_percentage_and_different_findings():
+    # 中文说明
+    # 这个分类器要识别的问题，在 seoa 的两个特征生成阶段都有实测结果。
+    #
+    # ``04_model_based_features`` 和 ``03_financial_features`` 对标签总体的覆盖率都是 76%。
+    # 一个阶段在每只证券的序列开头都需要经过事先声明的 252 个交易日的估计预热期，
+    # 另一个阶段则在证券报价时段的中间缺失了整年的数据。
+    # 覆盖率无法区分这两种情况，``explain_missing`` 必须能区分。
     """The failure the classifier exists for, measured against seoa's two feature stages.
 
     ``04_model_based_features`` and ``03_financial_features`` both reach 76% of the label
@@ -174,6 +198,8 @@ def test_a_burn_in_and_an_interior_hole_are_the_same_percentage_and_different_fi
 
 
 def test_an_entity_with_no_produced_row_is_absent_rather_than_leading():
+    # 中文说明
+    # 限制证券范围与设置预热期是两回事，但只看百分比就会把前者当成后者。
     """A universe restriction is not a burn-in, and a percentage reads it as one."""
     expected = pl.concat([_span("AAA", 0, 9), _span("GONE", 0, 9)])
     produced = _span("AAA", 0, 9)
@@ -188,6 +214,8 @@ def test_an_entity_with_no_produced_row_is_absent_rather_than_leading():
 
 
 def test_an_unbounded_expectation_explains_a_position_without_pretending_to_bound_it():
+    # 中文说明
+    # seoa 的内部缺口出现在波动率曲面没有平值隐含波动率报价的时段，缺失的交易日数无法预先确定。
     """seoa's interior holes: the surface quotes no ATM IV, and no session count says how many."""
     expected = pl.concat([_span("AAA", 0, 9), _span("BBB", 0, 9)])
     produced = pl.concat([_span("AAA", 0, 9), _span("BBB", 0, 2), _span("BBB", 8, 9)])
@@ -207,6 +235,10 @@ def test_an_unbounded_expectation_explains_a_position_without_pretending_to_boun
 
 
 def test_a_compound_entity_is_one_entity():
+    # 中文说明
+    # sp500_options 的键为 (symbol, instrument_id, timestamp)，cme_futures 的键为 (product, position,
+    # timestamp)。如果只按第一列分类，就会把一个合约的预热期误判为另一个合约的内部缺口，
+    # 因为两个合约的标的相同，存续期却不同。
     """sp500_options keys (symbol, instrument_id, timestamp) and cme_futures (product, position,
     timestamp). Classifying on the first column alone would read one contract's burn-in as an
     interior hole in another's, because the two share an underlying and not a life."""
@@ -227,12 +259,16 @@ def test_a_compound_entity_is_one_entity():
         entity=["symbol", "instrument_id"],
         session="timestamp",
     )
-    # Both contracts pay a leading burn-in; neither shows an interior hole.
+    # 两个合约都在序列开头经历预热期，内部都没有缺口。
     assert dict(ex["summary"].select("where", "n_keys").iter_rows()) == {"leading": 9}
     assert ex["summary"]["n_entities"].item() == 2
 
 
 def test_an_entity_column_named_like_the_classification_does_not_collide():
+    # 中文说明
+    # cme_futures 以 (product, position) 为键，其中 `position` 表示合约在期货期限曲线上的
+    # 位置。分类列必须采用面板中尚未使用的名称，
+    # 否则 group_by 会抛出 DuplicateError，导致整个代码块在运行时失败。
     """cme_futures keys on (product, position) and `position` is a contract's place on the
     curve. The classification column has to be named something the panel does not already use,
     or the group_by raises DuplicateError and the whole block fails at run time."""
@@ -255,6 +291,8 @@ def test_an_entity_column_named_like_the_classification_does_not_collide():
 
 
 def _dense_panel_with_burnin(n_symbols: int, n: int, burnin: int) -> pl.DataFrame:
+    # 中文说明
+    # 每个键都对应一行，拟合值列在估计窗口内为空。
     """A row at every key, and a fitted column that is null for its estimation window."""
     symbols = [f"S{i}" for i in range(n_symbols)]
     return pl.DataFrame(
@@ -267,6 +305,11 @@ def _dense_panel_with_burnin(n_symbols: int, n: int, burnin: int) -> pl.DataFram
 
 
 def test_full_key_coverage_hides_a_column_that_is_null_for_a_fifth_of_the_panel():
+    # 中文说明
+    # 阶段 04 的输出结构是：coverage_against 能看到每个键都有一行，却看不到行里的值。
+    #
+    # 滚动拟合会写入键，并将估计窗口内的拟合值留空。键的覆盖率为
+    # 100%，所以只有逐列检查才能发现这个缺口。
     """The stage-04 shape: coverage_against sees a row per key and cannot see the value.
 
     A rolling fit writes its key and leaves the estimation window null. Key coverage is
@@ -309,6 +352,8 @@ def test_a_declared_burn_in_empties_the_per_column_residual_and_an_interior_hole
 
 
 def test_each_column_is_declared_on_its_own_terms():
+    # 中文说明
+    # 同一产物中的两类特征缺失的行不同，因此不能用同一个缺失额度衡量两者。
     """Two families in one artifact lose different rows, so one budget cannot cover both."""
     frame = _dense_panel_with_burnin(4, 60, burnin=10).with_columns(
         pl.when(pl.col("timestamp") < 30).then(None).otherwise(2.0).alias("late_series")

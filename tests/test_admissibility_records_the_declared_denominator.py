@@ -1,3 +1,18 @@
+# 中文说明
+# `prediction_admissibility` 记录了 `prediction_coverage` 无法容纳的分母。
+#
+# 九个注册表共有 6,480 行，每一行的 `prediction_coverage.status` 都是 `complete`。
+# 有两种机制造成了这一结果。第一，覆盖不全时，注册操作会抛出异常，而 `allow_partial`
+# 在生产环境中一律默认为 False，因此覆盖不全的评估在记录写入前
+# 就会被拒绝。第二，`evaluate_prediction_coverage` 将预测结果与
+# `expected_keys` 进行比较，而后者由模型族自己的适配器按自身的资格条件筛选后，根据自己准备的各折输入构建。
+# 因此，`complete` 只表示“模型生成了它原定要生成的预测”，
+# 绝不表示“模型覆盖了声明的全体对象”。
+#
+# `measure_prediction_cross_sections` 对照声明的全体对象衡量覆盖情况，现在会将所得数值
+# 与判定结果一同保存。在 `sp500_equity_option_analytics` 中，全部 140 个被判定为
+# 不予接纳的成员都有一行 `prediction_coverage` 记录，状态为 `complete`，且 `n_missing = 0`。其中的
+# `n_expected`（126,458）恰好是范围缩小后的分子，而声明的分母为 248,460。
 """`prediction_admissibility` records the denominator `prediction_coverage` cannot hold.
 
 `prediction_coverage.status` reads `complete` in all 6,480 rows across all nine registries.
@@ -27,7 +42,7 @@ from case_studies.utils.notebook_contracts import (
     record_prediction_admissibility,
 )
 
-# The narrowed sequence-model member from the issue, and a whole one beside it.
+# 问题报告中覆盖范围缩小的序列模型成员，以及用来对照的一个覆盖完整的成员。
 NARROWED = CrossSectionReport(
     case_study="sp500_equity_option_analytics",
     label="fwd_ret_risk_adj_5d",
@@ -96,6 +111,8 @@ def test_a_refused_member_stores_both_numerator_and_denominator(case_dir):
 
 
 def test_an_admitted_member_stores_its_numbers_too(case_dir):
+    # 中文说明
+    # 读者要比较这两个成员，也需要看到通过检查的成员所对应的那条记录。
     """A reader comparing the two needs the row for the member that passed as well."""
     record_prediction_admissibility(
         case_dir, admitted=["pred_whole"], short={}, measured={"pred_whole": WHOLE}
@@ -106,6 +123,8 @@ def test_an_admitted_member_stores_its_numbers_too(case_dir):
 
 
 def test_an_unmeasured_member_stores_nulls_not_zeros(case_dir):
+    # 中文说明
+    # 总数为零、实测数也为零，是一种测量结果；“从未测量”则表示没有测量结果。
     """Zero of zero is a measurement; "never measured" is not."""
     record_prediction_admissibility(case_dir, admitted=["pred_unmeasured"], short={}, measured={})
     row = _row(case_dir, "pred_unmeasured")
@@ -164,6 +183,8 @@ def _coverage_registry(case_dir: Path, **columns) -> None:
 
 
 def test_a_row_claiming_complete_while_carrying_a_gap_is_caught(case_dir):
+    # 中文说明
+    # 准入检查除了读取判定结果，还会读取该判定所依据的各项计数。
     """The gate reads the counts, not only the verdict the counts were drawn from."""
     _coverage_registry(case_dir, status="complete", n_missing=7)
     short = incompletely_registered_predictions(case_dir, ["pred"])

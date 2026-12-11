@@ -1,3 +1,24 @@
+# 中文说明
+# case_studies/utils/allocation.py 的测试——投资组合权重契约。
+#
+# 这些配置器衔接模型预测与回测引擎。
+# 这里一旦出现未被察觉的回归错误，第 17 章及以后各章的所有结果都会出错。
+#
+# 测试锁定的是*结构性*契约，而非精确数值：
+#
+# - 在每个时间戳，纯多头组合的权重之和为 1
+# - 纯多头组合的所有权重均非负
+# - 多空组合的权重须保持资金中性（净敞口 ≈ 0），总杠杆 ≈ 2
+#   （逆波动率 / 风险平价 / HRP）或总杠杆 ≈ 1（MVO）
+# - 当资产数量充足时，多空两侧各选出恰好 ``top_k`` 项资产
+# - 输出列按预期顺序排列为 ``[timestamp, symbol, weight]``
+#
+# MVO 的具体数值由 SLSQP 求得，可能随 scipy 版本而异，因此数值断言较宽松，
+# 只检查总敞口、净敞口和资产数量，不锁定单项资产的权重。
+#
+# ``synthetic_panel`` 测试夹具生成 8 个标的 × 300 个日期的随机游走价格。
+# MVO 需要完整的回看窗口（126 天），HRP 需要 ``vol_window``
+# （63 天）。该夹具为两种配置器都提供了足够长的调仓前历史数据。
 """Tests for case_studies/utils/allocation.py — portfolio weight contracts.
 
 These allocators sit between model predictions and the backtest engine.
@@ -37,12 +58,18 @@ from case_studies.utils.allocation import (
 )
 
 # -----------------------------------------------------------------------------
-# Fixtures
+# 测试夹具
 # -----------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
 def synthetic_panel() -> tuple[pl.DataFrame, pl.DataFrame]:
+    # 中文说明
+    # 返回 8 个标的 × 300 天的 (predictions, prices)，含 3 个调仓日。
+    #
+    # 价格遵循几何随机游走，各项资产的波动率不同（因此逆波动率法
+    # 会给出不同的权重）。评分按标的编号（S0..S7）递增，
+    # 因此 top_k 的选择结果是确定的。
     """Return (predictions, prices) for 8 symbols × 300 days with 3 rebalance dates.
 
     Prices: geometric random walk with asset-specific vol (so inverse-vol
@@ -55,7 +82,7 @@ def synthetic_panel() -> tuple[pl.DataFrame, pl.DataFrame]:
     symbols = [f"S{i}" for i in range(n_symbols)]
     ts = pl.date_range(pl.date(2023, 1, 1), pl.date(2023, 12, 31), "1d", eager=True)[:n_dates]
 
-    vols = 0.005 + 0.005 * np.arange(n_symbols) / n_symbols  # 0.5% to ~1%
+    vols = 0.005 + 0.005 * np.arange(n_symbols) / n_symbols  # 0.5% 至 ~1%
     shocks = rng.normal(0.0, vols[None, :], (n_dates, n_symbols))
     prices = 100.0 * np.exp(np.cumsum(shocks, axis=0))
 
@@ -76,7 +103,7 @@ def synthetic_panel() -> tuple[pl.DataFrame, pl.DataFrame]:
 
 
 # -----------------------------------------------------------------------------
-# Shared contract checks
+# 通用契约检查
 # -----------------------------------------------------------------------------
 
 
@@ -131,6 +158,8 @@ def test_inverse_vol_long_only_contracts(synthetic_panel) -> None:
 
 
 def test_inverse_vol_picks_top_k_by_score(synthetic_panel) -> None:
+    # 中文说明
+    # 评分按 S0..S7 递增 → 前 4 名应为 S4..S7。
     """Scores ascending S0..S7 → top 4 should be S4..S7."""
     predictions, prices = synthetic_panel
     out = compute_inverse_vol_weights(predictions, prices, top_k=4)
@@ -138,6 +167,8 @@ def test_inverse_vol_picks_top_k_by_score(synthetic_panel) -> None:
 
 
 def test_inverse_vol_long_short_is_dollar_neutral(synthetic_panel) -> None:
+    # 中文说明
+    # 多空组合取 top_k=3 → 3 个多头头寸的权重各为 +w_i，3 个空头头寸的权重各为 -w_j，总敞口≈2（两侧敞口的绝对值各为 1）。
     """Long/short with top_k=3 → 3 longs @ +w_i, 3 shorts @ -w_j, gross≈2 (two sides of 1)."""
     predictions, prices = synthetic_panel
     out = compute_inverse_vol_weights(predictions, prices, top_k=3, long_short=True)
@@ -145,6 +176,9 @@ def test_inverse_vol_long_short_is_dollar_neutral(synthetic_panel) -> None:
 
 
 def test_inverse_vol_produces_nonuniform_weights(synthetic_panel) -> None:
+    # 中文说明
+    # 权重由 1/σ 归一化得到。所选资产的波动率各不相同，
+    # 因此权重不能退化为等权重（top_k=4 时各为 0.25）。
     """Weights are 1/σ-normalized — selected assets have heterogeneous vols,
     so weights must not collapse to equal-weight (0.25 for top_k=4).
     """
@@ -153,7 +187,7 @@ def test_inverse_vol_produces_nonuniform_weights(synthetic_panel) -> None:
     last_ts = out["timestamp"].max()
     slice_ = out.filter(pl.col("timestamp") == last_ts)
     weights = np.array(slice_["weight"].to_list())
-    # Range of weights should be nontrivial (> 1% spread)
+    # 最大与最小权重之间应有明显差异（差值 > 1%）
     assert weights.max() - weights.min() > 0.01
 
 
@@ -185,6 +219,11 @@ def test_risk_parity_long_short_is_dollar_neutral(synthetic_panel) -> None:
 
 
 def test_risk_parity_assigns_less_to_high_vol_than_inverse_vol(synthetic_panel) -> None:
+    # 中文说明
+    # 风险平价法使用 1/σ^1.5（对高波动率的惩罚强于逆波动率法的 1/σ）。
+    #
+    # 与逆波动率法相比，风险平价法赋予高波动率资产的权重
+    # 应相对*更低*。
     """Risk-parity uses 1/σ^1.5 (steeper penalty than inverse-vol's 1/σ).
 
     High-vol assets should be relatively *less* weighted under risk-parity
@@ -208,7 +247,7 @@ def test_risk_parity_assigns_less_to_high_vol_than_inverse_vol(synthetic_panel) 
             strict=True,
         )
     )
-    # S7 is the highest-vol asset selected — risk-parity should weight it lower than inverse-vol
+    # S7 是所选资产中波动率最高的，风险平价法赋予它的权重应低于逆波动率法
     assert rp_weights["S7"] < iv_weights["S7"]
 
 
@@ -224,6 +263,8 @@ def test_risk_parity_deterministic(synthetic_panel) -> None:
     [compute_inverse_vol_weights, compute_risk_parity_weights],
 )
 def test_volatility_fallback_never_uses_future_prediction_timestamps(allocator) -> None:
+    # 中文说明
+    # 追加未来的决策不得改变已输出的权重。
     """Appending future decisions must not change already emitted weights."""
     dates = pl.date_range(pl.date(2024, 1, 1), pl.date(2024, 1, 6), "1d", eager=True)
     prices = pl.DataFrame(
@@ -362,9 +403,11 @@ def test_hrp_long_short_is_dollar_neutral(synthetic_panel) -> None:
 
 
 def test_hrp_falls_back_to_equal_weight_on_short_history() -> None:
+    # 中文说明
+    # 历史数据 <20 天时，HRP 无法构建协方差矩阵 → 改用等权重。
     """With <20 days of history, HRP cannot form a covariance matrix → equal-weight."""
     rng = np.random.default_rng(0)
-    n_dates = 10  # well under the 20-obs floor
+    n_dates = 10  # 远低于至少 20 个观测值的要求
     ts = pl.date_range(pl.date(2023, 1, 1), pl.date(2023, 1, 10), "1d", eager=True)
     price_rows = []
     for i, t in enumerate(ts):
@@ -379,7 +422,7 @@ def test_hrp_falls_back_to_equal_weight_on_short_history() -> None:
         }
     )
     out = compute_hrp_weights(predictions, prices, top_k=4)
-    # Equal-weight = 1/4 for each
+    # 等权重 = 每项资产各占 1/4
     for w in out["weight"].to_list():
         assert abs(w - 0.25) < 1e-9
 
@@ -401,14 +444,16 @@ def test_mvo_long_only_contracts(synthetic_panel) -> None:
     out = compute_mvo_weights(predictions, prices, top_k=4, max_weight=0.5)
     _assert_output_shape(out)
     _assert_non_negative(out)
-    # Some assets may be dropped from the output if their optimal weight is
-    # below 1e-6; don't pin the count. Weights should still sum to ~1.
+    # 如果某些资产的最优权重低于 1e-6，输出中可能会省略这些资产，
+    # 因此不要固定资产数量。权重之和仍应为 ~1。
     per_date = out.group_by("timestamp").agg(pl.col("weight").sum().alias("s"))
     for s in per_date["s"].to_list():
         assert abs(s - 1.0) < 1e-6
 
 
 def test_mvo_long_short_gross_normalized_to_1_and_dollar_neutral(synthetic_panel) -> None:
+    # 中文说明
+    # MVO 多空配置将总敞口归一化为 1，并施加资金中性约束。
     """MVO long/short normalizes gross to 1 and uses a dollar-neutral constraint."""
     predictions, prices = synthetic_panel
     out = compute_mvo_weights(predictions, prices, top_k=3, long_short=True, max_weight=0.5)
@@ -416,14 +461,18 @@ def test_mvo_long_short_gross_normalized_to_1_and_dollar_neutral(synthetic_panel
 
 
 def test_mvo_respects_position_cap(synthetic_panel) -> None:
+    # 中文说明
+    # 归一化后，任何权重都不应超过 max_weight（纯多头分支）。
     """No weight should exceed max_weight after normalization (long-only path)."""
     predictions, prices = synthetic_panel
     out = compute_mvo_weights(predictions, prices, top_k=8, max_weight=0.15)
-    # Small tolerance for renormalization + float error
+    # 为重新归一化和浮点误差留出少量容差
     assert out["weight"].max() <= 0.15 + 5e-3
 
 
 def test_mvo_falls_back_to_equal_weight_on_short_history() -> None:
+    # 中文说明
+    # 历史数据只有 20 天，而 lookback=126，因此 MVO 回退到等权重配置。
     """With 20 dates of history but lookback=126, MVO falls back to equal weight."""
     rng = np.random.default_rng(0)
     ts = pl.date_range(pl.date(2023, 1, 1), pl.date(2023, 1, 20), "1d", eager=True)
@@ -445,6 +494,8 @@ def test_mvo_falls_back_to_equal_weight_on_short_history() -> None:
 
 
 def _two_asset_panel(n_dates: int = 200) -> tuple[pl.DataFrame, pl.DataFrame]:
+    # 中文说明
+    # 截面中包含两项资产，具备完整的收益率窗口，每个日期都调仓。
     """A two-name cross-section with a full return window, rebalancing on every date."""
     rng = np.random.default_rng(0)
     ts = pl.date_range(pl.date(2023, 1, 1), pl.date(2023, 12, 31), "1d", eager=True)[:n_dates]
@@ -465,6 +516,13 @@ def _two_asset_panel(n_dates: int = 200) -> tuple[pl.DataFrame, pl.DataFrame]:
 
 
 def test_mvo_allocates_a_two_asset_cross_section() -> None:
+    # 中文说明
+    # `top_k=2` 时，均值–方差问题有解，不应跳过调仓。
+    #
+    # Ledoit-Wolf 对 2x2 协方差矩阵做收缩估计；在两个权重都有界且总和为一的约束下，
+    # SLSQP 面对的是一个适定问题。配置器过去要求至少有三项资产，并用 `continue` 跳过
+    # 资产数量不足的每个日期。对于纯多头 `top_k=2` 参数扫描，这意味着所有日期都被跳过：
+    # 函数返回空数据框，引擎没有建立任何头寸，最终记录的 2,063 个周期的夏普比率为 0.0。
     """`top_k=2` is a solvable mean-variance problem, not a rebalance to skip.
 
     Ledoit-Wolf shrinks a 2x2 covariance and the SLSQP solve is well posed on two bounded
@@ -486,6 +544,8 @@ def test_mvo_allocates_a_two_asset_cross_section() -> None:
 
 
 def test_mvo_emits_the_one_feasible_weight_for_a_single_name() -> None:
+    # 中文说明
+    # 只选中一项资产时，无需优化权重，但仍有一个头寸需要持有。
     """A one-name selection has nothing to optimize but still has a position to hold."""
     rng = np.random.default_rng(1)
     ts = pl.date_range(pl.date(2023, 1, 1), pl.date(2023, 12, 31), "1d", eager=True)[:200]
@@ -500,11 +560,13 @@ def test_mvo_emits_the_one_feasible_weight_for_a_single_name() -> None:
 
 
 # -----------------------------------------------------------------------------
-# Input flexibility: accept either 'close' or 'ret' column in prices
+# 灵活接受输入：prices 中可以提供 'close' 列，也可以提供 'ret' 列
 # -----------------------------------------------------------------------------
 
 
 def test_inverse_vol_accepts_ret_column_directly(synthetic_panel) -> None:
+    # 中文说明
+    # 如果 prices 已包含 'ret'，配置器就直接使用该列，无需调用 pct_change('close')。
     """If prices already carry 'ret', the allocator uses it instead of pct_change('close')."""
     predictions, prices = synthetic_panel
     ret_prices = (
@@ -518,6 +580,8 @@ def test_inverse_vol_accepts_ret_column_directly(synthetic_panel) -> None:
 
 
 def test_long_short_top_k_is_capped_to_disjoint_sides() -> None:
+    # 中文说明
+    # 对 19 项资产请求多空两侧各取前 10 项时，每侧必须选出 9 项，且两侧标的不重叠。
     """A 19-asset top-10 request must produce 9 disjoint names per side."""
     from case_studies.utils.signals import build_target_weights
 
@@ -544,6 +608,20 @@ def test_long_short_top_k_is_capped_to_disjoint_sides() -> None:
 
 
 def test_a_cap_redistributes_in_equal_shares_and_drops_no_name() -> None:
+    # 中文说明
+    # ``_cap_weights`` 给每个未达上限的标的增加相同的权重，而非按比例增加。
+    #
+    # 文档把上限处理的两个方面都写错了。在有人检查循环代码之前，错误的说法已经写进了
+    # 两个案例研究笔记本的正文。文档字符串写的是
+    # “按比例重新分配超额权重”，代码却计算 ``excess / n_free``，并给每个
+    # 仍低于上限的标的加上这一相同的增量。文档还称上限会改变持有哪些标的，
+    # 而代码一行也不过滤。上限一旦起作用，改变的是各标的之间的相对敞口，
+    # 持仓标的集合保持不变。
+    #
+    # 测试夹具的设计让两种规则的差异清晰可见。三个未达上限标的的权重
+    # 分别为 0.18、0.08 和 0.04，因此均分时各增 +0.10，而按比例分配时
+    # 则分别增加 +0.18、+0.08 和 +0.04。如果起始权重相等，两种规则都能
+    # 通过测试，也就无法锁定究竟采用哪条规则。
     """``_cap_weights`` bumps every uncapped name by the same amount, not proportionally.
 
     Both halves of this were documented wrongly and the wrong version reached prose in

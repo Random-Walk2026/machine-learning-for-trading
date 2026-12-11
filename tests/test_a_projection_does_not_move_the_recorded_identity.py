@@ -1,3 +1,20 @@
+# 中文说明
+# ``columns=`` 投影缩小了加载的列范围，但不能因此缩小所记录的标识所涵盖的范围。
+#
+# ``load_modeling_dataset`` 从连接后的数据帧得到 ``feature_names``。每次注册运行时，
+# 该列表都会两次参与哈希计算：一次直接作为 ``computation.feature_names``，另一次
+# 包含在 ``computation.input_data_spec`` 中，两者都在 ``training_hash_from_spec`` 的计算范围内。因此，
+# 如果不作区分，调用方仅仅为了节省内存而从七十四列中选取七列，
+# 就会改变该案例研究所有已注册运行的标识键，尽管读取的是相同的数据文件，
+# 保留列中的值完全相同，算出的估计值也相同。
+#
+# ``build_modeling_input_lineage`` 已从另一个方向说明了同一条规则，解释了为什么
+# 只有当 ``feature_dtype`` 取非默认值时才将其写入：如果某个键改变了
+# 一个声明未变的案例研究的指纹，那么为该案例注册的每次运行
+# 都会失效。
+#
+# 最后一个测试是对照。没有它，即使某个实现根本没有执行投影，
+# 指纹比较也一样会通过，而这恰恰是设置该参数要避免的结果。
 """A ``columns=`` projection narrows the load and must not narrow the recorded identity.
 
 ``load_modeling_dataset`` derives ``feature_names`` from the joined frame, and that list is
@@ -48,8 +65,8 @@ def test_a_projected_load_records_the_panels_feature_list_not_its_own(
     full = load_modeling_dataset(CASE, "fwd_ret_1d")
     projected = load_modeling_dataset(CASE, "fwd_ret_1d", columns=PROJECTION)
 
-    # Order, not just membership: the payload is json.dumps(..., sort_keys=True), which sorts
-    # dict keys and leaves list order alone, so a reordering moves the fingerprint too.
+    # 不仅列表成员要相同，顺序也要相同：用于计算指纹的数据由 json.dumps(..., sort_keys=True) 生成，
+    # 它对字典键排序，却保留列表顺序，因此只要调整列表顺序，指纹就会改变。
     assert projected.panel_feature_names == full.feature_names
 
 
@@ -68,6 +85,8 @@ def test_a_projection_does_not_move_the_input_lineage_fingerprint(
 def test_feature_names_still_describes_the_frame_the_caller_was_handed(
     seeded_case_study: Path,  # noqa: F811
 ) -> None:
+    # 中文说明
+    # 两个列表描述的对象不同，在按投影加载时就能看出这种区别。
     """The two lists are different things, and the projected load is where that shows."""
     from utils.modeling import load_modeling_dataset
 
@@ -81,6 +100,8 @@ def test_feature_names_still_describes_the_frame_the_caller_was_handed(
 def test_an_unprojected_load_records_exactly_what_it_always_did(
     seeded_case_study: Path,  # noqa: F811
 ) -> None:
+    # 中文说明
+    # 不进行投影时，新字段必须不起作用，否则每个指纹都会改变。
     """The new field must be inert when nothing is projected, or it moves every fingerprint."""
     from utils.modeling import load_modeling_dataset
 
@@ -91,6 +112,11 @@ def test_an_unprojected_load_records_exactly_what_it_always_did(
 
 
 def test_the_fingerprint_comparison_can_fail(seeded_case_study: Path) -> None:  # noqa: F811
+    # 中文说明
+    # 对照检验：记录的特征列表改变时，数据血缘指纹确实会改变。
+    #
+    # 没有这项对照，只要某个实现的指纹不随 ``feature_names`` 改变，
+    # 它就能通过上面的相等性检查，即使它根本不执行投影。
     """Control: the lineage fingerprint does move when the recorded feature list moves.
 
     Without this, the equality above is satisfied by any implementation whose fingerprint is
@@ -101,7 +127,7 @@ def test_the_fingerprint_comparison_can_fail(seeded_case_study: Path) -> None:  
     full = load_modeling_dataset(CASE, "fwd_ret_1d")
     projected = load_modeling_dataset(CASE, "fwd_ret_1d", columns=PROJECTION)
 
-    # What the projected load WOULD have registered if the projection reached the identity.
+    # 如果投影影响了标识，按投影加载时注册的就会是这个列表。
     projected.panel_feature_names = list(projected.feature_names)
     projected._input_lineage = None  # noqa: SLF001 - re-derive under the narrowed list
 
@@ -152,6 +178,12 @@ def _seed_colliding(tmp_path: Path) -> None:
 def test_a_name_carried_by_both_artifacts_is_refused_rather_than_guessed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # polars 会给第二个同名列加上 ``_t`` 后缀，而在这里无法还原它的位置。
+    #
+    # 2026-09-11 检查了全部八个案例研究，均未发现这样的同名列。因此，遇到这种情况时，
+    # 按投影加载会报错，以免注册一个与未投影加载时不同的标识。
+    # 未投影的加载不受影响，因为它直接读取 ``feature_names``。
     """polars suffixes the second one ``_t``, and its position is not recoverable here.
 
     No case study has such a name - checked across all eight on 2026-09-11 - so a projected
@@ -174,7 +206,7 @@ def test_a_name_carried_by_both_artifacts_is_refused_rather_than_guessed(
     cv_window._fold_splits.cache_clear()
     cv_window._load_setup_yaml.cache_clear()
     try:
-        modeling.load_modeling_dataset(CASE, "fwd_ret_1d")  # unprojected: still fine
+        modeling.load_modeling_dataset(CASE, "fwd_ret_1d")  # 不进行投影时仍能正常加载
 
         with pytest.raises(ValueError, match=f"both carry.*{COLLIDING}"):
             modeling.load_modeling_dataset(CASE, "fwd_ret_1d", columns=["beta"])

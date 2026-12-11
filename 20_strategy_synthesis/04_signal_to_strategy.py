@@ -14,30 +14,28 @@
 # ---
 
 # %% [markdown]
-# # Translation to Strategy: The Central Conversion Story
+# <a id="translation-to-strategy-the-central-conversion-story"></a>
 #
-# **Docker image**: `ml4t`
+# # 从信号到策略：预测如何转化为交易业绩
 #
-# The IC-to-Sharpe gap is the central narrative of Ch16-20. Ch16 introduced
-# the concept with individual examples; this notebook shows the **full 9-CS
-# picture including holdout**. It also covers entry/cadence/horizon effects
-# and selectivity — the IC-to-Sharpe translation story (allocator choice
-# is taken up in §05).
+# **Docker 镜像**：`ml4t`
 #
-# This is one of the few analyses that appears in both Ch16 (introduction)
-# and Ch20 (full picture with holdout). The framing: **IC translates into
-# Sharpe only through implementation.**
+# 从 IC 到夏普比率的差距是第 16-20 章贯穿始终的问题。第 16 章用个别示例引入概念，本篇则展示**包含留出集在内的全部 9 个案例**。同时分析入场规则、再平衡频率、持仓期限和筛选严格程度的影响，追踪 IC 如何转化为夏普比率。配置器选择另见 §05。
 #
-# **Learning Objectives**:
-# - See the full IC-to-Sharpe translation across 9 case studies
-# - Compare validation and holdout Sharpe (does the translation persist?)
-# - Understand which implementation factors mediate conversion
+# 这是少数在第 16 章（概念引入）与第 20 章（含留出集的完整比较）均有讨论的分析。其出发点是：**IC 只有经由具体的交易实现，才能转化为夏普比率。**
 #
-# **Book Reference**: Chapter 20, Section 20.4 (From signals to strategies)
+# **学习目标**：
+# - 观察 9 个案例中 IC 向夏普比率转化的全貌
+# - 对比验证期和留出期夏普比率，检验这种转化能否持续
+# - 理解哪些实施因素影响转化
 #
-# **Prerequisites**: Run [`01_aggregate_synthesis`](01_aggregate_synthesis.ipynb) first.
+# **教材对应内容**：第 20 章第 20.4 节（从信号到策略）
+#
+# **先修内容**：请先运行 [`01_aggregate_synthesis`](01_aggregate_synthesis.ipynb)。
 
 # %%
+# 中文说明
+# 第 20 章从信号到策略：用留出期结果补全 IC 与夏普比率的对照。
 """Ch20 Translation to Strategy — IC-to-Sharpe gap with holdout closure."""
 
 import json
@@ -74,7 +72,9 @@ DISPLAY_NAMES = {
 }
 
 # %% [markdown]
-# ## Load Data
+# <a id="load-data"></a>
+#
+# ## 加载数据
 
 # %%
 variant_df = pl.read_parquet(OUTPUT_DIR / "variant_analysis.parquet")
@@ -84,28 +84,21 @@ holdout_df = pl.read_parquet(OUTPUT_DIR / "holdout_results.parquet")
 mq_df = pl.read_parquet(OUTPUT_DIR / "measurement_quality.parquet")
 synthesis = json.load((OUTPUT_DIR / "all_synthesis.json").open())
 
+# 显示文字：变体：`{variant_df['case_study'].n_unique()}` 个案例，共 `{len(variant_df)}` 个
 print(f"Variants: {len(variant_df)} across {variant_df['case_study'].n_unique()} case studies")
+# 显示文字：留出集配置数：`{holdout_df.height}`
 print(f"Holdout configurations: {holdout_df.height}")
 
 # %% [markdown]
-# ## IC vs Sharpe: What the Holdout Shows
+# <a id="ic-vs-sharpe-what-the-holdout-shows"></a>
 #
-# Ch16 shows the IC-to-Sharpe translation on validation data. What this notebook
-# adds is the holdout, and the comparison has to be made carefully.
+# ## IC 与夏普比率：留出集揭示了什么
 #
-# An earlier version of this figure put a validation IC and a holdout IC on the
-# same axis. They are not the same measurement. The validation number available
-# in the artifacts is the maximum IC over a whole hyperparameter sweep; the
-# holdout number is the IC of the one prediction that was selected. A
-# maximum over dozens of draws sits above the typical draw by construction, so
-# every arrow drawn between the two pointed left whether or not anything decayed.
-# The figure manufactured the decay it was meant to measure.
+# 第 16 章展示验证数据上 IC 向夏普比率的转化。本篇增加了留出集，但比较时必须确保口径一致。
 #
-# Two panels instead, each comparing like with like. The left panel is the
-# IC-to-Sharpe translation measured entirely on the holdout, with the intervals
-# the registry stores for both quantities. The right panel is validation Sharpe
-# against holdout Sharpe for the same selected configuration, which is where a
-# decay claim can be made.
+# 早期版本的图把验证期 IC 与留出期 IC 放在同一根轴上，其实两者衡量的东西不同。已有结果中，验证期数字是整轮超参数扫描的最大 IC，留出期数字则是唯一入选预测的 IC。从几十次抽样里取最大值，自然高于典型的一次抽样。因此无论是否真的发生衰减，连接两者的箭头几乎都向左。图本应衡量衰减，却凭比较口径人为制造了它。
+#
+# 改用两幅面板，各自在同口径下比较。左图的 IC 和夏普比率均在留出集上衡量，同时绘出注册表为两项指标保存的区间。右图比较同一入选配置的验证期与留出期夏普比率，这才是可以讨论表现是否衰减的对照。
 
 # %%
 selected = holdout_df.join(
@@ -145,8 +138,11 @@ for i, row in enumerate(selected.iter_rows(named=True)):
     )
 ax.axhline(0, color="gray", linestyle="--", alpha=0.4)
 ax.axvline(0, color="gray", linestyle="--", alpha=0.4)
+# 显示文字：留出期 IC（95% 区间）
 ax.set_xlabel("Holdout IC (95% interval)")
+# 显示文字：留出期夏普比率（95% 区间）
 ax.set_ylabel("Holdout Sharpe (95% interval)")
+# 显示文字：在留出集上测量的转化关系
 ax.set_title("Translation measured on the holdout")
 ax.legend(fontsize=7, loc="best")
 
@@ -172,10 +168,14 @@ for i, row in enumerate(_paired.iter_rows(named=True)):
 ax.axhline(0, color="gray", linestyle="--", alpha=0.4)
 ax.set_xlim(-0.15, 1.75)
 ax.set_xticks([0, 1])
+# 显示文字：验证期
 ax.set_xticklabels(["Validation", "Holdout"])
+# 显示文字：入选配置的夏普比率
 ax.set_ylabel("Sharpe of the selected configuration")
+# 显示文字：同一配置在验证期和留出期的表现
 ax.set_title("The same configuration, before and after the holdout")
 
+# 显示文字：左图绘制各入选配置的留出期 IC 与留出期夏普比率，两轴均有 95% 区间。区间很宽，多数点无法与零区分。右图用箭头从每个案例的验证期夏普比率指向同一配置的留出期夏普比率。
 show_with_alt(
     fig,
     "Left: holdout IC against holdout Sharpe for each selected configuration, "
@@ -188,6 +188,9 @@ show_with_alt(
 _up = _paired.filter(pl.col("holdout_sharpe") > pl.col("rank1_val_sharpe")).height
 _ic_pos = selected.filter(pl.col("holdout_ic_ci_lo") > 0).height
 _sh_pos = selected.filter(pl.col("holdout_sharpe_ci_lo") > 0).height
+# 显示文字：`{selected.height}` 个案例进入留出期。其中，`{_ic_pos}` 个案例的留出期 IC 的 95% 区间完全高于零，`{_sh_pos}` 个案例的留出期夏普比率区间完全高于零。<!-- `{('has' if _ic_pos == 1 else 'have')}` `{('has' if _sh_pos == 1 else 'have')}` -->在 `{_paired.height}` 个具有验证期夏普比率可供对照的案例中，留出期比验证期高的有 `{_up}` 个，较低的有 `{_paired.height - _up}` 个。
+#
+# 夏普比率上升和下降都有，正是筛选噪声可能产生的样子。区间说明为什么要谨慎解读：同一配置在两个样本间的数值可以变化很大，却仍未必超出任一估计本身的不确定范围。
 display(
     Markdown(
         f"{selected.height} case studies reached the holdout. Of those, "
@@ -206,19 +209,13 @@ display(
 )
 
 # %% [markdown]
-# ## Where the IC-leading and Sharpe-leading families diverge
+# <a id="where-the-ic-leading-and-sharpe-leading-families-diverge"></a>
 #
-# The family with the highest mean IC need not be the family whose backtest
-# posts the highest Sharpe. IC scores the ordering of predictions; Sharpe scores
-# what a portfolio built from that ordering actually earned after the entry
-# scheme, the position sizing, the rebalancing cadence and the costs had their
-# say. The comparison below asks how often the two agree.
+# ## IC 领先与夏普比率领先的模型族何时不同
 #
-# It can only be asked where both exist. Four case studies have registered
-# predictions but no backtests, so they have an IC leader and no Sharpe leader.
-# They are shown, and excluded from the count, rather than being scored as
-# disagreements - an earlier version compared the IC leader against an empty
-# string and recorded four "No" rows on that basis.
+# 平均 IC 最高的模型族，回测夏普比率未必最高。IC 评价预测值的排序，而夏普比率衡量根据这些排序建仓后，在入场规则、仓位大小、再平衡频率和成本的共同作用下，组合实际取得的风险调整收益。下文考察两项排名多常一致。
+#
+# 只有两种结果都存在，才能这样问。按原文所述，有四个案例登记了预测却没有回测，因此可确定 IC 领先者，无法确定夏普比率领先者。图中列出这些案例，但不将其计入分母。早期版本把 IC 领先的模型族与空字符串比较，据此记下四行“不一致”。
 
 # %%
 _ic_leaders = (
@@ -262,6 +259,8 @@ leader_df
 # %% tags=["results"]
 _comparable = leader_df.filter(pl.col("agree") != "no backtest")
 _agreed = _comparable.filter(pl.col("agree") == "yes")
+# 显示文字：在 `{leader_df.height}` 个案例中，有 `{_comparable.height}` 个同时能确定 IC 和夏普比率领先的模型族。其中 `{_agreed.height}` 个案例的两项指标指向同一模型族
+# 显示文字：，另外 `{_comparable.height - _agreed.height}` 个指向不同模型族。其余 `{leader_df.height - _comparable.height}` 个没有已登记的回测，无法据此断言两者一致或不一致。
 display(
     Markdown(
         f"Of {leader_df.height} case studies, {_comparable.height} have both an "
@@ -275,27 +274,16 @@ display(
 )
 
 # %% [markdown]
-# With this many comparable case studies, the count settles nothing on its own.
-# What it does show is that agreement is not automatic: the ordering a model
-# produces and the return a portfolio built on that ordering earns are separated
-# by everything the implementation does in between. That is the reason the
-# pipeline runs the backtest stage at all rather than selecting on IC and
-# stopping, and it is why a model comparison reported only in IC leaves the
-# question of what to trade open.
+# 可比案例数这么少，单看次数不能定论。它能说明的是两项排名并不必然一致：从模型的排序到按排序所建组合的收益，中间隔着交易实现的各个步骤。因此流水线需要真正运行回测，不能按 IC 选完就结束；只报告 IC 的模型比较，仍没有回答究竟交易什么。
 
 # %% [markdown]
-# ## Cadence
+# <a id="cadence"></a>
 #
-# Rebalancing cadence sets how much friction a signal has to overcome. A
-# 15-minute strategy turns its book over orders of magnitude more often than a
-# daily one, and a daily one many times more than a monthly one, so the same
-# per-period edge nets out very differently depending on how long a position is
-# held.
+# ## 再平衡频率
 #
-# That is the mechanism. Whether the numbers below demonstrate it is a separate
-# question, and they do not: each cadence in this panel is carried by a different
-# set of case studies, so a cadence difference and a case-study difference are
-# the same difference. The table is a description of what was run.
+# 再平衡频率决定信号须克服多少摩擦。15 分钟策略的换手频率比日频策略高若干数量级，日频又比月频高很多倍。因此，即使每期优势相同，持仓期不同，扣除摩擦后的结果也会相去甚远。
+#
+# 以上是作用机制。而下面的数字并不能将其单独验证出来：各频率分别由不同案例承载，频率差异与案例差异重合。这张表描述实际运行了哪些实验。
 
 # %%
 cadence_stats = (
@@ -312,7 +300,9 @@ cadence_stats = (
 )
 
 # %% [markdown]
-# ### Signal Sharpe by rebalancing cadence
+# <a id="signal-sharpe-by-rebalancing-cadence"></a>
+#
+# ### 不同再平衡频率的信号夏普比率
 
 # %%
 cadence_stats
@@ -325,6 +315,9 @@ _by_cad = (
     .sort("n_cs", descending=True)
 )
 _no_bt = sorted(set(variant_df["cadence"].unique()) - set(_backtested["cadence"].unique()))
+# 显示文字：存在已回测变体的再平衡频率：
+# 显示文字：`{', '.join(_no_bt)}` 频率的变体均无登记回测，因此这里缺少较高频一端的对照，不能将其解读为高频表现较弱。
+# 显示文字：某一频率若只由单个案例代表，就无法将频率效果与该案例本身拆开。归于这一频率的夏普比率中位数，实际上就是该案例的中位数。
 display(
     Markdown(
         "Cadences with backtested variants: "
@@ -348,18 +341,13 @@ display(
 )
 
 # %% [markdown]
-# ## Signal Sharpe Distribution per Case Study
+# <a id="signal-sharpe-distribution-per-case-study"></a>
 #
-# The highest Sharpe per case study says nothing about what the rest of the sweep
-# did. A configuration selected as the maximum of a large sample is drawn from
-# the upper tail of that sample, and how far into the tail it sits depends on how
-# many configurations were tried and how dispersed they were. The box plot below
-# shows the distribution each maximum was drawn from.
+# ## 各案例的信号夏普比率分布
 #
-# This is the multiple-testing problem the Deflated Sharpe Ratio addresses by
-# discounting a maximum for the number of trials behind it. This notebook does
-# not compute a DSR; it shows the distribution that a DSR would be computed
-# against. Only case studies with registered backtests appear.
+# 每个案例最高的夏普比率无法说明其余扫描配置的表现。从大量候选中选出的最大值按定义落在样本上尾；它深入尾部的程度，取决于尝试了多少配置以及它们有多分散。下面的箱线图展示每个最大值所来自的分布。
+#
+# 这正是折减夏普比率（Deflated Sharpe Ratio，DSR）要处理的多重检验问题：按最大值背后尝试过的次数对其打折。本篇不另行计算 DSR，而是展示计算时需要参照的分布。图中只包括已登记回测的案例。
 
 # %%
 cadence_colors = {
@@ -401,7 +389,9 @@ for patch, color in zip(bp["boxes"], cs_colors_list, strict=False):
     patch.set_facecolor(color)
     patch.set_alpha(0.6)
 ax.axhline(0, color="black", linestyle="--", linewidth=0.8, alpha=0.3)
+# 显示文字：信号阶段夏普比率
 ax.set_ylabel("Signal-stage Sharpe")
+# 显示文字：各案例的信号阶段回测结果分布
 ax.set_title("Distribution of signal-stage backtests per case study")
 ax.tick_params(axis="x", rotation=30)
 
@@ -414,6 +404,7 @@ ax.set_ylim(max(y_lo, -5.0), min(y_hi, 4.0))
 for i, (label, sharpes) in enumerate(zip(cs_labels, cs_sharpes, strict=False), start=1):
     median = float(np.median(sharpes))
     if median < ax.get_ylim()[0]:
+        # 显示文字：中位数 `{median:.1f}`
         ax.annotate(
             f"median {median:.1f}",
             xy=(i, ax.get_ylim()[0]),
@@ -434,6 +425,7 @@ handles = [
 ]
 if handles:
     ax.legend(handles=handles, loc="upper right", fontsize=8, title="Cadence")
+# 显示文字：各案例信号阶段夏普比率的箱线图，每个具有登记回测的案例对应一个箱体，按最佳夏普比率排序，按再平衡频率着色，以零为参考线。
 show_with_alt(
     fig,
     "Box plots of signal-stage Sharpe, one box per case study with a registered "
@@ -456,6 +448,11 @@ _spread = (
 _wide, _narrow = _spread.row(0, named=True), _spread.row(-1, named=True)
 _between = _spread["med"].max() - _spread["med"].min()
 _missing = sorted(set(variant_df["case_study"].unique()) - set(_spread["case_study"]))
+# 显示文字：`{variant_df['case_study'].n_unique()}` 个案例中，有 `{_spread.height}` 个具有已回测变体
+# 显示文字：，`{', '.join(_missing)}` 个没有
+# 显示文字：。跨度最大的是 **`{_wide['case_study']}`**，`{_wide['n']}` 个配置的夏普比率从 `{_wide['lo']:+.2f}` 到 `{_wide['hi']:+.2f}`；最窄的是 **`{_narrow['case_study']}`**，`{_narrow['n']}` 个配置的夏普比率从 `{_narrow['lo']:+.2f}` 到 `{_narrow['hi']:+.2f}`。
+#
+# 不同案例的夏普比率中位数相差 `{_between:.2f}`，而跨度最大的单一案例内部就相差 `{_wide['width']:.2f}`。在一个案例内选择配置，影响可能大于选择不同案例，而配置选择是在验证数据上完成的。
 display(
     Markdown(
         f"{_spread.height} of {variant_df['case_study'].n_unique()} case studies "
@@ -473,15 +470,13 @@ display(
 )
 
 # %% [markdown]
-# ## Variant Analysis: Positive Sharpe Rate
+# <a id="variant-analysis-positive-sharpe-rate"></a>
 #
-# What fraction of backtested variants produce positive signal-stage Sharpe?
+# ## 变体分析：夏普比率为正的比例
 #
-# The denominator is the number of variants that were actually backtested, not
-# the number registered. Dividing by every registered variant reported four case
-# studies at zero percent positive when none of their variants had been
-# backtested at all - a rate of zero and an absence of measurement rendered
-# identically, on the same bar chart, in the same colour.
+# 已回测变体中，有多大比例在信号阶段取得正夏普比率？
+#
+# 分母应是实际回测的变体数。若用全部已登记变体作分母，会把四个完全没有回测过变体的案例报为零百分比。如此一来，“测得正比率占比为零”与“没有测量”会在同一张图上以相同颜色和相同柱高显示，无法辨认。
 
 # %%
 variant_stats = (
@@ -502,7 +497,9 @@ variant_stats = (
 )
 
 # %% [markdown]
-# ### Positive Sharpe Rate by Case Study
+# <a id="positive-sharpe-rate-by-case-study"></a>
+#
+# ### 各案例中夏普比率为正的比例
 
 # %%
 variant_stats
@@ -515,7 +512,9 @@ _unmeasured = variant_stats.filter(pl.col("pct_positive").is_null())
 
 fig, ax = plt.subplots(figsize=(10, 5))
 ax.barh(_plotted["case_study"].to_list(), _plotted["pct_positive"].to_list())
+# 显示文字：已回测变体中信号阶段夏普比率为正的百分比
 ax.set_xlabel("% of backtested variants with positive signal-stage Sharpe")
+# 显示文字：已回测变体中夏普比率为正的占比
 ax.set_title("Share of backtested variants with positive Sharpe")
 ax.set_xlim(0, 110)
 ax.invert_yaxis()
@@ -528,11 +527,13 @@ for i, row in enumerate(_plotted.iter_rows(named=True)):
         fontsize=9,
     )
 if _unmeasured.height:
+    # 显示文字：未绘出，因无已回测变体：
     ax.set_xlabel(
         ax.get_xlabel()
         + "\nnot shown, no backtested variants: "
         + ", ".join(_unmeasured["case_study"].to_list())
     )
+# 显示文字：各水平条形对应一个有已回测变体的案例，长度表示信号阶段夏普比率为正的百分比，并以正值个数／实际回测数标注。没有已回测变体的案例在轴下列名，避免误绘为零。
 show_with_alt(
     fig,
     "Horizontal bars giving, for each case study with backtested variants, the "
@@ -542,37 +543,23 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# - **IC does not map onto Sharpe by itself.** What sits between them is the
-#   implementation: the entry scheme, the sizing, the cadence, and the costs. A
-#   model comparison reported only in IC has not answered what to trade.
-# - **The IC leader and the Sharpe leader need not be the same family**, and in
-#   this registry they often are not. The computed count is above; it is small
-#   enough that it describes these case studies rather than establishing a rule.
-# - **The selected configuration's Sharpe is the maximum of a sample.** The box plots show the
-#   distributions those maxima were drawn from, and within one case study the
-#   spread is wider than the spread of medians across case studies. The Deflated
-#   Sharpe Ratio exists to discount a maximum for the number of trials behind it.
-# - **Absence of a measurement is not a measurement of zero.** Four case studies
-#   have registered predictions and no backtests. They are excluded from the
-#   rates and named, rather than plotted at zero percent alongside case studies
-#   that were measured and found wanting.
+# ## 要点回顾
 #
-# ## Known Limitations
+# - **IC 无法自行转化成夏普比率。** 二者之间隔着入场规则、仓位、再平衡频率与成本等具体实现。只比较模型的 IC，无法回答该交易什么。
+# - **IC 领先与夏普比率领先的未必是同一模型族，** 本注册表中二者也常常不同。上文给出了具体次数。可比数目很少，结果只能描述这批案例，不能据以建立一般规律。
+# - **入选配置的夏普比率是一个样本最大值。** 箱线图展示这些最大值来自怎样的分布，而某些案例内部的跨度甚至超过案例间的中位数差距。折减夏普比率的用途就是根据最大值背后的试验次数对其进行折减。
+# - **没有测量与测得零值是两回事。** 原文指出，四个案例登记了预测却没有回测。应将其列名并排除在比例计算之外，而不能与那些确实接受过测量、只是结果不理想的案例一道绘在零百分比处。
 #
-# - Five of nine case studies reach the holdout, so every count here is over a
-#   handful of cases and none of them supports a general claim.
-# - Cadence is confounded with case study: each cadence in this panel is carried
-#   by a different set of markets, so the two cannot be separated.
-# - Validation Sharpe is the selected configuration's own validation number, the
-#   one it was selected on. Comparing it to the holdout measures selection
-#   optimism together with whatever genuine decay occurred, and the two are not
-#   separated here.
-# - The holdout intervals come from the registry as stored; this notebook does
-#   not recompute them and inherits whatever bootstrap was used.
+# <a id="known-limitations"></a>
 #
-# **Next**: [`05_portfolio_allocation`](05_portfolio_allocation.ipynb)
-# compares allocator choices across the case studies;
-# [`06_cost_survival`](06_cost_survival.ipynb) then analyzes which
-# strategies survive realistic costs.
+# ## 已知局限
+#
+# - 原文此处记载九个案例中五个进入留出期，因此各项计数只涉及少量案例，都不足以支持普遍性结论。
+# - 再平衡频率与案例相互混杂：本面板中的各频率由不同组别的市场承载，无法分开识别两者的影响。
+# - 验证期夏普比率就是入选配置自身的验证数字，而它正是依据这个数字入选。与留出期比较时，测得的差距同时包含筛选带来的乐观偏差和真正的衰减，两者在此未予分离。
+# - 留出期区间直接取自注册表，本篇没有重新估计，因此继承了上游所采用的自助抽样方法。
+#
+# **下一篇**：[`05_portfolio_allocation`](05_portfolio_allocation.ipynb)
+# 将对照各案例的配置器选择；随后 [`06_cost_survival`](06_cost_survival.ipynb) 分析哪些策略在现实成本下仍可存续。

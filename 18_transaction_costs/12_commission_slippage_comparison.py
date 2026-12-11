@@ -14,29 +14,28 @@
 # ---
 
 # %% [markdown]
-# # Commission & Slippage Model Comparison
+# <a id="commission--slippage-model-comparison"></a>
 #
-# **Docker image**: `ml4t`
+# # 佣金与滑点模型比较
 #
-# This notebook compares every commission and slippage model in
-# `ml4t.backtest.models`. It separates equity shares from futures contracts,
-# defines illustrative asset-class cost stacks, and measures how commission
-# choice interacts with the cadence of a fixed momentum rule.
+# **Docker 镜像**：`ml4t`
 #
-# **Learning Objectives**
-# - Instantiate and compare the complete commission and slippage model taxonomy
-# - Build asset-class-specific cost configurations (equities, ETFs, futures, crypto)
-# - Quantify how much model choice affects net Sharpe for different trading styles
-# - Understand the frequency-cost interaction (daily vs weekly vs monthly)
+# 本笔记本逐一比较 `ml4t.backtest.models` 中的佣金与滑点模型。示例将股票股数和期货合约张数分开处理，为不同资产类别定义示例成本组合，同时衡量佣金模型的选择如何与固定动量规则的调仓频率相互作用。
 #
-# **Book Reference:** Chapter 18, Section 18.2 (A Cost Taxonomy for Practitioners)
+# **学习目标**
 #
-# **Prerequisites:** Read [`06_ml4t_execution_demo`](06_ml4t_execution_demo.ipynb)
-# for the impact API and
-# [`10_gross_vs_net_performance`](10_gross_vs_net_performance.ipynb) for the
-# portfolio-level net-performance waterfall.
+# - 实例化各类型的佣金和滑点模型，逐一比较。
+# - 为股票、ETF、期货和加密资产设计适合其单位的成本配置。
+# - 衡量不同交易风格下，模型选择对净夏普比率的影响大小。
+# - 理解交易频率与成本之间的相互作用（每日、每周与每月调仓）。
+#
+# **书中位置：**第 18 章第 18.2 节（面向实务的成本分类）。
+#
+# **预备知识：**冲击模型接口见 [`06_ml4t_execution_demo`](06_ml4t_execution_demo.ipynb)，组合层面从毛表现逐项扣减至净表现的过程见 [`10_gross_vs_net_performance`](10_gross_vs_net_performance.ipynb)。
 
 # %%
+# 中文说明
+# 佣金与滑点模型比较。
 """Commission & Slippage Model Comparison."""
 
 import plotly.graph_objects as go
@@ -66,28 +65,25 @@ from ml4t.backtest.models import (
 )
 from plotly.subplots import make_subplots
 
-# Side-effect import: configures the default Plotly renderer to embed PNG
-# alongside the interactive widget so figures render on GitHub when the
-# rendered .ipynb is browsed without a live Plotly runtime.
+# 导入该模块会配置默认的 Plotly 渲染器，使其在交互组件旁嵌入 PNG。这样即使浏览 GitHub 上已渲染的 .ipynb 时没有运行中的 Plotly 环境，也能看到图形。
 import utils  # noqa: F401
 from data import load_etfs
 from utils.style import COLORS, ml4t_palette, show_plotly_with_alt
 
 # %% tags=["parameters"]
-N_BARS = 1260  # 5 years daily
+N_BARS = 1260  # 5 年的日频数据
 INITIAL_CASH = 100_000
-ETF_SYMBOLS = ["SPY", "QQQ", "IWM", "XLF", "EEM"]  # liquid, distinct sectors/regions
+ETF_SYMBOLS = ["SPY", "QQQ", "IWM", "XLF", "EEM"]  # 流动性好、覆盖不同板块或地区
 START_DATE = "2019-01-02"
 END_DATE = "2023-12-29"
-MOMENTUM_LOOKBACK = 63  # trading days (~quarter) for the rebalance signal
+MOMENTUM_LOOKBACK = 63  # 计算调仓信号所用的交易日数（约一个季度）
 
 # %% [markdown]
-# ## 1. Commission Model Taxonomy
+# <a id="1-commission-model-taxonomy"></a>
 #
-# Equity-style commission models accept share quantity and price. The futures
-# model instead accepts contracts, price, and a contract multiplier. Keeping
-# those unit systems separate prevents a contract count from being mislabeled
-# as shares.
+# ## 1. 佣金模型分类
+#
+# 股票类佣金模型接收股数和价格，期货模型则接收合约张数、价格及合约乘数。区分两套单位，就能避免把合约张数误标为股数。
 
 # %%
 equity_commission_models = {
@@ -120,7 +116,9 @@ for name, model in equity_commission_models.items():
 commission_df = pl.DataFrame(commission_rows)
 
 # %% [markdown]
-# ### Compare Equity-Style Cost Profiles
+# <a id="compare-equity-style-cost-profiles"></a>
+#
+# ### 比较股票类佣金的成本曲线
 
 # %%
 profile_colors = ml4t_palette(5, categorical=True)
@@ -142,6 +140,9 @@ for (name, _model), color, dash in zip(
             "<br>Commission: %{y:.2f} bps<extra>%{fullData.name}</extra>",
         )
     )
+# 显示文字：不同佣金模型下，单向佣金随交易名义金额的变化
+# 显示文字：每股 `{SHARE_PRICE:,.0f}` 美元时的交易名义金额（对数刻度）
+# 显示文字：单向佣金（占名义金额的基点数）
 fig.update_layout(
     title="One-way commission against trade notional, by commission model",
     xaxis_title=f"Trade notional at ${SHARE_PRICE:,.0f} per share (log scale)",
@@ -149,6 +150,7 @@ fig.update_layout(
     xaxis_type="log",
     height=430,
 )
+# 显示文字：五条线分别表示不同佣金模型。横轴为对数刻度的交易名义金额，纵轴为以基点计的单向佣金。零佣金线沿底部水平延伸，按百分比收费的线也在整个区间保持水平。其余三种包含最低收费或按股计费的模型均下降至某一下限：按股收费的曲线从最小交易金额起即下降，阶梯费率曲线则先保持水平，随后阶梯式下调。因此各模型在左侧的小额订单处差距最大，向右逐渐靠拢。
 show_plotly_with_alt(
     fig,
     "Five lines of one-way commission in basis points against trade notional on a logarithmic "
@@ -160,12 +162,12 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# **Finding**: Percentage fees stay constant in basis-point terms. Minimum and
-# fixed fees consume a larger share of small tickets, while per-share costs and
-# tier thresholds create different profiles as notional grows.
+# **观察结果**：按百分比收取的佣金，换算为基点后保持不变。最低收费和固定费用在小额订单中占比更大；随着名义金额增加，按股收费和阶梯门槛又会形成不同的成本曲线。
 
 # %% [markdown]
-# ### Normalize a Futures Contract Example
+# <a id="normalize-a-futures-contract-example"></a>
+#
+# ### 统一一个期货合约示例的成本口径
 
 # %%
 FUTURES_QUANTITY = 10
@@ -176,6 +178,7 @@ futures_commission = futures_commission_model.calculate(
     "ES", FUTURES_QUANTITY, FUTURES_PRICE, multiplier=FUTURES_MULTIPLIER
 )
 futures_commission_bps = futures_commission / futures_notional * 10_000
+# 显示文字：**期货示例**：`{FUTURES_QUANTITY}` 张合约，价格 `{FUTURES_PRICE:,.0f}` 美元，乘数 `{FUTURES_MULTIPLIER:,.0f}` 美元，代表的名义金额为 **`{futures_notional:,.0f}` 美元**。按合约张数收费时，佣金为 **`{futures_commission:,.2f}` 美元**，即**单向 `{futures_commission_bps:.2f}` 个基点**。
 display(
     Markdown(
         f"**Futures example**: {FUTURES_QUANTITY} contracts at "
@@ -187,12 +190,11 @@ display(
 )
 
 # %% [markdown]
-# ## 2. Slippage Model Taxonomy
+# <a id="2-slippage-model-taxonomy"></a>
 #
-# Most slippage models return a per-unit price adjustment. `SpreadSlippage`
-# treats its input as a full quoted spread by default and charges the
-# half-spread per side. `FuturesSlippage` returns total dollars, so it remains
-# separate from the participation profile.
+# ## 2. 滑点模型分类
+#
+# 多数滑点模型返回每单位价格的调整量。`SpreadSlippage` 默认将输入视作完整报价价差，每一侧计收半个价差。`FuturesSlippage` 返回美元总额，因此与按参与率展示的每单位滑点曲线分开处理。
 
 # %%
 per_unit_slippage_models = {
@@ -225,7 +227,9 @@ for name, model in per_unit_slippage_models.items():
 slippage_df = pl.DataFrame(slippage_rows)
 
 # %% [markdown]
-# ### Compare Per-Unit Slippage Profiles
+# <a id="compare-per-unit-slippage-profiles"></a>
+#
+# ### 比较每单位滑点曲线
 
 # %%
 slippage_styles = {
@@ -258,10 +262,11 @@ for name in ["NoSlippage", "Fixed ($0.01)", "Spread ($0.04 full)", "Percentage (
     )
 
 # %% [markdown]
-# ### Add the Participation-Sensitive Panel
+# <a id="add-the-participation-sensitive-panel"></a>
 #
-# The percentage curve supplies a constant 10 bps reference beside the
-# volume-share response and makes their computed crossover visible.
+# ### 添加对参与率敏感的分图
+#
+# 按百分比计算的水平线提供固定 10 个基点的参考，与按成交量份额变化的曲线并列，便于看清二者计算所得的交点。
 
 # %%
 for name in ["Percentage (10bp)", "VolumeShare (0.1)"]:
@@ -281,16 +286,20 @@ for name in ["Percentage (10bp)", "VolumeShare (0.1)"]:
         row=1,
         col=2,
     )
+# 显示文字：订单参与率
 fig.update_xaxes(title_text="Order participation", tickformat=".0%", row=1, col=1)
 fig.update_xaxes(title_text="Order participation", tickformat=".0%", row=1, col=2)
+# 显示文字：单向滑点（基点）
 fig.update_yaxes(title_text="One-way slippage (bps)", range=[-0.5, 11.5], row=1, col=1)
 fig.update_yaxes(title_text="One-way slippage (bps)", row=1, col=2)
+# 显示文字：不同滑点模型下，单向滑点随订单参与率的变化
 fig.update_layout(
     title="One-way slippage against order participation, by slippage model",
     height=450,
     legend=dict(orientation="h", yanchor="top", y=-0.18, xanchor="center", x=0.5),
     margin=dict(b=95),
 )
+# 显示文字：两幅分图共用图例，都以订单参与率为横轴、单向滑点为纵轴。左图中四种模型在整个参与率范围内各形成一条水平线，高度各不相同，其中最低一条沿零轴延伸。右图中成交量占比模型随参与率陡峭上升，近乎线性，最终比旁边用作参照的固定百分比线高出一个数量级。
 show_plotly_with_alt(
     fig,
     "Two panels of one-way slippage against order participation, sharing a legend. In the left "
@@ -301,12 +310,10 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# **Finding**: Fixed, spread, and percentage assumptions do not respond to bar
-# participation. The volume-share model does, so it is the only curve here that
-# changes when the same price and volume face a larger order.
+# **观察结果**：固定滑点、按价差和按百分比估算的滑点都不随行情柱参与率变化。成交量占比模型会响应参与率，因此在价格和市场成交量相同而订单变大时，图中只有这一条曲线发生变化。
 
 # %%
-# `FuturesSlippage` returns total dollars rather than a per-unit adjustment.
+# `FuturesSlippage` 返回美元总额，而非每单位价格调整量。
 futures_slippage = futures_slippage_model.calculate(
     "ES", FUTURES_QUANTITY, FUTURES_PRICE, multiplier=FUTURES_MULTIPLIER
 )
@@ -315,6 +322,7 @@ volume_share_crossover = (
     per_unit_slippage_models["Percentage (10bp)"].rate
     / per_unit_slippage_models["VolumeShare (0.1)"].impact_factor
 )
+# 显示文字：**期货示例**：`{FUTURES_QUANTITY}` 张合约每张滑点为 `{futures_slippage_model.slippage_points:.2f}` 点，对应成本 **`{futures_slippage:,.2f}` 美元**，即**单向 `{futures_slippage_bps:.2f}` 个基点**。在每单位滑点图中，当**参与率为 `{volume_share_crossover:.1%}`** 时，成交量占比模型的滑点与固定百分比假设的 10 个基点相等。
 display(
     Markdown(
         f"**Futures example**: {FUTURES_QUANTITY} contracts with "
@@ -326,16 +334,14 @@ display(
 )
 
 # %% [markdown]
-# **Finding**: Contract multipliers convert a small price-point move into total
-# dollars. Futures costs therefore require explicit contract, point, and
-# multiplier units before they can be compared with basis-point schedules.
+# **观察结果**：合约乘数可将很小的价格点数变动换算为美元总额。要比较期货成本与按基点计收的费率，必须先明确合约张数、价格点数和乘数的单位。
 
 # %% [markdown]
-# ## 3. Asset-Class Cost Configurations
+# <a id="3-asset-class-cost-configurations"></a>
 #
-# We define four illustrative, one-way cost stacks. Each row is a different
-# unit-aware scenario, not a claim that the markets share a common ticket size
-# or that the assumptions estimate a particular broker or venue.
+# ## 3. 各资产类别的成本配置
+#
+# 这里定义四套单向示例成本。每行都是按该类别实际计量单位设定的独立情景。不能因此认为各市场使用相同的订单规模，也不能将这些假设当作对某个经纪商或交易场所的估计。
 
 # %%
 asset_class_configs = {
@@ -358,7 +364,7 @@ asset_class_configs = {
     "CME Futures (ES)": {
         "commission": FuturesCommission(per_block=2.25),
         "slippage": FuturesSlippage(slippage_points=0.25),
-        "multiplier": 50.0,  # ES contract multiplier ($50 per point)
+        "multiplier": 50.0,  # ES 合约乘数（每点 50 美元）
         "trade_qty": 5,
         "trade_price": 5000.0,
         "trade_volume": 50_000,
@@ -375,11 +381,15 @@ asset_class_configs = {
 }
 
 # %% [markdown]
-# ### Compute One-Way Costs for Each Asset Class
+# <a id="compute-one-way-costs-for-each-asset-class"></a>
+#
+# ### 计算各资产类别的单向成本
 
 
 # %%
 def asset_class_cost_row(asset_class: str, cfg: dict) -> dict:
+    # 中文说明
+    # 依照相应计量单位，用单向成本组合评估一笔有代表性的交易。
     """Evaluate one representative trade under a unit-aware one-way cost stack."""
     qty = cfg["trade_qty"]
     price = cfg["trade_price"]
@@ -417,18 +427,17 @@ def asset_class_cost_row(asset_class: str, cfg: dict) -> dict:
 
 
 # %% [markdown]
-# ### Evaluate the Four Illustrative Tickets
+# <a id="evaluate-the-four-illustrative-tickets"></a>
 #
-# The calculation calls each commission and slippage model once. Its output is
-# therefore a one-way cost for the specified trade, not a round trip.
+# ### 评估四笔示例订单
+#
+# 对每笔交易的佣金模型和滑点模型各调用一次，因此输出是该笔交易的单向成本，没有计入往返的另一侧。
 
 # %%
 rows = [asset_class_cost_row(asset_class, cfg) for asset_class, cfg in asset_class_configs.items()]
 
 # %% [markdown]
-# **Interpretation**: The four rows translate abstract model definitions into
-# native-unit scenarios. Comparing component shares avoids letting the largest
-# basis-point total hide the composition of the smaller stacks.
+# **解读**：四行结果将抽象模型转换成按各自原生单位计量的情景。按各分项的占比比较，可以避免总基点数最大的成本组合遮蔽其他较小组合的内部构成。
 
 # %%
 slippage_dominant = sum(row["slippage_bps"] > row["commission_bps"] for row in rows)
@@ -459,13 +468,15 @@ _ = fig.add_trace(
 )
 
 # %% [markdown]
-# ### Label Native-Unit Totals
+# <a id="label-native-unit-totals"></a>
 #
-# The bar heights compare composition. Direct labels retain each scenario's
-# one-way basis-point magnitude without letting the largest market compress the rest.
+# ### 标注各情景对应的成本总量
+#
+# 柱高比较成本构成，直接标注则保留各情景的单向总基点数，避免成本最大的市场压缩其他情景的显示空间。
 
 # %%
 for row in rows:
+    # 显示文字：合计 `{row['total_bps']:.2f}` 个基点
     fig.add_annotation(
         x=row["asset_class"],
         y=103,
@@ -473,6 +484,9 @@ for row in rows:
         showarrow=False,
         font=dict(color=COLORS["neutral"], size=10),
     )
+# 显示文字：各资产类别单向成本中滑点与佣金所占的比例
+# 显示文字：各资产类别的示例成本组合
+# 显示文字：占单向总成本的比例（%）
 fig.update_layout(
     title="Slippage and commission shares of one-way cost, by asset class",
     xaxis_title="Illustrative asset-class stack",
@@ -481,6 +495,7 @@ fig.update_layout(
     barmode="stack",
     height=430,
 )
+# 显示文字：四个资产类别各对应一根堆叠柱，每根都占满纵轴高度，分为滑点份额与佣金份额。柱顶上方标注单向总成本的基点数。四组中有三组的滑点占比更大，其中一组几乎整根柱都是滑点；机构 ETF 情景恰好相反，佣金占据几乎整根柱，顶部仅有很薄一层滑点。
 show_plotly_with_alt(
     fig,
     "Four stacked bars, one per asset-class stack, each running the full height of the axis and "
@@ -491,6 +506,7 @@ show_plotly_with_alt(
 )
 
 # %%
+# 显示文字：**成本构成**：在这 **`{len(rows)}`** 套示例成本中，有 **`{slippage_dominant}`** 套的滑点占比较高。
 display(
     Markdown(
         f"**Composition**: slippage is the larger share in **{slippage_dominant} of "
@@ -499,22 +515,19 @@ display(
 )
 
 # %% [markdown]
-# **Finding**: The composition, not the cross-market magnitude, identifies the
-# first lever to investigate. Slippage-heavy scenarios point toward execution;
-# fee-heavy scenarios point toward the broker or venue schedule.
+# **观察结果**：确定应先排查哪一项，要看各自的成本构成，而非跨市场比较总量。滑点占主导时应检查执行过程；费用占主导时应检查经纪商或交易场所的收费方案。
 
 # %% [markdown]
-# ## 4. P&L Sensitivity: Does Model Choice Matter?
+# <a id="4-pl-sensitivity-does-model-choice-matter"></a>
 #
-# For a liquid ETF momentum strategy with monthly rebalancing, we run the
-# same momentum rule using each equity-compatible commission model. The price
-# panel is real daily OHLCV for a manually selected ETF universe. This fixed universe
-# is not point-in-time membership data and carries survivorship and selection
-# limitations. There is no holdout or model selection, so the results demonstrate
-# cost mechanisms rather than unbiased strategy performance.
+# ## 4. 盈亏敏感性：模型选择是否重要？
+#
+# 在一项对流动性较好 ETF 按月调仓的动量策略中，对每种适用股票的佣金模型运行同一套动量规则。价格面板来自人工选定的 ETF 标的池，包含真实的日频 OHLCV（开、高、低、收和成交量）。固定标的池没有按历史时点重建成分，因此受幸存者偏差和选择偏差限制。这里没有留出集，也未做模型选择，因此结果用于展示成本机制，不能视为无偏的策略表现估计。
 
 # %% [markdown]
-# ### Load the Real ETF Price Panel
+# <a id="load-the-real-etf-price-panel"></a>
+#
+# ### 加载真实 ETF 价格面板
 
 # %%
 loaded_prices_df = (
@@ -526,7 +539,9 @@ dates = loaded_prices_df["timestamp"].unique().sort()[:N_BARS]
 test_prices_df = loaded_prices_df.filter(pl.col("timestamp").is_in(dates.implode()))
 
 # %% [markdown]
-# ### Validate the Canonical Panel
+# <a id="validate-the-canonical-panel"></a>
+#
+# ### 检查标准面板
 
 # %%
 SYMBOLS = sorted(test_prices_df["symbol"].unique().to_list())
@@ -550,6 +565,7 @@ coverage = test_prices_df.group_by("symbol").agg(n_sessions=pl.col("timestamp").
 assert coverage["n_sessions"].n_unique() == 1
 assert coverage["n_sessions"][0] == len(dates)
 assert test_prices_df.height == len(SYMBOLS) * len(dates)
+# 显示文字：已加载平衡面板，共 **`{test_prices_df.height:,}` 行**、**`{len(SYMBOLS)}` 只固定 ETF**、**`{len(dates):,}` 个交易时段**，日期从 **`{dates.min()}`** 至 **`{dates.max()}`**。标准键唯一，OHLCV 字段完整，价格均为正，成交量均非负。
 display(
     Markdown(
         f"Loaded a balanced panel of **{test_prices_df.height:,} rows**, "
@@ -560,13 +576,11 @@ display(
 )
 
 # %% [markdown]
-# ### Momentum-Based Rebalance Targets
+# <a id="momentum-based-rebalance-targets"></a>
 #
-# The rebalance signal is a real trailing-momentum rule: at each rebalance date
-# hold the equal-weighted top three ETFs by their `MOMENTUM_LOOKBACK`-day return.
-# The value at close $t$ uses closes no later than $t$. `NEXT_BAR` queues the
-# resulting target after that close and fills at open $t+1$. Precomputing the
-# deterministic targets does not change this event order.
+# ### 基于动量的调仓目标
+#
+# 信号使用实际的历史动量规则：每个调仓日，按过去 `MOMENTUM_LOOKBACK` 个交易日的收益率对 ETF 排名，等权持有前三只。收盘时点 $t$ 的信号只用到不晚于 $t$ 的收盘价。`NEXT_BAR` 在该日收盘后将目标排队，在 $t+1$ 开盘时成交。提前计算确定性的目标不会改变事件的先后顺序。
 
 
 # %%
@@ -575,14 +589,17 @@ momentum = test_prices_df.with_columns(
 )
 
 # %% [markdown]
-# ### Convert the Trailing Rule into Cadence-Specific Targets
+# <a id="convert-the-trailing-rule-into-cadence-specific-targets"></a>
 #
-# Each cadence samples different decision dates and therefore creates different
-# holdings and trade paths. The rule is common; the realized signal path is not.
+# ### 将历史动量规则转换成各调仓节奏的目标
+#
+# 每种节奏取不同的决策日，因此产生不同持仓和交易路径。各组共用同一规则，但实际实现的信号路径不同。
 
 
 # %%
 def make_weight_dict(step: int) -> dict:
+    # 中文说明
+    # 按指定调仓节奏，生成历史动量前三只 ETF 的等权目标。
     """Equal-weight top-3-by-trailing-momentum targets at the requested cadence."""
     weights = {}
     for ts in dates.gather_every(step):
@@ -597,21 +614,26 @@ def make_weight_dict(step: int) -> dict:
 
 
 # %% [markdown]
-# ### Monthly Targets for the Base Sensitivity Test
+# <a id="monthly-targets-for-the-base-sensitivity-test"></a>
+#
+# ### 基础敏感性测试的每月调仓目标
 
 # %%
 weight_dict = make_weight_dict(21)
 
 
 # %% [markdown]
-# ## 5. Monthly-Rebalance Sensitivity Harness
+# <a id="5-monthly-rebalance-sensitivity-harness"></a>
 #
-# We now wire the cost models into a minimal backtest so the comparison moves
-# from per-trade arithmetic to realized portfolio outcomes.
+# ## 5. 每月调仓的敏感性测试框架
+#
+# 将成本模型接入一个最简回测，使比较从逐笔交易的成本计算延伸到实际模拟出的组合结果。
 
 
 # %%
 class SimpleStrategy(Strategy):
+    # 中文说明
+    # 由预先计算的权重字典驱动的调仓策略。
     """Rebalance strategy driven by a pre-computed weight dict."""
 
     def __init__(self, weight_dict):
@@ -627,24 +649,26 @@ class SimpleStrategy(Strategy):
     def on_data(self, timestamp, data, context, broker):
         if timestamp not in self._weights:
             return
-        # Restrict targets to symbols actually present in this bar's data; any
-        # remaining unexpected exceptions should surface rather than be hidden.
+        # 将目标限制为本根行情柱数据中实际出现的标的。其他意外异常应当显式抛出，以免被掩盖。
         targets = {a: w for a, w in self._weights[timestamp].items() if a in data}
         if targets:
             self.executor.execute(targets, data, broker)
 
 
 # %% [markdown]
-# ### Define the Equity-Compatible Commission Variants
+# <a id="define-the-equity-compatible-commission-variants"></a>
 #
-# The futures model is excluded because these trades are ETF shares, not
-# contracts. Slippage and every strategy input remain fixed across variants.
+# ### 定义适用股票交易的佣金方案
+#
+# 由于这些交易的单位是 ETF 股数，因此不纳入按期货合约计费的模型。各方案保持滑点和所有策略输入一致。
 
 # %%
 commission_tests = dict(equity_commission_models)
 
 # %% [markdown]
-# ### Configure Next-Open Execution
+# <a id="configure-next-open-execution"></a>
+#
+# ### 设置在下一次开盘时执行
 
 # %%
 base_config = BacktestConfig(
@@ -654,15 +678,17 @@ base_config = BacktestConfig(
 )
 
 # %% [markdown]
-# ### Execute One Cost-Model Variant
+# <a id="execute-one-cost-model-variant"></a>
 #
-# A target decided from close $t$ is submitted in `on_data()` and filled at
-# open $t+1$. The function returns the same four diagnostics for every fee
-# schedule.
+# ### 运行一套成本模型
+#
+# 基于 $t$ 日收盘价确定的目标在 `on_data()` 中提交，并在 $t+1$ 日开盘成交。无论采用何种收费方案，该函数都返回同样的四个诊断指标。
 
 
 # %%
 def run_backtest_variant(weight_dict: dict, commission_model, config: BacktestConfig) -> dict:
+    # 中文说明
+    # 使用一种佣金模型执行这一简单策略。
     """Execute the simple strategy under one commission model."""
     feed = DataFeed(prices_df=test_prices_df)
     strategy = SimpleStrategy(weight_dict)
@@ -678,7 +704,9 @@ def run_backtest_variant(weight_dict: dict, commission_model, config: BacktestCo
 
 
 # %% [markdown]
-# ### Run the Monthly-Rebalance Cost Comparison
+# <a id="run-the-monthly-rebalance-cost-comparison"></a>
+#
+# ### 运行按月调仓的成本比较
 
 # %%
 pnl_results = {}
@@ -686,9 +714,7 @@ for name, comm_model in commission_tests.items():
     pnl_results[name] = run_backtest_variant(weight_dict, comm_model, base_config)
 
 # %% [markdown]
-# **Finding**: This comparison isolates commission arithmetic within the fixed
-# monthly rule. Hover fields retain returns, fees, and trade counts without
-# duplicating the result as a terminal table.
+# **观察结果**：在固定月度规则内，这一比较单独考察了佣金计算。将鼠标悬停即可查看收益、费用和交易笔数，不必在终端表格里重复列出相同结果。
 
 # %%
 sharpe_vals = [v["sharpe"] for v in pnl_results.values()]
@@ -718,6 +744,9 @@ fig.add_trace(
         "<br>Commission: $%{customdata[1]:,.0f}<br>Trades: %{customdata[2]:,.0f}<extra></extra>",
     )
 )
+# 显示文字：每月调仓时各佣金模型的净夏普比率
+# 显示文字：净夏普比率
+# 显示文字：佣金模型
 fig.update_layout(
     title="Net Sharpe by commission model, monthly rebalancing",
     xaxis_title="Net Sharpe ratio",
@@ -727,6 +756,7 @@ fig.update_layout(
     showlegend=False,
     margin=dict(l=175),
 )
+# 显示文字：点图每行对应一种佣金模型，用不同形状和颜色的标记表示净夏普比率，并直接标注数值。所有模型在夏普比率轴上只占很窄的一段：零佣金与按股收费两行位于最右端，几乎无法区分；按百分比收费的行最靠左；阶梯和组合收费位于中间。
 show_plotly_with_alt(
     fig,
     "A dot plot of net Sharpe by commission model, one row per model, each marker a different "
@@ -737,9 +767,12 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ### Read the Monthly Sensitivity
+# <a id="read-the-monthly-sensitivity"></a>
+#
+# ### 解读月度调仓的敏感性
 
 # %%
+# 显示文字：在 **`{len(SYMBOLS)}` 只 ETF**、**`{len(dates):,}` 个交易时段**的示例中，`{len(commission_tests)}` 套适用股票的收费方案让月度净夏普比率的最高与最低值相差 **`{sharpe_range:.4f}`**。这一差值描述特定固定面板和规则下的结果，不是样本外表现的估计。
 display(
     Markdown(
         f"Across the {len(commission_tests)} equity-compatible schedules, "
@@ -751,33 +784,25 @@ display(
 )
 
 # %% [markdown]
-# **Mechanism**: the Sharpe-range scalar compresses the monthly comparison into
-# one number. Its magnitude is specific to this fixed momentum panel, not a
-# general claim about commission-model sensitivity.
-# The point of this section is the arithmetic mechanism: percentage and tiered fee
-# structures accumulate proportionally to traded notional, per-share fees scale
-# with share count, and the gap between them depends on price level and trade size
-# rather than on rebalance frequency alone. The relative ordering would shift on a
-# different universe or trade-size profile, so read the spread as an illustration
-# of the mechanism rather than a transferable magnitude.
+# **机制**：用夏普比率的极差将月度比较浓缩为一个数值。其大小只适用于这个固定的动量面板，不代表佣金模型敏感度的一般规律。本节的重点在于计算机制：按百分比及阶梯收费的结构按交易名义金额累积费用，按股收费则随股数增加。两者的差距取决于价格水平和交易规模，而非只取决于调仓频率。更换标的池或订单规模结构后，相对排名也会变化，因此这个极差说明的是机制，不能把数值直接移植到其他场景。
 
 # %% [markdown]
-# ## 6. Cadence Sensitivity
+# <a id="6-cadence-sensitivity"></a>
 #
-# We apply the same trailing-momentum rule at daily, weekly, and 21-session
-# cadence. Each cadence samples different dates, targets, and trades, so the
-# comparison measures rule-and-cadence paths rather than holding a gross return
-# series fixed.
+# ## 6. 调仓节奏敏感性
+#
+# 按每日、每周和每 21 个交易时段三种节奏应用同一历史动量规则。不同节奏对应不同的取样日期、目标和交易。因此，这里比较给定规则结合各调仓节奏所产生的路径，没有将毛收益序列固定。
 
 # %%
 cadences = {"daily": 1, "weekly": 5, "monthly": 21}
 cadence_weights = {label: make_weight_dict(days) for label, days in cadences.items()}
 
 # %% [markdown]
-# ### Select the Fee Contrast
+# <a id="select-the-fee-contrast"></a>
 #
-# Zero commission supplies the baseline; a 10 bps percentage schedule isolates
-# how the same fee rule accumulates along each cadence-specific trade path.
+# ### 选择用于对照的费率
+#
+# 零佣金提供基准，另设按百分比收取 10 个基点佣金的方案，单独观察同一收费规则沿不同调仓节奏的交易路径如何累积。
 
 # %%
 test_models = {
@@ -786,7 +811,9 @@ test_models = {
 }
 
 # %% [markdown]
-# ### Run the Frequency-Sensitivity Grid
+# <a id="run-the-frequency-sensitivity-grid"></a>
+#
+# ### 运行调仓频率敏感性网格
 
 # %%
 freq_results = {}
@@ -809,14 +836,10 @@ for cadence_name in cadences:
         }
 
 # %% [markdown]
-# **Interpretation**: The grid holds the momentum formula and execution contract
-# fixed while the decision dates change. A wider fee-induced Sharpe gap at a
-# faster cadence reflects the additional trades generated on that path.
+# **解读**：网格中固定动量公式和执行约定，只改变决策日期。如果较快节奏下，计费与免费之间的夏普比率差距更大，这反映了该路径产生的额外交易。
 
 # %% [markdown]
-# **Finding**: In this demonstration, the daily rule is the high-turnover case.
-# Conclusions remain limited to the three tested cadences; the notebook does not
-# extrapolate them to intraday or quarterly strategies.
+# **观察结果**：本例中，每日调仓是高换手情景。结论只适用于测试过的三种节奏，本笔记本未将结果外推至日内或季度策略。
 
 # %%
 daily_spread = abs(
@@ -850,7 +873,9 @@ fig = make_subplots(
 )
 
 # %% [markdown]
-# ### Plot the Sharpe Paths
+# <a id="plot-the-sharpe-paths"></a>
+#
+# ### 绘制夏普比率路径
 
 # %%
 for model_name, color, symbol, dash in frequency_styles:
@@ -871,10 +896,11 @@ for model_name, color, symbol, dash in frequency_styles:
     )
 
 # %% [markdown]
-# ### Add Dollar Fees and Complete the Layout
+# <a id="add-dollar-fees-and-complete-the-layout"></a>
 #
-# The second panel uses its own dollar scale. Shared cadence labels align the
-# paths without implying that Sharpe and fees have comparable magnitudes.
+# ### 添加美元费用，完成布局
+#
+# 第二幅图使用独立的美元刻度。两图使用同样的调仓节奏标签对齐路径，这不表示夏普比率和费用在数值大小上可以直接比较。
 
 # %%
 for model_name, color, symbol, dash in frequency_styles:
@@ -894,16 +920,21 @@ for model_name, color, symbol, dash in frequency_styles:
         row=1,
         col=2,
     )
+# 显示文字：夏普比率
 fig.update_yaxes(title_text="Sharpe Ratio", row=1, col=1)
+# 显示文字：佣金总额（美元）
 fig.update_yaxes(title_text="Total commission ($)", title_standoff=12, row=1, col=2)
+# 显示文字：调仓节奏
 fig.update_xaxes(title_text="Rebalance cadence", row=1, col=1)
 fig.update_xaxes(title_text="Rebalance cadence", row=1, col=2)
+# 显示文字：各调仓节奏的净夏普比率和佣金总额
 fig.update_layout(
     height=480,
     title="Net Sharpe and total commission by rebalance cadence",
     legend=dict(orientation="h", yanchor="top", y=-0.2, xanchor="center", x=0.5),
     margin=dict(b=100, t=100),
 )
+# 显示文字：两张分图都以从每日到每月的调仓节奏为横轴，对照零佣金与百分比佣金两条路径，并标注每个点。夏普比率图中，两条路径向月度调仓方向一同上升，彼此间距逐渐收窄。佣金图中，零佣金路径始终位于零线上，收费路径则从每日调仓时的高位陡降。因此两图所示变化彼此呼应。
 show_plotly_with_alt(
     fig,
     "Two panels against rebalance cadence, from daily to monthly, comparing a no-commission "
@@ -914,11 +945,10 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# **Finding**: Dollar fees and the Sharpe gap widen together along the daily
-# trade path. The chart does not imply that each saved basis point maps linearly
-# into Sharpe outside this fixed-sample comparison.
+# **观察结果**：在每日交易路径上，美元费用与夏普比率差距同步扩大。这张图并不表示，在这一固定样本比较之外，每节省一个基点的费用都会线性地转化为夏普比率的提升。
 
 # %%
+# 显示文字：在这些节奏各异的交易路径上，10 个基点的佣金方案使每日调仓的夏普比率变化 **`{daily_spread:.4f}`**，使每 21 个交易时段调仓的夏普比率变化 **`{monthly_spread:.4f}`**，前者为后者的 **`{amplification:.1f}` 倍**。
 display(
     Markdown(
         f"The 10 bps commission schedule changes Sharpe by **{daily_spread:.4f}** "
@@ -928,10 +958,21 @@ display(
 )
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
+#
+# ## 要点回顾
 
 # %%
 model_count = len(commission_models) + len(slippage_models)
+# 显示文字：- **完整分类**：配置字典共覆盖 **`{len(commission_models)}` 种佣金模型**与 **`{len(slippage_models)}` 种滑点模型**，**合计 `{model_count}` 种**。
+# - **先区分单位**：股数、合约张数、完整价差、半价差、每单位调整量以及美元总额不能混用。
+# - **月度敏感度取决于样本**：在固定 ETF 面板上，佣金模型选择造成的夏普比率差为 **`{sharpe_range:.4f}`**。
+# - **调仓节奏改变交易路径**：本例中，每日调仓因佣金造成的夏普比率差距是每 21 个交易时段调仓的 **`{amplification:.1f}` 倍**。这一结果不足以外推到日内或季度调仓。
+# - **部署前需实测**：将每个示例费用、价差和冲击输入替换为策略在交易场所实际可获得的执行条件。
+#
+# **书中位置**：第 18 章第 18.2–18.4 节讨论成本分类、市场冲击与交易节奏。
+#
+# **下一步**：面向执行的接口见 [`06_ml4t_execution_demo`](06_ml4t_execution_demo.ipynb)。
 display(
     Markdown(
         f"- **Complete taxonomy**: the configured dictionaries cover "

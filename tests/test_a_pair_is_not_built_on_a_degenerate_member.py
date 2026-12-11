@@ -1,3 +1,19 @@
+# 中文说明
+# 筛选时被排除的预测集也不能进入最终发布的配对结果。
+#
+# ``degenerate_prediction_sql`` 规定了筛选规则：如果 LASSO 或 ElasticNet 在某一折上拟合时将所有
+# 系数都收缩为零，那么它在该折上的预测就是常数，无法对样本排序。
+# 将该折纳入计算得到的汇总 IC 存在偏差，不能视为模型的结果。这条规则涵盖两种情形：
+# 当一折的所有预测值都相等时，存储的 IC 为 NULL；当预测值仅在显示精度下相等时，
+# 存储的 IC 则有定义，但数值异常微小。
+# ``selectable_validation_candidates`` 应用了这条规则，因此按此流程发布的配对主记录
+# 不可能来自这类预测集。
+#
+# 第 20 章的配对结果是另一条发布路径，此前没有应用这一筛选条件。遍历回测覆盖
+# 声明的全部候选项，而非仅覆盖入围项，因此注册表中确实有基于退化预测集的回测。
+# 2026-09-14 在 us_equities_panel 上实测发现了四个这样的回测。
+# ``paired_metrics`` 中的每项排名都会对注册表中现有的记录
+# 按 ``sharpe`` 排序。
 """A prediction set that selection refuses cannot reach a published pair either.
 
 ``degenerate_prediction_sql`` states the rule: a LASSO or ElasticNet fit that shrinks every
@@ -58,6 +74,13 @@ def _registry(case_dir: Path) -> Path:
 
 
 def _degenerate_fold(degenerate: bool | str) -> tuple[float | None, float]:
+    # 中文说明
+    # 第二折的 ``(ic, ic_std)``，按规则读取时所用的形式写入。
+    #
+    # ``degenerate_prediction_sql`` 涵盖两种情形，以前正是因为只测试第一种，
+    # 才漏掉了这类缺陷：当一折的所有预测值都相等时，存储的 IC 为 NULL；
+    # 当预测值在显示精度下相等，但并非逐位相同时，存储的 IC 有定义，却异常微小。
+    # ``"denormal"`` 写入第二种情形，使筛选器的两种判定都得到检验。
     """The second fold's ``(ic, ic_std)``, written the way the rule reads it.
 
     ``degenerate_prediction_sql`` has two limbs and testing only the first is what let this
@@ -71,6 +94,13 @@ def _degenerate_fold(degenerate: bool | str) -> tuple[float | None, float]:
 
 
 def _candidate(case_dir: Path, name: str, *, sharpe: float, degenerate: bool | str = False) -> None:
+    # 中文说明
+    # 一个验证集候选项，在遍历查找配对主记录时可以找到其对应的留出集记录。
+    #
+    # 两边的模型族、配置和标签都相同，遍历时正是根据这三项查找匹配记录。
+    # ``degenerate`` 用于写入导致验证集不符合条件的那一折：
+    # True 表示 IC 为 NULL，``"denormal"`` 表示 IC 有定义但近乎为零；
+    # 其他情况下各折均有正常评分。
     """One validation candidate with a holdout sibling the carrier walk can find.
 
     Both sides carry the same family, config and label, which is what the walk's probe
@@ -114,6 +144,8 @@ def case_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 class _Explorer:
+    # 中文说明
+    # 与 ``BacktestExplorer.best`` 一样，返回该阶段在验证集上的记录。
     """Returns the validation rows for the stage, the way ``BacktestExplorer.best`` does."""
 
     def __init__(self, rows: list[tuple[str, str, float]]) -> None:
@@ -144,6 +176,8 @@ class TestTheFilterItself:
         assert kept["prediction_hash"].to_list() == ["pred_clean_validation"]
 
     def test_a_fully_scored_field_is_returned_untouched(self, case_dir: Path) -> None:
+        # 中文说明
+        # 对照情形：所有 IC 均非 NULL，因此保留全部行及其原有顺序。
         """The control: no NULL IC anywhere, so nothing is dropped and no row is reordered."""
         _candidate(case_dir, "a", sharpe=0.9)
         _candidate(case_dir, "b", sharpe=0.5)
@@ -154,6 +188,8 @@ class TestTheFilterItself:
         assert kept["prediction_hash"].to_list() == ["pred_a_validation", "pred_b_validation"]
 
     def test_a_frame_without_the_column_is_not_filtered(self, case_dir: Path) -> None:
+        # 中文说明
+        # 如果某阶段的数据帧不含 ``prediction_hash``，就无法依据该列进行判断。
         """A stage frame that does not carry ``prediction_hash`` cannot be judged on it."""
         _candidate(case_dir, "deg", sharpe=0.9, degenerate=True)
         cand = pl.DataFrame({"backtest_hash": ["bt_deg_validation"]})
@@ -165,6 +201,8 @@ class TestTheFilterItself:
     def test_a_registry_with_no_fold_metrics_drops_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # 中文说明
+        # 查询结果为空必须表示“没有退化的预测集”，绝不能表示“所有预测集都退化了”。
         """An empty answer must mean "nothing is degenerate", never "everything is"."""
         case_dir = tmp_path / "bare"
         (case_dir / "run_log").mkdir(parents=True)
@@ -178,6 +216,8 @@ class TestTheFilterItself:
         ].to_list() == ["anything"]
 
     def test_a_denormal_ic_is_as_degenerate_as_a_null_one(self, case_dir: Path) -> None:
+        # 中文说明
+        # 这是规则涵盖的第二种情形，只检查 NULL 就会漏掉。
         """The second limb of the rule, which reading only for NULL would miss."""
         _candidate(case_dir, "deg", sharpe=0.9, degenerate="denormal")
         _candidate(case_dir, "clean", sharpe=0.5)
@@ -195,11 +235,15 @@ class TestTheFilterItself:
 
 
 class TestTheCarrierWalk:
+    # 中文说明
+    # 必须在排名处实际应用筛选器，仅提供筛选器还不够。
     """The filter has to be applied where the ranking is, not only be available."""
 
     def test_a_degenerate_row_does_not_become_the_carrier_by_outranking(
         self, case_dir: Path
     ) -> None:
+        # 中文说明
+        # 本测试要验证的是，即使退化候选项的夏普比率最高，也不能将其选为配对主记录。
         """The whole point: it wins on Sharpe and still must not be the pair's carrier."""
         _candidate(case_dir, "deg", sharpe=0.9, degenerate=True)
         _candidate(case_dir, "clean", sharpe=0.5)
@@ -218,6 +262,11 @@ class TestTheCarrierWalk:
         assert carrier["prediction_hash"] == "pred_clean_validation"
 
     def test_the_same_row_is_the_carrier_when_its_folds_are_scored(self, case_dir: Path) -> None:
+        # 中文说明
+        # 这项对照检验使上面的测试具有判别力。
+        #
+        # 注册表相同，排名也相同，唯一的变化是原先为 NULL 的那个 IC 现在有了正常评分。
+        # 没有这项对照，即使遍历根本没有访问排名第一的行，上面的断言也会通过。
         """The control that makes the test above mean something.
 
         Same registry, same ranking, one NULL IC removed. Without this the assertion above

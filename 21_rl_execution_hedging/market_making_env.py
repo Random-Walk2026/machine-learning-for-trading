@@ -1,3 +1,5 @@
+# 中文说明
+# 第 21 章使用的考虑库存的做市环境。
 """Inventory-aware market-making environment for Chapter 21."""
 
 from __future__ import annotations
@@ -11,6 +13,8 @@ from gymnasium import spaces
 
 @dataclass(frozen=True)
 class MarketMakingDynamics:
+    # 中文说明
+    # 校准后的市场动态参数与离散报价动作网格。
     """Calibrated dynamics and discrete quote-action grid."""
 
     garch_omega: float
@@ -24,6 +28,8 @@ class MarketMakingDynamics:
 def generate_garch_market_data(
     n_steps: int, rng: np.random.Generator, dynamics: MarketMakingDynamics
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    # 中文说明
+    # 使用校准后的 GARCH(1,1) 波动率模型生成合成市场数据。
     """Generate synthetic market data with calibrated GARCH(1,1) volatility."""
     prices = [100.0]
     volatilities = []
@@ -32,11 +38,11 @@ def generate_garch_market_data(
     imbalance = 0
 
     for _ in range(n_steps):
-        # Record the conditional volatility of the return about to be drawn, so
-        # that volatilities[t] pairs with the move from prices[t] to
-        # prices[t+1]. Appending the post-update variance instead paired
-        # prices[t] with a variance computed from return_t itself, letting the
-        # agent see the size of the move it was quoting into.
+        # 记录即将抽取的收益率的条件波动率，使
+        # volatilities[t] 与价格从 prices[t] 到
+        # prices[t+1] 的变动相对应。如果改为追加更新后的方差，
+        # prices[t] 就会与用 return_t 本身算出的方差配对，
+        # 使智能体在报价时就能看到接下来的价格变动幅度。
         volatilities.append(np.sqrt(variance))
 
         shock = np.clip(rng.standard_normal(), -5, 5)
@@ -70,6 +76,8 @@ def fill_probability(
     arrival_rate: float = 0.6,
     sensitivity: float = 4.0,
 ) -> float:
+    # 中文说明
+    # 给定限价单报价与市场中间价的距离时，该订单的成交概率。
     """Probability of a limit order being filled given its distance from mid."""
     scaled = max(distance / max(base_spread, 1e-6), 0.0)
     intensity = max(float(arrival_rate * np.exp(-sensitivity * scaled) * imbalance_factor), 0.0)
@@ -77,12 +85,16 @@ def fill_probability(
 
 
 def decode_action(action: int, dynamics: MarketMakingDynamics) -> tuple[float, float]:
+    # 中文说明
+    # 将离散动作索引映射为（报价偏移档位，价差倍数）。
     """Map a discrete action index to (skew level, spread multiplier)."""
     skew_idx, spread_idx = divmod(int(action), len(dynamics.spread_multipliers))
     return float(dynamics.skew_levels[skew_idx]), float(dynamics.spread_multipliers[spread_idx])
 
 
 def compute_quotes(price, vol, skew_level, spread_mult, inventory, inventory_limit, base_spread):
+    # 中文说明
+    # 根据库存调整保留价格并据此报价，返回保留价格、报价中心、买卖报价和半价差。
     """Reservation-price quoting with inventory skew; returns quote geometry."""
     inv_norm = inventory / max(inventory_limit, 1)
     reservation_price = price + (-inv_norm * vol * price)
@@ -96,6 +108,8 @@ def compute_quotes(price, vol, skew_level, spread_mult, inventory, inventory_lim
 def build_mm_obs(
     prices, vols, imbalances, idx, inventory, inventory_limit, episode_length, half_spread
 ):
+    # 中文说明
+    # 构建 6 维做市观测向量，并对各分量进行缩放和截断。
     """Build the 6D market-making observation, scaled and clipped."""
     if idx > 0:
         price_change = np.clip((prices[idx] - prices[idx - 1]) / prices[idx - 1], -0.1, 0.1)
@@ -121,6 +135,8 @@ def build_mm_obs(
 def simulate_fills(
     rng, inventory, inventory_limit, bid_quote, ask_quote, price, imbalance, base_spread
 ):
+    # 中文说明
+    # 根据报价与市场中间价的距离，用成交概率模型随机抽取买单和卖单的成交结果。
     """Draw bid/ask fills from the distance-based fill-probability model."""
     bid_distance = max((price - bid_quote) / max(price, 1e-6), 0.0)
     ask_distance = max((ask_quote - price) / max(price, 1e-6), 0.0)
@@ -136,6 +152,8 @@ def simulate_fills(
 
 
 def terminal_liquidation(cash, inventory, next_price, base_spread):
+    # 中文说明
+    # 按半个价差的成本清算剩余库存，返回清算后的财富和清算成本。
     """Liquidate residual inventory at a half-spread cost; returns wealth + cost."""
     liquidation_cost = abs(inventory) * next_price * base_spread / 2
     liquidated_wealth = cash + inventory * next_price - liquidation_cost
@@ -143,6 +161,8 @@ def terminal_liquidation(cash, inventory, next_price, base_spread):
 
 
 class MarketMakingEnv(gym.Env):
+    # 中文说明
+    # 考虑库存的做市环境（离散动作：3 个报价偏移档位 x 3 个价差档位）。
     """Inventory-aware market making environment (Discrete 3 skew x 3 spread)."""
 
     metadata = {"render_modes": ["human"]}
@@ -220,11 +240,11 @@ class MarketMakingEnv(gym.Env):
         self.current_quote_offset = quote_center - price
 
         wealth_before = self.cash + self.inventory * price
-        # The quotes above were computed from the inventory held *before* this
-        # bar's fills, so that is the position they respond to. The row's
-        # `inventory` is the post-fill position -- the realized path, one fill
-        # later -- which is a different series and the wrong x-axis for the
-        # quote-skew figure.
+        # 上述报价根据当前时间段成交*之前*持有的库存计算，
+        # 因此报价反映的是当时的头寸。该行的
+        # `inventory` 记录成交后的头寸，即经过一次成交后实际形成的头寸。
+        # 这一头寸序列与报价时的库存序列不同，不能用作
+        # 报价偏移图的横轴。
         quote_inventory = self.inventory
         bid_filled, ask_filled = simulate_fills(
             self.rng,
@@ -287,15 +307,15 @@ class MarketMakingEnv(gym.Env):
             self.inventory = 0
             self.wealth = liquidated_wealth
             self.history[-1]["wealth"] = self.wealth
-            # The row's reward has to be the reward the agent was actually
-            # given, liquidation included. Leaving the pre-liquidation value
-            # here while updating `wealth` made the final row disagree with
-            # itself and with the returned transition.
+            # 该行记录的奖励必须与智能体实际获得的奖励一致，
+            # 包括清算的影响。如果在更新 `wealth` 时仍保留
+            # 清算前的奖励值，最后一行的财富与奖励就会彼此矛盾，
+            # 该行记录也会与返回的状态转移结果不符。
             self.history[-1]["reward"] = reward
-            # `inventory` stays the post-fill position, which on this row is the
-            # position carried into liquidation; post-liquidation inventory is
-            # zero by construction and would erase that. `quote_inventory` is
-            # what pairs with `quote_offset_bps`, and it is untouched here.
+            # `inventory` 仍记录成交后的头寸，在这一行中就是
+            # 进入清算时持有的头寸。按定义，清算后的库存为零，
+            # 若记录这个零值，就会抹去清算前的头寸信息。`quote_inventory`
+            # 与 `quote_offset_bps` 配对，此处保留其原值。
             self.history[-1]["terminal_inventory"] = remaining_inventory
             self.history[-1]["liquidation_cost"] = liquidation_cost
 

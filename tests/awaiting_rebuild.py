@@ -1,3 +1,28 @@
+# 中文说明
+# 对重建尚未生成所需输入的笔记本，跳过其测试。
+#
+# 重建会从头生成每个案例研究的全部产物。重建期间，如果某个阶段尚未运行，
+# 下游笔记本就没有输入可读，其测试也会因此失败。这种失败不能说明笔记本本身有问题。
+# `main` 上的二十九项失败中，有二十四项属于这种情况，
+# 导致这套测试已有一个月无法提供有意义的反馈。
+#
+# 如果只在 ``overrides.yaml`` 中设置 ``skip: true``，就会带来更糟的问题：
+# 只要没人移除跳过声明，相应测试就会悄无声息地停跑。因此，此处声明的跳过条件
+# 仅在注册表也表明输入缺失时才生效。
+#
+#     case_studies/fx_pairs/12_model_analysis:
+#       awaiting_rebuild:
+#         needs: {family: deep_learning, of: fx_pairs}
+#         issue: 874
+#
+# ``needs`` 指明必须存在的对象：一个 ``family``、一个 ``backtest_stage``、笔记本
+# 按名称查找的正式 ``populations``，或者仅要求 ``registry`` 本身存在。一旦注册表中有了完整的模型族，
+# 跳过条件便立即失效，测试随即运行。这样，跳过条件不会在其理由消失后继续生效，也无需谁
+# 记着删除它。只要有条目的条件已经满足，``test_awaiting_rebuild.py`` 就会让构建失败，
+# 使过期声明表现为明确的测试失败，避免测试覆盖悄然出现空缺。
+#
+# 判断以注册表为准，不看日期，也不看核对清单。
+# agents 仓库中的 ``scripts/case_study_completion.py`` 读取的也是这些表。
 """Skips for notebooks whose inputs the rebuild has not produced yet.
 
 The rebuild regenerates every case-study artifact from scratch. While it is in progress a
@@ -40,6 +65,12 @@ def _registry(case_study: str) -> Path:
 
 
 def family_is_available(case_study: str, family: str, *, label: str | None = None) -> bool:
+    # 中文说明
+    # 注册表中是否至少有一个属于 ``family`` 且已生成预测结果的配置。
+    #
+    # 必须已生成预测结果，仅完成训练还不够。nasdaq100_microstructure 的 GBM 有十五条训练记录，却没有
+    # 任何预测集，下游笔记本读取该注册表时便找不到可读的预测结果。
+    # 模型族即使完成了训练，只要没有产出预测结果，就仍不可用。
     """Whether the registry holds at least one predicted configuration for ``family``.
 
     Predicted, not trained: nasdaq100_microstructure's GBM had fifteen training rows and no
@@ -66,13 +97,15 @@ def family_is_available(case_study: str, family: str, *, label: str | None = Non
     try:
         return bool(con.execute(query, params).fetchone()[0])
     except sqlite3.DatabaseError:
-        # A registry the current schema cannot read is not one a notebook can read either.
+        # 如果按当前数据库模式无法读取注册表，笔记本同样无法读取它。
         return False
     finally:
         con.close()
 
 
 def backtest_stage_is_available(case_study: str, stage: str) -> bool:
+    # 中文说明
+    # 注册表中是否有 ``stage`` 阶段（信号、配置等）的回测运行记录。
     """Whether the registry holds a backtest run at ``stage`` (signal, allocation, ...)."""
     db = _registry(case_study)
     if not db.is_file():
@@ -94,6 +127,17 @@ def backtest_stage_is_available(case_study: str, stage: str) -> bool:
 
 
 def missing_populations(case_study: str, names: list[str]) -> list[str]:
+    # 中文说明
+    # ``names`` 中的哪些名称在注册表中没有对应的正式样本总体。
+    #
+    # 模型分析笔记本按名称查找样本总体，而且必须找到它要查的*每一个*名称。
+    # 四个中只找到三个，和一个都找不到一样，都无法运行。因此要检查的是名称集合，
+    # 而非名称数量。跳过理由也应列出实际缺失的名称，以免在注册表明明有内容时
+    # 却称其为空。
+    #
+    # 在引入研究边界之前写入的注册表根本没有 ``official_populations`` 表。
+    # 这与表已存在却查不到记录是两种情况，但在这里得到的答案相同：
+    # 笔记本都找不到所需的样本总体。
     """Which of ``names`` the registry has no official population for.
 
     A model-analysis notebook resolves populations by name, and it needs *every* name it
@@ -126,6 +170,11 @@ def missing_populations(case_study: str, names: list[str]) -> list[str]:
 
 
 def unmet_reason(declaration: dict) -> str | None:
+    # 中文说明
+    # 若声明的输入仍然缺失，则返回跳过测试的理由，否则返回 None。
+    #
+    # 返回 None 使跳过条件自动失效：一旦重建生成了所需输入，
+    # 此函数就不再返回跳过理由，测试会重新运行，无需修改任何文件。
     """The skip reason if the declared input is still missing, else None.
 
     Returning None is what makes the skip self-expiring: once the rebuild produces the input,

@@ -14,22 +14,26 @@
 # ---
 
 # %% [markdown]
-# # ETF Universe Dataset
+# <a id="etf-universe-dataset"></a>
 #
-# 100 diversified ETFs across 9 categories for momentum and cross-asset strategies.
+# # ETF 投资范围数据集
 #
-# | Property | Value |
-# |----------|-------|
-# | **Provider** | Yahoo Finance |
-# | **Asset Class** | Multi-asset (Equity, Fixed Income, Commodities, Currency) |
-# | **Frequency** | Daily |
-# | **Symbols** | 100 ETFs |
-# | **Coverage** | 2006-2025 |
-# | **Size** | ~16 MB |
-# | **API Key** | None (free) |
-# | **Loader** | `load_etfs()` |
+# 本数据集包括 9 个类别的 100 只 ETF，覆盖多种资产，可用于动量策略和跨资产策略研究。
+#
+# | 属性 | 取值 |
+# |---|---|
+# | **提供方** | 雅虎财经（Yahoo Finance） |
+# | **资产类别** | 多资产（股票、固定收益、大宗商品、货币） |
+# | **频率** | 日频 |
+# | **证券代码数** | 100 只 ETF |
+# | **覆盖期间** | 2006–2025 年 |
+# | **大小** | 约 16 MB |
+# | **API 密钥** | 无需密钥（免费） |
+# | **加载函数** | `load_etfs()` |
 
 # %%
+# 中文说明
+# ETF 投资范围：下载、探索与更新数据的流程。
 """ETF Universe - download, explore, and update workflow."""
 
 import json
@@ -39,21 +43,24 @@ import polars as pl
 import yaml
 
 # %% [markdown]
-# ## 1. Configuration
+# <a id="1-configuration"></a>
 #
-# The ETF universe is defined in `config.yaml`. This is the **candidate pool** -
-# strategy definition (Chapter 6) filters this down based on liquidity, history,
-# and correlation clustering.
+# ## 1. 配置
+#
+# ETF 投资范围定义在`config.yaml`中。这里列出的是**候选池**；在第 6 章定义策略时，还会依据流动性、可用历史长度和相关性聚类结果进一步筛选。
 
 # %%
-# Load and display configuration
+# 读取并显示配置。
 config_path = Path("config.yaml")
 config = yaml.safe_load(config_path.read_text())
 etf_config = config["etfs"]
 
+# 显示文字：=== ETF 配置 ===
 print("=== ETF Configuration ===")
 print(f"Provider: {etf_config['provider']}")
+# 显示文字：日期范围：`{etf_config['start']}` 至 `{etf_config['end']}`
 print(f"Date range: {etf_config['start']} to {etf_config['end']}")
+# 显示文字：数据频率：`{etf_config['frequency']}`
 print(f"Frequency: {etf_config['frequency']}")
 print(f"\nCategories ({len(etf_config['tickers'])}):")
 for category, info in etf_config["tickers"].items():
@@ -61,32 +68,45 @@ for category, info in etf_config["tickers"].items():
     print(f"  {category}: {len(symbols)} ETFs")
 
 total_etfs = sum(len(info["symbols"]) for info in etf_config["tickers"].values())
+# 显示文字：合计：`{total_etfs}` 只 ETF
 print(f"\nTotal: {total_etfs} ETFs")
 
 # %% [markdown]
-# ## 2. API Key Setup
+# <a id="2-api-key-setup"></a>
 #
-# **No API key required.** Yahoo Finance data is free and publicly accessible.
+# ## 2. API 密钥设置
 #
-# The `ml4t-data` library handles rate limiting automatically to avoid
-# being blocked by Yahoo Finance.
+# **无需 API 密钥。** 雅虎财经的数据免费向公众开放。
+#
+# `ml4t-data`库会自动控制请求频率，以免被雅虎财经拦截。
 
 # %%
+# 显示文字：雅虎财经的数据公开可用，无需 API 密钥。
 print("Yahoo Finance requires no API key - data is publicly available.")
 
 # %% [markdown]
-# ## 3. Download Data
+# <a id="3-download-data"></a>
 #
-# The download uses the `ml4t-data` library which handles:
-# - Rate limiting (1 second delay between batches)
-# - Retry logic for failed requests
-# - Consistent schema output
+# ## 3. 下载数据
 #
-# **Note**: First-time download takes ~2-3 minutes for 100 ETFs.
+# 下载使用`ml4t-data`库。它会处理以下事项：
+#
+# - 控制请求频率（批次之间等待 1 秒）。
+# - 失败的请求自动重试。
+# - 使用统一的数据结构输出。
+#
+# **提示**：首次下载全部 100 只 ETF 通常需要约 2–3 分钟。
 
 
 # %%
 def download_etf_data(dry_run: bool = False, force: bool = False, symbols: list[str] | None = None):
+    # 中文说明
+    # 从雅虎财经下载 ETF 数据。
+    #
+    # 参数：
+    #     dry_run：若为 True，仅显示将要下载的内容。
+    #     force：若为 True，即使数据已存在也重新下载。
+    #     symbols：指定需要下载的证券代码，默认取配置中的全部代码。
     """Download ETF data from Yahoo Finance.
 
     Args:
@@ -98,11 +118,11 @@ def download_etf_data(dry_run: bool = False, force: bool = False, symbols: list[
 
     from utils import ML4T_DATA_PATH
 
-    # Load config
+    # 读取配置。
     config = yaml.safe_load(config_path.read_text())
     etf_config = config["etfs"]
 
-    # Flatten symbols list
+    # 将分组列出的证券代码展开为一个列表。
     if symbols is None:
         symbols = []
         for category_info in etf_config["tickers"].values():
@@ -111,30 +131,36 @@ def download_etf_data(dry_run: bool = False, force: bool = False, symbols: list[
     output_dir = ML4T_DATA_PATH / "etfs" / "market"
     output_path = output_dir / "etf_universe.parquet"
 
+    # 显示文字：=== ETF 数据下载 ===
     print("=== ETF Download ===")
     print(f"Symbols: {len(symbols)}")
+    # 显示文字：日期范围：`{etf_config['start']}` 至 `{etf_config['end']}`
     print(f"Date range: {etf_config['start']} to {etf_config['end']}")
     print(f"Output: {output_path}")
 
     if dry_run:
+        # 显示文字：[试运行] 将下载以下内容：
         print("\n[DRY RUN] Would download:")
         for i, symbol in enumerate(symbols, 1):
             print(f"  {i:3}. {symbol}")
         return
 
-    # Check existing data
+    # 检查已有数据。
     if output_path.exists() and not force:
         existing = pl.read_parquet(output_path)
         existing_symbols = set(existing["symbol"].unique().to_list())
         missing = [s for s in symbols if s not in existing_symbols]
         if not missing:
+            # 显示文字：全部 `{len(symbols)}` 只 ETF 的数据均已下载。
             print(f"\nAll {len(symbols)} ETFs already downloaded.")
+            # 显示文字：如需重新下载，设置 force=True。
             print("Use force=True to re-download.")
             return existing
+        # 显示文字：已找到 `{len(existing_symbols)}` 只 ETF 的数据，正在下载缺少的 `{len(missing)}` 只……
         print(f"Found {len(existing_symbols)} existing, downloading {len(missing)} missing...")
         symbols = missing
 
-    # Initialize provider and download
+    # 初始化数据提供方并开始下载。
     provider = YahooFinanceProvider()
     print(f"\nDownloading {len(symbols)} ETFs...")
 
@@ -147,68 +173,81 @@ def download_etf_data(dry_run: bool = False, force: bool = False, symbols: list[
         delay_seconds=1.0,
     )
 
-    # Combine with existing data if applicable
+    # 如有已有数据，则将其与新下载的数据合并。
     if output_path.exists() and not force:
         existing = pl.read_parquet(output_path)
         etf_data = pl.concat([existing, etf_data])
 
-    # Save
+    # 保存数据。
     output_dir.mkdir(parents=True, exist_ok=True)
     etf_data.write_parquet(output_path)
 
     print("\n=== Complete ===")
+    # 显示文字：总行数：`{len(etf_data):,}`
     print(f"Total rows: {len(etf_data):,}")
     print(f"Symbols: {etf_data['symbol'].n_unique()}")
+    # 显示文字：日期范围：`{etf_data['timestamp'].min()}` 至 `{etf_data['timestamp'].max()}`
     print(f"Date range: {etf_data['timestamp'].min()} to {etf_data['timestamp'].max()}")
+    # 显示文字：已保存至：`{output_path}`
     print(f"Saved to: {output_path}")
 
     return etf_data
 
 
 # %% [markdown]
-# ### Download All ETFs
+# <a id="download-all-etfs"></a>
+#
+# ### 下载全部 ETF
 
 # %%
-# Uncomment to download all ETF data
+# 取消注释即可下载全部 ETF 数据。
 # download_etf_data()
 
 # %% [markdown]
-# ### Dry Run (Preview)
+# <a id="dry-run-preview"></a>
 #
-# See what would be downloaded without actually downloading:
+# ### 试运行（预览）
+#
+# 只查看将要下载的内容，不实际下载：
 
 # %%
 download_etf_data(dry_run=True)
 
 # %% [markdown]
-# ## 4. Load and Explore
+# <a id="4-load-and-explore"></a>
 #
-# Once downloaded, use the loader throughout the book:
+# ## 4. 加载并探索数据
+#
+# 下载完成后，在本书各章可以使用下面的加载函数：
 
 # %%
 from data import load_etfs
 
-# Load all ETF data
+# 加载全部 ETF 数据。
 df = load_etfs()
 
 print(f"Shape: {df.shape}")
 print(f"Symbols: {df['symbol'].n_unique()}")
+# 显示文字：日期范围：`{df['timestamp'].min()}` 至 `{df['timestamp'].max()}`
 print(f"Date range: {df['timestamp'].min()} to {df['timestamp'].max()}")
+# 显示文字：内存占用：`{df.estimated_size('mb'):.1f}` MB
 print(f"Memory: {df.estimated_size('mb'):.1f} MB")
 
 # %%
-# Schema
+# 数据结构
 df.schema
 
 # %%
-# Preview
+# 数据预览
 df.head(10)
 
 # %% [markdown]
-# ### Coverage by Symbol
+# <a id="coverage-by-symbol"></a>
+#
+# ### 各证券代码的数据覆盖情况
 
 # %%
-# Coverage and basic stats by symbol
+# 按证券代码统计覆盖情况和基本指标。
 coverage = (
     df.group_by("symbol")
     .agg(
@@ -222,10 +261,12 @@ coverage = (
 coverage.head(20)
 
 # %% [markdown]
-# ### Category Summary
+# <a id="category-summary"></a>
+#
+# ### 按类别汇总
 
 # %%
-# Build category mapping from config
+# 根据配置建立证券代码与类别之间的映射。
 category_map = {}
 for category, info in etf_config["tickers"].items():
     for symbol in info["symbols"]:
@@ -246,10 +287,11 @@ category_summary = (
 category_summary
 
 # %% [markdown]
-# ## 5. Data Profile
+# <a id="5-data-profile"></a>
 #
-# Profiles document the dataset structure, statistics, and quality metrics.
-# They are stored alongside the data files.
+# ## 5. 数据概况
+#
+# 数据概况文件记录数据集的结构、统计特征与质量指标，保存在数据文件旁边。
 
 # %%
 from ml4t.data.storage.data_profile import load_profile
@@ -260,7 +302,9 @@ profile_path = ML4T_DATA_PATH / "etfs" / "market" / "etf_universe_profile.json"
 profile = load_profile(profile_path)
 
 if profile is None:
+    # 显示文字：在 `{profile_path}` 没有找到数据概况文件。
     print(f"No profile at {profile_path}")
+    # 显示文字：构建数据集的程序会通过 ml4t.data.storage.data_profile 将概况文件写到数据旁边；负责构建的可以是本目录中的下载脚本，也可以是它调用的 ml4t-data 加载器。项目没有单独生成概况文件的脚本，本笔记本也不会写入该文件。
     print(
         "Profiles are written next to the data by whatever builds the dataset - the\n"
         "download script in this directory, or the ml4t-data loader it drives - through\n"
@@ -268,62 +312,78 @@ if profile is None:
         "and nothing in this notebook writes one."
     )
 else:
+    # 显示文字：=== ETF 投资范围数据概况 ===
     print("=== ETF Universe Profile ===")
+    # 显示文字：写入方：`{profile.source}`
     print(f"Written by {profile.source}")
     print(profile.summary())
 
 # %% [markdown]
-# ## 6. Loader Options
+# <a id="6-loader-options"></a>
 #
-# The loader supports filtering by symbols and date range:
+# ## 6. 加载选项
+#
+# 加载函数支持按证券代码和日期范围筛选：
 
 # %%
-# Specific symbols
+# 指定证券代码。
 spy_qqq = load_etfs(symbols=["SPY", "QQQ"])
+# 显示文字：只选 SPY 和 QQQ：`{spy_qqq.shape}`
 print(f"SPY + QQQ only: {spy_qqq.shape}")
 
 # %%
-# Date range
+# 日期范围。
 recent = load_etfs(start_date="2024-01-01")
 print(f"2024 onwards: {recent.shape}")
 
 # %%
-# Combined filters
+# 组合使用筛选条件。
 filtered = load_etfs(
     symbols=["SPY", "QQQ", "IWM", "TLT", "GLD"], start_date="2020-01-01", end_date="2023-12-31"
 )
 print(f"5 ETFs, 2020-2023: {filtered.shape}")
 
 # %% [markdown]
-# ## 7. Documentation
+# <a id="7-documentation"></a>
 #
-# ### Yahoo Finance
-# - [Yahoo Finance API (unofficial)](https://python-yahoofinance.readthedocs.io/)
-# - Rate limits: ~2000 requests/hour (handled by ml4t-data)
+# ## 7. 文档
 #
-# ### ETF Categories
+# <a id="yahoo-finance"></a>
 #
-# | Category | Count | Description |
-# |----------|-------|-------------|
-# | `us_equity_broad` | 10 | Large, mid, small cap, equal weight |
-# | `us_equity_style` | 10 | Value, growth, momentum, dividend |
-# | `us_sectors` | 13 | SPDR sector ETFs + real estate |
-# | `international_developed` | 18 | EAFE, Europe, Japan, country ETFs |
-# | `emerging_markets` | 11 | EM broad + China, Brazil, India, etc. |
-# | `fixed_income` | 15 | Treasury, corporate, high yield, TIPS |
-# | `commodities` | 9 | Gold, silver, oil, broad commodity |
-# | `specialty` | 10 | Biotech, semiconductors, regional banks |
-# | `currency` | 4 | USD, EUR, JPY, GBP currency ETFs |
+# ### 雅虎财经
+# - [雅虎财经 API 文档（非官方）](https://python-yahoofinance.readthedocs.io/)
+# - 请求频率限制：每小时约 2000 次请求（由 ml4t-data 处理）。
 #
-# ### Data Quality Notes
-# - Volume represents actual ETF trading volume
-# - Adjusted close accounts for dividends and splits
-# - Some ETFs have shorter history (check `first_date` in coverage)
+# <a id="etf-categories"></a>
+#
+# ### ETF 类别
+#
+# | 类别 | 数量 | 说明 |
+# |---|---|---|
+# | `us_equity_broad` | 10 | 大盘、中盘、小盘及等权重股票 |
+# | `us_equity_style` | 10 | 价值、成长、动量、股息风格 |
+# | `us_sectors` | 13 | SPDR 行业 ETF，以及房地产 |
+# | `international_developed` | 18 | 欧洲、澳大拉西亚及远东（EAFE）、欧洲、日本，以及单一国家 ETF |
+# | `emerging_markets` | 11 | 新兴市场宽基 ETF，以及中国、巴西、印度等市场 |
+# | `fixed_income` | 15 | 美国国债、公司债、高收益债、美国通胀保值国债（TIPS） |
+# | `commodities` | 9 | 黄金、白银、石油及综合大宗商品 |
+# | `specialty` | 10 | 生物技术、半导体、地区银行等专项主题 |
+# | `currency` | 4 | 美元、欧元、日元、英镑货币 ETF |
+#
+# <a id="data-quality-notes"></a>
+#
+# ### 数据质量说明
+#
+# - 成交量记录的是 ETF 本身的实际成交量。
+# - 复权收盘价计入股息和拆股的影响。
+# - 部分 ETF 的历史较短，可查看覆盖情况中的`first_date`。
 
 # %% [markdown]
-# ## 8. Updating Data
+# <a id="8-updating-data"></a>
 #
-# To update with the latest data, re-run the download:
+# ## 8. 更新数据
+#
+# 要获取最新数据，请重新执行下载：
 #
 # ```python
 # # Update to latest available data
@@ -333,21 +393,21 @@ print(f"5 ETFs, 2020-2023: {filtered.shape}")
 # download_etf_data(force=True)
 # ```
 #
-# **Tip**: Update the `end` date in `config.yaml` before re-downloading
-# to extend the coverage period.
+# **提示**：要延长数据的覆盖期间，在重新下载之前更新`config.yaml`中的`end`日期。
 
 # %% [markdown]
-# ## Summary
+# <a id="summary"></a>
 #
-# | Item | Value |
-# |------|-------|
-# | Symbols | 100 ETFs across 9 categories |
-# | Frequency | Daily |
-# | Coverage | 2006-2025 |
-# | Provider | Yahoo Finance (free) |
-# | Config | `config.yaml` |
-# | Loader | `load_etfs(symbols, start_date, end_date)` |
-# | Profile | `$ML4T_DATA_PATH/etfs/market/etf_universe_profile.json` |
+# ## 小结
 #
-# **Note**: This is the **candidate pool**. Chapter 6 filters to ~80 ETFs
-# based on liquidity, history, and correlation clustering.
+# | 项目 | 取值 |
+# |---|---|
+# | 证券代码 | 9 个类别，共 100 只 ETF |
+# | 数据频率 | 日频 |
+# | 覆盖期间 | 2006–2025 年 |
+# | 提供方 | 雅虎财经（免费） |
+# | 配置 | `config.yaml` |
+# | 加载函数 | `load_etfs(symbols, start_date, end_date)` |
+# | 数据概况 | `$ML4T_DATA_PATH/etfs/market/etf_universe_profile.json` |
+#
+# **提示**：这里列的是**候选池**。第 6 章会根据流动性、可用历史长度和相关性聚类结果，筛选出约 80 只 ETF。

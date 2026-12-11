@@ -1,3 +1,5 @@
+# 中文说明
+# 第 25 章笔记本异步执行测试。
 """Tests for chapter 25 asynchronous notebook execution."""
 
 from __future__ import annotations
@@ -24,8 +26,8 @@ def test_run_async_without_running_loop() -> None:
     assert loop_running is True
 
 
-# The body of the nested-loop test, run in a fresh interpreter. See
-# `test_run_async_completes_inside_a_running_loop` for why it cannot run in this one.
+# 嵌套事件循环测试的主体，在新的解释器中运行。不能在当前解释器中运行的原因见
+# `test_run_async_completes_inside_a_running_loop`。
 _NESTED_LOOP_DRIVER = """
 import asyncio, sys
 sys.path.insert(0, {chapter_dir!r})
@@ -56,6 +58,35 @@ print("VALUE:", value)
 
 
 def test_run_async_completes_inside_a_running_loop() -> None:
+    # 中文说明
+    # 这个辅助函数专门处理笔记本内核已经在运行事件循环的情况。
+    #
+    # 此时直接调用 ``asyncio.run`` 会抛出异常。``run_async`` 保证
+    # 可等待对象仍能执行完毕，并返回其结果，但不限定使用哪个
+    # 线程或事件循环。本章提供的 nest_asyncio 实现与每次调用
+    # 单独使用一个线程的实现在这一点上有所不同。
+    #
+    # 这个测试在子进程中运行，有其必要性。只有这条执行路径会调用
+    # ``nest_asyncio.apply``，而它会给整个解释器打补丁，影响范围超出了传入的
+    # 事件循环。在 Python 3.14 上实测，``asyncio.run`` 被替换为
+    # ``nest_asyncio._patch_asyncio.<locals>.run``，``asyncio.Task`` 则从
+    # ``_asyncio.Task`` 换成了纯 Python 实现的 ``asyncio.tasks.Task``。这两项改动
+    # 都不会撤销，所以同一进程中的后续测试全都会继承这些改动。此后，任何通过 asyncio
+    # 驱动内核的程序都会因 ``RuntimeError:
+    # Timeout should be used inside a task`` 而终止。用 papermill 执行只有一个单元格的
+    # 笔记本即可复现：它在干净的解释器中能正常执行，在已经运行过此测试的解释器中
+    # 则会抛出上述异常。
+    #
+    # 如果让这些改动影响后续测试，任何在本地运行 ``pytest tests/`` 的人
+    # 都会遇到问题。这个文件排在所有执行笔记本的测试之前，
+    # 会导致这些测试全部失败。CI 一直没有发现这个问题，因为 ``test_case_studies.py`` 和
+    # ``test_chapter_notebooks.py`` 都已从 ``test-unit`` 中隔离出来，
+    # 各自在独立的作业中运行。
+    #
+    # 新的解释器不会继承打过补丁的 asyncio，而两种运行方式验证的行为相同：
+    # 可等待对象执行完毕，并返回其结果。如果将来把这段测试移回当前进程执行，
+    # ``test_the_module_leaves_asyncio_unpatched``
+    # 就会失败。
     """The case the helper exists for: a notebook kernel already runs a loop.
 
     Plain ``asyncio.run`` raises there. What ``run_async`` promises is that the
@@ -113,6 +144,19 @@ def test_run_async_propagates_the_exception_the_awaitable_raises() -> None:
 
 
 def test_the_module_leaves_asyncio_unpatched() -> None:
+    # 中文说明
+    # 本文件中的任何代码都不得给解释器的 asyncio 打上会影响后续测试的补丁。
+    #
+    # 这项测试排在最后，因此能观察到前面各项测试留下的状态。它是
+    # ``test_run_async_completes_inside_a_running_loop`` 中子进程运行方式的阴性对照：
+    # 如果改在当前进程中运行那段测试主体，
+    # 这项测试就会失败，并指出哪些对象被替换了。
+    #
+    # 这两个名称正是 ``nest_asyncio`` 实际重新绑定的名称。``asyncio.run``
+    # 变成了 ``nest_asyncio`` 中的一个闭包，``asyncio.Task`` 则从
+    # C 加速实现换成了纯 Python 类。后一项改动会导致
+    # ``asyncio.timeout`` 在 papermill 中抛出异常，因为它检查的是当前运行的任务
+    # 是否属于那个 C 类型。
     """Nothing in this file may patch the interpreter's asyncio for the rest of the run.
 
     This sorts last so it observes whatever the tests above left behind. It is the

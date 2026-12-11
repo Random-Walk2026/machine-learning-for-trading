@@ -1,3 +1,19 @@
+# 中文说明
+# 配置器名称和旁边显示的夏普比率取自同一行。
+#
+# `BacktestExplorer.compare_allocators` 对每个配置器在其运行过的所有配置上计算
+# 平均夏普比率，并据此排名。汇总页曾从这一排名取名称，却从夏普比率最高的单条配置记录
+# 取数值，把两个不同问题的答案配在了一起。参数扫描会针对每个预测集和每个配置器改变
+# 持仓集中度，因此平均表现最佳的配置器与单条记录表现最佳的配置器
+# 往往不同。
+#
+# 2026-09-07 在生产注册表中核查了各案例研究在配置阶段排名第一的记录：
+# `etfs` 在 `hrp` 取得的夏普比率 0.8769 旁显示了 `risk_parity`，
+# `sp500_equity_option_analytics` 在 2.0408 旁显示了 `mvo_ledoit_wolf`，这个比率也出自
+# `hrp`。六个案例中有四个恰好一致，因此页面看起来是正确的。
+#
+# `allocation_method_of` 直接从该行读取配置器名称，因此名称与数值
+# 不会错配。
 """An allocator's name and the Sharpe printed beside it come from one row.
 
 `BacktestExplorer.compare_allocators` ranks allocators by their MEAN Sharpe across the
@@ -28,9 +44,9 @@ from case_studies.utils.strategy_analysis import allocation_method_of
 
 CASE_STUDY = "fixture_case_study"
 
-# `hrp` books the single best row and a poor second; `risk_parity` books two middling ones
-# and the better average. This is the production shape rather than a contrived one - it is
-# what a concentration sweep does when one allocator is sensitive to top_k and another is not.
+# `hrp` 的一条记录表现最佳，另一条表现很差；`risk_parity` 的两条记录表现中等，
+# 但平均值更高。这是生产环境中实际出现的情况，并非刻意编造：当一个配置器对 top_k 敏感、
+# 另一个不敏感时，扫描持仓集中度就会产生这样的结果。
 _ROWS = [
     ("bt_hrp_best", "hrp", 2.10),
     ("bt_hrp_poor", "hrp", 0.10),
@@ -79,9 +95,9 @@ def case_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             strategy: dict = {"signal": {"method": "equal_weight_top_k", "top_k": 10}}
             if allocator is not None:
                 strategy["allocation"] = {"method": allocator}
-            # The canonical shape `is_backtest_spec` recognises - version 2 with both
-            # `strategy` and `backtest_config` - because `strategy_view` reads the whole
-            # spec as the strategy block for anything else, and both readers go through it.
+            # 采用 `is_backtest_spec` 能识别的规范格式，即版本 2，同时包含
+            # `strategy` 和 `backtest_config`。这是因为对于其他格式，`strategy_view` 会把整个
+            # 规格当作策略块读取，而两个读取函数都要经过它。
             db.execute(
                 "INSERT INTO backtest_runs VALUES (?, 'pred', ?, 'allocation')",
                 (
@@ -97,6 +113,12 @@ def case_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_the_allocator_reported_is_the_one_on_the_highest_sharpe_row(case_dir: Path) -> None:
+    # 中文说明
+    # 页面显示的名称与数值，以及过去分别提供两者的两个结果。
+    #
+    # `compare_allocators` 将 `risk_parity` 排在首位，因为它的两条记录的平均夏普比率
+    # 高于 `hrp` 的两条记录。页面显示的夏普比率则来自 `bt_hrp_best`。这两个结果
+    # 各自都正确，问题出在把它们配在了一起。
     """The pair the page prints, and the two answers that used to supply it.
 
     `compare_allocators` puts `risk_parity` first because its two rows average better than
@@ -119,6 +141,11 @@ def test_the_allocator_reported_is_the_one_on_the_highest_sharpe_row(case_dir: P
 def test_an_allocation_row_with_no_allocation_block_is_named_equal_weight(
     case_dir: Path,
 ) -> None:
+    # 中文说明
+    # 等权重也是一种配置决策，因此应明确标出名称，不能留空。
+    #
+    # ``reference/CASE_STUDY_PIPELINE.md`` 第 12 节指出，基线“表现得好像我们没有
+    # 做过配置”，其实已经做了配置。这里留空会让人以为数据缺失。
     """Equal weight is an allocation decision, so it is named rather than left blank.
 
     ``reference/CASE_STUDY_PIPELINE.md`` section 12: the baseline "acts as if we didn't
@@ -131,5 +158,7 @@ def test_an_allocation_row_with_no_allocation_block_is_named_equal_weight(
 def test_an_absent_row_answers_with_nothing_rather_than_raising(
     case_dir: Path, backtest_hash: str | None
 ) -> None:
+    # 中文说明
+    # 没有配置阶段的案例研究就没有配置器，这是正常情况。
     """A case study with no allocation stage has no allocator, which is not an error."""
     assert allocation_method_of(CASE_STUDY, backtest_hash) == ""

@@ -1,3 +1,11 @@
+# 中文说明
+# 每折各有一个摘要，并用一条记录表明一个产物扩展了另一个产物，而非将其替换。
+#
+# 每个使用阶段 04 时序产物拟合的训练任务，其标识都通过整个文件的 sha256 锁定该产物。
+# 因此，追加留出集重训练所需的留出集折时，即使原有各折的每个值都没变，
+# 对应的锁定值也会改变。仅凭整个文件的摘要无法判断新文件是扩展了旧文件，还是改写了它。
+# 只有在两个文件都还保存在磁盘上时，才能作出判断。
+# 这些测试明确了判断的依据。
 """One digest per fold, and the record that says an artifact extended another rather than replacing it.
 
 A stage-04 temporal artifact is pinned into every training identity fitted on it by
@@ -31,6 +39,8 @@ RECORDER = REPO_ROOT / "scripts" / "record_artifact_supersession.py"
 
 
 def _frame(folds: range, *, bump: int | None = None) -> pl.DataFrame:
+    # 中文说明
+    # 一个按折组织的小型数据框，``bump`` 只扰动其中一折的值。
     """A small fold-scoped frame; ``bump`` perturbs one fold's values and no other's."""
     return pl.DataFrame(
         {
@@ -61,7 +71,7 @@ def _record(old: Path, new: Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
-# --------------------------------------------------------------------------- fold digests
+# --------------------------------------------------------------------------- 各折的摘要
 
 
 def test_fold_digest_moves_only_for_the_fold_whose_values_moved():
@@ -86,6 +96,8 @@ def test_appending_a_fold_leaves_every_earlier_fold_digest_alone():
 
 
 def test_a_single_fold_frame_digests_to_the_frame_digest():
+    # 中文说明
+    # 这样可以确保单折摘要与整个数据框摘要的定义始终一致。
     """So the per-fold and whole-frame definitions cannot drift apart."""
     frame = _frame(range(1))
     assert fold_digests(frame) == {"0": value_digest(frame)}
@@ -103,7 +115,7 @@ def test_fold_digest_refuses_a_column_the_frame_does_not_have():
         fold_digests(_frame(range(2)), fold_column="missing_fold")
 
 
-# ------------------------------------------------------------------ recording a supersession
+# ------------------------------------------------------------------ 记录产物的承继关系
 
 
 def test_an_appended_fold_is_recorded_as_a_supersession(tmp_path):
@@ -120,6 +132,8 @@ def test_an_appended_fold_is_recorded_as_a_supersession(tmp_path):
 
 
 def test_a_rewritten_fold_is_refused_and_nothing_is_written(tmp_path):
+    # 中文说明
+    # 新增折 2 的同时改动折 1，属于替换，任何锁定记录都不得将其视为扩展。
     """Gaining fold 2 while fold 1 changes is a replacement, and no lock may treat it as one."""
     old = _write(_frame(range(2)), tmp_path / "old.parquet")
     new = _write(_frame(range(3), bump=1), tmp_path / "new.parquet")
@@ -142,6 +156,8 @@ def test_a_dropped_fold_is_refused(tmp_path):
 
 
 def test_the_expected_sha256_is_what_ties_the_record_to_one_pin(tmp_path):
+    # 中文说明
+    # 粘贴锁定记录中的摘要，就能防止将其他版本的文件记入承继记录。
     """Paste the digest from the lock, and a differently-vintaged file cannot be recorded."""
     old = _write(_frame(range(2)), tmp_path / "old.parquet")
     new = _write(_frame(range(3)), tmp_path / "new.parquet")
@@ -170,6 +186,8 @@ def test_an_artifact_cannot_supersede_itself(tmp_path):
 
 
 def test_two_copies_of_one_artifact_are_one_artifact(tmp_path):
+    # 中文说明
+    # 锁定记录固定的是摘要，与路径无关，因此两个路径下字节完全相同的文件不构成任何承继关系。
     """A lock pins a digest, not a path, so identical bytes at two paths supersede nothing."""
     frame = _frame(range(2))
     old = _write(frame, tmp_path / "archived" / "model_based.parquet")
@@ -192,6 +210,14 @@ def test_the_recorded_block_survives_json_round_tripping(tmp_path):
 
 
 def test_a_replacement_with_no_fold_column_is_refused_and_says_what_to_do(tmp_path):
+    # 中文说明
+    # 这是最彻底的替换，也是作者实际遇到的情况。
+    #
+    # 2026-09-10 重新生成了 `us_equities_panel` 的阶段 04 产物，将按折存储的行改为
+    # 每个 (symbol, timestamp) 一行，因此新产物完全没有 `fold` 列。这相当于所有旧折
+    # 同时缺失，本应进入脚本已有的拒绝处理分支。实际执行却进入了
+    # `fold_digests`。作为库函数，它抛出 KeyError 是合理的，但对于按文档执行命令的作者，
+    # 这条报错毫无帮助。
     """The maximal replacement, and the one an author actually hits.
 
     `us_equities_panel`'s stage 04 was regenerated on 2026-09-10 from per-fold rows to one row
@@ -214,6 +240,8 @@ def test_a_replacement_with_no_fold_column_is_refused_and_says_what_to_do(tmp_pa
 
 
 def test_a_superseded_file_with_no_fold_column_has_nothing_to_record(tmp_path):
+    # 中文说明
+    # 同一项检查的另一种情况：旧产物中原本就没有可供新产物沿用的逐折数据。
     """The other side of the same check: no per-fold values existed to be carried across."""
     old_frame = _frame(range(3)).drop("fold")
     write_artifact(old_frame, tmp_path / "old.parquet", keys=["symbol"], written_by="test")

@@ -14,32 +14,27 @@
 # ---
 
 # %% [markdown]
-# # Risk Overlays and Stability Across Regimes
+# <a id="risk-overlays-and-stability-across-regimes"></a>
 #
-# **Docker image**: `ml4t`
+# # 风险控制规则与跨市场状态的稳定性
 #
-# Ch19 catalogues the risk-overlay machinery (stop-loss, trailing stop,
-# daily loss limit, drawdown breaker, time exit, vol target). This notebook
-# reads each case study's overlay backtests directly out of the registry
-# and asks two cross-cutting questions: which categories of overlay add
-# value on average, and where do overlays improve both Sharpe *and*
-# drawdown rather than buy one with the other.
+# **Docker 镜像**：`ml4t`
 #
-# **Learning Objectives**:
-# - Compare baseline against risk-managed Sharpe for the case studies that carry
-#   Ch19 overlay backtests, however many that currently is - the count is printed
-#   when the overlays load
-# - Identify which rule categories help vs hurt by case study
-# - Understand the mechanism by which a tight stop can cost a cross-asset
-#   strategy more than it saves
+# 第 19 章介绍了可叠加到策略上的风险控制机制，包括止损、跟踪止损、单日亏损限额、回撤熔断、定时退出与目标波动率。本篇直接读取各案例在注册表中登记的风控回测，考察两个跨案例问题：哪些类型的风控规则平均而言能够增加价值？在哪些情况下，它们能*同时*改善夏普比率与回撤，而无须牺牲其中一项换取另一项？
 #
-# **Book Reference**: Chapter 20, Section 20.7 (Risk overlays)
+# **学习目标**：
+# - 对具有第 19 章风控回测的案例，比较基准夏普比率与加入风险管理后的夏普比率；载入时会打印当前包括的实际案例数
+# - 按案例识别哪些类别的规则有益、哪些产生不利影响
+# - 理解过紧的止损为何可能使跨资产策略付出的代价超过它避免的损失
 #
-# **Prerequisites**: Run [`01_aggregate_synthesis`](01_aggregate_synthesis.ipynb) first.
-# Each case study's registry must contain Ch19 `risk_overlay`-stage backtests
-# and the upstream Ch17 allocation baseline (or Ch16 signal-stage fallback).
+# **教材对应内容**：第 20 章第 20.7 节（叠加风险控制）
+#
+# **先修内容**：请先运行 [`01_aggregate_synthesis`](01_aggregate_synthesis.ipynb)。
+# 每个案例的注册表必须含有第 19 章 `risk_overlay` 阶段的回测，以及上游第 17 章的配置基准（若无，则回退到第 16 章信号阶段）。
 
 # %%
+# 中文说明
+# 第 20 章风险控制：根据注册表进行跨案例比较。
 """Ch20 Risk Overlays — cross-case-study comparison from registry."""
 
 import json
@@ -66,14 +61,17 @@ MAX_CASE_STUDIES = 0
 CS_LIST = CASE_STUDY_IDS[:MAX_CASE_STUDIES] if MAX_CASE_STUDIES else CASE_STUDY_IDS
 
 # %% [markdown]
-# ## Risk Configuration Classifier
+# <a id="risk-configuration-classifier"></a>
 #
-# Map backtest spec risk-config names to standardized rule categories
-# for cross-study comparison.
+# ## 风险配置分类器
+#
+# 将回测规格中的风险配置名称映射为标准规则类别，以便跨案例比较。
 
 
 # %%
 def classify_overlay(name: str) -> str:
+    # 中文说明
+    # 将风险配置名称映射到规则类别。
     """Map risk config name to a rule category."""
     name_lower = name.lower()
     if "trailing" in name_lower:
@@ -101,23 +99,21 @@ def classify_overlay(name: str) -> str:
 
 # %%
 def extract_risk_name(spec_json: str) -> str:
+    # 中文说明
+    # 从回测规格提取风险配置名称。
     """Extract risk config name from backtest spec."""
     spec = json.loads(spec_json)
     return spec.get("strategy", {}).get("risk", {}).get("name", "unknown")
 
 
 # %% [markdown]
-# ## Load Risk Overlay Results from Registry
+# <a id="load-risk-overlay-results-from-registry"></a>
 #
-# Each case study is reduced to its single highest-Sharpe overlay row, selected by
-# row rather than by name. Overlay names such as `trailing_3pct` cover many risk
-# parameterizations within one case study, so a name selects several rows, and
-# anything downstream that treats one row as one case study then plots several
-# points under one label.
+# ## 从注册表加载风控叠加结果
 #
-# Ch19 backtests apply different risk overlays to the same base strategy,
-# each tagged with `chapter: "ch19"`. The `risk.name` field identifies the
-# overlay configuration.
+# 每个案例仅保留风控版本中夏普比率最高的单条记录，按行选取。例如在同一案例内，`trailing_3pct` 这类名称可对应多套风险参数，因此按名称筛选会保留多行。后续若将一行视作一个案例，就会在同一标签下绘出好几个点。
+#
+# 第 19 章将不同风控规则应用于同一基础策略，各个回测均标有 `chapter: "ch19"`。`risk.name` 字段标识具体的风控配置。
 
 # %%
 ch19_raw = load_chapter_backtests(
@@ -137,7 +133,7 @@ risk_df = ch19_raw.with_columns(
 )
 
 # %%
-# Baseline comes from Ch17 (allocation stage); per-CS fallback to Ch16 if absent.
+# 基准取自第 17 章（配置阶段）；某案例缺少该基准时，回退到第 16 章。
 _ch17_raw = load_chapter_backtests("ch17", case_studies=CS_LIST, metrics=["sharpe", "max_drawdown"])
 _ch16_raw = load_chapter_backtests("ch16", case_studies=CS_LIST, metrics=["sharpe", "max_drawdown"])
 
@@ -153,9 +149,7 @@ for cs_id in CS_LIST:
         if not _ch16_raw.is_empty()
         else pl.DataFrame()
     )
-    # backtest_hash decides a tie: it is unique per row, so the baseline this loop
-    # picks is a function of the registry rather than of the order the frames were
-    # concatenated in. Allocations whose Sharpe repeats exactly are ordinary.
+    # 并列时用 backtest_hash 决定顺序：它对每行唯一，因此循环选出的基准只取决于注册表，而与数据表拼接顺序无关。不同配置的夏普比率完全相同并不罕见。
     if not ch17_cs.is_empty():
         best = rank_one(ch17_cs, by="sharpe", name="backtest_hash")
         _baseline_rows.append(best.with_columns(baseline_source=pl.lit("ch17")))
@@ -167,6 +161,7 @@ if _baseline_rows:
     _baseline_source = pl.concat(_baseline_rows)
     source_counts = _baseline_source.group_by("baseline_source").len()
     for row in source_counts.iter_rows(named=True):
+        # 显示文字：来自 `{row['baseline_source']}` 的基准：`{row['len']}` 个案例
         print(f"  Baseline from {row['baseline_source']}: {row['len']} case studies")
 else:
     _baseline_source = pl.DataFrame()
@@ -193,6 +188,7 @@ overlay_df = overlay_df.with_columns(
 )
 
 n_cs = overlay_df["case_study"].n_unique()
+# 显示文字：已加载 `{n_cs}` 个案例的 `{len(overlay_df)}` 个风控叠加结果
 print(f"Loaded {len(overlay_df)} overlay results across {n_cs} case studies")
 overlay_df.group_by("case_study").agg(
     n_overlays=pl.len(),
@@ -201,13 +197,11 @@ overlay_df.group_by("case_study").agg(
 ).sort("case_study")
 
 # %% [markdown]
-# ## Baseline vs Best-Managed Comparison
+# <a id="baseline-vs-best-managed-comparison"></a>
 #
-# For each case study we compare the baseline unmanaged strategy with its
-# highest-Sharpe overlay configuration. A positive Sharpe delta means that
-# configuration beat the baseline, which is a weaker statement than the overlay
-# category being worth applying: it is the maximum over every configuration swept
-# for that case study, and the next section reports what the typical one did.
+# ## 基准与最佳风控配置对比
+#
+# 对每个案例，用未附加风控的基准策略与夏普比率最高的风控配置比较。夏普差值为正，说明该配置胜过基准；这还不足以证明此类风控值得采用，因为这里取的是该案例全部扫描配置的最大值。下一节才会展示典型配置的表现。
 
 # %%
 best_per_cs = (
@@ -244,11 +238,15 @@ managed = [float(v) for v in plot_df["managed_sharpe"].to_list()]
 
 x = np.arange(len(cs_order))
 w = 0.35
+# 显示文字：基准
 axes[0].barh(x - w / 2, baseline, w, label="Baseline")
+# 显示文字：最佳风控配置
 axes[0].barh(x + w / 2, managed, w, label="Best Overlay")
 axes[0].set_yticks(x)
 axes[0].set_yticklabels(cs_order, fontsize=9)
+# 显示文字：夏普比率
 axes[0].set_xlabel("Sharpe Ratio")
+# 显示文字：基准与最佳风控配置
 axes[0].set_title("Baseline vs Best Risk Overlay")
 axes[0].legend(fontsize=9)
 axes[0].invert_yaxis()
@@ -258,11 +256,14 @@ colors = ["#2ecc71" if d > 0 else "#e74c3c" for d in deltas]
 axes[1].barh(x, deltas, color=colors)
 axes[1].set_yticks(x)
 axes[1].set_yticklabels(cs_order, fontsize=9)
+# 显示文字：夏普比率差值（加入风控 − 基准）
 axes[1].set_xlabel("Sharpe Delta (Managed − Baseline)")
+# 显示文字：风控叠加的影响
 axes[1].set_title("Risk Overlay Impact")
 axes[1].axvline(0, color="gray", linewidth=0.5, linestyle="--")
 axes[1].invert_yaxis()
 
+# 显示文字：左图以成对的水平条形展示各案例的基准夏普比率和最佳风控配置的夏普比率。右图为两者的差值，正值为绿，负值为红。
 show_with_alt(
     fig,
     "Left: paired horizontal bars per case study giving baseline Sharpe and the "
@@ -274,6 +275,10 @@ show_with_alt(
 #
 # %% tags=["results"]
 _helped = best_per_cs.filter(pl.col("sharpe_delta") > 0)
+# 显示文字：`{best_per_cs.height}` 个案例中，有 `{_helped.height}` 个案例的最佳风控配置夏普比率高于基准
+# 显示文字：。差值介于 `{best_per_cs['sharpe_delta'].min():+.3f}` 与 `{best_per_cs['sharpe_delta'].max():+.3f}` 之间。
+#
+# 在一轮扫描中取最大值，再问这个最大值能否超过基准，几乎等同于问“扫描规模够不够大”。判断是否值得叠加风控，更应参照下一节对全部配置的统计，因为其中也包括无法事先看到这张表的研究者可能选中的配置。
 display(
     Markdown(
         f"For {_helped.height} of {best_per_cs.height} case studies the "
@@ -291,10 +296,11 @@ display(
 )
 
 # %% [markdown]
-# ## Rule Category Effectiveness
+# <a id="rule-category-effectiveness"></a>
 #
-# Group overlays by rule type and compute average Sharpe delta per category
-# across case studies.
+# ## 各类规则的有效性
+#
+# 按规则类型对风控配置分组，并跨案例计算各类规则的平均夏普比率变化。
 
 # %%
 category_stats = (
@@ -304,8 +310,7 @@ category_stats = (
         n_case_studies=pl.col("case_study").n_unique(),
         mean_sharpe_delta=pl.col("sharpe_delta").mean(),
         median_sharpe_delta=pl.col("sharpe_delta").median(),
-        # A share under a name saying percent: the table printed 0.068 where
-        # the chart beside it printed "7% positive".
+        # 字段名表示百分比，存储的却是小数比例：表中打印 0.068，而旁图标成“7% 得到改善”。
         pct_positive=(100 * (pl.col("sharpe_delta") > 0).sum() / pl.len()),
     )
     .sort("mean_sharpe_delta", descending=True)
@@ -335,11 +340,13 @@ colors = ["#2ecc71" if m > 0 else "#e74c3c" for m in means]
 bars = ax.barh(range(len(cats)), means, color=colors, height=0.65)
 ax.set_yticks(range(len(cats)))
 ax.set_yticklabels(display_cats, fontsize=11)
+# 显示文字：相对基准的平均夏普比率变化
 ax.set_xlabel("Mean Sharpe Delta vs Baseline")
+# 显示文字：风险规则类别的有效性（所有案例）
 ax.set_title("Risk Rule Category Effectiveness (Across All Case Studies)")
 ax.axvline(0, color="gray", linewidth=0.5, linestyle="--")
 
-# Widen x-limits so "X% positive" labels don't crowd the bar tips.
+# 扩大横轴范围，避免“X% 得到改善”的标签挤在条形末端。
 x_lo, x_hi = ax.get_xlim()
 ax.set_xlim(x_lo - 0.1 * (x_hi - x_lo), x_hi + 0.18 * (x_hi - x_lo))
 
@@ -356,6 +363,7 @@ for i, (bar, pct) in enumerate(zip(bars, pct_pos, strict=False)):
 
 ax.invert_yaxis()
 ax.margins(y=0.08)
+# 显示文字：各类风控规则相对基准的平均夏普变化以水平条形表示，旁边标注该类别中超过基准的配置占比。
 show_with_alt(
     fig,
     "Horizontal bars of the mean Sharpe change against baseline for each overlay "
@@ -364,13 +372,11 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## Rule Category × Case Study Heatmap
+# <a id="rule-category--case-study-heatmap"></a>
 #
-# For each combination of rule category and case study, the largest Sharpe change
-# any configuration in that cell achieved. A cell is a maximum over however many
-# configurations that combination swept, so cells backed by more configurations
-# are higher for that reason alone and the heatmap is not a like-for-like
-# comparison across cells.
+# ## 规则类别 × 案例热力图
+#
+# 对每个规则类别与案例的组合，取该格内所有配置达到的最大夏普变化。每格所扫描的配置数量不一，扫描得越多，仅凭这一点，最大值也更容易偏高。因此各格之间并非同条件对照。
 
 # %%
 heatmap_data = (
@@ -408,8 +414,11 @@ for i in range(len(hm_matrix.index)):
         color = "white" if abs(val) > vmax * 0.6 else "black"
         ax.text(j, i, f"{val:+.2f}", ha="center", va="center", fontsize=8, color=color)
 
+# 显示文字：最高夏普比率增量
 fig.colorbar(im, ax=ax, label="Best Sharpe Delta", shrink=0.8)
+# 显示文字：各规则类别在各案例中的最佳风控效果
 ax.set_title("Best Risk Overlay Effect by Rule Category × Case Study")
+# 显示文字：热力图展示每个风险规则类别在各案例中取得的最佳夏普变化。该案例没有扫描相应类别时留空。
 show_with_alt(
     fig,
     "Heatmap of the best Sharpe change achieved by each overlay category within "
@@ -417,11 +426,11 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## Drawdown Protection
+# <a id="drawdown-protection"></a>
 #
-# Compare max drawdown reduction across case studies. An overlay can reduce
-# drawdown at the cost of Sharpe or improve both, and the table below separates
-# the two rather than reporting drawdown alone.
+# ## 回撤保护
+#
+# 比较不同案例的最大回撤降幅。风控配置可能以夏普比率降低为代价减少回撤，也可能两项均改善。下表同时列出两者，以区分这些情况。
 
 # %%
 dd_improvement = (
@@ -465,7 +474,9 @@ if not dd_plot.is_empty():
     ax.barh(range(len(names)), dd_red, color=colors)
     ax.set_yticks(range(len(names)))
     ax.set_yticklabels(names, fontsize=10)
+    # 显示文字：最大回撤降幅（%）
     ax.set_xlabel("Max Drawdown Reduction (%)")
+    # 显示文字：回撤降幅与夏普比率影响
     ax.set_title("Drawdown Reduction vs Sharpe Impact")
     ax.axvline(0, color="gray", linewidth=0.5, linestyle="--")
     ax.invert_yaxis()
@@ -474,6 +485,7 @@ if not dd_plot.is_empty():
         label = f"Sharpe {sd:+.2f}"
         ax.text(dd + 0.5, i, label, va="center", fontsize=8)
 
+    # 显示文字：各案例最佳风控配置使最大回撤减少的百分比，以水平条形表示，并注明相应的夏普比率变化。
     show_with_alt(
         fig,
         "Horizontal bars of the percentage reduction in maximum drawdown achieved "
@@ -481,15 +493,15 @@ if not dd_plot.is_empty():
         "that came with it.",
     )
 else:
+    # 显示文字：没有可用的回撤改善数据
     print("No drawdown improvement data available")
 
 # %% [markdown]
-# ## Quadrant Analysis: Where Overlays Earn Their Keep
+# <a id="quadrant-analysis-where-overlays-earn-their-keep"></a>
 #
-# The quadrant analysis is the cleanest cross-cutting summary: each case
-# study is placed by its (Sharpe delta, drawdown-reduction) coordinate.
-# The win-win quadrant is the only one that justifies overlay deployment
-# without a tradeoff conversation.
+# ## 象限分析：风控规则在哪些情况下值得采用
+#
+# 象限图可简洁地跨案例汇总，分别以夏普变化和回撤降幅为两个坐标定位每个案例。只有两项同时改善的象限，才无须另作取舍即可为采用风控提供理由。
 
 # %%
 regime_rows = []
@@ -563,8 +575,11 @@ if regime_df.height >= 3:
 
     ax.axhline(0, color="gray", linewidth=0.8, linestyle="--")
     ax.axvline(0, color="gray", linewidth=0.8, linestyle="--")
+    # 显示文字：夏普比率差值（风控后 − 基准）
     ax.set_xlabel("Sharpe Delta (managed − baseline)")
+    # 显示文字：回撤降幅（%）
     ax.set_ylabel("Drawdown Reduction (%)")
+    # 显示文字：（a）风控效果象限
     ax.set_title("(a) Overlay Effectiveness Quadrants")
 
     quad_legend = [
@@ -591,11 +606,16 @@ if regime_df.height >= 3:
             color="#475569",
         )
 
+    # 显示文字：基准最大回撤（绝对值）
     ax.set_xlabel("Baseline Max Drawdown (absolute)")
+    # 显示文字：最佳风控配置的夏普比率增量
     ax.set_ylabel("Sharpe Delta from Best Overlay")
+    # 显示文字：（b）基准风险越高的策略是否从风控中获益更多？
     ax.set_title("(b) Do Overlays Help More in High-Risk Strategies?")
 
+    # 显示文字：跨数据集的风控有效性
     fig.suptitle("Cross-Dataset Overlay Effectiveness", fontsize=11, y=1.02)
+    # 显示文字：面板 a 以夏普变化和回撤降幅定位各案例，并标示四种组合对应的象限。面板 b 比较夏普变化与基准回撤深度。
     show_with_alt(
         fig,
         "Panel a: each case study placed by Sharpe change against drawdown "
@@ -603,24 +623,20 @@ if regime_df.height >= 3:
         "Sharpe change against the depth of the baseline drawdown.",
     )
 else:
+    # 显示文字：数据不足，无法进行以市场状态为条件的分析。
     print("Insufficient data for regime-conditional analysis.")
 
 # %% [markdown]
 #
 # %% [markdown]
-# Panel (a) places each case study by what its best overlay did to Sharpe and to
-# maximum drawdown. Four outcomes are possible and the quadrants name all four,
-# whether or not this registry has a case study in each: both improve, drawdown
-# falls at the cost of Sharpe, Sharpe rises at the cost of drawdown, or both
-# worsen. The second is the ordinary insurance trade, paid for in return.
+# 面板（a）按各案例最佳风控配置对夏普比率和最大回撤的影响作图。有四种可能，四个象限都已命名，无论当前注册表是否在每个象限都有案例：两项皆改善、牺牲夏普比率来降低回撤、增加回撤来提高夏普比率，或两项皆恶化。第二种是典型的保险取舍，保费体现为收益损失。
 #
-# Panel (b) asks whether an overlay helps more when the baseline drawdown is
-# deeper. That is the plausible mechanism - a rule that cuts losing positions has
-# more to cut - but with this many case studies the panel shows the coordinates
-# and settles nothing.
+# 面板（b）考察基准回撤越深，风控收益是否越大。机制上说得通：会削减亏损持仓的规则，可以削减的损失也更多。但案例数有限，图中只展示坐标，不能据以定论。
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
+#
+# ## 要点回顾
 
 # %% tags=["results"]
 _cat = category_stats.sort("median_sharpe_delta", descending=True)
@@ -631,6 +647,12 @@ _best = best_per_cs.sort("sharpe_delta", descending=True).row(0, named=True)
 _dd_change = (
     100 * (_best["managed_max_dd"] - _best["baseline_max_dd"]) / abs(_best["baseline_max_dd"])
 )
+# 显示文字：**`{_cat.height}` 类规则共有 `{_total_configs}` 个风控配置**，其中 `{_neg_med.height}` 类的夏普比率变化中位数为负
+# 显示文字：。典型的风控规则会降低夏普比率，因为它提前结束本可反弹的交易，也增加了换手。
+#
+# **改善比例最高的类别**：`{_top_rate['category']}`。其 `{_top_rate['n_configs']}` 个配置中，`{_top_rate['pct_positive']:.1f}`% 超过基准。各类改善率从 `{_cat['pct_positive'].min():.1f}`% 至 `{_cat['pct_positive'].max():.1f}`%，因此没有任何一类是以改善为常见结果的。
+#
+# **单项改善最大者**：`{_best['display_name']}` 使用 `{_best['overlay']}`，夏普比率从 `{_best['baseline_sharpe']:.2f}` 变为 `{_best['managed_sharpe']:.2f}`（`{_best['sharpe_delta']:+.2f}`），最大回撤从 `{_best['baseline_max_dd']:.1%}` 变为 `{_best['managed_max_dd']:.1%}`，原输出报告回撤减少 `{abs(_dd_change):.0f}`%。这只是用验证数据扫描后选出的第一名配置，可作为这一轮研究的观察记录，不能据此决定部署。
 display(
     Markdown(
         f"**Across {_total_configs} overlay configurations in "
@@ -656,37 +678,21 @@ display(
 )
 
 # %% [markdown]
-# What holds regardless of which case studies are loaded:
+# 无论载入哪些案例，以下原则都适用：
 #
-# - **An overlay is not free.** It cuts the left tail and the right tail
-#   together, and it trades more. A category whose median configuration loses
-#   Sharpe is the normal finding, not a broken sweep.
-# - **The highest-Sharpe configuration of a sweep is not the expected outcome of applying
-#   the rule.** Both are reported above, and it is the population statistic that
-#   should inform whether to use an overlay, because that is the distribution a
-#   future choice is drawn from.
-# - **Drawdown reduction and Sharpe are separate outcomes.** An overlay that cuts
-#   drawdown while costing Sharpe is buying insurance, and whether that is worth
-#   it depends on what the drawdown would have cost, which is a question about
-#   the mandate rather than about the backtest.
-# - **The default is no overlay.** The evidence needed to depart from it is a
-#   configuration that improves both metrics and continues to do so out of
-#   sample, and nothing here has been tested out of sample.
+# - **风控并非没有代价。** 它既截短左尾，也截短右尾，并带来更多交易。一个类别的中位配置损失夏普比率，是常见结果，无须因此认定扫描出了故障。
+# - **扫描中夏普最高的配置，不能代表应用规则的预期结果。** 上文同时报告最大值和全体配置统计量。是否采用风控应参照总体统计量，因为未来作出选择时，所面对的正是这一分布。
+# - **回撤降幅与夏普比率是两种不同的结果。** 降低回撤却损失夏普比率，相当于购买保险。它是否值得，取决于未投保时的回撤会造成多大代价，这是投资授权与约束的问题，回测无法单独决定。
+# - **默认方案是不额外叠加风控。** 若要偏离这个起点，需要看到一种配置能同时改善两项指标，而且在样本外仍能做到。本篇尚未做样本外检验。
 #
-# ## Known Limitations
+# <a id="known-limitations"></a>
 #
-# - Only case studies with Ch19 overlay backtests appear; a case study that ran no
-#   overlay sweep is absent rather than shown as zero. The loaded count is printed
-#   above.
-# - Every Sharpe here is a validation-fold number, and the overlay was chosen by
-#   looking at it. The improvement of a best-of-sweep configuration is inflated by
-#   the size of the sweep, and no deflation is applied.
-# - The baseline is the allocation-stage strategy, with a signal-stage fallback
-#   where no allocation baseline exists. A delta measured against a fallback
-#   baseline is not comparable with one measured against an allocation baseline.
-# - Maximum drawdown is a single realized path statistic with no interval. Two
-#   configurations differing by a few percentage points of drawdown are not
-#   distinguishable on this evidence.
+# ## 已知局限
 #
-# **Next**: [`08_recommendations`](08_recommendations.ipynb) for per-case-study
-# recommendations and a practitioner decision matrix.
+# - 仅包含具有第 19 章风控回测的案例。没有运行风控扫描的案例不列入，不能记成零。实际载入数量见上方输出。
+# - 此处每个夏普比率都来自验证折，而且挑选风控配置时已看过这些数字。扫描规模越大，最佳配置的表观改善越容易被夸大，本篇没有对这种偏差作折减。
+# - 基准通常为配置阶段的策略；若缺少该阶段，则回退到信号阶段。相对于回退基准计算的差值，不能与相对于配置阶段基准的差值直接比较。
+# - 最大回撤是沿单条已实现路径计算的统计量，没有区间估计。若两项配置的回撤仅相差几个百分点，本篇证据不足以可靠地区分二者。
+#
+# **下一篇**：[`08_recommendations`](08_recommendations.ipynb) 给出各案例的
+# 建议，以及供实务使用的决策矩阵。

@@ -160,6 +160,16 @@ display(
 #     impact_cost: float          # Market impact cost
 #     participation_rate: float   # Actual % of volume used
 # ```
+#
+# <!-- ml4t-zh-fence:2a69e8f0147f9ce8 -->
+# **代码注释（中文对照）**
+#
+# - 第 3 行：当前行情柱可成交的股数
+# - 第 4 行：排队递延至下一根行情柱的股数
+# - 第 5 行：价格（可能包含冲击）
+# - 第 6 行：市场冲击成本
+# - 第 7 行：实际占用的市场成交量百分比
+# <!-- /ml4t-zh-fence -->
 
 # %%
 # 演示在 10% 参与率上限下的不同执行情景。

@@ -1,3 +1,17 @@
+# 中文说明
+# AlgoSeek CSV 转 Parquet 转换器的测试。
+#
+# AlgoSeek 以 CSV 格式发布本书使用的两个数据集，而
+# ``data/equities/loader.py`` 中的每个加载器读取的都是 Parquet。从读者下载数据到笔记本能正常运行，
+# 中间只经过 ``algoseek_convert.py`` 这一步，因此转换器必须严格遵守
+# *模式约定*：加载器从转换结果中选取的列，其列名、顺序和数据类型
+# 都必须准确无误。即使转换器能运行，只要改了一个列名，
+# 问题也要到很久以后运行笔记本时才会暴露，而报错既不提转换器，也不说明列名被改过。
+#
+# 这套映射是用真实归档确定的：将 2020-03 的数据转换后，
+# 与 AlgoSeek 在四月交付的数据对比，全部 62 列、所有数据类型，
+# 以及交付数据各行中的每个值都吻合。这些测试用测试夹具固定了这一预期结果，
+# 以防后续修改在不知不觉中破坏它。
 """Tests for the AlgoSeek CSV to parquet converter.
 
 AlgoSeek publishes both of its book datasets as CSV; every loader in
@@ -45,11 +59,11 @@ def convert():
 
 
 # --------------------------------------------------------------------------------
-# Fixtures shaped like the real archives
+# 与真实归档结构一致的测试夹具
 # --------------------------------------------------------------------------------
 
-# Columns AlgoSeek ships that the loaders do not read. Interleaved with the kept
-# ones in the real file, which is why the converter selects by name.
+# AlgoSeek 交付的数据中，加载器不读取这些列。在实际文件中，它们与要保留的列
+# 交错排列，因此转换器按列名选取。
 _DROPPED = [
     "SecId",
     "TotalVolumeWeightPrice",
@@ -62,6 +76,8 @@ _DROPPED = [
 
 
 def _nasdaq100_csv(convert, symbol: str = "AAPL", day: str = "20200313") -> bytes:
+    # 中文说明
+    # 单个证券代码一天的数据，待丢弃的列穿插其中，空值以空白字段表示。
     """One symbol-day, with the dropped columns interleaved and blanks for nulls."""
     kept = list(convert.NASDAQ100_COLUMNS)
     header = kept[:5] + _DROPPED[:3] + kept[5:] + _DROPPED[3:]
@@ -94,6 +110,11 @@ def _nasdaq100_csv(convert, symbol: str = "AAPL", day: str = "20200313") -> byte
 
 
 def _options_csv(convert, symbol: str = "AAPL", day: str = "20200313") -> bytes:
+    # 中文说明
+    # 单个标的一天的期权链数据，按 AlgoSeek 的列顺序排列。
+    #
+    # 实际文件中的时间列穿插在价格列之间，因此转换器不能指望
+    # read_csv 保留下来的列顺序可以直接使用。
     """One symbol-day of chain, in AlgoSeek's column order.
 
     The time columns sit between the price columns in the real file, which is why
@@ -153,11 +174,11 @@ def _options_csv(convert, symbol: str = "AAPL", day: str = "20200313") -> bytes:
 
 
 # --------------------------------------------------------------------------------
-# The schema contract
+# 模式约定
 # --------------------------------------------------------------------------------
 
-# What load_nasdaq100_bars() projects out of the result, in order. Any drift here
-# is a reader whose notebook fails on a missing column.
+# 以下按顺序列出 load_nasdaq100_bars() 从转换结果中选取的列。一旦偏离这项约定，
+# 读者的笔记本就会因缺列而运行失败。
 NASDAQ100_EXPECTED = [
     "date",
     "symbol",
@@ -223,7 +244,7 @@ NASDAQ100_EXPECTED = [
     "timestamp",
 ]
 
-# The option-chain schema, in the order the sp500_options case study reads.
+# 期权链的数据模式，按 sp500_options 案例研究读取各列的顺序排列。
 SP500_OPTIONS_EXPECTED = [
     "date",
     "symbol",
@@ -259,13 +280,15 @@ def test_nasdaq100_dtypes(convert):
     assert schema["date"] == pl.Date
     assert schema["timestamp"] == pl.Datetime("us")
     assert schema["symbol"] == pl.String
-    # Nanosecond time-of-day text no datetime type round-trips.
+    # 日内时刻以纳秒精度的文本表示，任何日期时间类型都无法在往返转换后原样还原这段文本。
     assert schema["open_bar_time"] == pl.String
     assert schema["first_trade_price"] == pl.Float64
     assert schema["volume"] == pl.Int64
 
 
 def test_nasdaq100_timestamp_is_the_bar_open(convert):
+    # 中文说明
+    # 加载器用这个时间戳筛选常规交易时段，因此它必须对应分钟线标签所标示的那一分钟。
     """The loader filters regular hours on this, so it has to be the label minute."""
     df = convert.parse_nasdaq100_csv(_nasdaq100_csv(convert))
     assert df["timestamp"].to_list() == [
@@ -276,6 +299,9 @@ def test_nasdaq100_timestamp_is_the_bar_open(convert):
 
 
 def test_nasdaq100_blank_fields_become_null(convert):
+    # 中文说明
+    # AlgoSeek 会将字段留空，而非填零。这个区别很重要：
+    # 没有撤单时，cancel_size 为空值，而不是 0。
     """AlgoSeek leaves a field empty rather than writing a zero, and the difference
     matters: cancel_size is null when nothing was cancelled, not 0."""
     df = convert.parse_nasdaq100_csv(_nasdaq100_csv(convert))
@@ -284,6 +310,10 @@ def test_nasdaq100_blank_fields_become_null(convert):
 
 
 def test_nasdaq100_maps_the_columns_that_are_easy_to_confuse(convert):
+    # 中文说明
+    # TradeAtBid 与 TradeAtBidCount、Volume 与 TotalVolume、VolumeWeightPrice 与
+    # TotalVolumeWeightPrice：每对列的名称只差一个词缀，数值却相差一个
+    # 数量级，而且选错列也不会报错。
     """TradeAtBid vs TradeAtBidCount, Volume vs TotalVolume, VolumeWeightPrice vs
     TotalVolumeWeightPrice: each pair differs by a suffix and by an order of
     magnitude, and picking the wrong one is silent."""
@@ -297,6 +327,9 @@ def test_nasdaq100_maps_the_columns_that_are_easy_to_confuse(convert):
 
 
 def test_sp500_options_schema_and_order(convert):
+    # 中文说明
+    # read_csv 保留文件中的列顺序，其中 mid 排在 ask 之前。交付数据中的顺序是
+    # bid、ask、mid_price，而案例研究有些地方按位置读取列。
     """read_csv keeps the file's order, which puts mid before ask. The delivery has
     bid, ask, mid_price, and the case study reads positionally in places."""
     df = convert.parse_sp500_options_csv(_options_csv(convert))
@@ -314,11 +347,13 @@ def test_sp500_options_dates_are_parsed(convert):
 
 
 # --------------------------------------------------------------------------------
-# Finding the days in either archive shape
+# 在两种归档结构中查找各日数据
 # --------------------------------------------------------------------------------
 
 
 def test_day_source_reads_the_nested_day_zips(convert, tmp_path):
+    # 中文说明
+    # NASDAQ-100 归档是一个 ZIP 压缩包，内含按日划分的 ZIP 包，每个日包中是按证券代码划分的 CSV 文件。
     """The NASDAQ-100 archive is a zip of per-day zips of per-symbol CSVs."""
     inner = io.BytesIO()
     with zipfile.ZipFile(inner, "w") as z:
@@ -334,12 +369,14 @@ def test_day_source_reads_the_nested_day_zips(convert, tmp_path):
 
 
 def test_day_source_reads_an_extracted_options_tree(convert, tmp_path):
+    # 中文说明
+    # 即使读者先解压这个含 1.27M 个条目的归档，转换也能正常运行。
     """A reader who unpacks the 1.27M-member archive first still gets a working run."""
     day_dir = tmp_path / "2020" / "20200313"
     day_dir.mkdir(parents=True)
     for symbol in ("AAPL", "MSFT"):
         (day_dir / f"{symbol}.csv.gz").write_bytes(gzip.compress(_options_csv(convert)))
-    # macOS zips carry a shadow tree of resource forks that is not data.
+    # macOS 的 ZIP 包中附带一棵存放资源分支的影子目录树，其中的内容不属于数据。
     shadow = tmp_path / "__MACOSX" / "2020" / "20200313"
     shadow.mkdir(parents=True)
     (shadow / "AAPL.csv.gz").write_bytes(b"not data")
@@ -352,6 +389,13 @@ def test_day_source_reads_an_extracted_options_tree(convert, tmp_path):
 
 
 def test_day_source_reads_the_options_archive_as_algoseek_serves_it(convert, tmp_path):
+    # 中文说明
+    # 发布的期权 ZIP 包曾在 macOS 上重新打包，导致所有读取程序都无法正常工作。
+    #
+    # 包内的所有内容都放在同一个顶层文件夹下，还包含显式的目录条目、
+    # 一棵 __MACOSX 影子目录树以及 .DS_Store 文件。程序曾把每日文件夹自身的目录条目
+    # 也当成当天的数据文件收集起来，读取时得到零字节，
+    # 触发了 polars 的 NoDataError，导致转换在处理第一天的数据时就中止了。
     """The published options zip was re-zipped on macOS, and that broke every reader.
 
     It nests everything under one top-level folder and carries explicit directory
@@ -390,6 +434,12 @@ def test_day_source_reads_the_options_archive_as_algoseek_serves_it(convert, tmp
 
 
 def test_day_source_reads_an_extracted_nasdaq_tree(convert, tmp_path):
+    # 中文说明
+    # 只解开 NASDAQ-100 归档的外层，得到的是按日划分的 *ZIP 包*，而非 CSV 文件。
+    #
+    # 外层 ZIP 包中装的是其他 ZIP 包，因此读者解开外层并将
+    # --source 指向解压结果时，得到的是 ``2020/20200313.zip`` 这样的目录结构。用通配符查找 CSV 文件
+    # 会一无所获，以前程序因此会报告数据源为空。
     """Extracting the NASDAQ-100 archive one level gives day *zips*, not CSVs.
 
     Its outer archive is a zip of zips, so a reader who unpacks it and points
@@ -430,6 +480,14 @@ def test_day_source_rejects_a_source_that_is_neither(convert, tmp_path):
 
 
 def test_the_documented_workflow_works_with_an_external_data_root(convert, tmp_path, monkeypatch):
+    # 中文说明
+    # 将 ML4T_DATA_PATH 指向仓库外部，先转换，再构建。
+    #
+    # 转换器一直遵循配置的数据根目录，但三个构建脚本都以自身所在目录为基准解析
+    # 输入和输出路径。因此，使用外部根目录时，它们会到没有写入数据的位置查找输入，
+    # 又把输出留在加载器都不会读取的位置。
+    # 此测试先执行转换，再执行构建，并断言两个步骤的输出都位于
+    # 配置的根目录下。
     """Convert, then build, with ML4T_DATA_PATH outside the repository.
 
     The converter always honored the data root; the three build scripts resolved
@@ -464,12 +522,12 @@ def test_the_documented_workflow_works_with_an_external_data_root(convert, tmp_p
 
     built = data_root / "equities" / "market" / "sp500" / "options_eda" / "year=2020.parquet"
     assert built.is_file(), "the build script must read and write under the same root"
-    # Both fixture symbols are in EDA_SYMBOLS, so both rows survive the filter.
+    # 测试夹具中的两个证券代码都在 EDA_SYMBOLS 中，因此筛选后两行都保留下来。
     assert sorted(pl.read_parquet(built)["symbol"].to_list()) == ["AAPL", "MSFT"]
 
 
 # --------------------------------------------------------------------------------
-# End to end
+# 端到端测试
 # --------------------------------------------------------------------------------
 
 
@@ -486,7 +544,7 @@ def test_convert_writes_the_layout_the_loader_scans(convert, tmp_path):
 
     written = out / "equities" / "market" / "nasdaq100" / "minute_bars" / "year=2020"
     assert (written / "month=03.parquet").is_file()
-    # Exactly how load_nasdaq100_bars() reads it.
+    # 这正是 load_nasdaq100_bars() 读取数据的方式。
     scanned = pl.scan_parquet(written.parent / "**/*.parquet", hive_partitioning=True).collect()
     assert scanned.height == 2
     assert scanned["year"].unique().to_list() == [2020]
@@ -517,6 +575,8 @@ def test_convert_reports_an_empty_source(convert, tmp_path):
 
 
 def _nasdaq_archive(convert, path: Path, days: list[str], symbols: list[str]) -> Path:
+    # 中文说明
+    # AlgoSeek 提供的归档结构：外层是一个 ZIP 包，里面每天一个 ZIP 包。
     """The archive as AlgoSeek serves it: an outer zip of one zip per day."""
     with zipfile.ZipFile(path, "w") as outer:
         for day in days:
@@ -542,13 +602,16 @@ def _staging_root(out: Path) -> Path:
 
 
 def test_nasdaq_month_is_ordered_by_symbol_then_timestamp(convert, tmp_path):
+    # 中文说明
+    # 整月数据按证券代码分批合并，每次处理一批，因此合并后必须保持
+    # 原先对整月数据一次排序所得的顺序。
     """The month is assembled a batch of symbols at a time, so the ordering the
     whole-month sort used to produce has to survive that."""
     days = ["20200311", "20200312", "20200313"]
-    # More symbols than one batch holds, so assembly has to span batches and the
-    # ordering claim is about the file as a whole rather than about one write_table
-    # call. Named backwards from the sorted order they must come out in, so a run that
-    # simply preserved arrival order would fail.
+    # 证券代码的数量超过一批的容量，因此必须跨批次合并。排序要求针对的是
+    # 整个文件，而非单次 write_table
+    # 调用。测试按预期输出顺序的反序列出这些代码，因此如果程序只是保留输入顺序，
+    # 测试就会失败。
     n_symbols = convert._SYMBOL_BATCH * 2 + 3
     symbols = [f"SYM{i:02d}" for i in range(n_symbols)][::-1]
     archive = _nasdaq_archive(convert, tmp_path / "n.zip", days, symbols)
@@ -557,8 +620,8 @@ def test_nasdaq_month_is_ordered_by_symbol_then_timestamp(convert, tmp_path):
 
     df = pl.read_parquet(_month_path(out))
     assert df.equals(df.sort("symbol", "timestamp")), "not ordered by (symbol, timestamp)"
-    # Every symbol survives, contiguously and in sorted order: a batch dropped or
-    # written twice shows up here, and so does a symbol split across two batches.
+    # 每个证券代码都应保留，各代码按序排列，同一代码的记录连续存放。漏写或重复写入
+    # 一批数据，或者把同一代码拆到两个批次中，都会在这里显现出来。
     assert df["symbol"].unique(maintain_order=True).to_list() == sorted(symbols)
     per_symbol = df.height // n_symbols
     assert df.height == per_symbol * n_symbols
@@ -567,6 +630,9 @@ def test_nasdaq_month_is_ordered_by_symbol_then_timestamp(convert, tmp_path):
 
 
 def test_nasdaq_interrupted_month_resumes_from_the_days_it_staged(convert, tmp_path, monkeypatch):
+    # 中文说明
+    # 以前，进程一旦被终止，整月的进度就会丢失，只能从头再来。因此，如果内存容不下
+    # 整月数据，无论重试多少次，都处理不完一个月。
     """A killed run used to lose the whole month and restart it, so a run that could not
     hold a month could never finish one however often it was retried."""
     days = ["20200311", "20200312", "20200313"]
@@ -604,6 +670,9 @@ def test_nasdaq_interrupted_month_resumes_from_the_days_it_staged(convert, tmp_p
 
 
 def test_staged_days_are_not_visible_to_the_loader(convert, tmp_path, monkeypatch):
+    # 中文说明
+    # load_nasdaq100_bars() 在 hive_partitioning=True 时扫描 minute_bars/**/*.parquet，
+    # 因此，如果暂存目录留在该目录下，其中的文件就会被当作数据读入。
     """load_nasdaq100_bars() scans minute_bars/**/*.parquet with hive_partitioning=True,
     so a staging directory left inside it would be read back as data."""
     archive = _nasdaq_archive(convert, tmp_path / "n.zip", ["20200311", "20200312"], ["AAPL"])
@@ -622,13 +691,16 @@ def test_staged_days_are_not_visible_to_the_loader(convert, tmp_path, monkeypatc
 
 
 def test_a_skipped_month_clears_staging_a_kill_left_behind(convert, tmp_path):
+    # 中文说明
+    # 如果进程在发布整月数据之后、删除暂存数据之前被终止，就会留下再也得不到清理的每日文件：
+    # 整月文件已存在，以后每次运行都会跳过这个月。
     """A kill between publishing the month and deleting its staging leaves days that
     nothing would ever collect: the month exists, so every later run skips it."""
     archive = _nasdaq_archive(convert, tmp_path / "n.zip", ["20200311", "20200312"], ["AAPL"])
     out = tmp_path / "data"
     assert convert.convert_nasdaq100(archive, out, workers=1, force=False) == 0
 
-    # Re-create what the interrupted cleanup would have left.
+    # 重现清理中断后会留下的文件和目录。
     orphan = _staging_root(out) / "202003"
     orphan.mkdir(parents=True)
     (orphan / "20200311.parquet").write_bytes(b"stale")

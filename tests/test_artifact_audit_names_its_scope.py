@@ -1,3 +1,12 @@
+# 中文说明
+# 审计必须说明遍历了哪棵目录树，并拒绝遍历错误的目录树。
+#
+# 这个审计程序有一个尚未提交的版本，曾报告 144 次拟合所用的 `crypto_perps_funding/financial` 缺失，
+# 而文件一直位于规范路径，哈希值与登记值一致，两个月来未曾改动。
+# 案例研究的 `features/` 是指向产物根目录下相应目录的符号链接。如果审计不解析该链接，
+# 或者在缺少该链接的位置运行，就会拿注册表与拟合过程从未读取过的目录树作比较。
+# 这些测试固定了防止这种误报的两项行为：根据显式指定的根目录解析链接，
+# 并确保局部审计的结果不会被误读为全面审计未发现问题。
 """The audit must say which tree it walked, and refuse to walk the wrong one.
 
 An uncommitted version of this audit reported `crypto_perps_funding/financial` missing for
@@ -30,6 +39,9 @@ _spec.loader.exec_module(audit_module)
 
 
 def write_parquet_like(path: Path, payload: bytes) -> str:
+    # 中文说明
+    # 供审计程序计算哈希值的文件。其字节内容不必符合 Parquet 格式，只有文件后缀和
+    # 哈希值才重要。使用真正的 Parquet 文件，测到的就会是 Polars，而非审计程序。
     """A file the audit will hash. Its bytes need not be parquet; only the suffix and the
     hash matter, and using real parquet would test polars rather than the audit."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -72,6 +84,8 @@ class TestRegisteredArtifacts:
 
 
 class TestScope:
+    # 中文说明
+    # 导致误报的故障，以及防止误报的检查。
     """The failure that produced the false alarm, and the guard against it."""
 
     @pytest.fixture
@@ -95,6 +109,8 @@ class TestScope:
         assert str((artifacts / "cs" / "features").resolve()) in " ".join(scope)
 
     def test_a_directory_outside_the_declared_root_is_a_hard_error(self, tmp_path, monkeypatch):
+        # 中文说明
+        # 审计范围选错的具体情形：检出目录里有自己的 features 目录，而非符号链接。
         """The exact mis-scope: the checkout holds its OWN features dir, not a link."""
         elsewhere = tmp_path / "throwaway"
         (elsewhere / "cs" / "features").mkdir(parents=True)
@@ -147,6 +163,8 @@ class TestPartialScopeCannotReadAsClean:
         assert "NOT AUDITED" in capsys.readouterr().out
 
     def test_main_exits_2_when_the_scope_was_partial(self, tmp_path, monkeypatch, capsys):
+        # 中文说明
+        # 审计范围不完整时，即便缺失数为 0，也绝不能以状态码 0 退出。缺陷就在这里。
         """0 missing over an incomplete scope must NOT exit 0: that is the whole defect."""
         artifacts = tmp_path / "artifacts"
         checkout = tmp_path / "checkout"
@@ -161,6 +179,16 @@ class TestPartialScopeCannotReadAsClean:
 
 
 class TestAnAbsentDirectoryIsNotACleanScope:
+    # 中文说明
+    # 另一种情形没有得到明确提示，正因如此，错误的结论才显得可信。
+    #
+    # 遇到未经审计的*案例研究*时，审计程序会打印 PARTIAL 并列出案例名称。如果已审计的案例中缺少产物
+    # *目录*，程序却只在审计范围说明的中间打印一行 ABSENT，不为该目录计算任何文件的哈希值，
+    # 随后就把该案例中的每次拟合都计为引用了缺失产物，
+    # 最后只给出一个总数，并以状态码 1 退出。2026-09-14 在一份检出副本上实测，
+    # 其中的 `us_equities_panel` 有 `run_log`，却没有 `features/`。程序报告 393 次拟合引用的产物缺失，
+    # 但它列出的 `financial.parquet` 就在磁盘上，文件大小恰好等于
+    # MISSING 行中给出的 4,478,156,899 字节。
     """The half that was silent, and is the reason a wrong answer looked authoritative.
 
     An unaudited *case study* printed PARTIAL and named itself. An absent artifact
@@ -178,8 +206,8 @@ class TestAnAbsentDirectoryIsNotACleanScope:
         checkout = tmp_path / "checkout"
         (artifacts / "cs" / "labels").mkdir(parents=True)
         (checkout / "cs").mkdir(parents=True)
-        # labels/ is linked; features/ is not there at all, which is the normal state of a
-        # worktree whose gitignored symlinks were never created.
+        # labels/ 有符号链接，features/ 则完全不存在。如果工作树中被 Git 忽略的符号链接从未创建，
+        # 通常就会是这种状态。
         (checkout / "cs" / "labels").symlink_to(artifacts / "cs" / "labels")
         make_registry(
             checkout / "cs" / "run_log" / "registry.db",
@@ -203,5 +231,5 @@ class TestAnAbsentDirectoryIsNotACleanScope:
         out = capsys.readouterr().out
         assert "PARTIAL" in out
         assert "cs/features" in out
-        # The whole point: no number that could be read as the answer.
+        # 要验证的正是这一点：不能输出任何可能被当作最终结果的数字。
         assert "fits name an artifact that is not on disk" not in out

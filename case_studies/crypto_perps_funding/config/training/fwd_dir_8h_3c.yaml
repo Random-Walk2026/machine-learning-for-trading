@@ -1,6 +1,5 @@
-# Model configurations for fwd_dir_8h_3c (classification)
-# Each entry references a preset in case_studies/config/{model_type}/.
-# Comment out lines to skip configs; add new preset names to extend.
+# fwd_dir_8h_3c 的模型配置（分类）。每个条目都引用 case_studies/config/{model_type}/ 下的一项预设。
+# 注释掉相应行即可跳过配置；添加新的预设名称即可扩充配置列表。
 
 linear:
 - logistic_none
@@ -29,10 +28,5 @@ tabular_dl:
 - tabm_s
 - tabm_m
 - tabm_l
-# No `causal_dml`. The DML nuisance models are regressors - `case_studies/utils/causal.py`
-# builds both as `HistGradientBoostingRegressor` - and there is no classification branch, so
-# running a declared causal menu on this label fits a regressor to a class target and banks the
-# result as a canonical causal estimate. Declaring it here was the whole of the trap
-# that put causal_dml on classification labels: nothing runs it today, and the next reader comparing the config count
-# against the production count sees a missing causal result and extends the notebook to cover it.
-# The return labels keep theirs; a continuous target is what DML as implemented estimates.
+# 不配置 `causal_dml`。DML 的两个辅助模型都是回归器，`case_studies/utils/causal.py` 将两者都构建为 `HistGradientBoostingRegressor`，且没有分类分支。因此，在这个标签上运行配置中列出的因果估计方法，会用回归器拟合类别目标，并将结果保存为标准的因果估计值。让 causal_dml 被用于分类标签的陷阱，就在于这里的这项声明：目前没有任何流程运行它，但下一位读者在核对配置项数量与生产结果数量时，会发现少了一项因果估计结果，进而扩展笔记本来补上它。
+# 收益率标签仍保留各自的因果估计配置，因为当前的 DML 实现估计的是连续目标。

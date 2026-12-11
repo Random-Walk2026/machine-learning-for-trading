@@ -1,51 +1,26 @@
-# ML4T 3rd Edition - Weekly External Workflow (Tier 2)
+# ML4T 第 3 版 - 每周外部依赖工作流（第 2 层）
 #
-# Runs notebooks tagged `tier: weekly` in tests/overrides.yaml - these have
-# external dependencies (IB Gateway, OKX, chromadb, real LLM APIs, real HTTP)
-# that aren't available in the per-commit Tier 1 workflow.
+# 运行 tests/overrides.yaml 中标记为 `tier: weekly` 的笔记本。这些笔记本需要外部依赖（IB Gateway、OKX、chromadb、真实的 LLM API 和真实的 HTTP 请求），而每次提交时运行的第 1 层工作流不具备这些条件。
 #
-# Routing: ML4T_TEST_TIER=weekly env var → conftest tier-skip allows weekly NBs
-# to run (per-commit run skips them automatically with the inverse rule).
+# 路由规则：设置环境变量 ML4T_TEST_TIER=weekly → conftest 的分层跳过规则允许每周笔记本运行（每次提交时则按相反规则自动跳过这些笔记本）。
 #
-# Today most still skip via existing `skip: true` because the underlying
-# infrastructure (IB Gateway, OKX, etc.) isn't provisioned yet. The job's
-# purpose is to exercise the routing/flake-retry/issue-opening plumbing so
-# that when fixtures land (Steps 4-9 of the test-infra coverage plan) the
-# weekly job auto-picks them up with no workflow change.
+# 目前，底层基础设施（IB Gateway、OKX 等）尚未部署，因此大多数笔记本仍按现有的 `skip: true` 设置跳过。此作业旨在检验路由、偶发失败重试和创建议题的机制。这样，测试夹具就位后（测试基础设施覆盖计划的步骤 4-9），每周作业就会自动使用它们，无需修改工作流。
 #
-# Failure handling: each job hands its JUnit report to
-# .github/scripts/weekly_issues.py, which files, reopens and CLOSES one issue per
-# failing notebook or source, keyed on the id in the title. A notebook that
-# executes and passes closes its issue, so an open `weekly-flake` issue always
-# means a standing failure rather than a fixed one nobody retired. A skip is not
-# a pass, a missing report is not a pass, and an unreadable issue list is not a
-# pass: none of them closes anything and the last two fail the step.
+# 失败处理：每个作业都将 JUnit 报告交给 .github/scripts/weekly_issues.py。脚本以标题中的 ID 为键，为每个测试失败的笔记本或数据源维护一个议题，按需创建、重新打开或关闭。笔记本实际运行并通过后，脚本就会关闭对应议题，因此打开的 `weekly-flake` 议题始终表示故障仍然存在，不会出现故障已修复却无人关闭议题的情况。跳过测试、报告缺失或议题列表无法读取，都不算通过。三种情况都不会关闭任何议题，后两种还会使该步骤失败。
 #
-# Retries are bounded and per notebook: `reruns: N` in tests/overrides.yaml,
-# applied by tests/conftest.py as a `flaky` marker with a 30-second delay.
-# 22_rag_financial_research/02_domain_embeddings_comparison carries `reruns: 2`,
-# so at most three attempts.
+# 每个笔记本的重试次数都有上限：在 tests/overrides.yaml 中配置 `reruns: N`，tests/conftest.py 会据此添加 `flaky` 标记，重试前等待 30 秒。
+# 22_rag_financial_research/02_domain_embeddings_comparison 配置了 `reruns: 2`，因此最多尝试三次。
 #
-# Checkpoint downloads are cached on the pinned revisions in
-# .github/weekly-hf-models.yaml, never on a schedule. The cache is restored and saved
-# by the notebook job on Monday and touched by a restore-only job on Wednesday and
-# Friday, because GitHub removes an entry nobody has accessed in over seven days and a
-# Monday-only workflow sits exactly on that boundary.
+# 下载的检查点按 .github/weekly-hf-models.yaml 中锁定的版本缓存，从不按调度周期划分缓存。周一由笔记本作业恢复并保存缓存，周三和周五则由只执行恢复的作业访问缓存。GitHub 会删除超过七天无人访问的条目，而仅在周一运行的工作流恰好处在这个期限的边界上。
 
 name: Weekly External
 
 on:
   schedule:
-    # Monday runs the notebooks. Wednesday and Friday only restore the checkpoint
-    # cache, so its last-accessed date never reaches seven days. GitHub's documented
-    # policy removes "cache entries that have not been accessed in over 7 days", and a
-    # weekly workflow plus the scheduler's own delay lands on or past that; a single
-    # missed week was enough to throw the 1.659 GB away and pay for it again. With
-    # three days a week, dropping any one scheduled run still leaves a maximum gap of
-    # five days. tests/test_weekly_cache_contract.py computes that from these crons.
-    - cron: '0 6 * * 1'   # Monday 06:00 UTC - notebooks, and the cache save
-    - cron: '0 6 * * 3'   # Wednesday 06:00 UTC - restore only
-    - cron: '0 6 * * 5'   # Friday 06:00 UTC - restore only
+    # 周一运行笔记本。周三和周五只恢复检查点缓存，使两次访问的间隔始终短于七天。GitHub 文档规定删除“超过 7 天未被访问的缓存条目”。每周才运行一次，再加上调度器自身的延迟，访问间隔就会达到或超过这个期限。只要漏跑一周，就足以丢掉这 1.659 GB 的缓存，再次付出下载成本。每周安排三天运行，即使漏掉其中任意一次，间隔最长也只有五天。tests/test_weekly_cache_contract.py 根据这些 cron 表达式计算这一间隔。
+    - cron: '0 6 * * 1'   # 周一 06:00 UTC - 运行笔记本并保存缓存
+    - cron: '0 6 * * 3'   # 周三 06:00 UTC - 仅恢复缓存
+    - cron: '0 6 * * 5'   # 周五 06:00 UTC - 仅恢复缓存
   workflow_dispatch:
     inputs:
       mode:
@@ -68,7 +43,7 @@ env:
 jobs:
   weekly-chapters:
     name: weekly-chapters
-    # Only Monday's schedule runs the notebooks; the midweek crons exist for the cache.
+    # 只有周一的定时任务运行笔记本，周中的定时任务仅用于维护缓存。
     if: >-
       github.event.schedule == '0 6 * * 1'
       || (github.event_name == 'workflow_dispatch' && inputs.mode != 'touch')
@@ -80,18 +55,15 @@ jobs:
       contents: read
       issues: write
     env:
-      # Under the job container `~` is /root, which actions/cache can save but which
-      # nothing else in this file names. A path under the bind-mounted workspace is the
-      # one both the container and the cache action agree on.
+      # 在作业容器内，`~` 指向 /root。actions/cache 可以保存这个目录，但本文件的其他地方都没有引用它。容器和缓存操作都能识别绑定挂载的工作区下的同一路径。
       HF_HOME: ${{ github.workspace }}/.hf-cache
-      # HF_HUB_CACHE is set explicitly, not left to default from HF_HOME, because
-      # 05_10k_rag_assistant reads `os.environ["HF_HUB_CACHE"]` itself and passes it to
-      # HuggingFaceEmbedding as `cache_folder`. Unset, that notebook caches somewhere
-      # this job does not save.
+      # 这里显式设置 HF_HUB_CACHE，不采用从 HF_HOME 推导出的默认值，因为 05_10k_rag_assistant 会自行读取 `os.environ["HF_HUB_CACHE"]`，并将其作为 `cache_folder` 传给 HuggingFaceEmbedding。如果不设置，该笔记本会将缓存写到此作业不会保存的位置。
       HF_HUB_CACHE: ${{ github.workspace }}/.hf-cache/hub
       HF_HUB_DISABLE_TELEMETRY: "1"
     steps:
       - name: Install git
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：以前，apt 镜像站一旦出现短暂故障，整个作业就会失败。
         run: |
           # A transient apt mirror failure used to kill the whole job.
           for attempt in 1 2 3; do
@@ -114,6 +86,8 @@ jobs:
           lfs: false
 
       - name: Record the fixture this job read
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：这里用 tee 同时写入摘要和日志。读者看的是摘要，而日志既方便用 grep 检索这条记录， 也能让人看出命令是否执行失败。若只做重定向，把某个步骤的全部输出写到 任何 API 都无法访问的位置，就无从核查该步骤。
         run: |
           # tee, not a plain redirect: the summary is where a reader looks, and the log is
           # where this is greppable and where a broken command would be visible at all. A
@@ -121,56 +95,23 @@ jobs:
           printf '%s\n' "test-data $(git -C test-data rev-parse HEAD)" \
             "$(git -C test-data log -1 --format='%cs %s')" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # Chapter 22 pulls its embedding checkpoints at run time, and this job set no
-      # cache directory and cached nothing, so every Monday re-downloaded them inside a
-      # fresh container. 02_domain_embeddings_comparison pulls BAAI/bge-large-en-v1.5,
-      # about 1.3 GB, and it is the only weekly notebook that fails: in run 37320316180
-      # it raised "couldn't connect to huggingface.co" at cell 27 while
-      # 03_hybrid_retrieval (31 s) and 05_10k_rag_assistant (48 s) pulled their ~90 MB
-      # models and passed in the same job. That is a throttled shared-IP runner losing a
-      # long transfer, not an unreachable host, which is why passing HF_TOKEN on
-      # 2026-09-12 did not help.
+      # 第 22 章在运行时下载嵌入模型的检查点。此前，此作业没有设置缓存目录，也没有缓存任何内容，因此每周一都要在新容器中重新下载。02_domain_embeddings_comparison 会下载约 1.3 GB 的 BAAI/bge-large-en-v1.5，也是唯一运行失败的每周笔记本。在第 37320316180 次运行中，它在第 27 个单元格报错“无法连接到 huggingface.co”，而同一作业中的 03_hybrid_retrieval（31 s）和 05_10k_rag_assistant（48 s）都下载了各自约 ~90 MB 的模型并通过了测试。原因是共享 IP 的运行器受到限流，耗时较长的传输中断，并非目标主机不可达。因此，2026-09-12 传入 HF_TOKEN 也没有解决问题。
       #
-      # The key is a digest of the pinned revisions in .github/weekly-hf-models.yaml,
-      # with no date in it, so a warm cache stays warm until a pin moves. A weekly
-      # bucket would throw ~1.6 GB away every Monday and pay for it again, which is the
-      # cost this exists to remove. The manifest cannot drift from the notebooks
-      # quietly: tests/test_weekly_hf_manifest.py reads the pins out of the notebook
-      # sources and fails when they disagree.
+      # 缓存键是根据 .github/weekly-hf-models.yaml 中锁定的版本计算出的摘要，不含日期，因此只要锁定的版本不变，已有缓存就能继续命中。如果按周划分缓存，每周一都会丢弃 ~1.6 GB 的数据，再次付出下载成本，而这正是此设计要消除的开销。清单与笔记本之间的版本差异不会悄然出现：tests/test_weekly_hf_manifest.py 会从笔记本源码中读取锁定的版本，一旦与清单不符，测试就会失败。
       #
-      # The prefetch is restricted to the files the loaders open, and that restriction
-      # is what makes the cache affordable. Unrestricted, these four repositories are
-      # 6.287 GB: each ships the same weights as safetensors, as pytorch_model.bin and
-      # as a stack of ONNX and OpenVINO variants. The selection is 1.659 GB. Measured
-      # 2026-10-09 against the Hub's file metadata at the four pinned revisions.
+      # 预取范围仅限于加载器会打开的文件，这才使缓存开销保持在可接受范围内。如果不加限制，这四个仓库合计 6.287 GB，因为每个仓库都以 safetensors、pytorch_model.bin 以及多种 ONNX 和 OpenVINO 变体提供同一套权重。选中的文件合计 1.659 GB。这些数值是 2026-10-09 根据 Hub 上四个锁定版本的文件元数据测得的。
       #
-      # Budget, measured the same day with `gh api .../actions/cache/usage`:
-      # 2,654,779,421 bytes across 7 entries, which is 2.655 GB decimal and 2.473 GiB,
-      # against a documented 10 GB limit. The largest single entry is hf-ch11-12 at
-      # 814,967,790 bytes. Adding the 1.659 GB selection under one key rather than one
-      # per week lands near 4.3 GB. The unrestricted 6.287 GB would have reached about
-      # 8.94 GB, under the limit rather than over it: the reason to select files is the
-      # three or four redundant copies of the same weights, not a breached cap.
-      # Headroom is thinner than it looks because test.yml's hf-ch* keys carry an ISO
-      # week, so last week's copies sit beside this week's until they age out.
-      # Over the limit GitHub evicts least-recently-used, and that eviction is silent;
-      # nothing here can make a cache survive storage pressure.
+      # 同日使用 `gh api .../actions/cache/usage` 测得的缓存空间使用情况如下：
+      # 7 个条目共占 2,654,779,421 字节，即十进制的 2.655 GB，折合 2.473 GiB，文档规定的上限为 10 GB。最大的单个条目是 hf-ch11-12，占 814,967,790 字节。将选中的 1.659 GB 文件保存在同一个键下，而不每周新建一个键，总用量约为 4.3 GB。即使不加筛选，缓存全部 6.287 GB，总用量也只会达到约 8.94 GB，仍低于上限。筛选文件是为了避免保留同一套权重的三四份冗余副本，并非因为已经超限。
+      # 实际可用空间比看上去少，因为 test.yml 的 hf-ch* 键包含 ISO 周次，上周的副本在到期清除前会与本周的副本同时占用空间。
+      # 一旦超出上限，GitHub 会淘汰最久未访问的条目，而且不会发出通知。这里的措施都无法保证缓存在存储空间紧张时得以保留。
       - name: HuggingFace cache key
         id: hfkey
         run: |
           echo "key=$(python .github/scripts/hf_prefetch.py key)" >> "$GITHUB_OUTPUT"
 
-      # Restore and save are separate actions deliberately. actions/cache declares
-      # `post-if: success()`, so its save runs only when the job succeeded: on a red
-      # weekly run - which is the state this branch exists to fix - a cold cache was
-      # populated by the prefetch below and then thrown away, and the next run paid for
-      # the 1.659 GB again. actions/cache/save placed straight after the prefetch
-      # persists it before a notebook can fail.
-      # The path is relative and literal on purpose. actions/cache hashes the `path`
-      # input into the cache version, and an entry is addressed by key AND version, so
-      # `${{ github.workspace }}` here would have keyed this on /__w/... inside the
-      # container while a host-based touch job keyed on /home/runner/work/... and
-      # missed every time. A relative path is the same string in both.
+      # 这里有意将恢复和保存拆成两个独立操作。actions/cache 声明了 `post-if: success()`，因此只有作业成功时才会执行保存。此前，每周作业一旦失败（这正是此分支要修复的情况），下面的预取步骤刚刚填充的冷缓存就会被丢弃，下次运行还要再付出下载 1.659 GB 数据的成本。将 actions/cache/save 紧接在预取步骤之后，就能在任何笔记本有机会失败之前保存缓存。
+      # 这里有意直接写出相对路径。actions/cache 会将 `path` 输入纳入缓存版本的哈希计算，而查找条目时，键和版本必须同时匹配。因此，如果这里使用 `${{ github.workspace }}`，容器内会按 /__w/... 计算版本，而在宿主机上刷新缓存访问时间的作业会按 /home/runner/work/... 计算版本，每次都会未命中。相对路径在两处都是同一个字符串。
       - name: Restore the HuggingFace checkpoints
         id: hfcache
         uses: actions/cache/restore@v4
@@ -178,18 +119,13 @@ jobs:
           path: .hf-cache
           key: hf-weekly-${{ steps.hfkey.outputs.key }}
 
-      # Fetch the pinned revisions before pytest, so a cold cache downloads once here
-      # with a visible failure instead of inside a notebook cell, and a warm cache makes
-      # this a no-op. The notebooks pin the same revisions, so what is prefetched is
-      # what they resolve.
+      # 在运行 pytest 前获取锁定的版本：缓存为空时，只需在这里下载一次，下载失败也会直接在此步骤体现，而不会等到执行笔记本单元格时才报错。缓存已就绪时，此步骤无需执行任何下载。笔记本锁定了相同的版本，因此预取的正是它们会解析到的版本。
       - name: Prefetch the pinned checkpoints
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: python .github/scripts/hf_prefetch.py fetch
 
-      # Only on a miss: saving an existing key is a conflict, and on a hit there is
-      # nothing new to store. No `always()` and no dependence on the pytest outcome,
-      # because this step runs before pytest does.
+      # 仅在缓存未命中时保存：使用已有的键保存会引起冲突，而命中时没有新内容需要存储。此步骤先于 pytest 运行，因此无需 `always()`，也不依赖 pytest 的结果。
       - name: Save the HuggingFace checkpoints
         if: steps.hfcache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -198,6 +134,8 @@ jobs:
           key: hf-weekly-${{ steps.hfkey.outputs.key }}
 
       - name: Report the warm cache
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：否则，从这个作业的日志里看不出运行时用的是冷缓存还是热缓存， 而上一步的前提正是“缓存有效”。
         run: |
           # A cold run and a warm run are indistinguishable in this job's log
           # otherwise, and "the cache works" is the claim the step above rests on.
@@ -216,20 +154,14 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}
           TEST_FILTER_INPUT: ${{ github.event.inputs.test_filter }}
-          # NO-SPEND POLICY: only FREE providers are wired here. Billed APIs
-          # (OpenAI, OKX authenticated, Databento) are intentionally NOT passed,
-          # so any notebook needing them skips rather than incurs a charge.
+          # 零支出策略：这里只接入免费服务。特意不传入计费 API（OpenAI、需要身份验证的 OKX API、Databento）的凭据，因此需要这些 API 的笔记本会跳过，不会产生费用。
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           EDGAR_IDENTITY: ${{ secrets.EDGAR_IDENTITY }}
-          # A HuggingFace token is free and buys a per-account rate limit instead of
-          # the per-IP one a shared runner pool exhausts, so it is inside the policy
-          # above. test.yml started passing it on 2026-09-12 and this workflow was
-          # missed; 22_rag_financial_research/02_domain_embeddings_comparison then
-          # failed here on 2026-09-14 with "couldn't connect to huggingface.co",
-          # which is what transformers raises for a 429 as well as for a real network
-          # failure. An unset secret leaves downloads anonymous, which is the state
-          # this job was already in, so the change cannot make it worse.
+          # HuggingFace 令牌免费，使用后按账户限流，可避免共享运行器池耗尽按 IP 分配的额度，因此符合上述策略。test.yml 从 2026-09-12 起就已传入该令牌，但当时漏掉了此工作流。随后，22_rag_financial_research/02_domain_embeddings_comparison 于 2026-09-14 在此处报错“无法连接到 huggingface.co”。无论遇到 429 响应还是真正的网络故障，transformers 都会抛出这个错误。未设置密钥时，下载仍以匿名方式进行，与此作业原先的状态相同，因此这项改动不会使情况变差。
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # │ 第 2 行：用位置参数构造 -k 选项，这样含多个词的筛选表达式（例如 "foo or bar"）就会作为单个参数传给 pytest， 不会按词拆开。POSIX sh 不支持数组，而此容器的默认 shell 是 dash，因此用 "$@" 代替数组可以兼容不同的 POSIX shell。
+        # └ 第 10 行：公开仓库只运行各章的笔记本。案例研究的流水线测试依赖访问受限的结果和注册表， 这些资源未随仓库提供，因此不运行这类测试。
         run: |
           set +e
           # Build -k via positional params so a multi-word filter (e.g.
@@ -260,6 +192,8 @@ jobs:
         if: always()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：解析报告和变更议题状态的逻辑都在经过测试的模块中，本文件只调用该模块。 原先的内联正则表达式会把 `classname="` 中的 `name="` 当成名称属性， 导致每次失败都以测试类的名义建档， 没有一个议题写明笔记本名称。该模块还会报告哪些测试已通过，据此关闭对应议题。 如果报告缺失或无法读取议题列表，模块会以非零状态码退出， 以免将这一周误判为没有测试失败。
         run: |
           # Parsing and the issue transitions live in a tested module, not in this
           # file. The inline regex this replaces read the `name="` inside
@@ -282,18 +216,13 @@ jobs:
           exit 1
 
   # ---------------------------------------------------------------------------
-  # Phase 3 - live external drift smoke.
+  # 阶段 3 - 外部数据源漂移的在线冒烟测试。
   #
-  # One tiny REAL pull per free data source (tests/test_external_drift.py, marked
-  # `drift`). Catches upstream provider/schema drift: when a source moves,
-  # renames a file, or changes its payload shape, the matching test fails and we
-  # file a deduped issue. No billed APIs - key-gated sources (FRED, OANDA) skip
-  # when their free key is absent; geo-restricted sources (Kalshi/Polymarket)
-  # skip when blocked. Flake-tolerant via pytest-rerunfailures when available.
+  # 从每个免费数据源实际拉取一次极少量的数据（tests/test_external_drift.py，标记为 `drift`）。此测试用于检测上游服务或数据模式的变化：当数据源迁移、文件改名或返回的数据结构发生变化时，对应测试就会失败，我们会创建议题并避免重复。这里不使用计费 API。缺少免费密钥时，跳过需要密钥的数据源（FRED、OANDA）。受地域限制的数据源（Kalshi/Polymarket）在访问受阻时也会跳过。若 pytest-rerunfailures 可用，则通过重试容忍偶发失败。
   # ---------------------------------------------------------------------------
   weekly-drift:
     name: weekly-drift
-    # Same routing as weekly-chapters: once a week, not on the cache-touch crons.
+    # 路由规则与 weekly-chapters 相同：每周运行一次，刷新缓存访问时间的定时任务不会触发此作业。
     if: >-
       github.event.schedule == '0 6 * * 1'
       || (github.event_name == 'workflow_dispatch' && inputs.mode != 'touch')
@@ -306,6 +235,8 @@ jobs:
       issues: write
     steps:
       - name: Install git
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：以前，apt 镜像站一旦出现短暂故障，整个作业就会失败。
         run: |
           # A transient apt mirror failure used to kill the whole job.
           for attempt in 1 2 3; do
@@ -322,10 +253,13 @@ jobs:
         id: pytest_drift
         env:
           PYTHONPATH: ${{ github.workspace }}
-          # NO-SPEND POLICY: only FREE keys. Billed APIs stay unset → their
-          # drift tests skip rather than charge.
+          # 零支出策略：只使用免费密钥。计费 API 的凭据保持未设置 → 对应的漂移测试会跳过，不会产生费用。
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           EDGAR_IDENTITY: ${{ secrets.EDGAR_IDENTITY }}
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # │ 第 2 行：utils.config 要求 .env 文件存在，因此创建一个最小的 .env 文件， 并将数据路径指向仓库自带的 data/ 目录（这里没有 test-data）。
+        # │ 第 6 行：只有镜像中安装了 pytest-rerunfailures，才会重试偶发失败的测试。
+        # └ 第 11 行：RERUN_ARGS 包含两个选项及其各自的值，展开时必须拆成四个参数。 如果加上引号，"--reruns 2 --reruns-delay 30" 就会作为单个参数传入， pytest 会拒绝这个参数，因此这里特意不加引号。
         run: |
           set +e
           # utils.config requires a .env file to exist; create a minimal one and
@@ -359,6 +293,8 @@ jobs:
         if: always()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：解析报告和变更议题状态的逻辑都在经过测试的模块中，本文件只调用该模块。 原先的内联正则表达式会把 `classname="` 中的 `name="` 当成名称属性， 导致每次失败都以测试类的名义建档， 没有一个议题写明笔记本名称。该模块还会报告哪些测试已通过，据此关闭对应议题。 如果报告缺失或无法读取议题列表，模块会以非零状态码退出， 以免将这一周误判为没有测试失败。
         run: |
           # Parsing and the issue transitions live in a tested module, not in this
           # file. The inline regex this replaces read the `name="` inside
@@ -381,24 +317,14 @@ jobs:
           exit 1
 
   # ---------------------------------------------------------------------------
-  # Cache retention.
+  # 缓存保留。
   #
-  # GitHub "will remove any cache entries that have not been accessed in over 7 days"
-  # (docs: Actions > dependency caching > usage limits and eviction policy). A workflow
-  # that runs only on Monday therefore touches its entry every 168 hours, with the
-  # scheduler's own queueing delay on top, so the checkpoint cache can expire between
-  # two consecutive green runs and a single missed week guarantees it. A stable key and
-  # a working offline load say nothing about remote retention.
+  # GitHub“会删除所有超过 7 天未被访问的缓存条目”（文档：Actions > 依赖项缓存 > 使用限制和淘汰策略）。因此，如果工作流仅在周一运行，访问缓存条目的间隔就是 168 小时，还要加上调度器自身的排队延迟。即使连续两次运行都成功，检查点缓存也可能在两次运行之间过期，只要漏跑一周就一定会过期。缓存键稳定、离线加载成功，都无法说明远端缓存能保留多久。
   #
-  # This job restores the same entry, under the identical key and path, on Wednesday
-  # and Friday. It is a real restore and not `lookup-only`, because a lookup is not
-  # documented to update the last-accessed date and nothing here would prove it did.
-  # It runs no notebooks, downloads no models and saves no cache, so the only cost is
-  # the archive download.
+  # 此作业在周三和周五使用相同的键和路径恢复同一个条目。这里实际执行恢复，不使用 `lookup-only`，因为文档并未说明查询会更新上次访问日期，这里也没有证据能证明查询确实更新了该日期。
+  # 此作业不运行笔记本、不下载模型，也不保存缓存，因此唯一的开销是下载缓存归档。
   #
-  # A miss is reported and does not fail the job: it is the normal state after a pin
-  # moves, and Monday repopulates. Nothing here protects the entry from storage-pressure
-  # eviction, which deletes by last-accessed date regardless of how recent that is.
+  # 缓存未命中时会报告，但作业不会因此失败：锁定的版本变更后，未命中是正常情况，周一的作业会重新填充缓存。这里的措施都无法防止条目因存储空间紧张而被淘汰。淘汰时按上次访问日期的先后顺序删除，即使最近才访问过的条目也不例外。
   # ---------------------------------------------------------------------------
   hf-cache-touch:
     name: hf-cache-touch
@@ -407,12 +333,7 @@ jobs:
       || (github.event_name == 'workflow_dispatch' && inputs.mode == 'touch')
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # The same image as weekly-chapters, which is not cosmetic. An entry is addressed
-    # by its key and by a version hashed from the `path` input and the compression
-    # method, so this job has to agree with the job that saved the entry on both. A
-    # host runner resolves a workspace path differently and may select a different
-    # compressor, and either difference turns every midweek restore into a miss on an
-    # entry that is sitting there.
+    # 这里使用与 weekly-chapters 相同的镜像，这有实际原因。查找缓存条目要同时匹配键和版本，其中版本由 `path` 输入和压缩方法经哈希计算得出，因此本作业使用的键和版本都必须与保存条目的作业一致。宿主机运行器解析工作区路径的方式不同，也可能选择不同的压缩器。只要有其中一项差异，即便条目仍然存在，周中的每次恢复也都会未命中。
     container:
       image: ml4t/ml4t:latest
     permissions:
@@ -420,6 +341,8 @@ jobs:
       actions: read
     steps:
       - name: Install git
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：以前，apt 镜像站一旦出现短暂故障，整个作业就会失败。
         run: |
           # A transient apt mirror failure used to kill the whole job.
           for attempt in 1 2 3; do
@@ -449,6 +372,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CACHE_KEY: hf-weekly-${{ steps.hfkey.outputs.key }}
           CACHE_HIT: ${{ steps.hfcache.outputs.cache-hit }}
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # │ 第 7 行：用 du 核实恢复后的磁盘占用量。无论恢复时什么都没解压， 还是解压了 1.6 GB，缓存操作本身都会报告 cache-hit 为 true。
+        # └ 第 12 行：这项测量用来判定作业是否达到了目的。如果 last_accessed_at 没有更新为今天，就说明恢复缓存不算一次访问， 足以判定这种缓存保留方法无效，而非仅仅未经验证。 这里使用 python 和 urllib，因为镜像既不包含 gh，也不包含 curl。
         run: |
           set -eu
           if [ "$CACHE_HIT" != "true" ]; then

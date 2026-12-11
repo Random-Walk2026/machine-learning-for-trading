@@ -1,6 +1,5 @@
-# Model configurations for fwd_ret_21d
-# Each entry references a preset in case_studies/config/{model_type}/.
-# Comment out lines to skip configs; add new preset names to extend.
+# fwd_ret_21d 的模型配置。每个条目引用 case_studies/config/{model_type}/ 中的一项预设配置。
+# 注释掉相应行即可跳过对应配置，添加新的预设名称即可扩展配置列表。
 
 linear:
 - ols
@@ -43,8 +42,6 @@ tabular_dl:
 - tabm_s
 - tabm_m
 - tabm_l
-# latent_factors is declared on the primary label only. The walk-forward PCA and IPCA
-# fits are the most expensive in this case study, and 13a_pca and 13b_ipca read this
-# declaration to decide which labels they fit, so removing it here is what narrows them.
+# 仅在主标签的配置中声明 latent_factors。在本案例研究中，PCA 和 IPCA 的滚动前推拟合计算开销最大。13a_pca 和 13b_ipca 读取此声明来决定对哪些标签进行拟合，因此在此处移除该声明就能缩小两者的拟合标签范围。
 causal_dml:
 - dml

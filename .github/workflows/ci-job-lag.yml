@@ -1,19 +1,10 @@
-# How far behind `main`'s tip each job's last completed conclusion sits.
+# 每个作业最近一次得出结论时所对应的提交，比 `main` 的最新提交落后多少次合并。
 #
-# `Tests` collapses a burst of merges to the newest tree, so a superseded run ends
-# `cancelled` and carries no verdict. When merges land faster than the slowest jobs
-# finish, every run in the list reads `cancelled` and the newest run carrying any
-# conclusion can be many merges old. On 2026-09-12 that state held for eleven hours
-# and the newest conclusion available was a `failure` ten merges back, on one job,
-# already superseded by a pass - so every summary view showed either nothing or a
-# stale red, and neither was the state of `main`.
+# 遇到短时间内接连发生的多次合并，`Tests` 只测试最新的代码树，因此被后续运行取代的运行会以 `cancelled` 状态结束，不给出判定。如果合并速度快于最慢作业的完成速度，列表中的每次运行都会显示为 `cancelled`，最近一次得出结论的运行可能已经落后很多次合并。2026-09-12，这种状态持续了十一个小时。当时能查到的最新结论是十次合并前某个作业的 `failure`，而该作业后来已经通过。因此，各个摘要视图要么不显示任何结果，要么仍显示过时的红色失败标记，两者都没有反映 `main` 的实际状态。
 #
-# This reports the jobs instead, and deliberately never reports the run-level
-# conclusion. Lag is counted in merges, not hours: a quiet weekend is not a gap and an
-# hour of heavy merging is.
+# 这个工作流改为报告各个作业的结果，并且有意始终不报告整次运行的结论。滞后程度按合并次数计算，不按小时计算。一个没有合并的周末不会造成结果空档，而合并密集的一个小时就会。
 #
-# Six-hourly because the gap this was written for persisted for eleven hours, so this
-# cadence sees a live one at least once. It reads the Actions API and nothing else.
+# 工作流每六小时运行一次，因为促使我们编写它的那次结果空档持续了十一个小时。按这个频率，至少能在这样的空档结束前检测到一次。它只读取 Actions API。
 name: CI job lag
 
 on:
@@ -41,8 +32,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          # The report places a verdict by its position in main's history, so the
-          # window it scans has to be in the clone.
+          # 报告根据对应提交在 main 历史中的位置来定位每个判定结果，因此克隆的仓库必须包含扫描范围内的提交历史。
           fetch-depth: 100
       - name: Report the lag
         env:

@@ -1,56 +1,48 @@
 strategy_id: cme_futures
 setup_version: v1
 
-# 30 CME products grouped by sector. Tickers are CME root symbols.
+# 30 个 CME 品种按板块分组。品种代码采用 CME 合约的根代码。
 universe:
   product_groups:
     equity_index:
-      - ES   # E-mini S&P 500
-      - NQ   # E-mini Nasdaq-100
-      - YM   # E-mini Dow Jones Industrial Average
-      - RTY  # E-mini Russell 2000
+      - ES   # E-mini 标普 500 指数期货
+      - NQ   # E-mini Nasdaq-100（纳斯达克 100 指数 E-mini 期货）
+      - YM   # E-mini 道琼斯工业平均指数期货
+      - RTY  # E-mini 罗素 2000 指数期货
     treasuries:
       - ZN   # 10-year T-Note
       - ZB   # 30-year T-Bond
       - ZF   # 5-year T-Note
       - ZT   # 2-year T-Note
     energy:
-      - CL   # WTI Crude Oil
-      - NG   # Henry Hub Natural Gas
-      - HO   # NY Harbor ULSD (heating oil)
-      - RB   # RBOB Gasoline
+      - CL   # WTI 原油
+      - NG   # 亨利枢纽天然气
+      - HO   # 纽约港超低硫柴油（取暖油）
+      - RB   # RBOB 汽油
     metals:
-      - GC   # Gold
-      - SI   # Silver
-      - HG   # Copper
-      - PL   # Platinum
+      - GC   # 黄金
+      - SI   # 白银
+      - HG   # 铜
+      - PL   # 铂金
     currencies:
-      - 6E   # Euro / US Dollar
-      - 6J   # Japanese Yen / US Dollar
-      - 6B   # British Pound / US Dollar
-      - 6A   # Australian Dollar / US Dollar
-      - 6C   # Canadian Dollar / US Dollar
-      - 6S   # Swiss Franc / US Dollar
+      - 6E   # 欧元 / 美元
+      - 6J   # 日元 / 美元
+      - 6B   # 英镑 / 美元
+      - 6A   # 澳元 / 美元
+      - 6C   # 加元 / 美元
+      - 6S   # 瑞士法郎 / 美元
     agriculture:
-      - ZC   # Corn
-      - ZS   # Soybeans
-      - ZW   # Wheat (Chicago SRW)
-      - ZM   # Soybean Meal
-      - ZL   # Soybean Oil
+      - ZC   # 玉米
+      - ZS   # 大豆
+      - ZW   # 小麦（芝加哥软红冬小麦）
+      - ZM   # 豆粕
+      - ZL   # 豆油
     livestock:
-      - LE   # Live Cattle
-      - HE   # Lean Hogs
-      - GF   # Feeder Cattle
+      - LE   # 活牛
+      - HE   # 瘦肉猪
+      - GF   # 育肥用架子牛
   n_products: 30
-  # Two sessions where one clearing venue's settlement file is absent. On each, the
-  # missing products are missing at every tenor, and the two missing sets partition the
-  # universe exactly: 2020-02-28 carries no CBOT, NYMEX or COMEX product (YM, the four
-  # treasuries, five grains, four energy, four metals) and 2014-06-13 carries no CME
-  # product (three equity index, six currencies, three livestock). Neighbouring sessions
-  # trade normally, so this is a missing file rather than a thin market. Eleven of the
-  # levels in stage 03 are carried as a percentile within the decision date, and a
-  # percentile taken over one venue's products is not comparable with one taken over
-  # thirty, so both dates are dropped rather than ranked against a partial universe.
+  # 有两个交易日各缺少一家清算场所的结算文件。在这两天，各自缺失的品种在所有合约期限上都没有数据，两组缺失品种恰好互不重叠，合起来覆盖整个品种池。2020-02-28 缺少 CBOT、NYMEX 和 COMEX 的所有品种（YM、四个美国国债品种、五个谷物品种、四个能源品种、四个金属品种），2014-06-13 缺少 CME 的所有品种（三个股指品种、六个货币品种、三个畜牧品种）。相邻交易日交易正常，因此缺失的原因是文件缺漏，而非市场交投清淡。阶段 03 有十一个指标以其在决策日横截面上的百分位表示。仅按一家场所的品种计算的百分位无法与按全部三十个品种计算的百分位相比，因此剔除这两个日期，不在不完整的品种池中排名。
   excluded_sessions:
     - 2020-02-28
     - 2014-06-13
@@ -60,37 +52,20 @@ decision:
   snapshot: settlement_price
   execution_delay: monday_open
 
-# Engine-level execution defaults. Single source of truth — Ch16-19 notebooks
-# read these via get_backtest_config(); never declare a local INITIAL_CASH
-# or share_type constant. Changing values here invalidates every existing
-# backtest_hash for this case study (cash + share_type are spec-hash inputs).
+# 引擎级默认执行参数。这里是唯一的配置来源，第 16-19 章的笔记本通过 get_backtest_config() 读取这些参数，切勿在本地声明 INITIAL_CASH 或 share_type 常量。在此更改参数值会使本案例研究所有现有的 backtest_hash 失效（现金 + share_type 都是规格哈希的输入）。
 #
-# ``initial_cash`` is sized so the full 30-product CME universe can fill
-# positions under integer-share rules across the top_k_grid (5, 10) in
-# long-short mode. The binding constraint is the high-notional equity-
-# index e-minis: at top_k=10 long-short the per-position dollar budget
-# is 5% × cash, and integer-rounding zeros out any product whose notional
-# exceeds that budget. ES holdout notional ≈ $347k and NQ ≈ $513k drive
-# the floor: $10M (per-position $500k) clears ES in the holdout and NQ
-# in the validation window. NQ in the very-late holdout (Dec 2025,
-# notional $513k) still integer-rounds out for that one product at
-# top_k=10 LS — a residual integer-share footnote documented in the
-# README "Margin model" section.
+# ``initial_cash`` 的金额按以下条件设定：在多空模式下，对 top_k_grid 的各个取值（5, 10），由全部 30 个 CME 品种构成的品种池都能按整数合约规则建仓。真正起约束作用的是名义价值较高的 E-mini 股指合约：在 top_k=10 的多空配置下，每个头寸的美元预算为 5% × 现金，凡是单份合约名义价值超过该预算的品种，合约数取整后均为零。留出集内 ES 的合约名义价值 ≈ $347k，NQ ≈ $513k，资金下限取决于这两者：$10M（每个头寸 $500k）足以在留出集内买卖 ES，也足以在验证窗口内买卖 NQ。在留出集接近结束时（2025 年 12 月，名义价值 $513k），仍只有 NQ 这一个品种的合约数会因取整而归零，此时的配置为
+# 在 top_k=10 的多空策略中仍受整数合约取整影响，详见
+# README 的“保证金模型”一节。
 #
-# Per-product initial+maintenance margin (futures_specs.yaml::
-# {initial,maintenance}_margin_pct → ContractSpec.margin_pct) is wired
-# through Engine.from_config(contract_specs=...); the engine auto-
-# populates the broker's margin_pct_schedule so the margin draw scales
-# with each bar's notional rather than the account-wide 50% default.
-# allow_leverage is set in config/backtest/base.yaml.
+# 各品种的初始保证金和维持保证金（futures_specs.yaml::
+# {initial,maintenance}_margin_pct → ContractSpec.margin_pct）通过 Engine.from_config(contract_specs=...) 传入。引擎会自动填充经纪商的 margin_pct_schedule，使每根价格柱的保证金占用按该柱的名义价值和相应品种的保证金比例计算，而非统一采用账户默认的 50%。
+# allow_leverage 在 config/backtest/base.yaml 中设置。
 #
-# ``allocator_lookback`` is the bars-of-underlying-price window applied
-# uniformly to every moment-based allocator (inverse_vol, risk_parity, hrp,
-# mvo_ledoit_wolf). CME daily settlement bars → 63 ≈ 3 months. Keeps
-# allocators comparable.
+# ``allocator_lookback`` 是按标的价格柱数计的回看窗口，所有基于统计矩的配置器（inverse_vol、risk_parity、hrp、mvo_ledoit_wolf）统一采用该窗口。按 CME 每日结算价格柱计算 → 63 根 ≈ 3 个月。这样可使各配置器具有可比性。
 execution:
-  initial_cash: 10_000_000       # sized for full 30-product universe at top_k_grid
-  share_type: integer            # Futures contracts are integer
+  initial_cash: 10_000_000       # 金额按 top_k_grid 下的全部 30 个品种设定
+  share_type: integer            # 期货合约数量须为整数
   allocator_lookback: 63         # 3 months of daily CME settlement bars
 
 mapping:
@@ -106,16 +81,12 @@ costs:
   spread_ticks:
     liquid: 1
     illiquid: 2
-  # Products charged the illiquid spread: live cattle, feeder cattle and soybean oil
-  # quote wider than the rest of the universe. Everything else pays the liquid one tick.
+  # 活牛、育肥用架子牛和豆油的报价价差比池中其他品种更宽，因此按低流动性品种的价差计费。其余品种均按高流动性品种的价差计费，即一个最小价格变动单位。
   illiquid_products: [LE, GF, ZL]
 
 backtest:
   rebalance:
-    # A rebalance is skipped when the per-asset weight change is below
-    # min_weight_change AND the resulting trade notional is below
-    # min_trade_value. The benchmark profile disables thresholds so that
-    # full-universe equal-weight (1/N per asset) rebalances at all.
+    # 当单个资产的权重变动低于 min_weight_change，且相应交易的名义金额低于 min_trade_value 时，跳过该资产的调仓。基准配置禁用这两个阈值，使覆盖整个品种池的等权组合（每个资产的权重为 1/N）能够实际调仓。
     default:
       min_weight_change: 0.005
       min_trade_value: 100.0
@@ -123,38 +94,26 @@ backtest:
       min_weight_change: 0.0
       min_trade_value: 0.0
   sweep:
-    # Iteration controls per stage. ``signal: 0`` means "all predictions";
-    # downstream stages take the top-N from the upstream stage's rank-1.
-    # Notebooks read these via get_top_n_predictions(case_study, stage).
+    # 各阶段的迭代控制。``signal: 0`` 表示“所有预测”。下游阶段从上游阶段排名第 1 的结果中选取前 N 项。
+    # 笔记本通过 get_top_n_predictions(case_study, stage) 读取这些设置。
     top_n_predictions:
-      signal: 0                 # all signal predictions (eq-weight baseline)
-      allocation: 10            # top-10 model configs by equal-weight baseline Sharpe
-      cost_sensitivity: 1       # top-1 of {signal+allocation} per label
-      risk_overlay: 1           # top-1 of {signal+allocation} per label
-    # Skip MVO/HRP when allocator runtime is the bottleneck (intraday CSes).
+      signal: 0                 # 所有信号预测（等权基准）
+      allocation: 10            # 按等权基准夏普比率排名前 10 的模型配置
+      cost_sensitivity: 1       # 每个标签下排名第 1 的 {signal+allocation}
+      risk_overlay: 1           # 每个标签下排名第 1 的 {signal+allocation}
+    # 当配置器运行耗时成为瓶颈时（日内案例研究），跳过 MVO/HRP。
     expensive_allocators_skip: false
-    # All others (equal_weight, score_weighted, inverse_vol) take the cheap path.
-    # Ch16 signal-stage selection. Long-short equal-weight top-k on both
-    # label horizons; long-short is enforced at the backtest config level
-    # (allow_short_selling=true).
-    # 30-product universe with long_short=True: top_k=20 selects 20 longs ∪
-    # 20 shorts (40 positions) from 30 products → degenerate (collapses to
-    # ~zero trades). Cap at 10 = floor(30/3) to keep selections non-degenerate.
+    # 其余配置器（equal_weight、score_weighted、inverse_vol）均采用计算开销较低的执行路径。
+    # 第 16 章信号阶段的筛选。两个标签期限均采用等权多空策略，多头和空头各选 k 个品种。回测配置强制启用多空模式（allow_short_selling=true）。
+    # 在包含 30 个品种的品种池中，若 long_short=True，top_k=20 会从 30 个品种中选出 20 个多头 ∪ 20 个空头（40 个头寸）→ 选择结果退化（交易笔数降至约零）。将上限设为 10 = floor(30/3)，以避免选择结果退化。
     top_k_grid:
       fwd_ret_5d:  [5, 10]
       fwd_ret_21d: [5, 10]
-    # Ch17 portfolio: reuses top_k_grid above and sweeps over allocators.
-    # Moment-based allocators (IV/RP/HRP/MVO_LW) all use the CS-level
-    # ``execution.allocator_lookback`` — no per-allocator vol_window /
-    # lookback fields. No max-weight cap.
-    # No equal_weight entry. Equal weight IS the Chapter 16 baseline, and `stage` is not
-    # part of `backtest_hash`, so an equal-weight run at the allocation stage is a no-op
-    # reweight that hashes identically to its baseline parent - whichever writes first
-    # claims the row and the other is lost. Measured in this case study's own pre-rebuild
-    # store: 48 rows carrying `stage='signal'` with `allocation.method='equal_weight'`,
-    # and zero `allocation`/`equal_weight` rows, which downstream tooling then reported
-    # as both missing and unexpected trials. The baseline is already in the pool that the
-    # later stages select over.
+    # 第 17 章的投资组合阶段沿用上面的 top_k_grid，遍历各配置器。
+    # 所有基于统计矩的配置器（IV/RP/HRP/MVO_LW）均使用案例研究级的 ``execution.allocator_lookback``，不为各配置器单设 vol_window / lookback 字段。权重不设上限。
+    # 不设 equal_weight 条目。等权配置本身就是第 16 章的基准，且 `stage` 不参与 `backtest_hash` 的计算。因此，在配置阶段再运行一次等权配置不会改变权重，其哈希值与对应的上游基准完全相同。先写入的运行占据该行，另一次运行的记录就会丢失。本案例研究在重建前的存储记录中实测发现，
+    # 存储中有 48 行同时标记了 `stage='signal'` 和 `allocation.method='equal_weight'`，
+    # 而 `allocation`/`equal_weight` 的行数为零，下游工具因此既报告有试验缺失，也报告有预期之外的试验。基准已经包含在后续阶段用于筛选的候选池中。
     allocators:
       - {name: score_weighted,  method: score_weighted}
       - {name: inverse_vol,     method: inverse_vol}
@@ -162,10 +121,9 @@ backtest:
       - {name: mvo_ledoit_wolf, method: mvo_ledoit_wolf}
       - {name: hrp,             method: hrp}
       - {name: conformal_weighted, method: conformal_weighted}
-    # Ch18 cost sensitivity (bps; commission + exchange fees + slippage
-    # combined).
+    # 第 18 章的成本敏感性（以基点计，合计佣金 + 交易所费用 + 滑点）。
     cost_grid_bps: [0, 1, 2, 3, 5, 7, 10, 15, 20, 30, 50]
-    # Ch19 risk overlays.
+    # 第 19 章的叠加风险控制。
     risk_controls:
       position:
         - {name: stop_loss_3pct,  type: stop_loss,     threshold: 0.03}
@@ -183,18 +141,13 @@ backtest:
         - {name: time_exit_20,    type: time_exit,     bars: 20}
         - {name: time_exit_40,    type: time_exit,     bars: 40}
 
-# The feature specification for 03_financial_features. Every window the notebook
-# uses is declared here and read from here, and each family carries the ten fields
-# the register renders: what it reads, how far back, with what delay, and what it
-# is claimed to do. ``role`` separates a signal — something the carry thesis says
-# ranks products against each other — from a state variable describing the
-# environment a ranking is formed in. Windows are CME settlement sessions.
+# 03_financial_features 的特征规格。笔记本使用的每个窗口都在此声明，并从此处读取。每个特征族都包含特征登记表展示的十个字段，说明读取哪些数据、回看多远、滞后多久，以及预期发挥什么作用。``role`` 用于区分信号和状态变量：根套利论，信号可用于对品种进行相对排名，而状态变量描述形成排名时的环境。窗口长度以 CME 结算交易日计。
 features:
   windows:
-    momentum: [21, 63, 126, 252]     # each carries a risk-adjusted twin
-    short_return: 5                  # the weekly return, no Sharpe twin
+    momentum: [21, 63, 126, 252]     # 每个期限都有对应的风险调整动量
+    short_return: 5                  # 周收益率，无对应的夏普比率指标
     volatility: [21, 63, 126]
-    skip_recent: 21                  # skip-month momentum runs t-252 to t-21
+    skip_recent: 21                  # 跳过最近一个月的动量使用从 t-252 到 t-21 的数据
     skip_start: 252
     carry_smoothing: 21
     carry_zscore: [63, 126]
@@ -206,9 +159,7 @@ features:
     rsi: 14
     yang_zhang: 21
     variance_ratio: {horizon: 5, window: 63}
-  # Source column -> the name its within-date percentile is written under. The
-  # names predate this register and later stages select by them, so the mapping
-  # is explicit rather than a suffix rule.
+  # 源列 -> 存储该列同日横截面百分位的列名。这些名称早于本登记表，后续阶段按名称进行筛选，因此在此显式列出映射，不使用后缀规则。
   ranked:
     ret_21d: mom_rank_21d
     ret_63d: mom_rank_63d
@@ -225,158 +176,168 @@ features:
     momentum_composite: [mom_rank_63d, mom_rank_126d, mom_rank_252d]
     sharpe_composite: [sharpe_rank_63d, sharpe_rank_126d, sharpe_rank_252d]
   thresholds:
-    carry_regime_band: 0.01          # annualized carry separating the two regimes from flat
-    signal_long: 60                  # percentile of the carry-momentum composite
+    carry_regime_band: 0.01          # 将两种市场状态分别与平坦状态区分开来的年化持有收益率阈值
+    signal_long: 60                  # 持有收益与动量综合指标的百分位
     signal_short: 40
-    roll_proximity_day: 25           # calendar day from which the roll week is flagged
-  # Planting, harvest, heating and cooling cycles are documented for these two
-  # sectors and not for the financial ones.
+    roll_proximity_day: 25           # 每月从哪一个日历日开始标记为移仓周
+  # 种植、收获、供暖和制冷周期在这两个板块有据可查，金融板块没有相应记录。
   seasonal_sectors: [agriculture, energy]
   families:
+    # 字段 name：期限结构
     - name: term structure
       pattern: carry_pct|carry_21d|carry_momentum_*|carry_zscore_*|carry_regime_num|curve_curvature_norm|curvature_21d
       role: signal
+      # 字段 hypothesis：当某品种的期货曲线呈现近高远低的形态时，该品种会获得这一形态所隐含的展期收益
       hypothesis: A product whose curve is in backwardation earns the roll the shape implies
+      # 字段 inputs：按到期日从近到远排列的前三个合约各自未经调整的结算价
       inputs: unadjusted front, second and third settlement prices
       lookback: 146
       lag: 0
+      # 字段 frame：期限结构
       frame: term structure
+      # 字段 representation：按 x12 缩放的近月与次近月合约价差，以及该价差的平滑值、z 分数和变化量
       representation: front-to-next spread on a x12 scale, its smoothed level, z-score and change
+      # 字段 failure_mode：供给冲击前后，价差反转的速度快于平滑指标的反应速度
       failure_mode: the spread inverts around a supply shock faster than the smoothing follows
     - name: momentum
       pattern: ret_*d|skip_month_mom|mom_accel_*|ts_mom_*
       role: signal
+      # 字段 hypothesis：期货价格趋势在一个季度至一年的时间尺度上具有持续性
       hypothesis: Trends in futures persist over horizons of a quarter to a year
+      # 字段 inputs：经换月调整的结算价
       inputs: roll-adjusted settlement price
       lookback: 252
       lag: 0
+      # 字段 frame：时间序列
       frame: time series
+      # 字段 representation：简单收益率、其正负号，以及不同期限收益率之间的差值
       representation: simple return, its sign, and differences between horizons
+      # 字段 failure_mode：趋势在最近一个月内发生反转，而跳月动量计算时排除了这个月
       failure_mode: reverses over the most recent month, which skip-month momentum drops
+    # 字段 name：风险调整动量
     - name: risk-adjusted momentum
       pattern: sharpe_[0-9]*d
       role: signal
+      # 字段 hypothesis：与仅凭原始收益率识别的趋势相比，收益率波动较小的趋势更容易重现
       hypothesis: A trend earned with less dispersion repeats more reliably than a raw one
+      # 字段 inputs：对数收益率
       inputs: log return
       lookback: 252
       lag: 0
+      # 字段 frame：时间序列
       frame: time series
+      # 字段 representation：对数收益率的均值除以其标准差，再将所得比值年化
       representation: mean log return over its own dispersion, annualized
+      # 字段 failure_mode：当标准差趋近于零时，该指标无界
       failure_mode: unbounded as dispersion approaches zero
+    # 字段 name：波动率与市场状态
     - name: volatility and regime
       pattern: vol_[0-9]*d|vol_ratio_*|vol_yz_*|vr_*d
       role: state
+      # 字段 hypothesis：收益率的离散程度以及市场处于趋势延续还是均值回归状态，共同决定按排名交易所能获得的收益
       hypothesis: Dispersion and the trending-or-reverting regime set what a ranking can earn
+      # 字段 inputs：OHLC 结算 K 线、对数收益率
       inputs: OHLC settlement bars, log return
       lookback: 126
       lag: 0
+      # 字段 frame：时间序列
       frame: time series
+      # 字段 representation：年化标准差、不同窗口的波动率之比、方差比
       representation: annualized standard deviation, ratios of windows, variance ratio
+      # 字段 failure_mode：仅用相邻收盘价估算波动率会遗漏隔夜跳空，这里采用 Yang-Zhang 估计量正是为了捕捉这种跳空
       failure_mode: close-to-close misses the overnight gap Yang-Zhang is here to catch
+    # 字段 name：趋势与价格区间
     - name: trend and range
       pattern: rsi_[0-9]*|ma_ratio_*|dist_from_*
       role: signal
+      # 字段 hypothesis：将当前价格与其近期走势对照，可以区分仍在延续的趋势和已经衰竭的趋势
       hypothesis: Price against its own recent path separates a trend from an exhausted one
+      # 字段 inputs：经换月调整的结算价
       inputs: roll-adjusted settlement price
       lookback: 252
       lag: 0
+      # 字段 frame：时间序列
       frame: time series
+      # 字段 representation：有界振荡指标、价格与移动平均值或滚动极值的比值
       representation: bounded oscillator, ratio to a moving average or a rolling extreme
+      # 字段 failure_mode：趋势持续时，指标会达到饱和，各品种的读数都相同
       failure_mode: saturates in a sustained trend, where every product reads the same
+    # 字段 name：日历与季节性
     - name: calendar and season
       pattern: month_*|day_of_year_norm|quarter|roll_proximity|is_seasonal_sector
       role: state
+      # 字段 hypothesis：农产品和能源期货的期限结构随播种、收获和供暖周期而变化
       hypothesis: Agricultural and energy curves move with planting, harvest and heating cycles
+      # 字段 inputs：交易日期及品种所属板块
       inputs: the session date and the product's sector
       lookback: 1
       lag: 0
       frame: calendar
+      # 字段 representation：月份的周期编码、季度、换月周标记和板块标记
       representation: circular month encoding, quarter, roll-week and sector flags
+      # 字段 failure_mode：只能表明当前处于一年中的哪个时段，无法指出应优先选择哪个品种
       failure_mode: says when in the year it is and never which product to prefer
+    # 字段 name：横截面相对位置
     - name: cross-sectional position
       pattern: '*_rank|mom_rank_*|sharpe_rank_*|carry_rank_sector'
       role: signal
+      # 字段 hypothesis：在横截面多空策略中，只有品种间的相对排名可用于交易
       hypothesis: Only relative standing is tradable in a long-short cross-sectional strategy
+      # 字段 inputs：本特征登记表中其他特征族生成的指标值
       inputs: the levels this register's other families produce
       lookback: 252
       lag: 0
       frame: cross-section
+      # 字段 representation：在同一决策日、同一合约期限位置上计算的百分位排名
       representation: percentile within the decision date and contract position
+      # 字段 failure_mode：排名会丢失指标的绝对水平，而状态类特征保留了这一信息
       failure_mode: discards the level the state families carry instead
     - name: composite
       pattern: momentum_composite|sharpe_composite|carry_mom_composite|carry_mom_interaction|risk_adj_score|ls_signal
       role: signal
+      # 字段 hypothesis：持有收益和动量是两种不同的风险溢价，因此二者的信号方向一致本身就包含信息
       hypothesis: Carry and momentum are separate premia, so their agreement is itself information
+      # 字段 inputs：横截面特征族生成的百分位排名
       inputs: the percentiles of the cross-sectional family
       lookback: 252
       lag: 0
       frame: cross-section
+      # 字段 representation：百分位排名的均值、乘积，以及按区间离散化的结果
       representation: mean of percentiles, their product, and a banded discretization
+      # 字段 failure_mode：无法看出是两个分量中的哪一个导致了分数变化
       failure_mode: hides which of the two components moved the score
 
-# What `04_model_based_features` decides, declared here for the same reason the
-# feature windows above are: an estimation window is part of a fitted feature's
-# definition, so it belongs where the definition lives rather than inside the
-# notebook that runs it. Every count is in trading sessions.
+# `04_model_based_features` 所需的设置在此声明，原因与上面的特征窗口相同：估计窗口是拟合特征定义的一部分，应与定义放在一起，而非放在执行拟合的笔记本中。所有计数均以交易日为单位。
 #
-# A fitted feature is bounded by the schedule below and not by a walk-forward
-# period. The parameters behind a value are estimated from sessions strictly
-# before it, refreshed on the cadence given, and the same value comes out
-# whichever period later selects the row - so the artifact carries no fold column.
+# 拟合特征的时间范围由下面的时间表确定，不受前推周期限制。每个特征值所用的参数仅根据严格早于该值所在日期的交易日估计，并按指定频率更新。之后无论哪个周期选中该行，得到的值都相同，因此输出数据不含折次列。
 #
-# The spectral features in section C.2 have no entry here. A Fourier transform of
-# a window estimates nothing, so it has no estimation window to declare; its
-# lookback is a lookback like the ones under `features.windows`.
+# C.2 节的频谱特征在此没有条目。对一个窗口做傅里叶变换不涉及参数估计，因此无需声明估计窗口。它的回看窗口与 `features.windows` 下的回看窗口性质相同。
 model_based:
   arima:
-    # Sessions of a product's own carry z-score spent before the first forecast.
-    # A trading year, so the first order is chosen from a full year of the series
-    # rather than from a few weeks of it. The walk was already causal at this
-    # cadence before the schedule was declared here; what moved is where the two
-    # numbers live.
+    # 首次预测前，需积累多少个交易日的该品种自身持有收益 z 分数。
+    # 预热期为一个交易年，因此首次定阶依据的是整整一年的序列，而非短短几周的数据。在此声明时间表之前，前推过程就已按这一频率运行，并且只使用当时已有的数据。改变的只是这两个数值的存放位置。
     burnin: 252
-    # How often the weights are re-estimated. Monthly.
+    # 权重每月重新估计一次。
     refit_every: 21
-    # (p, d, q), declared rather than selected per window.
+    # 在此预先指定 (p, d, q)，不在每个窗口内单独选阶。
     #
-    # This replaced AutoARIMA's stepwise search, and the measurement that decided it is
-    # worth stating because it is the reason rather than the justification. Sampling
-    # eight refit cutoffs on each of the 30 eligible products, 240 searches in all,
-    # AutoARIMA returned 34 distinct orders and NO product held a single order across
-    # its own walk. The modal choice (2,0,1) took 11.7% of searches and (2,0,2) 10.4%;
-    # the best any product managed was 6 of its 8 cutoffs on one order. An order that
-    # changes almost every month on an expanding window of the same series is the
-    # information criterion moving with the sample, not structure being found, and it
-    # makes "the ARIMA carry forecast" a different quantity in every block.
+    # 这一设置取代了 AutoARIMA 的逐步搜索。值得说明促成这一决定的实测结果，因为它是决策依据，而非事后给出的理由。对 30 个符合条件的品种各抽取八个重新拟合的截止点，共执行 240 次搜索，AutoARIMA 返回了 34 种不同的阶数组合，没有任何一个品种在整个前推过程中始终采用同一组合。出现最多的 (2,0,1) 占搜索次数的 11.7%，(2,0,2) 占 10.4%。即便是结果最稳定的品种，也只有 8 个截止点中的 6 个选中了同一组合。在同一序列上逐步扩大窗口，阶数却几乎每月都变，这反映的是信息准则随样本变化，而非搜索发现了某种结构。如此一来，每个区段的“ARIMA 持有收益预测”衡量的都是不同的量。
     #
-    # (2,0,1) is the modal selection and the more parsimonious of the two that are
-    # indistinguishable from each other.
+    # (2,0,1) 是最常选中的阶数组合，也是这两个表现难分高下的组合中参数较少的一个。
     #
-    # d=0 is by construction, not by search: carry_zscore is already a rolling z-score
-    # clipped to +/-5, so it is stationary before this model sees it. 83% of the searches
-    # agreed (199 of 240 chose d=0); the 17% that differenced it were over-differencing a
-    # bounded series, which is a known failure of automatic selection rather than a
-    # property of carry.
+    # d=0 是由特征的构造方式决定的。carry_zscore 本身已经是滚动 z 分数，
+    # 并截断在 +/-5 范围内，因此在输入该模型之前就已平稳。83% 的搜索结果与此一致（240 次中有 199 次选择 d=0）。另外 17% 对该有界序列所做的差分属于过度差分，这是自动选阶的已知问题，并非持有收益本身的性质。
     order: [2, 0, 1]
   hmm:
-    # Backwardation and contango.
+    # 现货溢价与期货溢价。
     n_states: 2
-    # Sessions of the book-wide carry average before the regime chain is fitted.
-    # Two years. A two-state chain has to see both states switch several times
-    # before its transition matrix means anything, and this is one market-level
-    # series rather than a panel, so the burn-in is paid once for the whole
-    # notebook rather than once per product.
+    # 拟合市场状态链之前，需积累多少个交易日的全组合平均持有收益。
+    # 预热期为两年。双状态链需要观察到两个状态之间多次切换，其转移矩阵才有意义。这里使用的是一条市场层面的序列，而非面板数据，因此整个笔记本只需预热一次，无需为每个品种分别预热。
     #
-    # The average itself begins 2011-04-27, after the carry smoothing and z-score
-    # windows, and the oldest period trains from the first session of the panel -
-    # so this burn-in comes out of that period's training window rather than
-    # ahead of it. The first regime value lands 2013-04-09: 504 of the 1,978
-    # sessions in that period's training window, and no evaluation session, since
-    # the earliest evaluation window opens 2019-01-03. The walk makes 44
-    # estimates before the holdout freezes it.
+    # 持有收益的平滑窗口和 z 分数窗口都积累了足够数据后，平均值序列才从 2011-04-27 开始。最早一个周期的训练从面板的首个交易日开始，因此预热期占用的是该周期训练窗口内的交易日，而非窗口开始前的交易日。首个市场状态值出现在 2013-04-09：预热占用了该周期训练窗口 1,978 个交易日中的 504 个，没有占用任何评估交易日，因为最早的评估窗口从 2019-01-03 才开始。前推过程共估计 44 次，进入留出集后参数即冻结。
     burnin: 504
-    # How often the chain is re-estimated. A quarter, as in etfs and fx_pairs:
-    # regime parameters are the slowest-moving thing this notebook fits.
+    # 与 etfs 和 fx_pairs 一样，每季度重新估计一次状态链：
+    # 在该笔记本拟合的所有参数中，市场状态参数变化最慢。
     refit_every: 63
 
 evaluation:
@@ -386,7 +347,7 @@ evaluation:
   holdout_start: '2024-01-01'
   holdout_end: '2025-12-31'
   calendar: CME
-  periods_per_year: 252  # CME 5d/wk
+  periods_per_year: 252  # CME 每周 5 个交易日
 
 labels:
   primary: fwd_ret_5d
@@ -395,56 +356,33 @@ labels:
     - fwd_ret_21d
   variant_buffers:
     fwd_ret_21d: 21D
-  # Vectorized-backtest thinning step per label: number of schedule slots
-  # to advance per trade so holding periods don't overlap. Authored from
-  # (schedule cadence, label horizon); add an entry here for any new label.
+  # 向量化回测中各标签的抽稀步长，即每笔交易后在交易日程上向前推进多少个时点，以免持有期重叠。步长根据（日程频率，标签期限）设定。每新增一个标签，都要在此添加对应条目。
   rebalance_step:
-    fwd_ret_5d: 1   # weekly_friday schedule, 5d horizon <= 7d gap
-    fwd_ret_21d: 3  # weekly_friday schedule, 21d horizon -> ceil(21/7) = 3
+    fwd_ret_5d: 1   # weekly_friday 日程，5d 标签期限 <= 7d 间隔
+    fwd_ret_21d: 3  # weekly_friday 日程，21d 标签期限 -> ceil(21/7) = 3
 
 modeling:
   gbm:
     libraries: [lightgbm]
     preset: default
     device: cpu
-    # LightGBM's own CPU default. 63 is the GPU default and was carried over with the
-    # device when these runs moved off the GPU, so every CPU fit was quantizing the design
-    # matrix into a quarter of the bins the library would have used. Coarser bins are
-    # faster and lose split points; the reader running this on a CPU gets what the
-    # documentation describes.
+    # 这是 LightGBM 自身的 CPU 默认值。63 是 GPU 默认值。这些运行从 GPU 迁移到 CPU 时沿用了该值，导致每次在 CPU 上拟合时，量化设计矩阵所用的分箱数只有库默认分箱数的四分之一。分箱越粗，拟合越快，但会损失候选切分点。现在，读者在 CPU 上运行时，得到的行为与文档描述一致。
     max_bin: 255
   latent_factors:
     persistent_entities: true
-    # Declared, not inferred. Without this key case_study.py:93 falls back to
-    # preferred_latent_device(), which is `cuda` where torch sees a GPU and `cpu` where it
-    # does not. device enters computation.runtime and computation.numerical_runtime, both
-    # inside the hashed computation, so the same declared configuration resolves a different
-    # training identity on a GPU host than on a CPU one and each publishes under the same
-    # population name. 10b is neural and takes this; 10a overrides it to cpu, because
-    # PCAModel is numpy and scipy with no device argument and recording cuda there would
-    # describe a computation that did not happen.
+    # 在此显式声明设备，不依赖推断。缺少此键时，case_study.py:93 会回退到 preferred_latent_device()。torch 检测到 GPU 时，该函数返回 `cuda`，否则返回 `cpu`。device 同时写入 computation.runtime 和 computation.numerical_runtime，这两项都参与计算哈希值的生成。因此，同一份声明的配置在 GPU 主机和 CPU 主机上会生成不同的训练标识，两者的结果却以相同的总体名称发布。10b 使用神经网络，采用此设置。10a 将其覆盖为 cpu，因为 PCAModel 使用 numpy 和 scipy，没有 device 参数，在那里记录 cuda 就会把实际未发生的计算记入结果。
     device: cuda
     model_kwargs:
       sdf:
-        checkpoint_epochs: [256, 512, 768, 1024]  # conditional-relative; publishes global 256..1280
+        checkpoint_epochs: [256, 512, 768, 1024]  # 轮次相对于条件训练阶段起点计数，发布时采用全局轮次 256..1280
         beta_checkpoint_epochs: [256]
         beta_default_checkpoint: 256
 
 causal:
   treatment: carry_pct
-  # Bars the treatment's own construction window spans, which is what the placebo block has
-  # to cover: permuting carry_pct in blocks shorter than this destroys the serial
-  # dependence the refutation exists to preserve, and the resulting p-value reads like a
-  # refutation without being one. Declared here rather than inferred, because guessing which
-  # element of a window list a column was built from puts a wrong number behind a right-looking
-  # one. Derived from the construction, not chosen:
+  # 处理变量自身的构造窗口所跨的 K 线数，也是安慰剂检验的分块必须覆盖的长度。如果用更短的分块对 carry_pct 做置换，就会破坏这项反驳检验本应保留的序列依赖性，所得 p 值看似构成反证，实际并不成立。这里显式声明窗口长度，因为若靠猜测来判断构造某一列时用了窗口列表中的哪一项，就可能得到一个看似合理的错误数值。该长度由构造方式决定，并非自行选定：
   #
-  # `(c0_price - c1_price) / c0_price * 12` in 04_model_based_features, from two prices at
-  # the same timestamp. Nothing rolls, so the construction window spans one bar, which is what
-  # this field declares. It is not a claim that the column is serially independent: carry_pct is
-  # highly persistent, and 12_model_analysis measures that profile. Where the construction window
-  # is the shorter of the two scales, as it is here, the label buffer is what sizes the block -
-  # `block_size = max(label_buffer, treatment_window)`.
+  # 04_model_based_features 中的 `(c0_price - c1_price) / c0_price * 12` 使用同一时间戳的两个价格计算。计算不涉及滚动窗口，因此构造窗口只跨一根 K 线，这正是本字段声明的长度。这并不表示该列在时间上相互独立。carry_pct 具有很强的持续性，12_model_analysis 对这种持续性进行了度量。当构造窗口是两个时间尺度中较短的一个时（本例即如此），分块大小就由标签缓冲期决定，即 `block_size = max(label_buffer, treatment_window)`。
   treatment_window: 1
   confounders: [vol_21d, momentum_composite, carry_rank]
   method: walk_forward_dml

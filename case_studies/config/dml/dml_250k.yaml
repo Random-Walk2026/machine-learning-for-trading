@@ -1,6 +1,4 @@
-# `max_samples` reaches a canonical causal run nowhere - see the note in `dml.yaml`. The one
-# case study on this configuration, us_firm_characteristics, resolves through the shared causal
-# request, so the cap below is read by nothing.
+# `max_samples` 不会传入任何标准因果分析运行，详见 `dml.yaml` 中的说明。唯一使用此配置的案例研究 us_firm_characteristics 通过共享的因果分析请求解析配置，因此没有任何代码会读取下方的样本数上限。
 max_samples: 250000
 n_folds: 5
 n_placebo: 100

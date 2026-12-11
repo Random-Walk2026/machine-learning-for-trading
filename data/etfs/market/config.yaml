@@ -1,20 +1,17 @@
-# ML4T ETF Data Configuration
+# ML4T ETF 数据配置
 # ============================
-# 100 diversified ETFs as CANDIDATE POOL across 9 categories
-# Yahoo Finance data source (free, no API key required)
+# 候选池由 100 只 ETF 组成，分布于 9 个类别。数据来自 Yahoo Finance（免费，无需 API 密钥）
 #
-# IMPORTANT: This is the CANDIDATE universe. The strategy definition
-# process (Chapter 6) filters this down based on:
-# - Liquidity ($50M/day minimum)
-# - History (10+ years preferred)
-# - Correlation clustering (distinct return drivers)
-# - Effective bets analysis
+# 重要：这是候选标的池。在制定策略时（第 6 章），将根据以下标准进一步筛选：
+# - 流动性（日成交额至少为 $50M）
+# - 历史数据（优先选择有 10+ 年数据的 ETF）
+# - 相关性聚类（区分不同的收益驱动因素）
+# - 有效独立押注数分析
 #
-# Products: 100 curated ETFs
-# Date range: 2006-01-01 to 2025-12-31 (20 years)
-# Estimated cost: Free
+# 品种：经筛选的 100 只 ETF
+# 日期范围：2006-01-01 至 2025-12-31（20 年） 预计费用：免费
 #
-# Usage:
+# 用法：
 #   from data.loaders import load_etfs
 #   etf_data = load_etfs()
 
@@ -25,147 +22,155 @@ etfs:
   frequency: daily
   storage_path: etfs/market
 
-  # 100 ETF Candidate Universe across 9 categories
-  # Design rationale:
-  # - Comprehensive coverage for universe engineering demonstration
-  # - Includes overlapping exposures to show correlation clustering
-  # - Final strategy universe will be ~80 ETFs after filtering
-  # - No leveraged/inverse ETFs
-  # - No crypto ETFs (separate case study)
+  # 候选标的池包含 100 只 ETF，涵盖 9 个类别。设计依据如下：
+  # - 覆盖范围广，便于演示如何构建标的池
+  # - 纳入风险敞口重叠的 ETF，以演示相关性聚类
+  # - 筛选后，策略的最终标的池将包含 ~80 只 ETF
+  # - 排除杠杆型和反向 ETF
+  # - 排除加密货币 ETF（另有专题案例）
 
   tickers:
     us_equity_broad:
+      # 字段 description：美国股票宽基 ETF - 大盘、中盘、小盘及等权重
       description: "US broad market ETFs - large, mid, small cap, equal weight"
       symbols:
-        - SPY   # SPDR S&P 500
-        - QQQ   # Invesco QQQ (NASDAQ-100)
-        - IWM   # iShares Russell 2000
-        - DIA   # SPDR Dow Jones Industrial
-        - VTI   # Vanguard Total Stock Market
-        - MDY   # SPDR S&P MidCap 400
-        - IJR   # iShares Core S&P Small-Cap
-        - RSP   # Invesco S&P 500 Equal Weight
-        - IVW   # iShares S&P 500 Growth
-        - IVE   # iShares S&P 500 Value
+        - SPY   # SPDR 标普 500
+        - QQQ   # Invesco QQQ（NASDAQ-100）
+        - IWM   # iShares 罗素 2000
+        - DIA   # SPDR 道琼斯工业平均指数
+        - VTI   # Vanguard 全股票市场
+        - MDY   # SPDR 标普中盘 400
+        - IJR   # iShares 核心标普小盘股
+        - RSP   # Invesco 标普 500 等权重
+        - IVW   # iShares 标普 500 成长股
+        - IVE   # iShares 标普 500 价值股
 
     us_equity_style:
+      # 字段 description：美国股票风格与因子 ETF - 价值、成长、质量、动量和股息
       description: "US equity style and factor ETFs - value, growth, quality, momentum, dividend"
       symbols:
-        - VTV   # Vanguard Value
-        - VUG   # Vanguard Growth
-        - MTUM  # iShares MSCI USA Momentum Factor
-        - QUAL  # iShares MSCI USA Quality Factor
-        - VLUE  # iShares MSCI USA Value Factor
-        - USMV  # iShares MSCI USA Min Vol Factor
-        - DVY   # iShares Select Dividend
-        - SDY   # SPDR S&P Dividend
-        - VIG   # Vanguard Dividend Appreciation
-        - SCHD  # Schwab US Dividend Equity
+        - VTV   # Vanguard 价值股
+        - VUG   # Vanguard 成长股
+        - MTUM  # iShares MSCI 美国动量因子
+        - QUAL  # iShares MSCI 美国质量因子
+        - VLUE  # iShares MSCI 美国价值因子
+        - USMV  # iShares MSCI 美国最小波动率因子
+        - DVY   # iShares 精选股息
+        - SDY   # SPDR 标普股息
+        - VIG   # Vanguard 股息增长
+        - SCHD  # Schwab 美国股息股票
 
     us_sectors:
+      # 字段 description：SPDR 行业 ETF 及房地产 ETF
       description: "SPDR sector ETFs plus real estate"
       symbols:
-        - XLB   # Materials
-        - XLC   # Communication Services
-        - XLE   # Energy
-        - XLF   # Financials
-        - XLI   # Industrials
-        - XLK   # Technology
-        - XLP   # Consumer Staples
-        - XLU   # Utilities
-        - XLV   # Health Care
-        - XLY   # Consumer Discretionary
-        - XLRE  # Real Estate (sector SPDR)
-        - VNQ   # Vanguard Real Estate
-        - IYR   # iShares US Real Estate
+        - XLB   # 原材料
+        - XLC   # 通信服务
+        - XLE   # 能源
+        - XLF   # 金融
+        - XLI   # 工业
+        - XLK   # 科技
+        - XLP   # 必需消费品
+        - XLU   # 公用事业
+        - XLV   # 医疗保健
+        - XLY   # 可选消费品
+        - XLRE  # 房地产（SPDR 行业系列）
+        - VNQ   # Vanguard 房地产
+        - IYR   # iShares 美国房地产
 
     international_developed:
+      # 字段 description：国际发达市场 - 涵盖多个市场或聚焦单一国家
       description: "International developed markets - broad and country-specific"
       symbols:
-        - EFA   # iShares MSCI EAFE (Developed ex-US)
-        - VEA   # Vanguard FTSE Developed Markets
-        - VGK   # Vanguard FTSE Europe
-        - IEFA  # iShares Core MSCI EAFE
-        - ACWI  # iShares MSCI ACWI (All Country World)
-        - ACWX  # iShares MSCI ACWI ex US
-        - EWJ   # iShares MSCI Japan
-        - EWG   # iShares MSCI Germany
-        - EWU   # iShares MSCI United Kingdom
-        - EWT   # iShares MSCI Taiwan
-        - EWH   # iShares MSCI Hong Kong
-        - EWQ   # iShares MSCI France
-        - EWL   # iShares MSCI Switzerland
-        - EWN   # iShares MSCI Netherlands
-        - EWI   # iShares MSCI Italy
-        - EWP   # iShares MSCI Spain
-        - EWC   # iShares MSCI Canada
-        - EWA   # iShares MSCI Australia
+        - EFA   # iShares MSCI EAFE（美国以外的发达市场）
+        - VEA   # Vanguard 富时发达市场
+        - VGK   # Vanguard 富时欧洲
+        - IEFA  # iShares 核心 MSCI EAFE
+        - ACWI  # iShares MSCI ACWI（全球所有国家指数）
+        - ACWX  # iShares MSCI ACWI（不含美国）
+        - EWJ   # iShares MSCI 日本
+        - EWG   # iShares MSCI 德国
+        - EWU   # iShares MSCI 英国
+        - EWT   # iShares MSCI 台湾
+        - EWH   # iShares MSCI 香港
+        - EWQ   # iShares MSCI 法国
+        - EWL   # iShares MSCI 瑞士
+        - EWN   # iShares MSCI 荷兰
+        - EWI   # iShares MSCI 意大利
+        - EWP   # iShares MSCI 西班牙
+        - EWC   # iShares MSCI 加拿大
+        - EWA   # iShares MSCI 澳大利亚
 
     emerging_markets:
+      # 字段 description：新兴市场 - 涵盖多个市场或聚焦单一国家
       description: "Emerging markets - broad and country-specific"
       symbols:
-        - EEM   # iShares MSCI Emerging Markets
-        - VWO   # Vanguard FTSE Emerging Markets
-        - IEMG  # iShares Core MSCI Emerging Markets
-        - FXI   # iShares China Large-Cap
-        - MCHI  # iShares MSCI China
-        - EWZ   # iShares MSCI Brazil
-        - EWY   # iShares MSCI South Korea
-        - EWW   # iShares MSCI Mexico
-        - INDA  # iShares MSCI India
-        - EZA   # iShares MSCI South Africa
-        - THD   # iShares MSCI Thailand
+        - EEM   # iShares MSCI 新兴市场
+        - VWO   # Vanguard 富时新兴市场
+        - IEMG  # iShares 核心 MSCI 新兴市场
+        - FXI   # iShares 中国大盘股
+        - MCHI  # iShares MSCI 中国
+        - EWZ   # iShares MSCI 巴西
+        - EWY   # iShares MSCI 韩国
+        - EWW   # iShares MSCI 墨西哥
+        - INDA  # iShares MSCI 印度
+        - EZA   # iShares MSCI 南非
+        - THD   # iShares MSCI 泰国
 
     fixed_income:
+      # 字段 description：涵盖不同久期、信用等级和地区的债券 ETF
       description: "Bond ETFs across duration, credit, and geographic spectrum"
       symbols:
-        - AGG   # iShares Core US Aggregate Bond
-        - BND   # Vanguard Total Bond Market
-        - BNDX  # Vanguard Total International Bond
-        - TLT   # iShares 20+ Year Treasury Bond
-        - IEF   # iShares 7-10 Year Treasury Bond
-        - SHY   # iShares 1-3 Year Treasury Bond
-        - GOVT  # iShares US Treasury Bond
-        - BIL   # SPDR Bloomberg 1-3 Month T-Bill
-        - LQD   # iShares iBoxx Investment Grade Corporate
-        - VCSH  # Vanguard Short-Term Corporate Bond
-        - HYG   # iShares iBoxx High Yield Corporate
-        - JNK   # SPDR Bloomberg High Yield Bond
-        - TIP   # iShares TIPS Bond
-        - EMB   # iShares J.P. Morgan USD Emerging Markets Bond
-        - MUB   # iShares National Muni Bond
+        - AGG   # iShares 核心美国综合债券
+        - BND   # Vanguard 全债券市场
+        - BNDX  # Vanguard 国际债券全市场 ETF
+        - TLT   # iShares 20+ 年期美国国债 ETF
+        - IEF   # iShares 7-10 年期美国国债 ETF
+        - SHY   # iShares 1-3 年期美国国债 ETF
+        - GOVT  # iShares 美国国债 ETF
+        - BIL   # SPDR 彭博 1-3 个月期美国国库券 ETF
+        - LQD   # iShares iBoxx 投资级公司债 ETF
+        - VCSH  # Vanguard 短期公司债 ETF
+        - HYG   # iShares iBoxx 高收益公司债 ETF
+        - JNK   # SPDR 彭博高收益债券 ETF
+        - TIP   # iShares 美国通胀保值国债（TIPS）
+        - EMB   # iShares 摩根大通美元计价新兴市场债券
+        - MUB   # iShares 全美市政债券
 
     commodities:
+      # 字段 description：大宗商品 ETF - 贵金属、能源及涵盖多类商品的一篮子组合
       description: "Commodity ETFs - precious metals, energy, broad baskets"
       symbols:
-        - GLD   # SPDR Gold Shares
-        - IAU   # iShares Gold Trust
-        - SLV   # iShares Silver Trust
-        - PPLT  # Aberdeen Physical Platinum Shares
-        - USO   # United States Oil Fund
-        - UNG   # United States Natural Gas Fund
-        - DBC   # Invesco DB Commodity Index
-        - GSG   # iShares S&P GSCI Commodity-Indexed
-        - DBA   # Invesco DB Agriculture Fund
+        - GLD   # SPDR 黄金份额
+        - IAU   # iShares 黄金信托
+        - SLV   # iShares 白银信托
+        - PPLT  # Aberdeen 实物铂金份额
+        - USO   # 美国石油基金
+        - UNG   # 美国天然气基金
+        - DBC   # 景顺 DB 大宗商品指数
+        - GSG   # iShares 标普 GSCI 大宗商品指数挂钩基金
+        - DBA   # 景顺 DB 农产品基金
 
     specialty:
+      # 字段 description：特定行业 ETF 和主题 ETF
       description: "Sector-specific and thematic ETFs"
       symbols:
-        - IBB   # iShares Biotechnology
-        - XBI   # SPDR S&P Biotech
-        - SMH   # VanEck Semiconductor
-        - SOXX  # iShares Semiconductor
-        - KRE   # SPDR S&P Regional Banking
-        - XME   # SPDR S&P Metals & Mining
-        - OIH   # VanEck Oil Services
-        - XRT   # SPDR S&P Retail
-        - ITB   # iShares US Home Construction
-        - ITA   # iShares US Aerospace & Defense
+        - IBB   # iShares 生物科技
+        - XBI   # SPDR 标普生物科技
+        - SMH   # VanEck 半导体
+        - SOXX  # iShares 半导体
+        - KRE   # SPDR 标普区域银行业
+        - XME   # SPDR 标普金属与采矿业
+        - OIH   # VanEck 油田服务
+        - XRT   # SPDR 标普零售业
+        - ITB   # iShares 美国住宅建筑业
+        - ITA   # iShares 美国航空航天与国防
 
     currency:
+      # 字段 description：用于获取外汇敞口的货币 ETF
       description: "Currency ETFs for FX exposure"
       symbols:
-        - UUP   # Invesco DB US Dollar Index Bullish Fund
-        - FXE   # Invesco CurrencyShares Euro Trust
-        - FXY   # Invesco CurrencyShares Japanese Yen Trust
-        - FXB   # Invesco CurrencyShares British Pound Trust
+        - UUP   # 景顺 DB 美元指数做多基金
+        - FXE   # 景顺 CurrencyShares 欧元信托
+        - FXY   # 景顺 CurrencyShares 日元信托
+        - FXB   # 景顺 CurrencyShares 英镑信托

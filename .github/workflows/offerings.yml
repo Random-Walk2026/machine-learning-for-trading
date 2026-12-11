@@ -1,27 +1,16 @@
-# Keep the README's courses, workshops, and free lessons current.
+# 及时更新 README 中的课程、工作坊和免费课信息。
 #
-# Dates in a README go stale silently. The July 30, 2026 reader's guide sat at
-# the top of this file for four weeks after it ran and readers kept signing up
-# for it. So the offerings block is generated, not written: this job reads the
-# public Maven profile every morning, drops what is past, and opens a pull
-# request when the rendered block no longer matches the file.
+# README 中的日期常常在不知不觉中过期。July 30, 2026 的读者导读活动结束后，报名信息仍在这个文件的顶部挂了四周，读者也一直在报名。因此，课程与活动区块改由程序自动生成，不再手工编写。这个作业每天早晨读取 Maven 上的公开个人主页，剔除已结束的项目，并在渲染出的区块与文件内容不再一致时创建拉取请求。
 #
-# It never pushes to main. `main` is protected, so the job's whole output is one
-# reusable pull request on the `chore/offerings` branch, force-updated in place
-# so a run never leaves a pile of them behind, with auto-merge armed on it. The
-# required checks are the gate; nobody watches this job.
+# 这个作业从不向 main 推送。`main` 受保护，因此作业只在 `chore/offerings` 分支上维护一个可复用的拉取请求，并为其启用自动合并。每次运行都通过强制推送更新同一个请求，避免拉取请求越积越多。只有通过必需检查才能合并，整个作业无人值守。
 #
-# **It needs `OFFERINGS_TOKEN`.** Required status checks do not fire on a pull
-# request opened with the default GITHUB_TOKEN, so with GITHUB_TOKEN the PR opens
-# in `action_required` and auto-merge can never resolve. `OFFERINGS_TOKEN` is a
-# fine-grained PAT with contents:write and pull-requests:write; the job fails
-# loudly when it is missing rather than leaving a PR nobody can land.
+# **此作业需要 `OFFERINGS_TOKEN`。** 使用默认的 GITHUB_TOKEN 创建拉取请求不会触发必需的状态检查，因此用 GITHUB_TOKEN 创建的拉取请求一开始就处于 `action_required` 状态，自动合并始终无法完成。`OFFERINGS_TOKEN` 是具有 contents:write 和 pull-requests:write 权限的细粒度个人访问令牌（PAT）。缺少该令牌时，作业会明确报错并终止，以免留下无人能合并的拉取请求。
 
 name: README Offerings
 
 on:
   schedule:
-    - cron: '0 7 * * *'   # daily 07:00 UTC
+    - cron: '0 7 * * *'   # 每天 07:00 UTC
   workflow_dispatch:
 
 permissions:
@@ -49,10 +38,7 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          # actions/checkout persists whichever token it is given as the git
-          # credential, and `git push` uses that one, not GH_TOKEN. Without this
-          # the push always runs as the default token and the required checks
-          # never fire on the pull request.
+          # 无论传入哪个令牌，actions/checkout 都会将其保存为 git 凭据，`git push` 使用的就是该令牌，而非 GH_TOKEN。如果不这样配置，推送就总会使用默认令牌，拉取请求也始终不会触发必需检查。
           token: ${{ secrets.OFFERINGS_TOKEN || github.token }}
 
       - uses: actions/setup-python@v5
@@ -65,6 +51,9 @@ jobs:
       - name: Open or update the pull request
         env:
           GH_TOKEN: ${{ secrets.OFFERINGS_TOKEN || secrets.GITHUB_TOKEN }}
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # │ 第 33 行：`gh pr create` 输出的是 PR 的 URL，不是 JSON，也不接受 --jq 参数。 直接通过 API 获取 PR 编号，无需解析那行输出。
+        # └ 第 40 行：只有通过必需的检查才能合并。启用自动合并后， 这项作业才能全程无人值守；否则每次日期变更都得等人手动合并。
         run: |
           set -euo pipefail
           if git diff --quiet -- README.md; then

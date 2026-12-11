@@ -1,6 +1,5 @@
-# Model configurations for ret_to_expiry (hold-to-expiry short straddle)
-# Each entry references a preset in case_studies/config/{model_type}/.
-# Order: champion configs first (by fwd_ret_dh_10d validation IC).
+# ret_to_expiry（持有至到期的空头跨式策略）的模型配置。每个条目都引用 case_studies/config/{model_type}/ 中的一个预设配置。
+# 排列顺序：最优配置排在最前（按 fwd_ret_dh_10d 在验证集上的 IC 评定）。
 
 linear:
 - ridge_a1000.0

@@ -1,27 +1,19 @@
-# ML4T 3rd Edition — Container first-contact smoke (Phase 2b)
+# ML4T 第 3 版 — 容器首次使用冒烟测试（阶段 2b）
 #
-# Runs the reader's ACTUAL first command through docker compose, in the reader's
-# real image, and proves the free-data download can write to /data. This is the
-# only layer that catches compose/mount/env regressions like #361 (the `/data`
-# read-only mount) — a unit test can't, because it never composes the container.
+# 通过 docker compose，在读者实际使用的镜像中运行他们首次使用时真正要执行的命令，验证下载的免费数据能写入 /data。只有这一层测试能发现 #361（`/data` 被以只读方式挂载）这类涉及 compose 配置、挂载或环境变量的回归问题。单元测试发现不了，因为它不会通过 compose 启动容器。
 #
-# Cost control: the ml4t image is ~12 GB, so per-PR we run this ONLY when the
-# compose/env surface changes (docker-compose.yml, envs/**). The download-script
-# *logic* is covered deterministically by the native `test-unit` job on every PR
-# (tests/test_download_helpers.py et al.) and the static mount contract by
-# tests/test_compose_mounts.py — neither needs the image. The weekly run exercises
-# the full path regardless and files an issue if the reader's first contact breaks.
+# 为控制成本，考虑到 ml4t 镜像大小为 ~12 GB，每个 PR 只有在 compose 配置或环境配置（docker-compose.yml、envs/**）发生变化时才运行这项测试。每个 PR 的原生 `test-unit` 作业都会通过确定性测试（tests/test_download_helpers.py 等）验证下载脚本的*逻辑*，而 tests/test_compose_mounts.py 会检查挂载配置是否符合静态约定。两者都无需使用镜像。无论配置是否变化，每周测试都会走完整个流程。如果读者首次使用时会遇到故障，测试就会提交 issue。
 
 name: Container Smoke
 
-# Collapse repeated pushes to one branch into a single run; see test.yml for the reasoning.
+# 将对同一分支的多次推送合并为一次运行，原因见 test.yml。
 concurrency:
   group: smoke-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 on:
   schedule:
-    - cron: '0 6 * * 1'   # Monday 06:00 UTC
+    - cron: '0 6 * * 1'   # 星期一 06:00 UTC
   pull_request:
     branches: [main]
     paths:
@@ -45,10 +37,12 @@ jobs:
       - name: First-contact download in the composed container
         id: smoke
         env:
-          # Point the compose data mount at a workspace dir we own, so we can
-          # assert the downloaded files actually land on the host side of the
-          # bind mount (proves the mount is writable AND correctly wired).
+          # 将 compose 的数据挂载指向工作区中属于我们的目录，这样就能验证下载的文件确实写入了绑定挂载在宿主机一侧的目录（证明该挂载既可写，又正确映射到了目标目录）。
           ML4T_DATA_PATH: ${{ github.workspace }}/_smoke_data
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # │ 第 4 行：这是读者实际运行的第一条命令，只下载单个证券代码的数据， 因此下载量很小。--user root 与文档中的容器内下载命令一致。 遇到只读挂载时，命令仍会报错退出（即使是 root 也无法写入 `:ro` 绑定挂载），因此这项测试能发现 #361 这类问题。
+        # │ 第 12 行：1. 确认未出现只读挂载错误（#361 的典型表现）。
+        # └ 第 17 行：2. 确认下载的文件确实已写入 /data 挂载对应的宿主机目录。
         run: |
           set -o pipefail
           mkdir -p "$ML4T_DATA_PATH"

@@ -1,10 +1,10 @@
-# ML4T Full Test Suite — Release Gate
+# ML4T 完整测试套件 — 发布前检查
 #
-# Runs ALL 443 notebooks inside Docker. Manual dispatch only.
-# Expected runtime: 60-90 minutes.
+# 在 Docker 中运行全部 443 个 notebook。仅支持手动触发。
+# 预计运行时间：60-90 分钟。
 #
-# Use this before releases to verify everything works end-to-end.
-# For incremental testing on push/PR, use test.yml instead.
+# 发布前运行此工作流，验证整个流程从头到尾都能正常运行。
+# 推送代码或提交 PR 时，改用 test.yml 进行增量测试。
 
 name: Full Test Suite
 
@@ -28,7 +28,7 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # All chapter notebooks (Ch01-Ch26)
+  # 所有章节的 notebook（Ch01-Ch26）
   # ---------------------------------------------------------------------------
   chapters:
     if: >-
@@ -41,6 +41,8 @@ jobs:
 
     steps:
       - name: Install git
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：过去，apt 镜像源的短暂故障就会导致整个作业中止。
         run: |
           # A transient apt mirror failure used to kill the whole job.
           for attempt in 1 2 3; do
@@ -63,6 +65,8 @@ jobs:
           lfs: false
 
       - name: Record the fixture this job read
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：这里用 tee 代替单纯的重定向，因为读者会查看摘要，而在日志中 可以用 grep 找到这条记录，也只有在日志中才能看到命令是否出错。 如果某个步骤的全部输出都写到了任何 API 都无法访问的位置，就无法核查该步骤。
         run: |
           # tee, not a plain redirect: the summary is where a reader looks, and the log is
           # where this is greppable and where a broken command would be visible at all. A
@@ -77,18 +81,12 @@ jobs:
             cp -r test-data/intermediates/* "$ML4T_OUTPUT_DIR"/
           fi
 
-      # No --timeout. A per-test wall clock here contradicts the per-cell budgets in
-      # tests/overrides.yaml, which is where a notebook's cost is declared and measured:
-      # twelve chapter entries already exceed 600s, up to 07_hpo_comparison's 2400s, and
-      # pytest would kill those runs before their own budget ever applied. The job's
-      # timeout-minutes above bounds a hang, and test.yml runs this same file the same way.
+      # 不设置 --timeout。在这里限制每个测试的实际耗时，会与 tests/overrides.yaml 中为每个单元格设定的时间预算冲突。该文件用于声明和衡量 notebook 的运行开销：
+      # 已有 12 个章节条目的时间预算超过 600s，其中 07_hpo_comparison 的预算最高，为 2400s。若设置上述限制，pytest 就会在这些测试各自的预算生效前将其终止。上面的 timeout-minutes 限制了作业挂起的最长时间，test.yml 也以相同方式运行同一文件。
       - name: Run ALL chapter notebooks
         env:
           PYTHONPATH: ${{ github.workspace }}
-          # Six chapter notebooks download HuggingFace checkpoints while they run, and an
-          # anonymous download is rate limited per IP across a shared runner pool. The
-          # token is free and buys a per-account limit. test.yml has passed it since
-          # 2026-09-12 and this workflow and weekly-external.yml were both missed.
+          # 有 6 个章节 notebook 会在运行时下载 HuggingFace 检查点。在共享运行器池中，匿名下载按 IP 限流。令牌可免费获取，使用后按账户单独限流。test.yml 自 2026-09-12 起就已传入该令牌，但当时漏掉了此工作流和 weekly-external.yml。
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           python -m pytest tests/test_chapter_notebooks.py \
@@ -103,7 +101,7 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
-  # All case study pipelines (9 case studies)
+  # 所有案例研究的流水线（共 9 个案例研究）
   # ---------------------------------------------------------------------------
   case-studies:
     if: >-
@@ -131,6 +129,8 @@ jobs:
 
     steps:
       - name: Install git
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：过去，apt 镜像源的短暂故障就会导致整个作业中止。
         run: |
           # A transient apt mirror failure used to kill the whole job.
           for attempt in 1 2 3; do
@@ -153,6 +153,8 @@ jobs:
           lfs: false
 
       - name: Record the fixture this job read
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：这里用 tee 代替单纯的重定向，因为读者会查看摘要，而在日志中 可以用 grep 找到这条记录，也只有在日志中才能看到命令是否出错。 如果某个步骤的全部输出都写到了任何 API 都无法访问的位置，就无法核查该步骤。
         run: |
           # tee, not a plain redirect: the summary is where a reader looks, and the log is
           # where this is greppable and where a broken command would be visible at all. A
@@ -160,9 +162,7 @@ jobs:
           printf '%s\n' "test-data $(git -C test-data rev-parse HEAD)" \
             "$(git -C test-data log -1 --format='%cs %s')" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # No --timeout, for the reason the chapters job gives: twenty-four case-study entries
-      # in tests/overrides.yaml declare budgets above 600s, up to sp500_options'
-      # 04_model_based_features at 2760s.
+      # 不设置 --timeout，原因与 chapters 作业中说明的一致：tests/overrides.yaml 中有 24 个案例研究条目声明的时间预算超过 600s，其中 sp500_options 的 04_model_based_features 预算最高，为 2760s。
       - name: Run pipeline (${{ matrix.case-study }})
         env:
           PYTHONPATH: ${{ github.workspace }}
@@ -172,7 +172,7 @@ jobs:
             -k "${{ matrix.case-study }}"
 
   # ---------------------------------------------------------------------------
-  # Py312 notebooks (signatory, gensim, esig, tfcausalimpact, torch CUDA bug)
+  # Py312 环境下的 notebook（signatory、gensim、esig、tfcausalimpact、torch 的 CUDA 缺陷）
   # ---------------------------------------------------------------------------
   py312:
     if: github.event.inputs.scope == 'all'
@@ -183,6 +183,8 @@ jobs:
 
     steps:
       - name: Install git
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：过去，apt 镜像源的短暂故障就会导致整个作业中止。
         run: |
           # A transient apt mirror failure used to kill the whole job.
           for attempt in 1 2 3; do
@@ -204,6 +206,8 @@ jobs:
           ssh-key: ${{ secrets.TEST_DATA_DEPLOY_KEY }}
 
       - name: Record the fixture this job read
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 1 行：这里用 tee 代替单纯的重定向，因为读者会查看摘要，而在日志中 可以用 grep 找到这条记录，也只有在日志中才能看到命令是否出错。 如果某个步骤的全部输出都写到了任何 API 都无法访问的位置，就无法核查该步骤。
         run: |
           # tee, not a plain redirect: the summary is where a reader looks, and the log is
           # where this is greppable and where a broken command would be visible at all. A
@@ -224,7 +228,7 @@ jobs:
                 or 06_fed_announcement_bsts"
 
   # ---------------------------------------------------------------------------
-  # Summary
+  # 测试结果汇总
   # ---------------------------------------------------------------------------
   summary:
     runs-on: ubuntu-latest

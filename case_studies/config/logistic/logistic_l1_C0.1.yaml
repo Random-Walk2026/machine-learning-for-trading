@@ -1,46 +1,27 @@
-# L1 logistic regression. The solver is `saga` rather than `liblinear`, and the tolerance
-# is set explicitly rather than left at scikit-learn's 1e-4 default.
+# L1 逻辑回归。求解器选用 `saga` 而非 `liblinear`，容差也显式设定，不沿用 scikit-learn 的默认值 1e-4。
 #
-# Two reasons, and the first one is not optional. These labels are three-class (-1, 0, 1),
-# and scikit-learn 1.8 makes multiclass `liblinear` a hard error; #740 already moved our
-# floor to 1.7. `OneVsRestClassifier(liblinear)` would reproduce the current objective
-# exactly - liblinear multiclass IS one-vs-rest - and would keep the problem below.
+# 原因有两个，其中第一个是硬性限制。标签分为三类 (-1, 0, 1)，而在 scikit-learn 1.8 中，将 `liblinear` 用于多分类会直接报错。#740 已将我们支持的最低版本提高到 1.7。`OneVsRestClassifier(liblinear)` 可以完全复现当前的目标函数，因为 liblinear 的多分类本来就是一对其余，但这样也会保留下述问题。
 #
-# The second is that `liblinear` does not finish. It is single-threaded coordinate descent
-# and scales about N^1.4 here. Measured on nasdaq100_microstructure's `fwd_dir_15m` panel:
+# 第二个原因是 `liblinear` 跑不完。它采用单线程坐标下降法，在这里耗时大致按 N^1.4 增长。在 nasdaq100_microstructure 的 `fwd_dir_15m` 面板上，实测结果如下：
 #
-#     rows      liblinear 1000/1e-4     saga 200/1e-2
-#     400,000     144.4s  converged      11.0s  converged
-#   1,200,000     716.9s  converged      44.8s  converged
+# 行数      liblinear 1000/1e-4     saga 200/1e-2 400,000     144.4s  已收敛      11.0s  已收敛 1,200,000     716.9s  已收敛      44.8s  已收敛
 #
-# which extrapolates to roughly eight hours per configuration at the full 16.9M rows against
-# about twenty minutes. That is not a projection: `06_linear` ran 7h23m at 100% of one core
-# on 2026-09-05 and was killed with two of thirteen configurations still unfinished, both of
-# them these L1 ones.
+# 据此外推，在完整的 16.9M 行数据上，每种配置用 liblinear 约需八小时，用 saga 约需二十分钟。耗时之长并非仅凭推算：2026-09-05，`06_linear` 以 100% 的单核运行了 7h23m，进程被终止时，十三种配置中仍有两种未完成，正是这两种 L1 配置。
 #
-# saga is also better out of sample at every C measured here: log loss 1.0273-1.0276 against
-# liblinear's 1.0293-1.0294, and accuracy 0.415-0.420 against 0.404-0.410.
+# 在这里测试的每个 C 值下，saga 的样本外表现也都更好：对数损失为 1.0273-1.0276，liblinear 为 1.0293-1.0294；准确率为 0.415-0.420，liblinear 为 0.404-0.410。
 #
-# `tol: 0.001` here rather than the 0.01 the weakly-penalised configurations use, because
-# this is where the penalty binds and exact sparsity is the point of the sweep. At 1e-2 saga
-# leaves coefficients stranded NEAR zero instead of AT zero, which `coef_ != 0` then counts
-# as live. Measured on the same panel, exact zeros against coefficients below 1e-8, out of
+# 这里采用 `tol: 0.001`，而弱惩罚配置使用 0.01，因为惩罚项在这里起约束作用，这轮参数扫描关注的正是有多少系数严格为零。容差为 1e-2 时，saga 会让一些系数停在零附近，却没有真正达到零，因此 `coef_ != 0` 仍会将它们计为非零系数。在同一面板上，我们分别统计了严格为零和绝对值小于 1e-8 的系数个数，系数总数为
 # 198:
 #
-#     C        liblinear 1e-4     saga 1e-2        saga 1e-3
+# 正则化参数 C        liblinear 容差 1e-4     saga 容差 1e-2        saga 容差 1e-3
 #     0.001      128 / 128         148 / 149        157 / 157
 #     0.01        40 /  40          24 /  52         87 /  87
 #     0.1          8 /   8           3 /   4         24 /  26
 #
-# The 24-against-52 at C=0.01 is the defect: twenty-eight coefficients below 1e-8 that are
-# not zero. At 1e-3 the two counts agree and saga is *more* sparse than liblinear at every C
-# here, so the tighter tolerance is not a concession - it is what makes the L1 solution an
-# L1 solution.
+# C=0.01 时，24 与 52 的差距就说明了问题：有二十八个系数的绝对值小于 1e-8，却不等于零。容差为 1e-3 时，这两项计数一致，而且在这里的每个 C 值下，saga 的解都比 liblinear 的解*更*稀疏。因此，收紧容差并非妥协，正是这样才能让 L1 解具有 L1 应有的稀疏性。
 #
-# Cost at 1.2M rows: 226s, 352s and 287s for C=0.001, 0.01 and 0.1 against liblinear's 30s,
-# 202s and 499s. **The full-panel cost of this arm is not established** - the 16.9M-row
-# extrapolation is uncertain because it rests on a single scaling estimate taken from the
-# tol=1e-2 timings. Watch it on the first run rather than assuming it is small.
+# 在 1.2M 行数据上，C=0.001、0.01 和 0.1 时的耗时分别为 226s、352s 和 287s，liblinear 则分别为 30s、202s 和 499s。**这组配置在完整面板上的耗时尚未确定**。对 16.9M 行数据的耗时外推存在不确定性，因为它只依据一个耗时增长率估计值，而该估计值来自
+# tol=1e-2 时测得的耗时。首次运行时要观察实际耗时，不能预设开销很小。
 model_class: LogisticRegression
 params:
   C: 0.1

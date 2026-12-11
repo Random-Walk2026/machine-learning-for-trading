@@ -1,6 +1,5 @@
-# Model configurations for fwd_ret_5d
-# Each entry references a preset in case_studies/config/{model_type}/.
-# Comment out lines to skip configs; add new preset names to extend.
+# fwd_ret_5d 的模型配置。每个条目引用 case_studies/config/{model_type}/ 下的一个预设配置。
+# 将相应行注释掉即可跳过对应配置，添加新的预设名称即可扩展配置列表。
 
 linear:
 - ols

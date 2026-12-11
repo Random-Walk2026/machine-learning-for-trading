@@ -4,27 +4,20 @@ setup_version: v1
 universe:
   underlying: sp500_constituents
   strategy: atm_straddle
-  # Distinct S&P 500 underlyings with listed options in the tradable price panel
-  # over the full sample (includes index membership churn). Display metadata only
-  # (read by 03_case_study_overview); the backtest counts assets from data.
+  # 全样本期内，可交易价格面板中有期权上市的标普 500 标的数量，按标的去重（包含指数成份股更替的影响）。此项仅作展示，由 03_case_study_overview 读取。回测直接根据数据统计资产数量。
   n_assets: 627
 
 decision:
   entry_cadence: weekly_friday
   entry_time: friday_close
-  # The AlgoSeek option chain is one end-of-session quote per contract per day
-  # (LastBidPrice / LastAskPrice / LastMidPrice); it carries no open, high or low.
-  # Every fill in this case study is therefore priced at a close, one session after
-  # the signal. Read by backtest_loaders.get_backtest_config and resolved through
-  # backtest_presets._EXECUTION_MODE_BY_DELAY, where this token maps to next_bar -
-  # the same execution mode MONDAY_OPEN mapped to, so no fill moves.
+  # AlgoSeek 期权链中，每份合约每天只有一条收盘报价（LastBidPrice / LastAskPrice / LastMidPrice），没有开盘价、最高价或最低价。
+  # 因此，本案例的每笔成交均按信号发出后下一个交易日的收盘价计价。backtest_loaders.get_backtest_config 读取此设置，再通过 backtest_presets._EXECUTION_MODE_BY_DELAY 将其映射到 next_bar。MONDAY_OPEN 原先也映射到同一执行模式，因此每笔成交的时间均未改变。
   execution_delay: next_session_close
   holding_period_days: 10
   exit_time: 10_days_after_entry_or_expiry
   hedge_cadence: daily_close
 
-# Read by case_studies.utils.backtest_runner: delta_threshold drives the
-# per-position rehedge trigger in the HTM cohort engine.
+# case_studies.utils.backtest_runner 读取此设置。HTM 持仓组引擎根据 delta_threshold 判定每个头寸何时需要重新对冲。
 hedging_protocol:
   hedge_instrument: underlying_stock
   hedge_frequency: daily_close
@@ -32,69 +25,54 @@ hedging_protocol:
   gamma_hedging: false
   vega_hedging: false
 
-# Engine-level execution defaults. Single source of truth — Ch16-19 notebooks
-# read these via get_backtest_config(); never declare a local INITIAL_CASH
-# or share_type constant. Changing values here invalidates every existing
-# backtest_hash for this case study (cash + share_type are spec-hash inputs).
+# 引擎层的默认执行设置。此处是唯一配置来源，第 16-19 章的笔记本均通过 get_backtest_config() 读取这些值，切勿在本地声明 INITIAL_CASH 或 share_type 常量。更改此处的值会使本案例所有现有的 backtest_hash 失效（现金 + share_type 均为规格哈希的输入）。
 #
-# sp500_options runs through the HTM daily-MTM cohort path (_run_htm_daily_mtm)
-# for ret_to_expiry and the simple vectorized path (_run_vectorized) for
-# other labels; neither engages the integer-contract execution engine, so
-# ``initial_cash`` and ``share_type`` are recorded for spec-hash provenance
-# but do not constrain position sizing. The HTM path allocates fractional
-# weights across n_roll concurrent cohorts; SPX-option-notional vs. cash
-# is not a binding constraint in this CS.
+# 对于 ret_to_expiry，sp500_options 使用持有至到期（HTM）的持仓组逐日盯市路径（_run_htm_daily_mtm），对其他标签则使用简单的向量化路径（_run_vectorized）。两条路径均不调用整张合约执行引擎，因此记录 ``initial_cash`` 和 ``share_type`` 仅为追溯规格哈希的来源，两者不限制头寸规模。HTM 路径将资金按分数权重分配给 n_roll 个同期持仓组。在本案例中，SPX 期权名义金额与现金的相对大小不构成实际约束。
 #
-# ``allocator_lookback`` is the bars-of-underlying-price window applied
-# uniformly to every moment-based allocator (inverse_vol, risk_parity, hrp,
-# mvo_ledoit_wolf). Daily underlying SPX returns → 63 ≈ 3 months. Option
-# contracts cycle in/out of the per-expiry universe within the window;
-# moment-based allocators include them anyway so the cross-method
-# comparison is honest — early-window imputation effects are part of the
-# observed concentration profile and not hidden behind a method filter.
+# ``allocator_lookback`` 是以标的价格 K 线根数计量的窗口，统一用于所有基于统计矩的配置器（inverse_vol、risk_parity、hrp、mvo_ledoit_wolf）。采用标的 SPX 的日收益率 → 63 个交易日 ≈ 3 个月。窗口内，期权合约会进出按到期日划分的合约池。基于统计矩的配置器仍将这些合约纳入计算，以便公平比较各方法。窗口初段缺失值填补的影响会体现在观察到的持仓集中度上，不会因某种方法单独筛选合约而被掩盖。
 execution:
-  initial_cash: 100_000          # IBKR retail cohort default (not enforced by HTM path)
-  share_type: integer            # Recorded for spec-hash; HTM path uses fractional cohort weights
+  initial_cash: 100_000          # IBKR 零售账户组的默认值（HTM 路径不强制采用）
+  share_type: integer            # 记录此值以计算规格哈希。HTM 路径使用分数形式的持仓组权重
   allocator_lookback: 63         # 3 months of daily underlying SPX bars
 
 mapping:
   class: systematic_straddle_sell
   position_state_space: short_straddle_hedged
   entry_logic: sell_atm_straddle_weekly
-  # Equal premium capital within each cohort, then 1/n_roll of portfolio capital
-  # per concurrent cohort. The specialized path does not target a fixed vega.
+  # 每个持仓组内按权利金等额分配资金，每个同期持仓组分得组合资金的 1/n_roll。此专用路径不以固定的 vega 为目标。
   sizing: equal_premium_capital_with_fixed_cohort_fraction
 
-# These components are what charges this case study. `_htm_backtest.py` reads this block
-# directly; the `commission.rate` and `slippage.rate` in `config/backtest/base.yaml` are inert
-# on this case study's path and are documented there.
+# 本案例实际计入的成本由以下各项构成。`_htm_backtest.py` 直接读取本配置块。`config/backtest/base.yaml` 中的 `commission.rate` 和 `slippage.rate` 在本案例的执行路径上均不生效，该文件中也有相应说明。
 costs:
   class: dominant
   components:
     option_spread:
+      # 字段 description：跨式组合的买卖价差。
       description: Bid-ask spread on straddle.
       estimate_pct_of_premium: [2.0, 5.0]
+      # 字段 note：平值期权的买卖价差相对于权利金较大。
       note: ATM options have wide spreads relative to premium.
     hedge_spread:
+      # 字段 description：每次调整对冲头寸时标的股票的买卖价差。
       description: Bid-ask spread on underlying stock per hedge rebalance.
       estimate_bps_of_notional: 0.5
       hedges_per_holding: 10
     commission:
+      # 字段 description：期权佣金按合约计收，股票佣金按股计收。
       description: Per-contract option commission and per-share equity commission.
       option_per_contract: 0.65
       equity_per_share: 0.005
     margin_opportunity_cost:
+      # 字段 description：保证金占用的资金（占名义金额的 15-20%，年机会成本为 ~5%）。
       description: Capital tied up in margin (15-20% of notional, ~5% annual opportunity cost).
       margin_pct_of_notional: [15, 20]
       opportunity_cost_annual_pct: 5.0
+  # 字段 cost_dominance_note：总成本往往超过方差风险溢价（VRP）带来的预期收益优势。
   cost_dominance_note: Total costs often exceed the expected VRP edge.
 
 backtest:
   rebalance:
-    # A rebalance is skipped when the per-asset weight change is below
-    # min_weight_change AND the resulting trade notional is below
-    # min_trade_value. The benchmark profile disables thresholds so that
-    # full-universe equal-weight (1/N per asset) rebalances at all.
+    # 当单项资产的权重变化低于 min_weight_change，且相应交易的名义金额也低于 min_trade_value 时，跳过该项调仓。基准配置禁用这两个阈值，以便全资产池等权组合（每项资产权重为 1/N）能够实际调仓。
     default:
       min_weight_change: 0.005
       min_trade_value: 100.0
@@ -102,52 +80,27 @@ backtest:
       min_weight_change: 0.0
       min_trade_value: 0.0
   sweep:
-    # Canonical strategy universe. sp500_options trades only the liquid
-    # quintile (bottom 20% half-spread per rebalance date) — the option
-    # round-trip cost on the full S&P 500 ATM straddle surface consumes
-    # the VRP edge (O'Donovan & Yu 2024). The full-universe variant is
-    # NOT a sweep candidate for the canonical rank-1 selector; it lives
-    # only in the Ch18 ``htm_cost_cascade`` comparison table below, where
-    # it serves to show the cost story (full universe → uneconomic;
-    # liquid quintile → marginal-but-positive after costs).
-    # Read by case_studies.utils.sweep_config.get_universe_filters_for.
+    # 标准策略的资产池。sp500_options 只交易流动性最高的五分位组（每个调仓日半价差最低的 20%），因为若交易标普 500 全部平值跨式组合，期权的往返交易成本会耗尽方差风险溢价（VRP）带来的收益优势（O'Donovan & Yu 2024）。标准 rank-1 筛选器的遍历候选项不包括全资产池版本。该版本仅出现在下方第 18 章的 ``htm_cost_cascade`` 对照表中，用来说明成本的影响（全资产池 → 经济上不可行；高流动性五分位组 → 扣除成本后仍有微薄正收益）。
+    # 由 case_studies.utils.sweep_config.get_universe_filters_for 读取。
     universe_filter: liquid
-    # Iteration controls per stage. ``signal: 0`` means "all predictions";
-    # downstream stages take the top-N from the upstream stage's rank-1.
-    # Notebooks read these via get_top_n_predictions(case_study, stage).
+    # 各阶段的迭代控制参数。``signal: 0`` 表示“所有预测”。下游阶段从上游阶段的 rank-1 结果中选取前 N 项。
+    # 笔记本通过 get_top_n_predictions(case_study, stage) 读取这些设置。
     top_n_predictions:
-      signal: 0                 # all signal predictions (eq-weight baseline)
-      allocation: 10            # top-10 model configs by equal-weight baseline Sharpe
-      cost_sensitivity: 1       # top-1 of {signal+allocation} per label
-      risk_overlay: 1           # top-1 of {signal+allocation} per label
-    # Skip MVO/HRP when allocator runtime is the bottleneck (intraday CSes).
+      signal: 0                 # 所有信号预测（等权基准）
+      allocation: 10            # 按等权基准的夏普比率排名前 10 的模型配置
+      cost_sensitivity: 1       # 每个标签下 {signal+allocation} 中排名第 1 的配置
+      risk_overlay: 1           # 每个标签下 {signal+allocation} 中排名第 1 的配置
+    # 当配置器的运行时间成为瓶颈时，跳过 MVO/HRP（日内案例）。
     expensive_allocators_skip: false
-    # All others (equal_weight, score_weighted, inverse_vol) take the cheap path.
-    # Ch16 signal-stage selection. Long-only equal-weight top-k: the short
-    # straddle sign convention is handled by the label construction, not
-    # by long_short=True.
+    # 其余配置器（equal_weight、score_weighted、inverse_vol）均采用计算开销较低的路径。
+    # 第 16 章的信号阶段筛选。以纯多头等权方式选取前 k 项：卖出跨式组合的收益符号在构造标签时已处理，无需设置 long_short=True。
     top_k_grid:
-      # sp500_options effectively has one label: `ret_to_expiry`. The
-      # 5d/10d/dh_5d/dh_10d labels were dropped 2026-05-17 because the
-      # vectorized backtest path treats their 5d/10d forward returns as
-      # daily returns, inflating Sharpes (e.g. fwd_ret_10d Sharpe ~6.5)
-      # to non-credible levels. A proper 10d short-vol comparison would
-      # need a fixed-holding cost model (entry + exit half-spread + 2x
-      # commission), not the HTM single-entry-leg cost. See
-      # .agents/issues/2026-05-17-sp500-options-legacy-10d-5d-labels-cleanup.md
+      # sp500_options 实际只使用一个标签，即 `ret_to_expiry`。5d/10d/dh_5d/dh_10d 标签已于 2026-05-17 移除，因为向量化回测路径将其未来 5d/10d 的收益率当作日收益率，使夏普比率虚高到不可信的水平（例如 fwd_ret_10d 的夏普比率为 ~6.5）。要正确比较 10d 做空波动率策略，需要采用固定持有期成本模型（开仓半价差 + 平仓半价差 + 2x 佣金），不能沿用 HTM 仅计开仓一侧成本的做法。见 .agents/issues/2026-05-17-sp500-options-legacy-10d-5d-labels-cleanup.md
       ret_to_expiry:   [5, 10, 20]
-    # Ch17 portfolio: reuses top_k_grid above and sweeps over allocators.
-    # Moment-based allocators (IV/RP/HRP/MVO_LW) use the CS-level
-    # ``execution.allocator_lookback`` on the underlying SPX series; option
-    # contracts cycling in/out of the per-expiry universe are part of the
-    # observed concentration profile, not hidden behind a method filter.
-    # The six alternatives the shared menu declares. equal_weight is deliberately
-    # not here: it is the signal stage's own weighting, so listing it would enter
-    # the baseline into the comparison as a competitor against itself.
-    # conformal_weighted sizes by the width of each prediction's conformal
-    # interval, so it is the only entry that reads the model's own uncertainty;
-    # widths are generated on demand from the prediction set, with no separate
-    # bootstrap step.
+    # 第 17 章的投资组合阶段复用上面的 top_k_grid，并遍历各配置器。
+    # 基于统计矩的配置器（IV/RP/HRP/MVO_LW）对标的 SPX 序列使用本案例统一设置的 ``execution.allocator_lookback``。期权合约进出各到期日合约池的影响会体现在观察到的持仓集中度上，不会因某种方法单独筛选合约而被掩盖。
+    # 以下是共用菜单中声明的六种备选配置方法。此处有意略去 equal_weight，因为信号阶段本身就采用这种加权方式，将其列入会使基准在比较中与自身竞争。
+    # conformal_weighted 根据每个预测的保形预测区间宽度确定头寸规模，因此它是唯一使用模型自身不确定性的配置方法。区间宽度按需从预测集中生成，无需单独进行自助抽样。
     allocators:
       - {name: score_weighted,     method: score_weighted}
       - {name: inverse_vol,        method: inverse_vol}
@@ -155,28 +108,16 @@ backtest:
       - {name: mvo_ledoit_wolf,    method: mvo_ledoit_wolf}
       - {name: hrp,                method: hrp}
       - {name: conformal_weighted, method: conformal_weighted}
-    # Ch18 cost analysis is the three-rung hold-to-maturity cascade
-    # (O'Donovan & Yu 2024, anchored to Muravyev & Pearson 2020). The
-    # standard cost_grid_bps regime does not apply: HTM avoids the
-    # exit-leg spread entirely and only pays a fraction of the quoted
-    # option half-spread on entry. The cascade rungs (rung-2 = full
-    # universe; rung-3 = bottom-quintile half-spread "liquid" subset) are
-    # dispatched inline by Ch18 cost notebooks and do not flow through the
-    # standard run_backtest cost sweep.
+    # 第 18 章的成本分析采用持有至到期的三级递进方案（O'Donovan & Yu 2024，以 Muravyev & Pearson 2020 为基准）。标准 cost_grid_bps 成本设定不适用，因为持有至到期（HTM）完全免去了平仓价差，开仓时也只需支付期权报价半价差的一部分。第 18 章的成本分析笔记本直接调用各级方案（第 2 级 = 全资产池；第 3 级 = 半价差处于最低五分位的“高流动性”子集），不经过标准的 run_backtest 成本遍历流程。
     htm_cost_cascade:
-      # Entry-cost fractions of the quoted option half-spread. 0.203 is the
-      # best-case algo-execution anchor (Heston et al. 2023 "algo" case, from
-      # Muravyev-Pearson 2020's $0.026/$0.128 ATM ratio); 0.75 approximates the
-      # population-average effective/quoted ratio; 1.0 = full quote crossed.
+      # 开仓成本占期权报价半价差的比例。0.203 是最优情形下算法执行的基准值（Heston et al. 2023 的“algo”情形，源自 Muravyev-Pearson 2020 的平值期权比值 $0.026/$0.128）。0.75 近似于总体平均的有效价差与报价价差之比。1.0 = 按对手方报价成交，支付全部报价半价差。
       cost_fractions: [0.203, 0.5, 0.75, 1.0]
-      # Universes (rung dispatch): full = rung-2, liquid = rung-3.
+      # 各级方案对应的资产池：full = 第 2 级，liquid = 第 3 级。
       universes: [full, liquid]
-      # Liquid-universe selection: bottom 20% half-spread per rebalance date.
-      # Stricter than O'Donovan & Yu (2024), who retain the bottom four deciles
-      # (~40%, approximating Heston et al.'s "spread < 10%" filter); our quintile
-      # is the tighter-spread half of their set.
+      # 高流动性资产池的筛选规则：每个调仓日选取半价差最低的 20%。
+      # 这一标准比 O'Donovan & Yu (2024) 更严格。他们保留价差最低的四个十分位组（~40%，近似于 Heston et al. 的“价差 < 10%”筛选条件）。我们的五分位组对应其集合中价差较小的那一半。
       liquid_quantile: 0.20
-      # Concentration for the cascade (single top_k; not swept).
+      # 递进方案的持仓集中度（top_k 只取一个值，不做遍历）。
       top_k: 20
 
 evaluation:
@@ -186,231 +127,203 @@ evaluation:
   holdout_start: '2021-01-01'
   holdout_end: '2021-12-31'
   calendar: NYSE
-  periods_per_year: 252  # NYSE 5d/wk (daily MTM over overlapping weekly cohorts)
+  periods_per_year: 252  # NYSE 每周 5 个交易日（对持有期重叠的各周持仓组逐日盯市）
 
 labels:
   primary: ret_to_expiry
   buffer: 35D
-  # `ret_to_expiry` is the return of a straddle held to the expiration of its own
-  # contracts, so its horizon is calendar time and the 35D buffer is 35 calendar days.
-  # Without this declaration the buffer defaults to `sessions`
-  # (`utils.artifact_specs.resolve_label_buffer_unit`), and a purge of 35 sessions is
-  # about seven weeks where five is what the label reaches - the analysis frame ends
-  # earlier than the outcome does, and the rows in between are discarded. Data loss, not
-  # leakage: reading a calendar buffer as sessions trims more than it needs to, and the
-  # error runs the other way only for a session-gridded label.
+  # `ret_to_expiry` 是跨式组合持有至其期权合约到期的收益率，因此其期限按日历时间计量，35D 的缓冲期就是 35 个自然日。
+  # 如果没有这项声明，缓冲期单位默认为 `sessions`（`utils.artifact_specs.resolve_label_buffer_unit`）。剔除 35 个交易日约相当于剔除七周，而标签只覆盖五周，这会使分析数据提前截止，直至结果期末之间的各行也随之丢弃。这会造成数据损失，不会造成泄漏：将自然日缓冲期误作交易日会多删数据，只有标签本身按交易日计量时，混淆单位才可能导致剔除不足。
   #
-  # This is the only calendar-anchored label declared anywhere in the nine case studies.
-  # The four diagnostic variants below are fixed-horizon forward returns on the session
-  # grid and correctly keep the default; they are not in `variants`, so the holdout
-  # seal's one-unit-per-case-study rule does not see them.
+  # 在九个案例声明的所有标签中，只有这个标签按日历时间计量。
+  # 下面四个诊断变体均为按交易日计算的固定期限前瞻收益率，因此保留默认单位是正确的。它们未列入 `variants`，因此留出集封存时执行的“每个案例只用一种单位”规则不会检查它们。
   buffer_unit: calendar
-  # Legacy 5d/10d/dh_5d/dh_10d variants were dropped from the sweep
-  # 2026-05-17; the label-computation notebook (`02_labels.py`) still
-  # demonstrates how they are constructed, but they no longer drive
-  # backtests, cohort_metrics, or rank-1 selection. See
-  # .agents/issues/2026-05-17-sp500-options-legacy-10d-5d-labels-cleanup.md
+  # 旧版 5d/10d/dh_5d/dh_10d 变体已于 2026-05-17 从遍历范围中移除。标签计算笔记本（`02_labels.py`）仍演示如何构造这些变体，但回测、cohort_metrics 和 rank-1 筛选均已不再使用它们。见 .agents/issues/2026-05-17-sp500-options-legacy-10d-5d-labels-cleanup.md
   variants: []
-  # Diagnostic-only labels: the four fixed-horizon variants below are NOT in
-  # the sweep, and their parquets are written by 02_labels.py for the notebooks
-  # that read them (03_financial_features and 05_evaluation contrast the primary
-  # against fwd_ret_dh_10d; 90_ic_diagnostic reads fwd_ret_10d and
-  # fwd_ret_dh_10d for the IV-decay analysis). Declaring each here is what makes
-  # the written label set equal the declared one, and gives
-  # `resolve_label_buffer` / `resolve_label_horizon` a value for each without
-  # re-introducing the variant into the sweep / cohort_metrics.
+  # 仅供诊断的标签：以下四个固定期限变体均不参与遍历。02_labels.py 将它们写入 Parquet 文件，供相关笔记本读取（03_financial_features 和 05_evaluation 将主标签与 fwd_ret_dh_10d 对比，90_ic_diagnostic 读取 fwd_ret_10d 和 fwd_ret_dh_10d 以分析隐含波动率的衰减）。在此逐一声明这些变体，既使写出的标签集合与声明的集合一致，也使 `resolve_label_buffer` / `resolve_label_horizon` 能为每个变体取得相应值，同时无需将变体重新纳入遍历范围或 cohort_metrics。
   variant_buffers:
     fwd_ret_5d: 5D
     fwd_ret_10d: 10D
     fwd_ret_dh_5d: 5D
     fwd_ret_dh_10d: 10D
-  # Vectorized-backtest thinning step per label: number of schedule slots
-  # to advance per trade so holding periods don't overlap.
+  # 向量化回测中每个标签的抽稀步长，即每笔交易后向前推进的调度时隙数，用以避免持有期重叠。
   #
-  # The primary label `ret_to_expiry` uses a multi-cohort daily-MTM
-  # backtest path (5 concurrent cohorts at 1/5 capital each; weekly entry
-  # at ~30-day DTE) that accrues per-cohort daily premium + hedge P&L with
-  # transaction costs. The rebalance_step value below is the design-time
-  # constant for the (weekly_friday, 30-day DTE) pair and is used by any
-  # non-equal-weight allocation step that runs before the HTM dispatch.
+  # 主标签 `ret_to_expiry` 采用多持仓组逐日盯市的回测路径（5 个同期持仓组，各占资金的 1/5，每周在距到期 ~30 天时开仓）。该路径逐日累计各组的权利金损益 + 对冲损益，并计入交易成本。下面的 rebalance_step 值是为（weekly_friday，距到期 30 天）这一组合在设计时确定的常量。调用 HTM 路径前执行的所有非等权配置步骤均使用该值。
   rebalance_step:
-    ret_to_expiry: 5    # weekly_friday schedule, ~30d DTE -> ceil(30/7) = 5
+    ret_to_expiry: 5    # weekly_friday 调度，距到期 ~30d -> ceil(30/7) = 5
 
-# Read by 03_financial_features. Every window, threshold and ranked column the
-# feature matrix is built from is declared here, and the notebook binds rather
-# than retypes it: the register below, the warmup audit and the timing figure all
-# have to agree on the same numbers, and a window typed in the notebook is a
-# second source of truth for that agreement.
+# 由 03_financial_features 读取。构建特征矩阵所用的所有窗口、阈值和参与排名的列均在此声明，笔记本直接引用这些设置。下方的特征登记表、预热期核查和时序图必须使用相同的数值，如果在笔记本中重新填写窗口，就会多出一处需要保持一致的配置来源。
 features:
-  # The straddle selection targets this many calendar days to expiry, which is
-  # also the divisor that puts `instr_dte` on a [0, 1] scale.
+  # 选择跨式组合时，以该数值作为距到期的目标自然日数。它也是将 `instr_dte` 缩放到 [0, 1] 区间所用的除数。
   target_dte: 30
-  # Sessions a position is held: the primary label runs to the ~30-calendar-day
-  # expiry, which is about 21 NYSE sessions. F6 reads the ordering out to twice
-  # this, because a feature whose ordering has decayed inside the holding period
-  # cannot be traded at this cadence.
+  # 持有头寸的交易日数：主标签覆盖至到期，期限为 ~30 个自然日，相当于约 21 个 NYSE 交易日。F6 将排序检验延伸到该期限的两倍，因为如果特征的排序能力在持有期内就已衰减，就无法按这一频率利用它交易。
   hold_sessions: 21
-  windows:                       # all counted in NYSE sessions
+  windows:                       # 均按 NYSE 交易日计数
     underlying_return: [1, 5, 10, 21]
     realized_volatility: [5, 10, 21, 42, 63]
     volume_zscore: 20
     instrument_return: [1, 5]
     instrument_cost_momentum: 5
     vrp: [5, 10, 21, 42, 63]
-    vrp_reference: 21            # the VRP horizon the ratio, z-score and rank read
+    vrp_reference: 21            # 计算比率、z 分数和排名所用的 VRP 期限
     vrp_zscore: 252
     vrp_momentum: [5, 10]
     iv_zscore: [63, 252]
     iv_momentum: [5, 10, 21]
-  # A 30-day ATM straddle is not listed for every symbol on every session, so
-  # every window above is counted on the underlying's own session grid rather
-  # than on the straddle rows. This is the share of the sessions in a window
-  # that must carry a straddle quote before the window produces a value.
-  # 03_financial_features section C.4 measures what the setting buys: it prints
-  # the share of quoted rows on which the longest z-score is defined under this
-  # rule and under a rule requiring every session in the window.
+  # 并非每个标的在每个交易日都有 30 天期平值跨式组合挂牌，因此上述窗口均按标的自身的交易日序列计数，而非按跨式组合的数据行计数。此值规定窗口内有跨式组合报价的交易日必须达到的比例，达到后该窗口才会产生计算结果。
+  # 03_financial_features 的 C.4 节量化这一设置的效果：分别采用本规则和要求窗口内每个交易日均有报价的规则，输出有报价的数据行中能够计算最长窗口 z 分数的比例。
   min_observations_fraction: 0.8
   thresholds:
-    vega_floor: 0.001                # theta/vega is unreadable as vega goes to zero
+    vega_floor: 0.001                # 当 vega 趋近于零时，theta/vega 难以解读
     realized_volatility_floor: 0.01  # 1% annualized, the floor of the IV/RV ratio
-  # Percentile within the decision date. The source column on the left, the
-  # shipped column name on the right; every later stage reads these names.
+  # 在各决策日内计算百分位。左侧是源列名，右侧是输出列名，所有后续阶段均通过这些列名读取数据。
   ranked:
     vrp_21d: vrp_21d_pctl
     iv_atm: iv_atm_pctl
     instr_rel_spread: spread_pctl
     iv_rv_ratio: iv_rv_ratio_pctl
-  # The one null policy, applied once: a row is kept when the premium the thesis
-  # is about can be measured on it at the reference horizon. Nothing else belongs
-  # here. Requiring a column with a longer lookback - `iv_mom_10d`, say - drops
-  # every symbol quoted in bursts shorter than that lookback, which is a liquidity
-  # screen on the universe rather than a warmup rule, and 03_financial_features
-  # prints what it would cost. Such columns are still shipped; they are null on
-  # the rows where the quote cadence cannot support them.
+  # 缺失值只按一条规则处理，且只处理一次：只要能在参考期限上用该行数据测出策略假设所指的溢价，就保留该行。此处不应添加其他条件。如果要求回看期更长的列也有值，例如 `iv_mom_10d`，就会剔除所有连续报价时段短于该回看期的标的。这实际是在按流动性筛选资产池，已经超出了预热期规则的作用。03_financial_features 会输出这样筛选的代价。这些列仍会输出，只在报价频率不足以计算相应值的行上留空。
   null_policy: [vrp_21d, rv_21d]
-  # Columns written for the backtest and the reader to price a position against,
-  # and excluded from the register because they are not features.
+  # 这些列写入数据，供回测和读者据以对头寸定价。它们不属于特征，因此未列入特征登记表。
   metadata: [underlying_price, instr_mid, instr_bid, instr_ask]
   families:
     - name: instrument_state
       pattern: instr_rel_spread|instr_pct_of_S|instr_dte|dte_normalized|instr_delta|abs_net_delta|instr_gamma|instr_theta|instr_vega|theta_vega_ratio|instr_ret_*
       role: state
+      # 字段 hypothesis：跨式组合的成本和风险敞口决定了能否赚取溢价，但不决定市场是否提供溢价
       hypothesis: What the straddle costs and how it is exposed decides whether a premium is collectable, not whether one is on offer
+      # 字段 inputs：跨式组合的报价和希腊字母敏感度指标
       inputs: straddle quotes and Greeks
       lookback: 5
       lag: 0
+      # 字段 frame：单个标的自身的跨式组合时间序列
       frame: one symbol's own straddle series
+      # 字段 representation：水平值、比率和变化量
       representation: level, ratio and change
+      # 字段 failure_mode：30 天期平值跨式组合在大多数交易日对应的合约与前一日不同，因此其价格变化并不代表任何人的实际持仓收益
       failure_mode: the 30-day ATM straddle is a different contract most days, so a change in its price is not a return anyone held
     - name: surface_level
       pattern: iv_atm|call_iv|put_iv|iv_skew_atm
       role: signal
+      # 字段 hypothesis：市场今天如何为未来一个月的方差定价，以及看涨与看跌期权的定价有多不对称
       hypothesis: What the market charges for one month of variance today, and how asymmetrically
+      # 字段 inputs：跨式组合各期权腿的隐含波动率
       inputs: straddle implied volatilities
       lookback: 0
       lag: 0
+      # 字段 frame：单个标的在单个交易日的数据
       frame: one symbol on one session
+      # 字段 representation：年化波动率水平
       representation: annualized volatility level
+      # 字段 failure_mode：求解未收敛时得到的隐含波动率是数值假象，质量类特征标记的正是这种情况
       failure_mode: an IV level that has not converged is a solver artefact, which is what the quality family flags
     - name: surface_dynamics
       pattern: iv_atm_z_*|iv_mom_*
       role: signal
+      # 字段 hypothesis：隐含波动率具有均值回归特性，因此按它在自身近期历史中的相对位置排序，比按其绝对水平排序效果更好
       hypothesis: Implied volatility is mean-reverting, so where it sits against its own recent history ranks better than its level
+      # 字段 inputs：跨式组合各期权腿的隐含波动率
       inputs: straddle implied volatilities
       lookback: 252
       lag: 0
+      # 字段 frame：单个标的自身的逐日交易历史
       frame: one symbol's own session history
+      # 字段 representation：z 分数和变化量
       representation: z-score and change
+      # 字段 failure_mode：对于报价不连续的标的，窗口内的观测数少于交易日数，最低观测数规则限制了这一缺口
       failure_mode: a symbol quoted intermittently has fewer observations in the window than sessions, which the minimum-observation rule bounds
     - name: variance_risk_premium
       pattern: vrp_5d|vrp_10d|vrp_21d|vrp_42d|vrp_63d|iv_rv_ratio|vrp_zscore_252|vrp_mom_*|instr_cost_mom_5d
       role: signal
+      # 字段 hypothesis：隐含方差高于随后实现的方差，且有些标的的差距比其他标的更大
       hypothesis: Implied variance exceeds subsequently realized variance, and the gap is wider for some names than others
+      # 字段 inputs：跨式组合的隐含波动率和标的股票的已实现波动率
       inputs: straddle implied volatility and underlying realized volatility
       lookback: 252
       lag: 0
+      # 字段 frame：单个标的自身的逐日交易历史
       frame: one symbol's own session history
+      # 字段 representation：差值、比率、z 分数和变化量
       representation: difference, ratio, z-score and change
+      # 字段 failure_mode：它将面向未来的报价与基于历史的估计值作比较，因此只有当已实现波动率具有持续性时，两者的差值才代表溢价
       failure_mode: it contrasts a forward-looking quote with a backward-looking estimate, so it is a premium only if realized volatility persists
     - name: realized_volatility
       pattern: rv_*
       role: state
+      # 字段 hypothesis：标的股票的实际波动为衡量溢价提供了尺度
       hypothesis: What the underlying has actually done sets the scale the premium is read against
+      # 字段 inputs：标的股票的复权收盘价
       inputs: underlying adjusted closes
       lookback: 63
       lag: 0
+      # 字段 frame：同一证券标识下的逐日交易历史
       frame: one security identity's own session history
+      # 字段 representation：年化波动率水平
       representation: annualized volatility level
+      # 字段 failure_mode：跨越证券标识变更计算出的收益率反映的是公司行动，而非市场价格变动
       failure_mode: a return that spans a security identity change is a corporate action, not a move
     - name: cross_sectional
       pattern: '*_pctl'
       role: signal
+      # 字段 hypothesis：策略只选择部分跨式组合卖出，因此卖出哪些组合只能取决于它们在当日的相对排名
       hypothesis: The strategy sells some straddles and not others, so only relative standing within the date can drive it
+      # 字段 inputs：features.ranked 中列出的水平值特征
       inputs: the level features named in features.ranked
-      # The percentile is a within-date operation and adds no lookback of its own, so this is the
-      # longest window any of its four ranked sources reads: vrp_21d and iv_rv_ratio both read
-      # rv_21d, and iv_atm and instr_rel_spread are contemporaneous.
+      # 百分位只在同一日期内计算，本身不增加回看期，因此此处取四个参与排名的源列所用窗口中的最长者。vrp_21d 和 iv_rv_ratio 均读取 rv_21d，而 iv_atm 和 instr_rel_spread 使用当期值。
       lookback: 21
       lag: 0
+      # 字段 frame：决策日有报价的所有标的
       frame: every symbol quoted on the decision date
+      # 字段 representation：(0, 100) 区间内的百分位排名
       representation: percentile in (0, 100)
+      # 字段 failure_mode：在报价稀少的交易日，百分位排名只反映几十个标的的相对次序，即使特征水平本身不变，排名也可能变化
       failure_mode: on a thin date the percentile is an ordering of a few dozen names and moves for reasons the level did not
     - name: underlying
       pattern: ret_*|volume_zscore
       role: state
+      # 字段 hypothesis：标的股票的价格走势和交易活跃程度影响波动率空头头寸的收益
       hypothesis: Direction and participation in the underlying condition what a short-volatility position earns
+      # 字段 inputs：标的股票的复权收盘价和成交量
       inputs: underlying adjusted closes and volume
       lookback: 21
       lag: 0
+      # 字段 frame：同一证券标识下的逐日交易历史
       frame: one security identity's own session history
+      # 字段 representation：收益率和 z 分数
       representation: return and z-score
+      # 字段 failure_mode：成交量未按拆股调整，因此每当证券标识变更，成交量的 z 分数就从头计算
       failure_mode: volume is not adjusted for splits, so its z-score restarts with the security identity
     - name: quality
       pattern: qc_*
       role: state
+      # 字段 hypothesis：无预测假设——这些特征本应没有预测力，保留它们是为了检查模型是否依赖它们
       hypothesis: Nothing - these should not predict, and are carried so a model can be checked for leaning on them
+      # 字段 inputs：求解器收敛状态码
       inputs: solver convergence codes
       lookback: 0
       lag: 0
+      # 字段 frame：单个标的在单个交易日的数据
       frame: one symbol on one session
       representation: indicator
+      # 字段 failure_mode：如果对照变量具有预测力，这表明面板数据受到了污染，而非发现了预测信号
       failure_mode: a control that does predict is evidence the panel is contaminated, not evidence of a signal
 
 model_based:
-  # `04_model_based_features` fits two volatility models. Both were previously fitted
-  # once per cross-validation fold and then run forward from the START of that fold's
-  # training window, so a training row carried parameters estimated from its own future
-  # while a validation row carried parameters estimated only from its past. The model was
-  # fitted on one version of the column and scored on another.
+  # `04_model_based_features` 拟合两个波动率模型。以前，这两个模型都在每个交叉验证折内各拟合一次，然后从该折训练窗口的起点开始向前推算。因此，训练行所用参数的估计包含了该行之后的数据，而验证行所用参数只根据该行之前的数据估计。同一特征列由此产生了两个版本，模型使用一个版本拟合，却使用另一个版本评分。
   #
-  # The schedule below replaces the fold as the thing that bounds an estimate. A value at
-  # session t is produced by parameters estimated from sessions ending at or before t, so
-  # there is one value per (symbol, session) whichever fold later selects the row - which
-  # is why `model_based.parquet` no longer carries a `fold` column.
+  # 每次估计所用的数据范围现在由下方的拟合日程决定，取代了原先的交叉验证折边界。交易日 t 的值由截至 t 或更早交易日的数据估计出的参数生成。因此，无论之后哪一折选中该行，每个（标的，交易日）组合都只有一个值。这就是 `model_based.parquet` 不再包含 `fold` 列的原因。
   garch:
-    # Sessions a segment spends before its first fit. They carry no GARCH value at all.
-    # 252 rather than the 504 used where histories are long: this panel has 1,238
-    # sessions but the median symbol only 373 of them, and the tenth percentile 71, so
-    # every session added to the burn-in is taken off a large part of the cross-section.
-    # 04 reports how many symbols clear it and what fraction of rows carry a value.
+    # 每段序列在首次拟合前经过的交易日数。这些交易日都没有 GARCH 值。
+    # 这里取 252，而非历史数据较长时使用的 504。面板共涵盖 1,238 个交易日，但各标的交易日数的中位数仅为 373，第十百分位数仅为 71，因此预热期每延长一个交易日，横截面中就有很大一部分标的会少一个可用交易日。
+    # 04 报告有多少标的度过了预热期，以及有值的行占全部行的比例。
     burnin: 252
-    # Sessions between refits. One month. Each refit re-estimates on everything from the
-    # segment's first return through the refit session, expanding rather than rolling,
-    # and the parameters then speak for the following month and no earlier session.
+    # 两次重新拟合之间的交易日数。间隔为一个月。每次重新拟合都使用从该段序列的首个收益率到重新拟合当日的全部数据来估计参数。窗口逐步扩展，不向前滚动。所得参数仅用于接下来的一个月，不用于更早的交易日。
     refit_every: 21
-    # The specification, declared for the same reason the schedule is: what was fitted is part of
-    # what the feature means, and a reader comparing this chapter's model-based features against
-    # another chapter's should not have to read two notebooks to find where they differ.
+    # 在此声明模型设定的理由与声明拟合日程相同：拟合的是哪种模型，也是特征含义的一部分。读者比较本章与另一章基于模型构建的特征时，无须通读两份笔记本才能找出差异。
     #
-    # `o: 1` is this case study's declared deviation from the shared GARCH(1,1)-Normal default,
-    # and it is what makes the recursion a GJR. It is justified by a property of the underlying,
-    # not by preference: a fall raises next session's variance by more than a rise of the same
-    # size, and that asymmetry is what index options are priced around - section C.1 of the
-    # notebook carries it. `sp500_equity_option_analytics` declares the same deviation.
+    # 相对于共用的 GARCH(1,1)-Normal 默认设定，本案例明确采用了 `o: 1`，正是这一改动使递推式成为 GJR 形式。依据来自标的本身的特性，而非个人偏好：相比同等幅度的上涨，下跌会使下一交易日的方差增加更多，而这种不对称性正是指数期权定价的依据。笔记本第 C.1 节对此有说明。`sp500_equity_option_analytics` 也声明了同样的改动。
     #
-    # `rescale: true` is not a model choice. `arch` warns and rescales on its own when returns
-    # are in units it considers poorly scaled, so declaring it makes the scaling explicit and
-    # keeps the fit deterministic rather than dependent on the library's threshold.
+    # `rescale: true` 不涉及模型选择。当 `arch` 认为收益率的计量单位导致数值尺度不合适时，它会发出警告并自行重新缩放。显式声明这一设置可以明确缩放方式，让拟合过程保持确定性，不再依赖库的阈值。
     mean: Constant
     vol: GARCH
     p: 1
@@ -419,20 +332,12 @@ model_based:
     dist: Normal
     rescale: true
   stochastic_volatility:
-    # The same burn-in as GARCH, so the two columns start on the same session and the
-    # variance risk premium built from each covers the same rows.
+    # 预热期与 GARCH 相同，因此两列从同一交易日开始有值，用它们分别构建的方差风险溢价也覆盖相同的数据行。
     burnin: 252
-    # One quarter, not one month. `sigma_eta` is a property of how equity volatility
-    # behaves rather than of any one company: it is estimated once per refit from a pool
-    # of symbols and shared by every segment, and each estimate costs a four-chain MCMC
-    # run per pool symbol. A monthly cadence would price this notebook at roughly three
-    # times a quarterly one for a parameter that is not a per-symbol quantity and is not
-    # expected to move monthly.
+    # 重新拟合的间隔为一个季度，而非一个月。`sigma_eta` 描述的是股票波动率的共同特性，并非某一家公司的特性。每次重新拟合时，用一组标的的数据估计一次该参数，所有序列段共用这一估计值。每次估计都需要为组内每个标的运行一次四链 MCMC。这个参数并非按标的单独估计，预计也不会逐月变化；若改为按月拟合，运行这份笔记本的计算成本约为按季度拟合的三倍。
     refit_every: 63
-    # Sessions of each pool symbol's returns the sampler reads, taken as the trailing
-    # window ending at the refit. This one rolls where GARCH expands, and deliberately:
-    # the sampler carries one latent state per observation, so an expanding window makes
-    # the last refit five times the cost of the first for a single scalar parameter.
+    # 采样器从组内每个标的读取的收益率交易日数，取自截至重新拟合当日的回溯窗口。这里特意采用滚动窗口，而 GARCH 采用扩展窗口，原因在于：
+    # 采样器为每个观测值保留一个潜在状态，因此若采用扩展窗口，仅为估计一个标量参数，最后一次重新拟合的计算成本就会达到首次拟合的五倍。
     calibration_window: 252
 
 modeling:
@@ -440,33 +345,17 @@ modeling:
     libraries: [lightgbm]
     preset: default
     device: cpu
-    # LightGBM's own CPU default. 63 is the GPU default and was carried over with the
-    # device when these runs moved off the GPU, so every CPU fit was quantizing the design
-    # matrix into a quarter of the bins the library would have used. Coarser bins are
-    # faster and lose split points; the reader running this on a CPU gets what the
-    # documentation describes.
+    # 这是 LightGBM 自身的 CPU 默认值。63 是 GPU 默认值，此前这些任务从 GPU 迁移到 CPU 时沿用了该值，导致每次在 CPU 上拟合时，量化设计矩阵所用的分箱数都只有库原本会使用的四分之一。分箱越粗，拟合越快，但也会损失候选分裂点。现在读者在 CPU 上运行时，得到的行为与文档描述一致。
     max_bin: 255
   dl:
-    # The device every deep-learning fit in this case study is registered under, read by
-    # `research_workflow.declared_dl_device`. It is not a runtime convenience: the device
-    # enters the training identity through `sequence_identity_params`, so one configuration
-    # fitted on a GPU and the same configuration fitted on a CPU are two different runs
-    # rather than one run on two machines. `cuda` is what the published `tabular_dl` and
-    # sequence populations were fitted on. A reader with no NVIDIA card passes DEVICE="cpu"
-    # together with a POPULATION_NAME, which records the change with the run instead of
-    # substituting a different fit under the published population's name.
+    # 本案例的每次深度学习拟合都按此设备登记，该设置由 `research_workflow.declared_dl_device` 读取。指定设备不仅是为了便于运行：设备通过 `sequence_identity_params` 成为训练标识的一部分，因此同一配置在 GPU 和 CPU 上分别拟合，算作两次不同的运行，而非在两台机器上执行同一次运行。已发布的 `tabular_dl` 模型集合和序列模型集合均在 `cuda` 上拟合。没有 NVIDIA 显卡的读者需同时传入 DEVICE="cpu" 和 POPULATION_NAME，这样设备变更会记入本次运行，避免在已发布的模型集合名称下换上另一次拟合的结果。
     device: cuda
 
 causal:
   treatment: vrp_21d
-  # Bars the treatment's own construction window spans, which is what the placebo block has
-  # to cover: permuting vrp_21d in blocks shorter than this destroys the serial
-  # dependence the refutation exists to preserve, and the resulting p-value reads like a
-  # refutation without being one. Declared here rather than inferred, because guessing which
-  # element of a window list a column was built from puts a wrong number behind a right-looking
-  # one. Derived from the construction, not chosen:
+  # 构造处理变量所用窗口涵盖的 K 线根数，也是安慰剂检验的每个分块至少要覆盖的长度。若以更短的分块对 vrp_21d 做置换，就会破坏反驳检验本应保留的序列依赖性，所得 p 值看似能反驳原结论，实则不能。这里显式声明窗口长度，因为若靠猜测来判断构造某列时用的是窗口列表中的哪一项，就可能得到一个看似正确、实际错误的数值。这个长度由构造方式推导得出，并非自行选定：
   #
-  # `iv_atm - rv_21d` in 03_financial_features. The realized leg spans 21 sessions.
+  # 03_financial_features 中使用 `iv_atm - rv_21d`。其中已实现波动率一项涵盖 21 个交易日。
   treatment_window: 21
   confounders: [rv_21d, vrp_mom_5d, spread_pctl]
   method: walk_forward_dml

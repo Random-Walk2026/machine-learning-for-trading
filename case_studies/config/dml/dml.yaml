@@ -1,13 +1,6 @@
-# `max_samples` reaches a canonical causal run nowhere. `resolve_causal_request` ignores it
-# deliberately (`case_studies/utils/causal.py:1313-1318`); a cap arrives only as a declared
-# preview reduction, and a canonical request refuses those outright. So the key below is read
-# by the two notebooks that still build their own specification and apply it by hand -
-# nasdaq100_microstructure and sp500_options - and by nothing else.
+# 标准因果分析流程在任何环节都不会用到 `max_samples`。`resolve_causal_request` 有意忽略该参数（`case_studies/utils/causal.py:1313-1318`）。只有在预览时显式声明要缩减样本量，样本数上限才会生效，而标准请求会直接拒绝这类缩减。因此，只有 nasdaq100_microstructure 和 sp500_options 这两个笔记本会读取下面的配置键，因为它们仍然自行构建分析规格，并手动应用这一上限。
 #
-# It is not dead until those two convert, so it stays. Expect their estimates to move when
-# they do, and not only in magnitude: sp500_equity_option_analytics was fitting 37,240 of the
-# 376,871 rows its estimand admits, and taking the cap off flipped the sign of the point
-# estimate. Do not reintroduce the hand-application to keep an old number.
+# 在这两个笔记本改用标准流程之前，这个配置键仍然有用，因此予以保留。切换后，预计两个笔记本的估计值都会发生变化，而且变化可能不止于数值大小：按目标估计量的定义，sp500_equity_option_analytics 可纳入 376,871 行数据，但此前拟合时只用了其中的 37,240 行，取消上限后，点估计值的符号发生了反转。不要为了保留旧数值而重新手动应用这一上限。
 max_samples: 50000
 n_folds: 5
 n_placebo: 100

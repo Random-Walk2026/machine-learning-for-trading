@@ -13,12 +13,7 @@ slippage:
 calendar:
   calendar: NYSE
   timezone: UTC
-  # The bar the engine fills and monitors on, NOT how often the strategy acts. Decisions are
-  # taken on the prediction panel's own timestamps thinned by `labels.rebalance_step`, so this
-  # is the resolution the position is watched at between two decisions - which is what a stop
-  # or a take-profit needs and what a fifteen-minute feed cannot give it. It is also what makes
-  # the fill match the label: `execution_mode: next_bar` on a minute feed enters at t+1 minute,
-  # and the label is priced from the VWAP of t+1.
+  # 该设置指定引擎撮合订单和监控头寸所用的 K 线周期，而非策略的决策频率。策略按 `labels.rebalance_step` 对预测面板自身的时间戳抽样，仅在选中的时点决策。因此，该周期决定了两次决策之间监控头寸的时间粒度。止损或止盈需要这样的粒度，而十五分钟行情无法提供。该粒度也使成交与标签保持一致：在分钟行情下，`execution_mode: next_bar` 会在 t+1 分钟时入场，而标签以 t+1 时段的成交量加权平均价（VWAP）为定价基准。
   data_frequency: 1m
 feed:
   timestamp_col: timestamp

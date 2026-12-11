@@ -1,63 +1,53 @@
-# CME Futures Product Specifications
+# CME 期货产品规格
 #
-# Static product-level configuration for 36 CME futures products.
-# Used for:
-# - Contract symbol generation
-# - Expiration date inference
-# - P&L calculation (multiplier)
-# - Position sizing (tick_size)
+# 36 种 CME 期货产品的产品级静态配置。
+# 用途：
+# - 生成合约代码
+# - 推算到期日
+# - 计算盈亏（合约乘数 multiplier）
+# - 确定头寸规模（tick_size）
 #
-# No Databento API call needed - this is static reference data.
+# 这些是静态参考数据，无需调用 Databento API。
 #
-# Sources:
-# - CME Group contract specifications
-# - Databento unit_of_measure_qty field (where available)
+# 来源：
+# - CME 集团的合约规格
+# - Databento 的 unit_of_measure_qty 字段（如有）
 #
-# initial_margin_pct / maintenance_margin_pct:
-#   Per-product percentage-of-notional initial and maintenance margin,
-#   wired through ContractSpec.margin_pct -> Broker.margin_pct_schedule
-#   (ml4t-backtest >= 0.1.3). The dollar margin tracks price changes
-#   naturally while the rate stays constant; only the rate needs to be
-#   re-anchored when CME publishes a new SPAN schedule.
+# 初始保证金比例 initial_margin_pct / 维持保证金比例 maintenance_margin_pct：
+# 各产品的初始保证金和维持保证金均按合约名义价值的百分比设定，并通过 ContractSpec.margin_pct -> Broker.margin_pct_schedule 传递（ml4t-backtest >= 0.1.3）。保证金率保持不变，以美元计的保证金金额则随价格变动。CME 发布新的 SPAN 保证金表时，只需重新校准保证金率。
 #
-#   Derivation (per product, where available):
-#     maintenance_pct = first-row CSV maintenance$
-#                       / (multiplier x front-month close on 2025-12-31)
-#     initial_pct     = 1.10 x maintenance_pct  (CME SPAN convention)
+# 推导方法（按产品计算，有数据时适用）：
+#     maintenance_pct = CSV 第一行的 maintenance$ 值
+# / (multiplier x 2025-12-31 的近月合约收盘价)
+#     initial_pct     = 1.10 x maintenance_pct  （CME SPAN 的约定）
 #
-#   Source for CSV maintenance$:
-#     reference/outrightrates.csv (CME outright rates download, 2026-05-16)
-#     Covers 22 of 36 products. Missing from CSV: equity-index e-minis
-#     (ES/NQ/YM/RTY), energy front-month (CL/NG/HO/RB), lumber (LBR),
-#     palladium (PA), and Mexican peso (6M); for these we fall back to a
-#     per-category SPAN-style approximation (5% equity_index, 8% energy,
-#     8% lumber, 5% metals for PA, 2% fx for 6M). 14 products use fallback.
+# CSV 中 maintenance$ 的来源：
+# reference/outrightrates.csv（2026-05-16 下载的 CME 单边头寸保证金数据）涵盖 36 种产品中的 22 种。CSV 未收录 E-mini 股指期货（ES/NQ/YM/RTY）、能源期货近月合约（CL/NG/HO/RB）、木材（LBR）、钯金（PA）和墨西哥比索（6M）。对这些产品，按类别采用类似 SPAN 的方法估算保证金率（equity_index 为 5%，能源为 8%，木材为 8%，PA 采用金属类的 5%，6M 采用外汇类的 2%）。共有 14 种产品采用这一替代估值。
 #
-#   Front-month prices come from
-#     data/futures/market/continuous/daily/continuous_daily.parquet (tenor=0).
-#   See `case_studies/utils/backtest_loaders.py::load_contract_specs_from_yaml`
-#   for the YAML->ContractSpec wiring.
+# 近月合约价格来自 data/futures/market/continuous/daily/continuous_daily.parquet（tenor=0）。
+# YAML->ContractSpec 的映射方式见 `case_studies/utils/backtest_loaders.py::load_contract_specs_from_yaml`。
 
 products:
   # ============================================================================
-  # EQUITY INDEX FUTURES
-  # Quarterly: H (Mar), M (Jun), U (Sep), Z (Dec)
-  # Expiration: 3rd Friday of contract month @ 9:30 ET
+  # 股指期货 季度合约：H（3 月）、M（6 月）、U（9 月）、Z（12 月）
+  # 到期时间：合约月份的第 3 个星期五，美国东部时间 9:30
   # ============================================================================
   ES:
+    # 字段 name：E-mini 标普 500 指数
     name: "E-mini S&P 500"
     exchange: "CME"
     category: "equity_index"
     contract_months: ["H", "M", "U", "Z"]
     expiry_rule: "3rd_friday"
     multiplier: 50.0          # $50 per index point
-    tick_size: 0.25           # Minimum price increment
+    tick_size: 0.25           # 最小价格变动单位
     tick_value: 12.50         # $50 * 0.25 = $12.50
-    initial_margin_pct: 0.05      # category fallback (not in CME outrightrates.csv)
-    maintenance_margin_pct: 0.04545  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.05      # 采用该类别的替代估值（CME 的 outrightrates.csv 未收录该产品）
+    maintenance_margin_pct: 0.04545  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   NQ:
+    # 字段 name：E-mini 纳斯达克 100 指数
     name: "E-mini NASDAQ-100"
     exchange: "CME"
     category: "equity_index"
@@ -66,11 +56,12 @@ products:
     multiplier: 20.0          # $20 per index point
     tick_size: 0.25
     tick_value: 5.00
-    initial_margin_pct: 0.05      # category fallback (not in CME outrightrates.csv)
-    maintenance_margin_pct: 0.04545  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.05      # 采用该类别的替代估值（CME 的 outrightrates.csv 未收录该产品）
+    maintenance_margin_pct: 0.04545  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   YM:
+    # 字段 name：E-mini 道琼斯工业平均指数
     name: "E-mini Dow"
     exchange: "CBOT"
     category: "equity_index"
@@ -79,11 +70,12 @@ products:
     multiplier: 5.0           # $5 per index point
     tick_size: 1.0
     tick_value: 5.00
-    initial_margin_pct: 0.05      # category fallback (not in CME outrightrates.csv)
-    maintenance_margin_pct: 0.04545  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.05      # 采用该类别的替代估值（CME 的 outrightrates.csv 未收录该产品）
+    maintenance_margin_pct: 0.04545  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   RTY:
+    # 字段 name：E-mini 罗素 2000 指数
     name: "E-mini Russell 2000"
     exchange: "CME"
     category: "equity_index"
@@ -92,16 +84,15 @@ products:
     multiplier: 50.0          # $50 per index point
     tick_size: 0.1
     tick_value: 5.00
-    initial_margin_pct: 0.05      # category fallback (not in CME outrightrates.csv)
-    maintenance_margin_pct: 0.04545  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.05      # 采用该类别的替代估值（CME 的 outrightrates.csv 未收录该产品）
+    maintenance_margin_pct: 0.04545  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   # ============================================================================
-  # TREASURY FUTURES
-  # Quarterly: H, M, U, Z
-  # Expiration: Last business day of contract month
+  # 美国国债期货 季度合约：H、M、U、Z 到期日：合约月份的最后一个营业日
   # ============================================================================
   ZN:
+    # 字段 name：10 年期美国中期国债
     name: "10-Year T-Note"
     exchange: "CBOT"
     category: "treasury"
@@ -110,11 +101,12 @@ products:
     multiplier: 100000.0      # $100,000 notional
     tick_size: 0.015625       # 1/64 of a point
     tick_value: 15.625
-    initial_margin_pct: 0.01831      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.01665  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.01831      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.01665  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   ZB:
+    # 字段 name：30 年期美国长期国债
     name: "30-Year T-Bond"
     exchange: "CBOT"
     category: "treasury"
@@ -123,11 +115,12 @@ products:
     multiplier: 100000.0
     tick_size: 0.03125        # 1/32 of a point
     tick_value: 31.25
-    initial_margin_pct: 0.03514      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.03195  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.03514      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.03195  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   ZF:
+    # 字段 name：5 年期美国中期国债
     name: "5-Year T-Note"
     exchange: "CBOT"
     category: "treasury"
@@ -136,11 +129,12 @@ products:
     multiplier: 100000.0
     tick_size: 0.0078125      # 1/128 of a point
     tick_value: 7.8125
-    initial_margin_pct: 0.01257      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.01142  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.01257      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.01142  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   ZT:
+    # 字段 name：2 年期美国中期国债
     name: "2-Year T-Note"
     exchange: "CBOT"
     category: "treasury"
@@ -149,28 +143,29 @@ products:
     multiplier: 200000.0      # $200,000 notional
     tick_size: 0.0078125
     tick_value: 15.625
-    initial_margin_pct: 0.00632      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.00575  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.00632      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.00575  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   # ============================================================================
-  # ENERGY FUTURES
-  # Monthly: All 12 months (F, G, H, J, K, M, N, Q, U, V, X, Z)
+  # 能源期货 月度合约：涵盖全部 12 个月（F、G、H、J、K、M、N、Q、U、V、X、Z）
   # ============================================================================
   CL:
+    # 字段 name：WTI 原油
     name: "WTI Crude Oil"
     exchange: "NYMEX"
     category: "energy"
     contract_months: ["F", "G", "H", "J", "K", "M", "N", "Q", "U", "V", "X", "Z"]
-    expiry_rule: "3bd_before_25th_prior_month"  # Complex rule
+    expiry_rule: "3bd_before_25th_prior_month"  # 复杂的到期规则
     multiplier: 1000.0        # 1,000 barrels
     tick_size: 0.01
     tick_value: 10.00
-    initial_margin_pct: 0.08      # category fallback (not in CME outrightrates.csv)
-    maintenance_margin_pct: 0.07273  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.08      # 采用该类别的替代估值（CME 的 outrightrates.csv 未收录该产品）
+    maintenance_margin_pct: 0.07273  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   NG:
+    # 字段 name：天然气
     name: "Natural Gas"
     exchange: "NYMEX"
     category: "energy"
@@ -179,11 +174,12 @@ products:
     multiplier: 10000.0       # 10,000 MMBtu
     tick_size: 0.001
     tick_value: 10.00
-    initial_margin_pct: 0.08      # category fallback (not in CME outrightrates.csv)
-    maintenance_margin_pct: 0.07273  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.08      # 采用该类别的替代估值（CME 的 outrightrates.csv 未收录该产品）
+    maintenance_margin_pct: 0.07273  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   HO:
+    # 字段 name：取暖油
     name: "Heating Oil"
     exchange: "NYMEX"
     category: "energy"
@@ -192,11 +188,12 @@ products:
     multiplier: 42000.0       # 42,000 gallons
     tick_size: 0.0001
     tick_value: 4.20
-    initial_margin_pct: 0.08      # category fallback (not in CME outrightrates.csv)
-    maintenance_margin_pct: 0.07273  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.08      # 采用该类别的替代估值（CME 的 outrightrates.csv 未收录该产品）
+    maintenance_margin_pct: 0.07273  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   RB:
+    # 字段 name：RBOB 汽油
     name: "RBOB Gasoline"
     exchange: "NYMEX"
     category: "energy"
@@ -205,38 +202,37 @@ products:
     multiplier: 42000.0       # 42,000 gallons
     tick_size: 0.0001
     tick_value: 4.20
-    initial_margin_pct: 0.08      # category fallback (not in CME outrightrates.csv)
-    maintenance_margin_pct: 0.07273  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.08      # 采用该类别的替代估值（CME 的 outrightrates.csv 未收录该产品）
+    maintenance_margin_pct: 0.07273  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   # ============================================================================
-  # METALS FUTURES
-  # Monthly (varies by product)
+  # 金属期货 月度合约（具体月份因产品而异）
   # ============================================================================
   GC:
     name: "Gold"
     exchange: "COMEX"
     category: "metals"
-    contract_months: ["G", "J", "M", "Q", "V", "Z"]  # Feb, Apr, Jun, Aug, Oct, Dec
+    contract_months: ["G", "J", "M", "Q", "V", "Z"]  # 2 月、4 月、6 月、8 月、10 月、12 月
     expiry_rule: "3rd_last_business_day"
     multiplier: 100.0         # 100 troy ounces
     tick_size: 0.10
     tick_value: 10.00
-    initial_margin_pct: 0.06911      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.06283  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.06911      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.06283  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   SI:
     name: "Silver"
     exchange: "COMEX"
     category: "metals"
-    contract_months: ["H", "K", "N", "U", "Z"]  # Mar, May, Jul, Sep, Dec
+    contract_months: ["H", "K", "N", "U", "Z"]  # 3 月、5 月、7 月、9 月、12 月
     expiry_rule: "3rd_last_business_day"
     multiplier: 5000.0        # 5,000 troy ounces
     tick_size: 0.005
     tick_value: 25.00
-    initial_margin_pct: 0.12437      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.11307  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.12437      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.11307  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   HG:
@@ -248,42 +244,42 @@ products:
     multiplier: 25000.0       # 25,000 pounds
     tick_size: 0.0005
     tick_value: 12.50
-    initial_margin_pct: 0.09225      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.08386  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.09225      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.08386  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   PL:
     name: "Platinum"
     exchange: "NYMEX"
     category: "metals"
-    contract_months: ["F", "J", "N", "V"]  # Jan, Apr, Jul, Oct
+    contract_months: ["F", "J", "N", "V"]  # 1 月、4 月、7 月、10 月
     expiry_rule: "4th_last_business_day"
     multiplier: 50.0          # 50 troy ounces
     tick_size: 0.10
     tick_value: 5.00
-    initial_margin_pct: 0.11053      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.10048  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.11053      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.10048  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   PA:
     name: "Palladium"
     exchange: "NYMEX"
     category: "metals"
-    contract_months: ["H", "M", "U", "Z"]  # Mar, Jun, Sep, Dec
+    contract_months: ["H", "M", "U", "Z"]  # 3 月、6 月、9 月、12 月
     expiry_rule: "4th_last_business_day"
     multiplier: 100.0         # 100 troy ounces
     tick_size: 0.05
     tick_value: 5.00
-    initial_margin_pct: 0.05      # metals SPAN approximation; fraction of notional, anchored 2026-05-16
-    maintenance_margin_pct: 0.04545  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.05      # 按金属类 SPAN 规则估算，取保证金占名义价值的比例，基准日为 2026-05-16
+    maintenance_margin_pct: 0.04545  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   # ============================================================================
-  # CURRENCY FUTURES
-  # Quarterly: H, M, U, Z
-  # Expiration: 9:16 AM Chicago, 2 business days before 3rd Wednesday
+  # 外汇期货 季度合约：H、M、U、Z
+  # 到期时间：第 3 个星期三之前的第 2 个营业日，芝加哥时间上午 9:16
   # ============================================================================
   6E:
+    # 字段 name：欧元外汇
     name: "Euro FX"
     exchange: "CME"
     category: "fx"
@@ -292,11 +288,12 @@ products:
     multiplier: 125000.0      # €125,000
     tick_size: 0.00005
     tick_value: 6.25
-    initial_margin_pct: 0.01792      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.01629  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.01792      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.01629  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   6J:
+    # 字段 name：日元
     name: "Japanese Yen"
     exchange: "CME"
     category: "fx"
@@ -305,11 +302,12 @@ products:
     multiplier: 12500000.0    # ¥12,500,000
     tick_size: 0.0000005
     tick_value: 6.25
-    initial_margin_pct: 0.03557      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.03233  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.03557      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.03233  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   6B:
+    # 字段 name：英镑
     name: "British Pound"
     exchange: "CME"
     category: "fx"
@@ -318,11 +316,12 @@ products:
     multiplier: 62500.0       # £62,500
     tick_size: 0.0001
     tick_value: 6.25
-    initial_margin_pct: 0.02483      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.02258  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.02483      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.02258  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   6A:
+    # 字段 name：澳元
     name: "Australian Dollar"
     exchange: "CME"
     category: "fx"
@@ -331,11 +330,12 @@ products:
     multiplier: 100000.0      # A$100,000
     tick_size: 0.0001
     tick_value: 10.00
-    initial_margin_pct: 0.03121      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.02837  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.03121      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.02837  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   6C:
+    # 字段 name：加元
     name: "Canadian Dollar"
     exchange: "CME"
     category: "fx"
@@ -344,11 +344,12 @@ products:
     multiplier: 100000.0      # C$100,000
     tick_size: 0.00005
     tick_value: 5.00
-    initial_margin_pct: 0.01351      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.01229  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.01351      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.01229  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   6S:
+    # 字段 name：瑞士法郎
     name: "Swiss Franc"
     exchange: "CME"
     category: "fx"
@@ -357,11 +358,12 @@ products:
     multiplier: 125000.0      # CHF125,000
     tick_size: 0.0001
     tick_value: 12.50
-    initial_margin_pct: 0.02766      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.02515  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.02766      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.02515  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   6M:
+    # 字段 name：墨西哥比索
     name: "Mexican Peso"
     exchange: "CME"
     category: "fx"
@@ -370,14 +372,15 @@ products:
     multiplier: 500000.0      # MXN500,000
     tick_size: 0.00001
     tick_value: 5.00
-    initial_margin_pct: 0.02      # fx SPAN approximation; fraction of notional, anchored 2026-05-16
-    maintenance_margin_pct: 0.01818  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.02      # 按外汇类 SPAN 规则估算，取保证金占名义价值的比例，基准日为 2026-05-16
+    maintenance_margin_pct: 0.01818  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   # ============================================================================
-  # INTEREST RATE FUTURES
+  # 利率期货
   # ============================================================================
   SR3:
+    # 字段 name：3 个月期 SOFR
     name: "3-Month SOFR"
     exchange: "CME"
     category: "rates"
@@ -386,37 +389,37 @@ products:
     multiplier: 2500.0        # $2,500 per basis point
     tick_size: 0.0025
     tick_value: 6.25
-    initial_margin_pct: 0.00092      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.00083  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.00092      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.00083  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   # ============================================================================
-  # AGRICULTURE FUTURES
+  # 农产品期货
   # ============================================================================
   ZC:
     name: "Corn"
     exchange: "CBOT"
     category: "grains"
-    contract_months: ["H", "K", "N", "U", "Z"]  # Mar, May, Jul, Sep, Dec
+    contract_months: ["H", "K", "N", "U", "Z"]  # 3 月、5 月、7 月、9 月、12 月
     expiry_rule: "business_day_before_15th"
     multiplier: 5000.0        # 5,000 bushels
     tick_size: 0.25
     tick_value: 12.50
-    initial_margin_pct: 0.04869      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.04427  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.04869      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.04427  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   ZS:
     name: "Soybeans"
     exchange: "CBOT"
     category: "grains"
-    contract_months: ["F", "H", "K", "N", "Q", "U", "X"]  # Jan, Mar, May, Jul, Aug, Sep, Nov
+    contract_months: ["F", "H", "K", "N", "Q", "U", "X"]  # 1 月、3 月、5 月、7 月、8 月、9 月、11 月
     expiry_rule: "business_day_before_15th"
     multiplier: 5000.0        # 5,000 bushels
     tick_size: 0.25
     tick_value: 12.50
-    initial_margin_pct: 0.04148      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.03771  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.04148      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.03771  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   ZW:
@@ -428,11 +431,12 @@ products:
     multiplier: 5000.0        # 5,000 bushels
     tick_size: 0.25
     tick_value: 12.50
-    initial_margin_pct: 0.07976      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.07251  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.07976      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.07251  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   ZM:
+    # 字段 name：豆粕
     name: "Soybean Meal"
     exchange: "CBOT"
     category: "grains"
@@ -441,11 +445,12 @@ products:
     multiplier: 100.0         # 100 short tons
     tick_size: 0.10
     tick_value: 10.00
-    initial_margin_pct: 0.0564      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.05127  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.0564      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.05127  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   ZL:
+    # 字段 name：豆油
     name: "Soybean Oil"
     exchange: "CBOT"
     category: "grains"
@@ -454,27 +459,29 @@ products:
     multiplier: 60000.0       # 60,000 pounds
     tick_size: 0.01
     tick_value: 6.00
-    initial_margin_pct: 0.07795      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.07086  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.07795      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.07086  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   # ============================================================================
-  # LIVESTOCK FUTURES
+  # 牲畜期货
   # ============================================================================
   LE:
+    # 字段 name：活牛
     name: "Live Cattle"
     exchange: "CME"
     category: "livestock"
-    contract_months: ["G", "J", "M", "Q", "V", "Z"]  # Feb, Apr, Jun, Aug, Oct, Dec
+    contract_months: ["G", "J", "M", "Q", "V", "Z"]  # 2 月、4 月、6 月、8 月、10 月、12 月
     expiry_rule: "last_business_day"
     multiplier: 40000.0       # 40,000 pounds
     tick_size: 0.025
     tick_value: 10.00
-    initial_margin_pct: 0.03939      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.03581  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.03939      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.03581  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   HE:
+    # 字段 name：瘦肉猪
     name: "Lean Hogs"
     exchange: "CME"
     category: "livestock"
@@ -483,11 +490,12 @@ products:
     multiplier: 40000.0       # 40,000 pounds
     tick_size: 0.025
     tick_value: 10.00
-    initial_margin_pct: 0.05465      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.04968  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.05465      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.04968  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   GF:
+    # 字段 name：育肥用架子牛
     name: "Feeder Cattle"
     exchange: "CME"
     category: "livestock"
@@ -496,29 +504,29 @@ products:
     multiplier: 50000.0       # 50,000 pounds
     tick_size: 0.025
     tick_value: 12.50
-    initial_margin_pct: 0.03828      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.0348  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.03828      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.0348  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   # ============================================================================
-  # LUMBER FUTURES
+  # 木材期货
   # ============================================================================
   LBR:
+    # 字段 name：不定尺木材
     name: "Random Length Lumber"
     exchange: "CME"
     category: "lumber"
-    contract_months: ["F", "H", "K", "N", "U", "X"]  # Jan, Mar, May, Jul, Sep, Nov
+    contract_months: ["F", "H", "K", "N", "U", "X"]  # 1 月、3 月、5 月、7 月、9 月、11 月
     expiry_rule: "business_day_before_16th"
     multiplier: 27500.0       # 27,500 board feet
     tick_size: 0.50
     tick_value: 13.75
-    initial_margin_pct: 0.08      # category fallback (not in CME outrightrates.csv)
-    maintenance_margin_pct: 0.07273  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.08      # 采用该类别的替代估值（CME 的 outrightrates.csv 未收录该产品）
+    maintenance_margin_pct: 0.07273  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   # ============================================================================
-  # CRYPTOCURRENCY FUTURES
-  # Monthly
+  # 加密货币期货 月度合约
   # ============================================================================
   BTC:
     name: "Bitcoin"
@@ -529,8 +537,8 @@ products:
     multiplier: 5.0           # 5 Bitcoin
     tick_size: 5.0
     tick_value: 25.00
-    initial_margin_pct: 0.20911      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.1901  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.20911      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.1901  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
   ETH:
@@ -542,17 +550,17 @@ products:
     multiplier: 50.0          # 50 Ether
     tick_size: 0.5
     tick_value: 25.00
-    initial_margin_pct: 0.22382      # CSV-derived (median front-month of outrightrates.csv / multiplier × 2025-12-31 close)
-    maintenance_margin_pct: 0.20347  # initial / 1.10 (CME SPAN convention)
+    initial_margin_pct: 0.22382      # 根据 CSV 数据推算（outrightrates.csv 中近月合约的保证金中位数 /（multiplier × 2025-12-31 的收盘价））
+    maintenance_margin_pct: 0.20347  # 初始保证金率 / 1.10（CME SPAN 惯例）
     currency: "USD"
 
 # ============================================================================
-# CME MONTH CODES REFERENCE
+# CME 月份代码对照表
 # ============================================================================
-# F = January    G = February   H = March      J = April
-# K = May        M = June       N = July       Q = August
-# U = September  V = October    X = November   Z = December
+# F = 一月    G = 二月    H = 三月    J = 四月
+# K = 五月    M = 六月    N = 七月    Q = 八月
+# U = 九月    V = 十月    X = 十一月    Z = 十二月
 #
-# Year codes: Single digit (0-9) representing 202X or 201X
-# ESH5 = March 2025 E-mini S&P 500
-# CLZ6 = December 2026 WTI Crude Oil
+# 年份代码：用一位数字（0-9）表示 202X 或 201X 年
+# ESH5 = 2025 年三月到期的 E-mini 标普 500 指数期货
+# CLZ6 = 2026 年十二月到期的 WTI 原油期货

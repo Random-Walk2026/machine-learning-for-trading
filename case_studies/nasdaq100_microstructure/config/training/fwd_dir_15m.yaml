@@ -1,6 +1,5 @@
-# Model configurations for fwd_dir_15m (classification)
-# Each entry references a preset in case_studies/config/{model_type}/.
-# Comment out lines to skip configs; add new preset names to extend.
+# fwd_dir_15m 的模型配置（分类）。每个条目都引用 case_studies/config/{model_type}/ 下的一项预设配置。
+# 注释掉相应行即可跳过配置，添加新的预设名称即可扩充配置列表。
 
 linear:
 - logistic_none
@@ -22,20 +21,6 @@ gbm:
 - leaves_15_multiclass
 - leaves_31_multiclass
 - leaves_63_multiclass
-# No `deep_learning`, for the same reason and one family over. The sequence runner refuses a
-# non-regression label outright - `case_studies/utils/deep_learning.py:374`, "sequence runner
-# currently supports regression labels only" - and it refuses inside `resolve_model_request`,
-# so the four architectures declared here could never have been fitted on this label. The
-# refusal is cheap, which is exactly why the declaration survived: nothing ran it. What it did
-# was put four members in the declared menu that no notebook can produce, so the run either
-# narrows to the return labels silently or stops at planning. The three return labels keep
-# theirs.
-# No `causal_dml`. The DML nuisance models are regressors - `case_studies/utils/causal.py`
-# builds both as `HistGradientBoostingRegressor` - and there is no classification branch, so
-# running a declared causal menu on this label fits a regressor to a class target and banks the
-# result as a canonical causal estimate. `12_causal_dml` estimates on `labels.primary`
-# (`fwd_ret_15m`) and never reads this file, so the key ran nothing; what it did was tell the
-# next reader, comparing the declared menu against the production count, that a causal result
-# for the direction label was missing and the notebook should be extended to produce it.
-# The three return labels keep theirs: a continuous target is what
-# DML as implemented estimates.
+# 另一个模型族 `deep_learning` 也因同样的原因未列入配置。序列运行器会在 `resolve_model_request` 中直接拒绝非回归标签，`case_studies/utils/deep_learning.py:374` 给出的提示是“序列运行器目前仅支持回归标签”，因此，此前在这里声明的四种架构从来都不可能用这个标签进行拟合。拒绝这类请求的开销很小，而这项声明之所以一直留了下来，恰恰是因为没有任何程序实际执行过它。它的实际作用只是让声明的配置列表多出了四个条目，而任何笔记本都无法产出相应结果。这样一来，运行时要么悄然把范围缩小到收益率标签，要么在规划阶段就停止。三个收益率标签各自保留原有的深度学习配置。
+# 未列入 `causal_dml`。DML 的两个辅助模型都是回归器，`case_studies/utils/causal.py` 将两者都构建为 `HistGradientBoostingRegressor`，而且没有分类分支。因此，在这个标签上运行所声明的因果模型配置，会用回归器拟合类别目标，并将结果作为标准的因果估计值保存。`12_causal_dml` 使用 `labels.primary`（`fwd_ret_15m`）进行估计，从不读取这个文件，因此这个配置键没有触发任何运行。它的实际作用只是让后来将配置列表与实际产出数量进行对照的读者误以为，方向标签缺少一项因果估计结果，应该扩展笔记本来生成它。
+# 三个收益率标签各自保留原有的因果模型配置，因为当前实现的 DML 估计的正是连续型目标。

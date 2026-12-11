@@ -1,6 +1,5 @@
-# Model configurations for fwd_dir_8h (classification)
-# Each entry references a preset in case_studies/config/{model_type}/.
-# Comment out lines to skip configs; add new preset names to extend.
+# fwd_dir_8h 的模型配置（分类）。每个条目都引用 case_studies/config/{model_type}/ 中的一个预设。
+# 将对应行注释掉即可跳过该配置；添加新的预设名称即可扩充配置列表。
 
 linear:
 - logistic_none
@@ -10,11 +9,7 @@ linear:
 - logistic_l2_C1.0
 - logistic_l2_C10.0
 - logistic_l2_C100.0
-# logistic_l1_C0.001 zeroes every coefficient on this label, so the fit succeeds and then
-# predicts a constant, which cannot become a valid prediction set. Measured at 5, 12 and all
-# symbols on fold 0 (4,963 / 12,031 / 18,542 rows) - it is the penalty strength, not the sample
-# size. The released registry agrees: this is the one logistic config with no published run for
-# fwd_dir_8h, while fwd_dir_8h_3c keeps it because it is well conditioned there.
+# 对于这个标签，logistic_l1_C0.001 会将所有系数压缩为零，因此模型虽然能成功拟合，但预测值全都相同，无法构成有效的预测集。在第 0 折上分别使用 5 个、12 个和全部交易品种进行测试（对应 4,963 / 12,031 / 18,542 行），结果表明，问题出在惩罚强度，而非样本量。已发布的运行记录也与此一致：对于 fwd_dir_8h，这是唯一没有公开运行记录的逻辑回归配置；fwd_dir_8h_3c 则保留了该配置，因为它在这个标签上的拟合问题是良态的。
 - logistic_l1_C0.01
 - logistic_l1_C0.1
 - logistic_l1_C1.0
@@ -33,10 +28,5 @@ tabular_dl:
 - tabm_s
 - tabm_m
 - tabm_l
-# No `causal_dml`. The DML nuisance models are regressors - `case_studies/utils/causal.py`
-# builds both as `HistGradientBoostingRegressor` - and there is no classification branch, so
-# running a declared causal menu on this label fits a regressor to a class target and banks the
-# result as a canonical causal estimate. Declaring it here was the whole of the trap
-# that put causal_dml on classification labels: nothing runs it today, and the next reader comparing the config count
-# against the production count sees a missing causal result and extends the notebook to cover it.
-# The return labels keep theirs; a continuous target is what DML as implemented estimates.
+# 不包含 `causal_dml`。DML 的两个辅助模型都是回归器，`case_studies/utils/causal.py` 将两者都构建为 `HistGradientBoostingRegressor`，而且没有分类分支。因此，如果为这个标签声明并运行因果模型配置，程序就会用回归器拟合类别目标，并将结果保存为标准因果估计值。让 causal_dml 出现在分类标签上的陷阱，就在于这里的这项声明：目前没有任何流程运行它，但下一位读者一旦将配置数与实际产出数进行对照，就会发现少了一项因果估计结果，进而扩展笔记本以补上这项结果。
+# 收益率标签保留各自的因果模型配置，因为当前实现的 DML 估计的是连续目标。

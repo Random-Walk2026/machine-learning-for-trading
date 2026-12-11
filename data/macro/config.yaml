@@ -1,22 +1,19 @@
-# ML4T Macro Data Configuration
+# ML4T 宏观数据配置
 # ============================
-# Macro indicators for regime filtering and cross-asset analysis
-# FRED provider (requires free FRED_API_KEY)
+# 用于市场状态筛选和跨资产分析的宏观指标 数据提供方：FRED（需要免费的 FRED_API_KEY）
 #
-# Products: Treasury yields, rates, volatility, labor, inflation, growth
-# Date range: 2000-01-01 to 2025-12-31 (26 years)
-# Estimated cost: Free (requires FRED API key from https://fred.stlouisfed.org)
+# 数据产品：美国国债收益率、利率、波动率、劳动力市场、通胀、经济增长 日期范围：2000-01-01 至 2025-12-31（26 年） 预计费用：免费（需从以下地址获取 FRED API 密钥：https://fred.stlouisfed.org)
 #
-# Usage:
+# 用法：
 #   from ml4t.data.macro.downloader import MacroDataManager
 #
-#   # Initialize with config
+#   # 按配置初始化
 #   manager = MacroDataManager.from_config("config/macro.yaml")
 #
-#   # Download all data
+#   # 下载全部数据
 #   manager.download_treasury_yields()
 #
-#   # Load data for analysis
+#   # 加载数据以供分析
 #   yields = manager.load_treasury_yields()
 
 macro:
@@ -52,6 +49,7 @@ macro:
 
   series:
     daily:
+      # 字段 description：每日利率和波动率指标
       description: "Daily rates and volatility indicators"
       symbols:
         - DFF
@@ -67,12 +65,14 @@ macro:
         - VIXCLS
 
     weekly:
+      # 字段 description：每周劳动力市场和美联储资产负债表指标
       description: "Weekly labor and Federal Reserve balance sheet indicators"
       symbols:
         - ICSA
         - WALCL
 
     monthly:
+      # 字段 description：月度通胀、劳动力市场、生产和货币供应量指标
       description: "Monthly inflation, labor, production, and money supply indicators"
       symbols:
         - CPIAUCSL
@@ -85,6 +85,7 @@ macro:
         - M2SL
 
     quarterly:
+      # 字段 description：季度经济增长指标
       description: "Quarterly growth indicators"
       symbols:
         - GDP
@@ -118,7 +119,9 @@ macro:
   derived:
     - name: YIELD_CURVE_SLOPE
       formula: DGS10 - DGS2
+      # 字段 description：10年期与2年期美国国债利差，用于识别市场状态（>0.5% = 风险偏好状态）
       description: "10Y-2Y spread for regime detection (>0.5% = risk-on)"
     - name: YIELD_CURVE_5_10
       formula: DGS10 - DGS5
+      # 字段 description：10年期与5年期美国国债利差，为判断市场状态提供补充信息
       description: "10Y-5Y spread for additional regime context"

@@ -1,17 +1,15 @@
-# ML4T FX Data Configuration
+# ML4T 外汇数据配置
 # ==========================
-# Foreign exchange pairs for cross-asset and FX momentum strategies
-# Source: OANDA (requires free API key)
+# 用于跨资产动量策略和外汇动量策略的货币对 来源：OANDA（需要免费 API 密钥）
 #
-# Products: 20 major and cross FX pairs
-# Date range: 2011-01-01 to 2025-12-31
-# Frequencies: Daily, 4-hourly
+# 品种：20 个主要货币对和交叉货币对
+# 日期范围：2011-01-01 至 2025-12-31 频率：每日、每 4 小时
 #
-# Usage:
-#   python downloads/fx_pairs.py                    # Daily data (default)
-#   python downloads/fx_pairs.py --frequency 4h    # 4-hourly data
-#   python downloads/fx_pairs.py --pair EURUSD     # Single pair
-#   python downloads/fx_pairs.py --dry-run         # Preview
+# 用法：
+#   python downloads/fx_pairs.py                    # 日线数据（默认）
+#   python downloads/fx_pairs.py --frequency 4h    # 每 4 小时一条的数据
+#   python downloads/fx_pairs.py --pair EURUSD     # 单个货币对
+#   python downloads/fx_pairs.py --dry-run         # 预览
 
 fx:
   provider: oanda
@@ -28,6 +26,7 @@ fx:
 
   pairs:
     majors:
+      # 字段 description：G10 货币与美元组成的主要货币对
       description: "G10 major pairs against USD"
       pairs:
         - EURUSD
@@ -36,6 +35,7 @@ fx:
         - USDCHF
 
     commodity:
+      # 字段 description：商品货币对
       description: "Commodity currency pairs"
       pairs:
         - AUDUSD
@@ -43,22 +43,23 @@ fx:
         - NZDUSD
 
     crosses:
+      # 字段 description：主要交叉货币对（不含美元）
       description: "Major cross pairs (non-USD)"
       pairs:
-        # EUR crosses
+        # 欧元交叉盘
         - EURGBP
         - EURJPY
         - EURCHF
         - EURCAD
         - EURAUD
-        # GBP crosses
+        # 英镑交叉盘
         - GBPJPY
         - GBPCHF
         - GBPAUD
-        # JPY crosses
+        # 日元交叉盘
         - AUDJPY
         - CHFJPY
         - CADJPY
         - NZDJPY
-        # Commodity cross
+        # 商品货币交叉盘
         - AUDNZD

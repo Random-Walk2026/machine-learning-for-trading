@@ -1,120 +1,122 @@
-# DataBento Futures Download Configuration
+# DataBento 期货数据下载配置
 #
-# This file configures the futures data download from DataBento.
-# Run with: python data/futures/download.py
+# 本文件用于配置从 DataBento 下载期货数据的方式。
+# 运行命令：python data/futures/download.py
 #
-# Design principles:
-# - Idempotent: Running multiple times only downloads missing data
-# - Incremental: Readers can extend data by updating end_date
-# - Hive-partitioned: Data stored by product/year for efficient updates
+# 设计原则：
+# - 幂等：重复运行时只下载缺失的数据
+# - 增量更新：读者可通过更新 end_date 延长数据覆盖期
+# - Hive 分区：按品种/年份存储数据，便于高效更新
 #
-# Cost estimate: ~$0.58 per product per 10 years hourly x 3 tenors
-# Total for 30 products x 15 years x 3 tenors = ~$75
+# 费用估算：每个品种下载 10 年小时数据 x 3 个合约期限，费用为 ~$0.58。总计：30 个品种 x 15 年 x 3 个合约期限 = ~$75
 
-# DataBento dataset and schema
+# DataBento 数据集与数据模式
 dataset: "GLBX.MDP3"  # CME Globex
-schema: "ohlcv-1h"     # Hourly OHLCV (not daily - UTC alignment issues)
+schema: "ohlcv-1h"     # 小时级 OHLCV（因 UTC 时间对齐问题，不使用日线数据）
 
-# Roll methodology: volume-based (.v.) vs calendar-based (.c.)
-# Volume roll switches when previous day's volume shows next contract > current
-# This is more realistic for trading (you know yesterday's volume at today's open)
+# 换月方法：按成交量换月（.v.）与按日历换月（.c.）。按成交量换月时，若前一交易日的次月合约成交量 > 当前合约成交量，则切换合约。这更符合实际交易情况（今天开盘时已知昨天的成交量）。
 roll_type: "v"  # "v" = volume, "c" = calendar
 
-# Continuous contract positions to download
-# 0 = front month, 1 = second month, 2 = third month
+# 要下载的连续合约月份序位：0 = 最近到期合约，1 = 第二近月合约，2 = 第三近月合约
 tenors: [0, 1, 2]
 
-# Default date range (can be overridden per product)
+# 默认日期范围（可按品种覆盖）
 default_start: "2011-01-01"
 default_end: "2025-12-31"
 
-# Storage configuration
-# Hive partitioning: futures/continuous/product={PRODUCT}/year={YEAR}/data.parquet
+# 存储配置。Hive 分区：futures/continuous/product={PRODUCT}/year={YEAR}/data.parquet
 storage:
   format: "parquet"
-  partitioning: "hive"  # Enables easy incremental updates by year
+  partitioning: "hive"  # 便于按年增量更新
   compression: "zstd"
 
-# Product universe - 30 products for core pack
-# Organized by category with notes on data availability
+# 品种范围：核心包包含 30 个品种，按类别排列，并注明数据可用情况
 products:
   # ============================================================================
-  # EQUITY INDEX (4 products)
-  # Quarterly expiration (H, M, U, Z) - reliable term structure
+  # 股指（4 个品种）。按季度到期（H, M, U, Z），期限结构可靠
   # ============================================================================
   ES:
+    # 字段 name：E-mini 标普 500 指数
     name: "E-mini S&P 500"
     category: "equity_index"
-    start: "2011-01-01"  # Full history available
+    start: "2011-01-01"  # 可获取完整历史数据
 
   NQ:
+    # 字段 name：E-mini 纳斯达克 100 指数
     name: "E-mini NASDAQ-100"
     category: "equity_index"
     start: "2011-01-01"
 
   YM:
+    # 字段 name：E-mini 道琼斯工业平均指数
     name: "E-mini Dow"
     category: "equity_index"
     start: "2011-01-01"
 
   RTY:
+    # 字段 name：E-mini 罗素 2000 指数
     name: "E-mini Russell 2000"
     category: "equity_index"
-    start: "2017-07-01"  # CME relaunch: E-mini Russell 2000 listed on Globex 2017-07-10
+    start: "2017-07-01"  # CME 重新推出该品种：E-mini Russell 2000 于 2017-07-10 在 Globex 上市
+    # 字段 note：2017 年年中以前在 ICE 交易。GLBX.MDP3 中没有该合约重新上市前的历史数据。
     note: "Traded on ICE before mid-2017; no GLBX.MDP3 history exists prior to the relaunch"
 
   # ============================================================================
-  # TREASURIES (4 products)
-  # Quarterly expiration - deep liquidity, excellent term structure
+  # 美国国债（4 个品种）。按季度到期，流动性充足，期限结构极佳
   # ============================================================================
   ZN:
+    # 字段 name：10 年期美国中期国债
     name: "10-Year T-Note"
     category: "treasury"
     start: "2011-01-01"
 
   ZB:
+    # 字段 name：30 年期美国长期国债
     name: "30-Year T-Bond"
     category: "treasury"
     start: "2011-01-01"
 
   ZF:
+    # 字段 name：5 年期美国中期国债
     name: "5-Year T-Note"
     category: "treasury"
     start: "2011-01-01"
 
   ZT:
+    # 字段 name：2 年期美国中期国债
     name: "2-Year T-Note"
     category: "treasury"
     start: "2011-01-01"
 
   # ============================================================================
-  # ENERGY (4 products)
-  # Monthly expiration - deep liquidity, strong term structure
+  # 能源（4 个品种）。按月到期，流动性充足，期限结构稳健
   # ============================================================================
   CL:
+    # 字段 name：WTI 原油
     name: "WTI Crude Oil"
     category: "energy"
     start: "2011-01-01"
 
   NG:
+    # 字段 name：天然气
     name: "Natural Gas"
     category: "energy"
     start: "2011-01-01"
 
   HO:
+    # 字段 name：取暖油
     name: "Heating Oil"
     category: "energy"
     start: "2011-01-01"
 
   RB:
+    # 字段 name：RBOB 汽油
     name: "RBOB Gasoline"
     category: "energy"
     start: "2011-01-01"
 
   # ============================================================================
-  # METALS (4 products)
-  # Bi-monthly or quarterly - good liquidity
-  # Note: Skipping PA (Palladium) due to inconsistent liquidity
+  # 金属（4 个品种）。每两个月或每季度到期，流动性良好。注：PA（钯金）的流动性不稳定，因此未纳入
   # ============================================================================
   GC:
     name: "Gold"
@@ -137,43 +139,46 @@ products:
     start: "2011-01-01"
 
   # ============================================================================
-  # CURRENCIES (6 products)
-  # Quarterly expiration - highly liquid
-  # Note: Dropping 6M (Mexican Peso) for core pack
+  # 外汇（6 个品种）。按季度到期，流动性很高。注：核心包不纳入 6M（墨西哥比索）
   # ============================================================================
   6E:
+    # 字段 name：欧元外汇
     name: "Euro FX"
     category: "fx"
     start: "2011-01-01"
 
   6J:
+    # 字段 name：日元
     name: "Japanese Yen"
     category: "fx"
     start: "2011-01-01"
 
   6B:
+    # 字段 name：英镑
     name: "British Pound"
     category: "fx"
     start: "2011-01-01"
 
   6A:
+    # 字段 name：澳元
     name: "Australian Dollar"
     category: "fx"
     start: "2011-01-01"
 
   6C:
+    # 字段 name：加元
     name: "Canadian Dollar"
     category: "fx"
     start: "2011-01-01"
 
   6S:
+    # 字段 name：瑞士法郎
     name: "Swiss Franc"
     category: "fx"
     start: "2011-01-01"
 
   # ============================================================================
-  # AGRICULTURE (5 products)
-  # Monthly expiration with specific contract months
+  # 农产品（5 个品种）。按月到期，各品种有指定的合约月份
   # ============================================================================
   ZC:
     name: "Corn"
@@ -191,119 +196,119 @@ products:
     start: "2011-01-01"
 
   ZM:
+    # 字段 name：豆粕
     name: "Soybean Meal"
     category: "grains"
     start: "2011-01-01"
 
   ZL:
+    # 字段 name：豆油
     name: "Soybean Oil"
     category: "grains"
     start: "2011-01-01"
 
   # ============================================================================
-  # LIVESTOCK (3 products)
-  # Bi-monthly - moderate liquidity
+  # 畜产品（3 个品种）。每两个月到期，流动性适中
   # ============================================================================
   LE:
+    # 字段 name：活牛
     name: "Live Cattle"
     category: "livestock"
     start: "2011-01-01"
 
   HE:
+    # 字段 name：瘦肉猪
     name: "Lean Hogs"
     category: "livestock"
     start: "2011-01-01"
 
   GF:
+    # 字段 name：育肥用架子牛
     name: "Feeder Cattle"
     category: "livestock"
     start: "2011-01-01"
 
 # ============================================================================
-# EXTENSION PACK (optional - shorter history)
-# These are NOT in the core 30 products but can be added by readers
+# 扩展包（可选，历史数据较短）。这些品种不在 30 个核心品种之内，读者可自行添加
 # ============================================================================
 extension_products:
   BTC:
     name: "Bitcoin"
     category: "crypto"
-    start: "2017-12-18"  # CME Bitcoin futures launch date
+    start: "2017-12-18"  # CME 比特币期货上市日期
+    # 字段 note：历史数据覆盖期较短，需谨慎处理面板数据中的缺口
     note: "Shorter history - handle panel gaps carefully"
 
   ETH:
     name: "Ether"
     category: "crypto"
-    start: "2021-02-08"  # CME Ether futures launch date
+    start: "2021-02-08"  # CME 以太币期货上市日期
+    # 字段 note：历史数据覆盖期最短，仅用于拓展练习
     note: "Shortest history - use for extension exercises only"
 
   SR3:
+    # 字段 name：3 个月期 SOFR
     name: "3-Month SOFR"
     category: "rates"
-    start: "2018-05-07"  # SOFR futures launch
+    start: "2018-05-07"  # SOFR 期货上市
+    # 字段 note：于 2023 年取代欧洲美元期货（GE）
     note: "Replaced Eurodollar (GE) in 2023"
 
   PA:
     name: "Palladium"
     category: "metals"
     start: "2011-01-01"
+    # 字段 note：流动性低于其他金属品种，按到期顺序排在第三的合约往往数据稀疏
     note: "Less liquid than other metals - third month often sparse"
 
   6M:
+    # 字段 name：墨西哥比索
     name: "Mexican Peso"
     category: "fx"
     start: "2011-01-01"
+    # 字段 note：流动性低于主要货币对
     note: "Less liquid than major FX pairs"
 
   LBR:
     name: "Lumber"
     category: "lumber"
-    start: "2022-08-01"  # CME Lumber (LBR) launched 2022-08-08; replaced Random Length Lumber (LBS)
+    start: "2022-08-01"  # CME 木材期货（LBR）于 2022-08-08 上市，取代了不定尺木材期货（LBS）
+    # 字段 note：新木材合约采用实物交割，GLBX.MDP3 中没有 2022 年 8 月之前的历史数据。价格波动较大，需谨慎使用。
     note: "New physically-delivered Lumber contract; no GLBX.MDP3 history before Aug 2022. Volatile - use with caution"
 
 # ============================================================================
-# INDIVIDUAL CONTRACTS (for roll demonstration)
+# 单个合约（用于演示换月）
 # ============================================================================
-# Individual contracts are downloaded separately for ES and CL only
-# to demonstrate roll mechanics. See databento_individual.py
+# 仅为 ES 和 CL 单独下载各合约的数据，以演示换月机制。参见 databento_individual.py
 #
-# Requested by parent symbol (ES.FUT) rather than contract by contract, so one
-# request returns every listed contract for the product. That includes calendar
-# spreads, which is deliberate: 02_futures_continuous filters them out on price
-# and the filter is part of the lesson. It is also why `close` can be negative.
+# 请求使用父级代码（ES.FUT），无需逐个合约请求，因此一次请求即可返回该品种的所有挂牌合约。其中也包括跨期价差合约，这是有意为之：02_futures_continuous 会根据价格将其滤除，这一步也是课程内容。这也是 `close` 可能为负值的原因。
 individual:
-  schema: "ohlcv-1d"     # rtype 35; the roll demo is a daily-volume argument
-  stype_in: "parent"     # one request per product, not one per contract
-  output_dir: "futures/market/individual"   # where data/futures/loader.py looks
+  schema: "ohlcv-1d"     # rtype 35；换月演示以每日成交量为依据
+  stype_in: "parent"     # 每个品种只需请求一次，无需逐个合约请求
+  output_dir: "futures/market/individual"   # data/futures/loader.py 查找数据的位置
   start: "2016-01-01"
   end: "2025-12-31"
 
   products:
     ES:
+      # 字段 name：E-mini 标普 500 指数
       name: "E-mini S&P 500"
-      months: [3, 6, 9, 12]  # H, M, U, Z (quarterly)
+      months: [3, 6, 9, 12]  # H, M, U, Z（按季度）
 
     CL:
+      # 字段 name：原油
       name: "Crude Oil"
-      months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]  # Monthly
+      months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]  # 按月
 
 # ============================================================================
-# OUTPUT STRUCTURE
+# 输出结构
 # ============================================================================
-# After download, data is organized as:
+# 下载后，数据按以下结构存储：
 #
-# $ML4T_DATA_PATH/futures/
-# |-- continuous/                  # Hourly OHLCV, Hive partitioned
-# |   |-- product={PRODUCT}/
-# |       |-- year={YEAR}/
-# |           |-- data.parquet    # V0, V1, V2 stacked
+# $ML4T_DATA_PATH/futures/ |-- continuous/                  # 小时级 OHLCV，采用 Hive 分区 |   |-- product={PRODUCT}/ |       |-- year={YEAR}/ |           |-- data.parquet    # V0、V1、V2 按行堆叠
 # |
-# |-- individual/                  # For roll demonstration
-# |   |-- ES/
-# |       |-- data.parquet
-# |   |-- CL/
-# |       |-- data.parquet
+# |-- individual/                  # 用于演示换月 |   |-- ES/ |       |-- data.parquet |   |-- CL/ |       |-- data.parquet
 # |
-# |-- definitions.parquet          # Contract specifications
+# |-- definitions.parquet          # 合约规格
 # |
-# |-- _archive/                    # Deprecated daily data
-#     |-- continuous_daily.parquet
+# |-- _archive/                    # 已弃用的日线数据 |-- continuous_daily.parquet

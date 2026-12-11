@@ -1,43 +1,30 @@
-# Reader install — walk the documented setup on a clean machine, on every platform
+# 读者安装流程 — 在每个平台上用干净的机器逐步验证文档中的安装步骤
 #
-# The install instructions are the one part of the repo that no other job exercises:
-# `test.yml` runs notebooks inside the pre-built ml4t image, which already has the
-# environment baked in, so it can stay green while `uv sync` is broken for every
-# reader. That gap is what this workflow closes.
+# 安装说明是仓库中唯一没有其他作业验证的部分：
+# `test.yml` 在预先构建的 ml4t 镜像中运行笔记本。镜像已经内置了所需环境，因此即使所有读者执行 `uv sync` 都会失败，该作业也可能一直通过。本工作流填补了这一验证空白。
 #
-# Each job runs the commands a reader is told to run, in the order the docs give
-# them, on a runner that starts with nothing installed:
+# 每个作业都从一台尚未安装任何软件的运行器开始，按文档给出的顺序执行读者需要运行的命令：
 #
-#   install uv  ->  uv sync  ->  cp .env.example .env  ->  verify_installation.py
-#   ->  download the free data  ->  run the first notebook
+# 安装 uv  ->  uv sync  ->  cp .env.example .env  ->  verify_installation.py ->  下载免费数据  ->  运行第一个笔记本
 #
-# If a step here fails, the corresponding paragraph of docs/installation.md is
-# wrong. Fix the docs or fix the dependency; do not relax the job.
+# 如果这里有一步失败，就说明 docs/installation.md 中对应的段落有误。应修正文档或修复依赖项，不要放宽作业的通过条件。
 #
-# Two kinds of job, because one documented platform is still unsupported:
+# 作业分为两类，因为文档列出的平台中仍有一个不受支持：
 #
-#   ubuntu-latest, macos-15   walk the whole path and expect it to work
-#   windows-latest            walks it too, since econml 0.17.0 made `uv sync` complete
-#   macos-15-intel            asserts `uv sync` fails, and fails on torch
+# ubuntu-latest, macos-15   执行完整流程，预期成功 windows-latest            同样执行完整流程，因为从 econml 0.17.0 起，`uv sync` 已能顺利完成 macos-15-intel            断言 `uv sync` 会失败，且失败原因是 torch
 #
-# The asserting job is green while the docs are accurate and red the day the platform
-# becomes installable, which is the day the docs need rewriting. It also fails when the
-# cause changes, so an unrelated break cannot quietly certify the claim.
+# 只要文档描述准确，检查这项断言的作业就会通过。一旦可以在该平台上安装，作业就会报错，届时就该改写文档了。如果安装失败的原因发生变化，作业也会报错，以免无关故障被误当作文档说法成立的依据。
 #
-# What this workflow cannot see. GitHub-hosted Windows runners have no WSL2 and no
-# Docker Desktop, so the recommended Windows path and the Docker path are covered by
-# the manual VM walk in the install validation notes instead. Runners also ship git,
-# Xcode and a C toolchain, so the "reader has no compiler" failure never appears here;
-# that is why the docs must state the toolchain requirement rather than rely on CI.
+# 本工作流也有无法验证的情况。GitHub 托管的 Windows 运行器既没有 WSL2，也没有 Docker Desktop，因此，推荐的 Windows 安装方式和 Docker 安装方式都通过虚拟机手动验证，过程记录在安装验证笔记中。运行器还预装了 git、Xcode 和 C 工具链，因此这里永远不会出现“读者没有编译器”引起的故障。正因如此，文档必须明确说明工具链要求，不能依赖 CI 来发现这个问题。
 
 name: Reader install
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 5 * * 1'   # Weekly Monday 5 AM UTC, ahead of the Tests cron
+    - cron: '0 5 * * 1'   # 每周一 UTC 时间上午 5 点，早于 Tests 的定时任务
   pull_request:
-    # Everything the walk actually touches, so a change to any of it is re-walked.
+    # 列出验证流程实际涉及的所有文件和路径，其中任何一项发生变化都会触发重新验证。
     paths:
       - 'pyproject.toml'
       - 'uv.lock'
@@ -78,25 +65,17 @@ jobs:
                       /usr/local/lib/android "$AGENT_TOOLSDIRECTORY" || true
           df -h /
 
-      # docs/installation.md, "Before you start: you need a compiler". The runner already
-      # carries a toolchain, so this step is not what makes the sync work today - it is what
-      # keeps the documented command exercised. It starts mattering the day ubuntu-latest
-      # ships a system Python that satisfies the project floor: `uv` then builds against the
-      # system interpreter instead of downloading its own, and the sync fails on a missing
-      # Python.h unless python3-dev is installed.
+      # 见 docs/installation.md 的“开始前的准备：你需要一个编译器”。运行器已自带工具链，所以目前同步成功并不依赖这一步；保留这一步是为了持续检验文档中的命令。等到 ubuntu-latest 自带的系统 Python 满足项目的最低版本要求时，这一步就会影响同步结果：届时 `uv` 会使用系统解释器进行构建，不再自行下载解释器。如果未安装 python3-dev，同步就会因缺少 Python.h 而失败。
       - name: Install the prerequisites the docs name
         if: runner.os == 'Linux'
         run: sudo apt-get install -y build-essential python3-dev
 
-      # The macOS half of the same statement. This one is not decorative: the runner has no
-      # libomp, so without it `import lightgbm` raises before any of the OpenMP-order work below
-      # can be exercised - which is exactly what a reader following docs/installation.md hit,
-      # since the doc did not name it until now.
+      # 这是同一项要求在 macOS 上对应的步骤。这一步确有必要：运行器没有预装 libomp，如果不安装它，`import lightgbm` 就会抛出异常，后面关于 OpenMP 加载顺序的检查也就无从执行。有读者按 docs/installation.md 操作时遇到的正是这个问题，因为文档直到现在才列出 libomp。
       - name: Install the prerequisites the docs name
         if: runner.os == 'macOS'
         run: brew install libomp
 
-      # docs/installation.md, "Local Setup with uv"
+      # 见 docs/installation.md 的“使用 uv 配置本地环境”
       - name: Install uv as the docs instruct
         run: |
           curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -107,10 +86,7 @@ jobs:
           set -o pipefail
           time uv sync 2>&1 | tail -30
 
-      # What no earlier walk checked: a process whose working directory is a chapter
-      # directory, which is what Jupyter Lab gives every kernel. The data root used to
-      # resolve to <repo>/<chapter>/data there, so every data-loading notebook failed
-      # on the local uv path while the same notebook run from the repo root worked.
+      # 以往的验证都没有检查过以章节目录为工作目录的进程，而这正是 Jupyter Lab 为每个内核设置的工作目录。过去，在该目录中，数据根目录会被解析为 <repo>/<chapter>/data，因此采用本地 uv 安装方式时，所有需要加载数据的笔记本都会失败，而同一个笔记本从仓库根目录运行时却能正常工作。
       - name: The data root is anchored to the repo, not to the working directory
         run: |
           set -euo pipefail
@@ -143,10 +119,7 @@ jobs:
           PLOTLY_RENDERER: json
         run: uv run python 01_process_is_edge/factor_regimes.py
 
-      # This job already walks the install on Apple Silicon, but it never fit a
-      # model, so it could not see the OpenMP collision that cost a reader a
-      # kernel and a day (R2P issues #7 and #10). One multithreaded LightGBM fit
-      # on the real import path is what closes that.
+      # 这个作业已经在 Apple Silicon 上逐步验证了安装流程，但从未拟合过模型，因此没能发现 OpenMP 冲突。这个冲突曾导致一位读者的内核崩溃，还耗费了这位读者一天时间（R2P 的问题 #7 和 #10）。按实际的导入流程用 LightGBM 做一次多线程拟合，就能补上这项检查。
       - name: LightGBM fits multithreaded after scikit-learn is on the path
         run: uv run python .github/scripts/smoke_lightgbm_openmp.py
 
@@ -156,21 +129,11 @@ jobs:
           du -sh .venv data 2>/dev/null || true
           df -h . | tail -1
 
-  # Native Windows used to be asserted unsupported here: `uv sync` died building
-  # scikit-learn 1.6.1, which has no Windows wheel for Python 3.14, and the job's
-  # purpose was to go red the day that stopped being true. It did, on run
-  # 33801342717, once econml 0.17.0 lifted the `scikit-learn<1.7` ceiling.
+  # 这里曾用断言验证原生 Windows 不受支持：`uv sync` 在构建 scikit-learn 1.6.1 时失败，因为该版本没有适用于 Python 3.14 的 Windows wheel 包。设置这个作业的目的，就是让它在这一情况发生变化时报错。econml 0.17.0 解除 `scikit-learn<1.7` 这一版本上限后，作业果然在第 33801342717 次运行时报错。
   #
-  # So this job now walks the same path the unix matrix walks, in pwsh, rather than
-  # asserting a failure. A sync that completes is not a supported platform: the rest
-  # of the documented path - the data-root anchor, the free download, the first
-  # notebook, the LightGBM OpenMP smoke - has never run on native Windows, and
-  # docs/installation.md must describe whatever this job proves, not the sync alone.
+  # 因此，这个作业现在改用 pwsh 执行与 unix 矩阵相同的流程，不再断言安装会失败。仅凭同步成功还不能认定平台受支持：文档中的其余步骤，包括验证数据根目录是否固定在仓库中、下载免费数据、运行第一个笔记本以及执行 LightGBM OpenMP 冒烟测试，此前都未在原生 Windows 上运行过。docs/installation.md 必须如实反映整个作业的验证结果，不能只看同步是否成功。
   #
-  # Still outside this job's reach: GitHub-hosted Windows runners have no WSL2 and no
-  # Docker Desktop, so the recommended Windows path stays covered by the manual VM
-  # walk. The runner also arrives with the Visual Studio Build Tools, so the compiler
-  # requirement the docs state is never tested here either.
+  # 这个作业仍有无法验证的情况：GitHub 托管的 Windows 运行器既没有 WSL2，也没有 Docker Desktop，因此推荐的 Windows 安装方式仍通过虚拟机手动验证。运行器还预装了 Visual Studio Build Tools，因此这里也始终无法检验文档所述的编译器要求。
   windows:
     name: Windows native
     runs-on: windows-latest
@@ -181,7 +144,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # docs/installation.md, "Local Setup with uv" - the PowerShell line of the same step.
+      # 见 docs/installation.md 的“使用 uv 配置本地环境”——这是同一步骤对应的 PowerShell 命令。
       - name: Install uv as the docs instruct
         run: |
           irm https://astral.sh/uv/install.ps1 | iex
@@ -192,11 +155,10 @@ jobs:
           uv sync
           if ($LASTEXITCODE -ne 0) { throw "uv sync failed with exit $LASTEXITCODE" }
 
-      # The unix half of this check caught a data root that resolved relative to the
-      # working directory, which is what every Jupyter kernel gives a notebook. Windows
-      # resolves paths through a different branch of pathlib, so it is checked separately
-      # rather than assumed to follow.
+      # 这项检查在 unix 上发现，数据根目录曾按当前工作目录解析，而每个 Jupyter 内核都会为笔记本设置工作目录。Windows 通过 pathlib 的另一个分支解析路径，因此需要单独检查，不能想当然地认为结果相同。
       - name: The data root is anchored to the repo, not to the working directory
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 11 行：比较解析后的路径，而非直接比较字符串：pathlib 和 PowerShell 使用的路径分隔符和盘符大小写有所不同， 这两种差异都不算缺陷。
         run: |
           $ErrorActionPreference = 'Stop'
           $repo = (Get-Location).Path
@@ -246,8 +208,7 @@ jobs:
           uv run python 01_process_is_edge/factor_regimes.py
           if ($LASTEXITCODE -ne 0) { throw "factor_regimes.py failed with exit $LASTEXITCODE" }
 
-      # LightGBM's OpenMP runtime is the macOS failure this smoke test was written for,
-      # but Windows links a third OpenMP (the MSVC one) and has never been checked.
+      # 这项冒烟测试最初针对的是 macOS 上 LightGBM 的 OpenMP 运行时故障，但 Windows 链接的是第三种 OpenMP 运行时（MSVC 的实现），此前从未检查过。
       - name: LightGBM fits multithreaded after scikit-learn is on the path
         run: |
           uv run python .github/scripts/smoke_lightgbm_openmp.py
@@ -267,14 +228,10 @@ jobs:
             Select-Object Name, @{n='UsedGB';e={[math]::Round($_.Used/1GB)}},
                                 @{n='FreeGB';e={[math]::Round($_.Free/1GB)}}
 
-  # docs/installation.md tells Intel Mac readers to use Docker because the local uv path
-  # cannot work there: PyTorch publishes no macOS x86_64 wheel and torch has no sdist, so
-  # resolution fails before anything is built. Asserted rather than tolerated, for the same
-  # reason as the Windows job: green while the docs are accurate, red if the cause changes
-  # or if Intel Macs become installable again.
+  # docs/installation.md 要求使用 Intel Mac 的读者采用 Docker，因为本地 uv 安装方式在该平台上行不通：PyTorch 不发布适用于 macOS x86_64 的 wheel 包，torch 也没有源码分发包（sdist），因此在开始构建之前，依赖解析就会失败。这里用断言验证失败原因，而非简单地允许失败，理由与 Windows 作业相同：文档描述准确时，作业通过；如果失败原因改变，或者 Intel Mac 又能在本地安装，作业就会报错。
   macos-intel:
     name: macOS Intel (asserted Docker-only)
-    runs-on: macos-15-intel   # the last Intel image GitHub offers; macos-13 no longer schedules
+    runs-on: macos-15-intel   # 这是 GitHub 提供的最后一个 Intel 镜像；使用 macos-13 的作业已无法调度
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -285,6 +242,8 @@ jobs:
           echo "$HOME/.local/bin" >>"$GITHUB_PATH"
 
       - name: uv sync is expected to fail here, for the documented reason
+        # 脚本注释中文对照（行号相对于下方脚本）：
+        # └ 第 12 行：如果只匹配 "torch"，就会把任何与 torch 有关的失败都当作证据。 文档明确指出，失败的原因是 torch 没有适用于该平台的发行包。
         run: |
           set +e
           out=$(uv sync 2>&1)

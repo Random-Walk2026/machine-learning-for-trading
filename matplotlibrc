@@ -1,17 +1,17 @@
-# ML4T Matplotlib Configuration
+# ML4T Matplotlib 配置
 # ==============================
-# Automatically loaded when running from repo root (Docker or local).
-# Matplotlib checks cwd for matplotlibrc before user/system configs.
+# 从仓库根目录运行时会自动加载此配置（在 Docker 中或本地运行均可）。
+# Matplotlib 会先在当前工作目录（cwd）中查找 matplotlibrc，再查找用户或系统配置。
 #
-# See utils/style.py for color palette definitions (COLORS dict) and
-# the SERIES_SLOTS / gray_context / save_dual helpers used by notebooks.
+# utils/style.py 中定义了调色板（COLORS 字典），也提供了
+# 笔记本使用的 SERIES_SLOTS / gray_context / save_dual 辅助函数。
 
-# Figure
-# Canonical Packt embed width: 5.833"  (derived from the Chapter01
-# template demo — Packt scales all figures to this width in the typeset
-# manuscript). Rendering matplotlib natively at this width means in-figure
-# text at S pt prints at S pt on the page — no scale-conversion needed.
-# Heights for multi-panel layouts: see utils.style.FIGSIZE.
+# 图幅
+# Packt 的标准插图宽度为 5.833"  （取自 Chapter01
+# 的模板示例——Packt 在书稿排版时会将所有插图缩放至
+# 这一宽度）。用 matplotlib 直接按此宽度渲染时，图中
+# 字号为 S pt 的文字印在页面上仍为 S pt，无需按缩放比例换算。
+# 多面板布局的高度见 utils.style.FIGSIZE。
 figure.dpi: 100
 figure.figsize: 5.833, 3.4
 figure.facecolor: FAFAF9
@@ -20,7 +20,7 @@ savefig.dpi: 300
 savefig.bbox: tight
 savefig.pad_inches: 0.05
 
-# Axes — clean, no in-figure title, subplot titles left-aligned and small
+# 坐标区——样式简洁，图内不设总标题，子图标题左对齐，字号较小
 axes.facecolor: FAFAF9
 axes.edgecolor: 334155
 axes.labelcolor: 334155
@@ -36,19 +36,19 @@ axes.labelsize: 9
 axes.labelpad: 4
 axes.grid: False
 axes.axisbelow: True
-# Must stay equal to utils.style.COLOR_CYCLER, which tests/test_style.py asserts. This
-# file is what a bare plt.subplots() draws from, so it is the cycle almost every figure
-# in the repo actually uses. It carried `1a2d4a` (slate) at the fourth position, a second
-# navy next to the first entry, so a four-series chart drew two of them as one line.
+# 颜色循环必须与 utils.style.COLOR_CYCLER 保持一致，tests/test_style.py 中的断言会检查这一点。直接调用
+# plt.subplots() 时会从本文件读取配置，因此仓库中几乎每幅图
+# 实际使用的都是这组循环颜色。第四个位置原先是 `1a2d4a`（石板蓝），
+# 与第一项同属藏青色系，导致含四个数据系列的图中有两条线看起来像同一条线。
 axes.prop_cycle: cycler('color', ['0a1628', 'D4A84B', 'C87533', '10b981', 'ef4444', '94a3b8'])
 
-# Grid (disabled by default; enable per-axes via ax.grid(axis='y') when needed)
+# 网格线（默认关闭，需要时可在各坐标区中通过 ax.grid(axis='y') 单独启用）
 grid.color: e8e8e6
 grid.alpha: 0.6
 grid.linewidth: 0.5
 grid.linestyle: --
 
-# Ticks
+# 刻度
 xtick.color: 334155
 ytick.color: 334155
 xtick.labelsize: 8
@@ -62,36 +62,36 @@ ytick.major.width: 0.6
 xtick.direction: out
 ytick.direction: out
 
-# Lines (fine, not fat — Stefan: "lines should be not fat, but fine")
+# 线条（用细线，不用粗线——Stefan：“线条不要粗，要细。”）
 lines.linewidth: 1.4
 lines.markersize: 4
 lines.markeredgewidth: 0
 
-# Legend
+# 图例
 legend.frameon: False
 legend.fontsize: 8
 legend.loc: best
 legend.handlelength: 2.0
 
-# Font — Source Sans 3 matches Packt F0-Figure block font when installed;
-# DejaVu Sans is matplotlib's bundled fallback (always available).
+# 字体——安装 Source Sans 3 后，即可使用与 Packt 的 F0-Figure 区块一致的字体；
+# DejaVu Sans 是 matplotlib 自带的后备字体（始终可用）。
 font.family: sans-serif
 font.sans-serif: Source Sans 3, DejaVu Sans, Helvetica, Arial, sans-serif
 font.size: 9
 text.color: 334155
 
-# Patches (bars, histograms)
+# 面片（条形图、直方图）
 patch.linewidth: 0.5
 patch.edgecolor: e8e8e6
 
-# Scatter
+# 散点图
 scatter.marker: o
 scatter.edgecolors: face
 
-# Histogram
+# 直方图
 hist.bins: 50
 
-# Boxplot
+# 箱线图
 boxplot.boxprops.color: 0a1628
 boxplot.whiskerprops.color: 0a1628
 boxplot.capprops.color: 0a1628
@@ -99,7 +99,7 @@ boxplot.medianprops.color: D4A84B
 boxplot.flierprops.markerfacecolor: 0a1628
 boxplot.flierprops.markeredgecolor: 0a1628
 
-# Diverging / sequential colormaps used book-wide (set explicitly in code).
+# 全书使用的发散型 / 顺序型颜色映射（在代码中显式设置）。
 # Diverging:  RdBu_r   — for signed loadings, correlations
 # Sequential: cividis  — for magnitude / probability (colorblind-safe)
 image.cmap: cividis

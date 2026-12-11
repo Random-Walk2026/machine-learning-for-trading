@@ -1,11 +1,10 @@
-# ML4T Prediction Markets Configuration
+# ML4T 预测市场配置
 # =======================================
-# Curated prediction market events for alternative data analysis
-# Kalshi (CFTC-regulated, USD) + Polymarket (crypto, USDC)
+# 精选自以下平台、用于另类数据分析的预测市场事件：Kalshi（受 CFTC 监管，USD）+ Polymarket（加密货币，USDC）
 #
-# No API keys required for read access.
+# 读取数据无需 API 密钥。
 #
-# Usage:
+# 用法：
 #   python data/prediction_markets/download.py
 #   python data/prediction_markets/download.py --provider kalshi
 #   python data/prediction_markets/download.py --list
@@ -23,38 +22,39 @@ prediction_markets:
 
   kalshi:
     provider: kalshi
-    # Economic event series — the bread and butter of Kalshi
+    # 经济事件系列 — Kalshi 的核心业务
     series:
       - ticker: KXFED
+        # 字段 description：美联储利率决议
         description: "Federal Reserve rate decisions"
         category: monetary_policy
       - ticker: KXINFL
+        # 字段 description：每月公布的 CPI 通胀数据
         description: "CPI inflation monthly prints"
         category: inflation
       - ticker: KXUNEMPLOY
+        # 字段 description：月度失业率
         description: "Unemployment rate monthly"
         category: employment
       - ticker: KXGDP
+        # 字段 description：GDP 季度增长率
         description: "GDP quarterly growth"
         category: growth
       - ticker: KXSPX
+        # 字段 description：标普 500 指数点位
         description: "S&P 500 price levels"
         category: equity_markets
       - ticker: KXBTC
+        # 字段 description：比特币价格水平
         description: "Bitcoin price levels"
         category: crypto_markets
 
   polymarket:
     provider: polymarket
-    # Non-political, financially relevant events only
-    # Political markets are excluded per content policy
+    # 仅纳入与金融相关的非政治事件。根据内容政策，排除政治类市场
     #
-    # Coverage levers (each can be overridden on the CLI — see
-    # `python data/prediction_markets/download.py --help`):
-    #   categories                  — which trading-event buckets to search
-    #   max_markets_per_category    — total markets retained per category
-    #   search_results_per_query    — search-result depth per query before
-    #                                 the per-category cap kicks in
+    # 覆盖范围参数（每项均可在命令行中覆盖，见 `python data/prediction_markets/download.py --help`）：
+    # categories                  — 要搜索的交易事件类别 max_markets_per_category    — 每个类别保留的市场总数 search_results_per_query    — 应用各类别的数量上限之前，每次查询检索的结果数
     categories:
       - economics
       - crypto
@@ -99,7 +99,6 @@ prediction_markets:
       - governor
       - election
       - president
-    # Curated slugs for deterministic downloads.
-    # If none are configured, the downloader falls back to category search
-    # using the current Gamma/CLOB-backed Polymarket provider.
+    # 预先选定市场标识符（slug），以便按指定标识符下载。
+    # 如果未配置任何市场标识符，下载器会改用当前由 Gamma/CLOB 提供支持的 Polymarket 数据提供程序，按类别搜索。
     curated_slugs: []

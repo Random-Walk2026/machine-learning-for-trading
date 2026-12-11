@@ -1,36 +1,17 @@
-# The HuggingFace checkpoints the weekly notebooks download, and the revision each
-# notebook pins. The weekly job prefetches exactly these into its cache, and the
-# cache key is a digest of this file.
+# 这里列出每周运行的笔记本会下载的 HuggingFace 检查点，以及各笔记本锁定的版本。每周任务只将这些指定版本的检查点预取到缓存中，并以本文件的摘要作为缓存键。
 #
-# Keying on the pins rather than on a date is the point. A weekly bucket would throw
-# ~1.6 GB away every Monday and re-download it, which is the cost the cache exists to
-# remove; this invalidates when a pin changes and at no other time. A new or changed
-# pin in a notebook makes tests/test_weekly_hf_manifest.py fail, so this cannot go
-# stale quietly.
+# 关键在于用锁定的版本而非日期来确定缓存键。如果按周划分缓存，每到周一就会丢弃 ~1.6 GB 的数据并重新下载，而缓存正是为了省去这项开销。采用当前方式，只有锁定的版本发生变化时，缓存才会失效。笔记本中新增或更改的版本锁定都会使 tests/test_weekly_hf_manifest.py 测试失败，因此清单一旦过时就会被发现。
 #
-# `revision` is the notebook's own pin, read off the source. Do not edit one here
-# without editing the notebook: the test compares the two.
+# `revision` 是笔记本自身锁定的版本，直接从笔记本源码中读取。如果在这里修改某个版本，也要同步修改笔记本，因为测试会比对两处的值。
 
-# The files the loaders actually open, as `allow_patterns` for snapshot_download.
+# 以下模式匹配加载器实际打开的文件，作为 `allow_patterns` 传给 snapshot_download。
 #
-# Measured 2026-10-09 against the four pinned revisions through the Hub's own file
-# metadata: unrestricted, these four repositories are 6.287 GB, because each ships the
-# same weights three or four times over - safetensors, pytorch_model.bin, a stack of
-# ONNX variants, OpenVINO, and for two of them flax, rust and tf copies. The selection
-# below is 1.659 GB and keeps `model.safetensors` plus the config and tokenizer files
-# for every one of them. The reason to select is the redundancy, not a breached cap:
-# measured the same day, the repository held 2,654,779,421 bytes of Actions cache
-# (2.655 GB decimal, 2.473 GiB) against a documented 10 GB limit, so even the
-# unrestricted 6.287 GB would have fitted, at about 8.94 GB and with no headroom.
+# 2026-10-09，我们根据 Hub 自身的文件元数据测算了四个锁定版本的大小。如果不筛选文件，这四个仓库共占 6.287 GB，因为每个仓库都以三四种形式重复提供相同的权重，包括 safetensors、pytorch_model.bin、一系列 ONNX 变体和 OpenVINO，其中两个仓库还提供 flax、rust 和 tf 副本。按下列模式筛选后，文件共占 1.659 GB，每个仓库都保留了 `model.safetensors` 以及配置文件和分词器文件。筛选是为了避免重复，并非因为缓存已超出上限：
+# 同日测得，该仓库的 Actions 缓存占用 2,654,779,421 字节（按十进制计为 2.655 GB，即 2.473 GiB），文档规定的上限为 10 GB。因此，即使将未经筛选的 6.287 GB 全部存入缓存，也能容纳，总占用约为 8.94 GB，但没有余量。
 #
-# sentence-transformers (and llama-index's HuggingFaceEmbedding, which wraps it) reads
-# config.json, config_sentence_transformers.json, modules.json, sentence_bert_config.json,
-# the tokenizer files, 1_Pooling/config.json, and the weights. CrossEncoder reads the
-# same minus the pooling directory. `*/*.json` is what reaches 1_Pooling/config.json;
-# `model*.safetensors` also covers a sharded checkpoint, whose index is a `*.json`.
+# sentence-transformers（以及 llama-index 中对它进行封装的 HuggingFaceEmbedding）会读取 config.json、config_sentence_transformers.json、modules.json、sentence_bert_config.json、分词器文件、1_Pooling/config.json 和权重。除池化目录外，CrossEncoder 读取的文件与之相同。`*/*.json` 用于匹配 1_Pooling/config.json。`model*.safetensors` 也能匹配分片检查点的权重文件，其索引文件匹配 `*.json`。
 #
-# This list is part of the cache key. A narrower selection from an earlier run must not
-# be served to a wider one, which is what would happen if the key covered only the pins.
+# 这份列表也是缓存键的一部分。如果后续运行需要的文件范围更广，就不能向它提供先前运行时按较窄范围缓存的文件。如果缓存键只包含锁定的版本，就会出现这种情况。
 loader_files:
   - "*.json"
   - "*.txt"
@@ -40,8 +21,7 @@ loader_files:
 models:
   - repo_id: BAAI/bge-large-en-v1.5
     revision: d4aa6901d3a41ba39fb536a557fa166f842b0e09
-    # ~1.3 GB, and the only large one. This is the download that failed every weekly
-    # run while the job cached nothing.
+    # ~1.3 GB，是唯一一个体积较大的检查点。此前任务不缓存任何文件时，每周运行都会在下载这个检查点时失败。
     notebooks:
       - 22_rag_financial_research/02_domain_embeddings_comparison
   - repo_id: sentence-transformers/all-MiniLM-L6-v2

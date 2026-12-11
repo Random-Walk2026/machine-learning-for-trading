@@ -1,7 +1,4 @@
-# Model configurations for fwd_dir_10d (classification variant)
-# Limited to linear + gbm — the families that have actually been trained for
-# this label. DL/tabular_dl/LF/causal are intentionally excluded; this is a
-# secondary classification variant, not a full sweep.
+# fwd_dir_10d 的模型配置（分类变体）仅涵盖 linear + gbm 这两个模型族，因为实际针对该标签训练过的模型都属于这两类。此配置有意排除了 DL/tabular_dl/LF/causal，因为这里只考察一个次要的分类变体，并未对所有模型族开展全面搜索。
 
 linear:
 - logistic_none

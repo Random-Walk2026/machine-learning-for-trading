@@ -1,21 +1,12 @@
-# Mechanical contribution triage, for a maintainer to read.
+# 按固定规则对贡献进行初筛，供维护者查阅。
 #
-# Answers the four questions a reviewer asks before reading any code, and saves the
-# answers as a build artifact and in the run summary. No model and no secret: the
-# checks are decidable from the pull request's own metadata and diff, and a
-# deterministic answer is worth more here than a plausible one.
+# 此工作流回答审查者在阅读任何代码之前会问的四个问题，将答案保存为构建产物，并写入运行摘要。它不使用模型，也不需要密钥。仅凭拉取请求自身的元数据和差异内容，就能确定各项检查的结果。在这里，确定的答案比看似合理的答案更有价值。
 #
-# It publishes nothing. No comment, no review, no label, no close, and the token it
-# runs with cannot do any of those: `permissions: contents: read` is the whole grant.
-# The report ends with a reply a maintainer can paste if they want to send it, which
-# is where the decision belongs. An earlier version of this workflow handed the
-# findings to a second job, triggered by this one's completion, that posted and edited
-# a comment on its own; that published a disposition on a contributor's pull request
-# without a maintainer in the loop, and it is deleted rather than disabled.
+# 此工作流不发布任何内容。它不发表评论，不提交审查意见，不添加标签，也不关闭拉取请求。运行时使用的令牌也无权执行这些操作，因为授予它的全部权限只有 `permissions: contents: read`。
+# 报告末尾附有一段回复，维护者若决定发送，可以直接粘贴；是否发送本就该由维护者决定。此工作流的早期版本会在当前作业完成时触发第二个作业，把检查结果交给它，由它自行发布和编辑评论。这样一来，处置意见就会在维护者未参与的情况下发布到贡献者的拉取请求中，因此第二个作业已被删除，而非仅仅停用。
 #
-# `pull_request_target` is not used either, and would be the wrong answer twice over:
-# it runs with repository secrets in scope for a workflow a contributor can influence,
-# and it exists to get a writable token, which this no longer wants.
+# 此工作流也不使用 `pull_request_target`。使用它有两处不妥：
+# 它会让一个贡献者能够影响的工作流在运行时可以访问仓库密钥，而且使用它是为了获取具有写权限的令牌，而此工作流已不再需要这种令牌。
 
 name: PR triage
 
@@ -29,10 +20,7 @@ permissions:
 jobs:
   report:
     name: triage
-    # Outside contributions only. The review program's own pull requests are
-    # tracked in a separate workspace and have no issue in this repository to
-    # close, so running this on them would report a finding that is wrong by
-    # construction, every time.
+    # 仅检查外部贡献。审查项目自身的拉取请求在单独的工作区中跟踪，本仓库中没有对应的议题需要关闭。因此，若对这些拉取请求运行此检查，检查逻辑本身就会导致每次都报出错误的结论。
     if: >-
       !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
                 github.event.pull_request.author_association)
@@ -54,8 +42,7 @@ jobs:
             --out triage.md
 
       - name: Put the findings in the run summary
-        # Where a maintainer reads them without downloading a zip. The artifact
-        # stays for the machine-readable copy.
+        # 维护者可以直接在运行摘要中查看检查结果，无需下载 zip 压缩包。构建产物中仍保留一份机器可读的副本。
         run: cat triage.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the findings

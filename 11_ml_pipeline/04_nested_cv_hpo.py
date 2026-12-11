@@ -14,43 +14,46 @@
 # ---
 
 # %% [markdown] tags=[]
-# # Hyperparameter Selection and Validation Bias
+# <a id="hyperparameter-selection-and-validation-bias"></a>
 #
-# **Docker image**: `ml4t`
+# # 超参数选择与验证偏差
 #
-# **Purpose**: develop a systematic approach to hyperparameter selection for
-# regularized models. The notebook answers two questions:
+# **Docker 镜像**：`ml4t`
 #
-# 1. How does regularization affect Ridge performance on the ETF panel? (alpha
-#    grid analysis)
-# 2. How much does HPO selection bias inflate single-loop CV estimates relative
-#    to nested CV? (Cawley and Talbot 2010)
+# **目的**：系统地为正则化模型选择
+# 超参数。本笔记本回答两个问题：
 #
-# **Learning objectives**
+# 1. 在 ETF 面板上，正则化强度如何影响岭回归的表现？（alpha 网格分析）
+# 2. 与嵌套交叉验证相比，超参数优化（HPO）的选择偏差会使单层交叉验证的估计虚高多少？（Cawley 和 Talbot，2010）
 #
-# - Map performance stability across a wide regularization range
-# - Distinguish a robust alpha plateau from a noisy landscape
-# - Implement nested walk-forward CV with proper inner/outer purging and embargo
-# - Quantify the inflation from optimizing hyperparameters and reporting on the
-#   same data
-# - Apply the 3σ overfitting diagnostic to a hyperparameter search
+# **学习目标**
 #
-# **Book reference**: Section 11.2 - Regularized Regression (nested CV +
-# selection bias).
+# - 在大跨度的正则化强度范围内考察表现是否稳定
+# - 区分稳健的 alpha 平台与由噪声造成的起伏
+# - 实现嵌套式向前滚动交叉验证，在内外层正确剔除标签重叠的样本并设置隔离期
+# - 量化在同一份数据上优化超参数和报告表现所造成的高估
+# - 对超参数搜索应用 3σ 过拟合诊断
 #
-# **Prerequisites**
+# **书中对应内容**：第 11.2 节“正则化回归”（嵌套交叉验证与
+# 选择偏差）。
 #
-# - Ch7 21-day forward return labels at `case_studies/etfs/labels/fwd_ret_21d.parquet`
-# - Ch8 ETF features at `case_studies/etfs/features/financial.parquet`
-# - `02_regularization_paths` (coefficient paths context for Ridge)
+# **预备知识**
 #
-# **Downstream**: Ch12 extends the same nested-CV machinery to gradient boosting's
-# higher-dimensional hyperparameter space.
+# - 第 7 章的 21 日前瞻收益标签，位于 `case_studies/etfs/labels/fwd_ret_21d.parquet`
+# - 第 8 章的 ETF 特征，位于 `case_studies/etfs/features/financial.parquet`
+# - `02_regularization_paths`（岭回归的系数路径背景）
+#
+# **后续应用**：第 12 章将同样的嵌套交叉验证方法推广到梯度提升模型
+# 维数更高的超参数空间。
 
 # %% [markdown] tags=[]
-# ## 1. Setup and Imports
+# <a id="1-setup-and-imports"></a>
+#
+# ## 1. 准备环境并导入依赖
 
 # %% tags=[]
+# 中文说明
+# 超参数选择与验证偏差：用嵌套交叉验证评估表现，避免选择偏差。
 """Hyperparameter Selection and Validation Bias - nested CV for unbiased performance evaluation."""
 
 import joblib
@@ -84,16 +87,18 @@ TEST_SIZE = 200
 ARTIFACT_TAG = ""
 
 # %% tags=[]
-# Configuration
+# 配置
 RANDOM_SEED = SEED
 set_global_seeds(SEED)
 N_SPLITS_EFFECTIVE = N_SPLITS if CV_MAX_SPLITS <= 0 else min(N_SPLITS, CV_MAX_SPLITS)
 N_TRIALS_EFFECTIVE = N_TRIALS if CV_MAX_TRIALS <= 0 else min(N_TRIALS, CV_MAX_TRIALS)
 
 # %% [markdown] tags=[]
-# ## 2. Load ETF Features
+# <a id="2-load-etf-features"></a>
 #
-# We use the pre-computed ETF features from Chapter 8 and labels from Chapter 7.
+# ## 2. 载入 ETF 特征
+#
+# 使用第 8 章预先计算的 ETF 特征和第 7 章的标签。
 
 # %% tags=[]
 CASE_DIR = get_case_study_dir("etfs")
@@ -108,7 +113,7 @@ assert LABELS_PATH.exists(), f"Labels not found: {LABELS_PATH}\nRun Ch7 label en
 features_df = pl.read_parquet(FEATURES_PATH).with_columns(pl.col("timestamp").cast(pl.Date))
 labels_df = pl.read_parquet(LABELS_PATH).with_columns(pl.col("timestamp").cast(pl.Date))
 
-# Join features and labels
+# 连接特征与标签
 TARGET_COL = "fwd_ret_21d"
 ASSET_COL = "symbol"
 dataset = features_df.join(labels_df, on=["timestamp", ASSET_COL], how="inner").drop_nulls(
@@ -120,19 +125,19 @@ if MAX_SYMBOLS > 0:
     assets = sorted(dataset[ASSET_COL].unique().to_list())[:MAX_SYMBOLS]
     dataset = dataset.filter(pl.col(ASSET_COL).is_in(assets))
 
+# 显示文字：数据集：`{len(dataset):,}` 行
 print(f"Dataset: {len(dataset):,} rows")
+# 显示文字：资产数：`{dataset[ASSET_COL].n_unique()}`
 print(f"Assets: {dataset[ASSET_COL].n_unique()}")
+# 显示文字：日期范围：`{dataset['timestamp'].min()}` 至 `{dataset['timestamp'].max()}`
 print(f"Date range: {dataset['timestamp'].min()} to {dataset['timestamp'].max()}")
 
 # %% [markdown] tags=[]
-# ## 3. Prepare Features and Target
+# <a id="3-prepare-features-and-target"></a>
 #
-# A feature that could not be computed arrives as a null, and every row carrying
-# one is dropped. Zero is not a neutral filler for any of these columns: it is a
-# flat 252-day return, a zero volatility, and a mid-range oscillator reading, so
-# filling with it would put invented observations into the training set. The rows
-# this removes are the early history of a handful of symbols, where a long-window
-# feature has not had its warm-up period yet.
+# ## 3. 准备特征与预测目标
+#
+# 无法计算的特征会以空值出现，应删除含有这类特征的行。对这些列，零都不是中性填充值：在 252 日收益中它表示价格没有变化，对波动率它表示完全不波动，对振荡指标它又代表区间中部。补零相当于往训练集塞入虚构观测。这里被删掉的是少数标的上市初期的数据，此时长窗口特征还未积累足够的预热期。
 
 # %% tags=[]
 meta_cols = {"timestamp", ASSET_COL}
@@ -150,12 +155,13 @@ df = dataset.select(feature_cols + [TARGET_COL, "timestamp", ASSET_COL]).with_co
 )
 rows_before = df.height
 df = df.drop_nulls(subset=feature_cols)
+# 显示文字：已删除 `{rows_before - df.height:,}` 行特征向量不完整的数据
 print(f"Dropped {rows_before - df.height:,} rows with an incomplete feature vector")
 
 X = df.select(feature_cols).to_numpy()
 y = df[TARGET_COL].to_numpy()
 
-# Create DataFrame with datetime index for WalkForwardCV
+# 创建以日期时间为索引的 DataFrame，供 WalkForwardCV 使用
 dates = df["timestamp"].to_list()
 dates_arr = df["timestamp"].to_numpy()
 symbols_arr = df[ASSET_COL].to_numpy()
@@ -163,33 +169,40 @@ df_for_cv = pd.DataFrame(X, columns=feature_cols)
 df_for_cv.index = pd.DatetimeIndex(dates).tz_localize("UTC")
 
 
+# 显示文字：最终数据集：`{X.shape[0]}` 个样本，`{X.shape[1]}` 个特征
 print(f"Final dataset: {X.shape[0]} samples, {X.shape[1]} features")
+# 显示文字：预测目标：`{TARGET_COL}`
 print(f"Target: {TARGET_COL}")
 
 # %% [markdown] tags=[]
 # ---
-# # Part A: Alpha Grid Analysis
+# <a id="part-a-alpha-grid-analysis"></a>
 #
-# Before optimizing hyperparameters, we should understand the **landscape** of
-# performance across regularization levels. This reveals:
+# # A 部分：alpha 网格分析
 #
-# - Is there a stable plateau where performance is robust?
-# - Or is performance noisy/sensitive to alpha choice?
-# - Should we use a single alpha or an ensemble?
+# 优化超参数之前，应先了解表现如何随正则化强度变化。观察这样一张**表现曲面**可以回答：
 #
-# This analysis informs our HPO strategy before we even run Optuna.
+# - 有没有一片表现稳定的平台区域？
+# - 表现是否起伏很大，对 alpha 的选择很敏感？
+# - 应选择单个 alpha，还是采用多个 alpha 的集成？
+#
+# 在运行 Optuna 之前，这项分析就能为我们制定超参数搜索策略提供依据。
 
 # %% [markdown] tags=[]
-# ## 4. Define Alpha Grid and Evaluation Function
+# <a id="4-define-alpha-grid-and-evaluation-function"></a>
+#
+# ## 4. 定义 alpha 网格与评估函数
 
 # %% tags=[]
 ALPHAS = np.logspace(-2, 9, ALPHA_GRID_POINTS)
-LABEL_HORIZON = 21  # sessions the label looks forward, and the purge each split needs
+LABEL_HORIZON = 21  # 标签向前覆盖的交易日数，也就是每次切分所需剔除的重叠期
 
 # %% [markdown] tags=[]
-# ### Evaluate Alpha Grid
+# <a id="evaluate-alpha-grid"></a>
 #
-# Walk-forward CV across the full alpha range, returning per-fold IC for each alpha.
+# ### 评估 alpha 网格
+#
+# 在整个 alpha 范围上执行向前滚动交叉验证，返回每个 alpha 在每一折的 IC。
 
 
 # %% tags=[]
@@ -202,6 +215,10 @@ def evaluate_alpha_grid(
     test_size: int,
     label_horizon: int,
 ) -> pd.DataFrame:
+    # 中文说明
+    # 对每一折的交叉验证，在一组 alpha 网格上评估岭回归。
+    #
+    # 返回含有 fold、alpha、ic 三列的 DataFrame。
     """
     Evaluate Ridge regression across a grid of alphas for each CV fold.
 
@@ -224,7 +241,7 @@ def evaluate_alpha_grid(
         X_train_raw, X_test_raw = X[train_idx], X[test_idx]
         y_train, y_test = y[train_idx], y[test_idx]
 
-        # Scale inside fold
+        # 在折内标准化
         scaler = StandardScaler()
         X_train = scaler.fit_transform(X_train_raw)
         X_test = scaler.transform(X_test_raw)
@@ -232,7 +249,7 @@ def evaluate_alpha_grid(
         dates_test = dates_arr[test_idx]
         symbols_test = symbols_arr[test_idx]
 
-        # Evaluate each alpha
+        # 逐个评估 alpha
         for alpha in alphas:
             model = Ridge(alpha=alpha, random_state=RANDOM_SEED)
             model.fit(X_train, y_train)
@@ -244,7 +261,9 @@ def evaluate_alpha_grid(
 
 
 # %% [markdown] tags=[]
-# ## 5. Run Alpha Grid Analysis
+# <a id="5-run-alpha-grid-analysis"></a>
+#
+# ## 5. 运行 alpha 网格分析
 
 # %% tags=[]
 MODELS_DIR = get_chapter_dir(11) / "models" / "04_nested_cv_hpo"
@@ -265,10 +284,12 @@ if not NEED_GRID:
         or cached_alphas.max() < ALPHAS.max()
         or len(cached_alphas) < len(ALPHAS)
     ):
+        # 显示文字：缓存网格的 alpha 范围较窄，使用扩展的扫描范围重新计算。
         print("Cached grid uses a narrower alpha range; recomputing with expanded sweep.")
         NEED_GRID = True
 
 if NEED_GRID:
+    # 显示文字：正在各个交叉验证折上评估 alpha 网格……
     print("Evaluating alpha grid across CV folds...")
     grid_results = evaluate_alpha_grid(
         X, y, df_for_cv, ALPHAS, N_SPLITS_EFFECTIVE, TEST_SIZE, LABEL_HORIZON
@@ -276,17 +297,18 @@ if NEED_GRID:
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     joblib.dump(grid_results, GRID_PATH)
 
-# Pivot to get fold × alpha matrix
+# 透视为“折 × alpha”矩阵
 ic_matrix = grid_results.pivot(index="fold", columns="alpha", values="ic")
+# 显示文字：网格大小：`{ic_matrix.shape[0]}` 折 × `{ic_matrix.shape[1]}` 个 alpha
 print(f"\nGrid shape: {ic_matrix.shape[0]} folds × {ic_matrix.shape[1]} alphas")
 
 # %% [markdown] tags=[]
-# ## 6. Visualize Alpha Landscape
+# <a id="6-visualize-alpha-landscape"></a>
+#
+# ## 6. 将不同 alpha 的表现可视化
 
 # %% [markdown] tags=[]
-# The colour scale diverges around zero because zero is the meaningful point for
-# an IC: it separates a ranking that helped from one that hurt. The scale is made
-# symmetric so that equal distances either side of zero read as equal.
+# 色标以零为中心向两侧展开，因为零对 IC 有明确意义：正负两侧分别代表排序有帮助或起反作用。色标设为对称，使零两侧相等的距离在视觉上也具有相同权重。
 
 # %% tags=[]
 ml4t_div = LinearSegmentedColormap.from_list("ml4t_div", ml4t_diverging())
@@ -299,7 +321,7 @@ im = ax.imshow(
     vmin=-ic_limit,
     vmax=ic_limit,
 )
-# Compact scientific labels (every other tick) keep the alpha grid legible.
+# 使用紧凑的科学记数法标注，隔一个刻度显示一次，让 alpha 网格清晰易读。
 tick_idx = list(range(0, len(ic_matrix.columns), 2))
 ax.set_xticks(tick_idx)
 ax.set_xticklabels(
@@ -307,9 +329,12 @@ ax.set_xticklabels(
 )
 ax.set_yticks(range(len(ic_matrix.index)))
 ax.set_yticklabels([f"Fold {i}" for i in ic_matrix.index])
+# 显示文字：Alpha（按对数等距排列，从 $10^{-2}$ 到 $10^{9}$）
 ax.set_xlabel(r"Alpha (log spacing, $10^{-2}$ to $10^{9}$)")
+# 显示文字：不同 alpha 在各折的 IC
 ax.set_title("IC by alpha and fold")
 fig.colorbar(im, ax=ax, label="IC", shrink=0.8)
+# 显示文字：信息系数热力图，每行代表一个折，每列代表一个 alpha，使用以零为中心的双色色标。
 show_with_alt(
     fig,
     "Heatmap of information coefficient with one row per fold and one column per "
@@ -328,7 +353,7 @@ alpha_stats = (
     .reset_index()
 )
 
-# Plot mean IC with error bands
+# 绘制平均 IC 及误差带
 fig, ax = plt.subplots(figsize=(10, 5))
 ax.fill_between(
     alpha_stats["alpha"],
@@ -345,9 +370,13 @@ ax.semilogx(
     lw=2,
     markersize=6,
 )
+# 显示文字：Alpha（对数刻度）
 ax.set_xlabel("Alpha (log scale)")
+# 显示文字：信息系数
 ax.set_ylabel("Information Coefficient")
+# 显示文字：不同 alpha 的平均 IC 及其在各折之间的离散程度
 ax.set_title("Mean IC against alpha, with the spread across folds")
+# 显示文字：横轴按对数刻度显示 alpha，纵轴为平均信息系数；阴影覆盖平均值上下各一个标准差。
 show_with_alt(
     fig,
     "Mean information coefficient against alpha on a log axis, with a shaded band "
@@ -355,22 +384,24 @@ show_with_alt(
 )
 
 # %% [markdown] tags=[]
-# ## 7. Stability Analysis
+# <a id="7-stability-analysis"></a>
+#
+# ## 7. 稳定性分析
 
 # %% tags=[]
 alpha_stats["cv"] = alpha_stats["std_ic"] / alpha_stats["mean_ic"].abs()
 
-# Find the most stable region
+# 寻找最稳定的区间
 best_alpha_idx = alpha_stats["mean_ic"].idxmax()
 best_alpha = alpha_stats.loc[best_alpha_idx, "alpha"]
 best_ic = alpha_stats.loc[best_alpha_idx, "mean_ic"]
 best_std = alpha_stats.loc[best_alpha_idx, "std_ic"]
 
-# Find stable plateau (alphas within 90% of best performance)
+# 寻找稳定平台（表现达到最佳值 90% 的 alpha）
 threshold = best_ic * 0.9 if best_ic > 0 else best_ic * 1.1
 stable_alphas = alpha_stats[alpha_stats["mean_ic"] >= threshold]["alpha"]
 
-# Assess stability
+# 评估稳定性
 overall_cv = alpha_stats["cv"].median()
 if overall_cv < 0.5:
     stability_label = "stable"
@@ -405,59 +436,44 @@ stability_df = pl.DataFrame(
 stability_df
 
 # %% [markdown] tags=[]
-# **How to read the table.** Three of its rows describe the landscape and one
-# describes how much you should trust it.
+# **如何读表。** 其中三行描述表现随 alpha 变化的形态，另一行说明这些结果有多可信。
 #
-# The plateau size and range say whether the alpha that scores highest is
-# meaningfully better than its neighbours or merely first past the post. A
-# plateau spanning orders of magnitude means the choice within it hardly
-# matters, and picking the exact maximum is picking noise.
+# 平台规模和范围表明，得分最高的 alpha 究竟实质性地胜过邻近取值，还是仅仅勉强排在第一。如果平台跨越多个数量级，区间内具体选哪个几乎没有影响；试图锁定精确最高点，往往只是在选择噪声。
 #
-# The median coefficient of variation is the ratio of fold-to-fold dispersion to
-# the size of the mean, taken across alphas. Above one, the IC at a given alpha
-# varies between folds by more than the mean IC itself is worth, and no ranking
-# of alphas computed from these folds is reliable.
+# 先对每个 alpha 计算折间离散程度与均值绝对大小之比，再取各 alpha 的中位数，得到变异系数的中位数。若超过一，说明给定 alpha 的 IC 在不同折之间的波动比平均 IC 自身还大，依据这些折对 alpha 排名都不可靠。
 #
-# That ratio is what makes Part B necessary. Where fold-level noise dwarfs the
-# mean, a search that takes the highest-scoring alpha per fold is taking whichever alpha
-# suited that fold's noise, and reporting its score as performance measures the
-# search rather than the model.
+# 正是这个比率使 B 部分不可或缺。若折内噪声远大于均值，逐折挑选最高分 alpha 等于挑选最迎合该折噪声的取值；将它的分数报告为模型表现，其实测量的是搜索过程。
 
 # %% [markdown] tags=[]
 # ---
-# # Part B: Nested vs Single-Loop Cross-Validation
+# <a id="part-b-nested-vs-single-loop-cross-validation"></a>
 #
-# Now that we understand the alpha landscape, we address the **measurement problem**:
-# when we select hyperparameters and evaluate on the same data, we get optimistic
-# estimates due to selection bias.
+# # B 部分：嵌套交叉验证与单层交叉验证
 #
-# **Key insight**: Single-loop CV (select best alpha, report that performance)
-# overestimates because we're measuring "how well did we fit the test set during HPO"
-# rather than "how well will we generalize."
+# 了解 alpha 的表现曲面后，再讨论**怎样衡量表现**。若在相同数据上选择超参数并做评估，选择偏差就会使表现估计过于乐观。
+#
+# **关键认识**：用单层交叉验证选出最佳 alpha，再直接报告它的表现，
+# 会导致高估。实际测到的是“调参时拟合测试集拟合得有多好”，而非“方法在新数据上能泛化得多好”。
 
 # %% [markdown] tags=[]
-# A fold can end with nothing to select from. Every trial in it is pruned when no
-# validation date in that fold carries a defined IC - too few entities priced on
-# any one date, for instance - and Optuna then has no completed trial to report a
-# best parameter from. That is a fold the protocol could not evaluate, not a fold
-# that scored badly, so both runners record it as missing rather than dropping it:
-# the two protocols are compared fold by fold, and deleting a fold from one of
-# them would misalign the pair.
+# 一折运行结束时，可能没有任何候选可选。如果该折各验证日的 IC 全都无法定义，例如没有任何一天有足够多标的可定价，所有试验就都会被剪枝，Optuna 没有已完成试验可用于报告最佳参数。这表示流程无法评估该折，并非得分低。因此两套运行程序均保留该折并记为缺失：两种方案要逐折配对比较，只从其中一方删除该折会破坏对齐。
 
 
 # %% tags=[]
 def _selected_alpha(study) -> float:
+    # 中文说明
+    # 返回最佳已完成试验的 alpha；该折没有已完成试验时返回 NaN。
     """The alpha of the best completed trial, or NaN when the fold produced none."""
     completed = study.get_trials(deepcopy=False, states=(optuna.trial.TrialState.COMPLETE,))
     return float(study.best_params["alpha"]) if completed else float("nan")
 
 
 # %% [markdown] tags=[]
-# ## 8. Single-Loop CV (BIASED)
+# <a id="8-single-loop-cv-biased"></a>
 #
-# This approach performs HPO and evaluation on the same data splits.
-# The selected hyperparameters are optimized for the test set, leading to
-# overly optimistic results.
+# ## 8. 单层交叉验证（有偏）
+#
+# 这一做法在同一组切分上完成超参数搜索与评估。由于超参数专门针对测试集优化，结果会过于乐观。
 
 
 # %% tags=[]
@@ -469,6 +485,8 @@ def _make_single_loop_objective(
     dates_test: np.ndarray,
     symbols_test: np.ndarray,
 ):
+    # 中文说明
+    # 创建针对测试集优化的目标函数（会产生偏差！）。
     """Create objective function that optimizes on test set (biased!)."""
 
     def objective(trial):
@@ -485,9 +503,11 @@ def _make_single_loop_objective(
 
 
 # %% [markdown] tags=[]
-# ### Single-Loop CV Runner
+# <a id="single-loop-cv-runner"></a>
 #
-# Runs HPO and evaluation on the same data splits - the biased baseline.
+# ### 单层交叉验证运行程序
+#
+# 在相同的数据切分上调参与评估，作为有偏基准。
 
 
 # %% tags=[]
@@ -500,6 +520,10 @@ def single_loop_cv(
     label_horizon: int = 21,
     test_size: int = 200,
 ) -> dict:
+    # 中文说明
+    # 单层交叉验证：在相同的切分上做超参数优化和评估（有偏）。
+    #
+    # 这是错误的做法：根据最终用于评估的同一个测试集选择超参数。
     """
     Single-loop CV: HPO and evaluation on same splits (BIASED).
 
@@ -525,12 +549,12 @@ def single_loop_cv(
         dates_test = dates_arr[test_idx]
         symbols_test = symbols_arr[test_idx]
 
-        # Scale inside fold
+        # 在折内标准化
         scaler = StandardScaler()
         X_train = scaler.fit_transform(X_train_raw)
         X_test = scaler.transform(X_test_raw)
 
-        # HPO on test set (this is the bias!)
+        # 在测试集上调参（这正是偏差来源！）
         objective = _make_single_loop_objective(
             X_train, y_train, X_test, y_test, dates_test, symbols_test
         )
@@ -540,7 +564,7 @@ def single_loop_cv(
         )
         study.optimize(objective, n_trials=n_trials, show_progress_bar=False)
 
-        # Evaluate with best params on SAME test set
+        # 再用最佳参数在同一个测试集上评估
         best_alpha = _selected_alpha(study)
         if np.isnan(best_alpha):
             results["ic"].append(float("nan"))
@@ -558,13 +582,13 @@ def single_loop_cv(
 
 
 # %% [markdown] tags=[]
-# ## 9. Nested CV (UNBIASED)
+# <a id="9-nested-cv-unbiased"></a>
 #
-# This approach uses an **inner loop** for HPO and **outer loop** for evaluation.
-# The test set is never seen during hyperparameter selection.
+# ## 9. 嵌套交叉验证（避免选择偏差）
 #
-# **Both loops use WalkForwardCV** to maintain proper temporal structure
-# with purging and embargo.
+# 使用**内层循环**优化超参数，使用**外层循环**评估效果。选择超参数的过程永远看不到外层测试集。
+#
+# **内外两层均使用 WalkForwardCV**，通过清除窗口重叠样本及设置隔离期，保持正确的时间结构。
 
 
 # %% tags=[]
@@ -577,20 +601,23 @@ def _make_nested_objective(
     n_inner: int,
     label_horizon: int,
 ):
+    # 中文说明
+    # 为嵌套交叉验证的内层循环创建目标函数。
+    #
+    # 内层使用 WalkForwardCV，在剔除重叠样本和设置隔离期的同时保持时间顺序。
     """
     Create objective function for nested CV inner loop.
 
     Uses WalkForwardCV for inner loop to maintain proper temporal
     structure with purging and embargo.
     """
-    # WalkForwardCV sizes its windows in sessions; this is a panel with many rows
-    # per session, so the inner test size is counted in sessions too.
+    # WalkForwardCV 按交易日数确定窗口大小。这里的面板每个交易日有多行数据，所以内层测试集的大小同样要按交易日数计算。
     inner_sessions = int(pd.DatetimeIndex(df_inner.index).nunique())
     inner_cv = WalkForwardCV(
         n_splits=n_inner,
         test_size=max(label_horizon, inner_sessions // (n_inner + 2)),
         label_horizon=label_horizon,
-        embargo_size=label_horizon,  # Inner embargo must also respect label horizon
+        embargo_size=label_horizon,  # 内层隔离期也必须考虑标签的前瞻期限
         expanding=True,
     )
 
@@ -609,7 +636,7 @@ def _make_nested_objective(
             dates_inner_val = dates_outer_train[inner_val_idx]
             symbols_inner_val = symbols_outer_train[inner_val_idx]
 
-            # Scale inside inner fold
+            # 在内层折内标准化
             inner_scaler = StandardScaler()
             X_inner_train_scaled = inner_scaler.fit_transform(X_inner_train)
             X_inner_val_scaled = inner_scaler.transform(X_inner_val)
@@ -629,10 +656,11 @@ def _make_nested_objective(
 
 
 # %% [markdown] tags=[]
-# ### Nested CV Runner
+# <a id="nested-cv-runner"></a>
 #
-# Uses an inner WalkForwardCV loop for HPO, keeping the outer test set
-# completely hidden from hyperparameter selection.
+# ### 嵌套交叉验证运行程序
+#
+# 在内层 WalkForwardCV 循环中调参，确保选择超参数时完全看不到外层测试集。
 
 
 # %% tags=[]
@@ -646,6 +674,12 @@ def nested_cv(
     label_horizon: int = 21,
     test_size: int = 200,
 ) -> dict:
+    # 中文说明
+    # 嵌套交叉验证：超参数优化与评估隔离（避免选择偏差）。
+    #
+    # 外层循环：用 WalkForwardCV 按时间做验证。内层循环：只在训练集内部用 WalkForwardCV 调参。
+    #
+    # 这是正确做法：只用训练数据选择超参数，最后在真正留出的测试数据上评估。
     """
     Nested CV: HPO isolated from evaluation (UNBIASED).
 
@@ -678,10 +712,10 @@ def nested_cv(
         dates_outer_test = dates_arr[outer_test_idx]
         symbols_outer_test = symbols_arr[outer_test_idx]
 
-        # Create inner DataFrame for WalkForwardCV
+        # 为 WalkForwardCV 创建内层 DataFrame
         df_inner = df_cv.iloc[outer_train_idx].copy()
 
-        # Inner loop: HPO on outer training data ONLY
+        # 内层循环：仅在外层训练数据上调参
         objective = _make_nested_objective(
             X_outer_train_raw,
             y_outer_train,
@@ -698,14 +732,14 @@ def nested_cv(
         )
         study.optimize(objective, n_trials=n_trials, show_progress_bar=False)
 
-        # Outer evaluation with best params (UNBIASED)
+        # 用最佳参数在外层评估（避免选择偏差）
         best_alpha = _selected_alpha(study)
         if np.isnan(best_alpha):
             results["ic"].append(float("nan"))
             results["best_alpha"].append(best_alpha)
             continue
 
-        # Scale outer fold for final evaluation
+        # 为最终评估在外层折中标准化
         outer_scaler = StandardScaler()
         X_outer_train = outer_scaler.fit_transform(X_outer_train_raw)
         X_outer_test = outer_scaler.transform(X_outer_test_raw)
@@ -722,7 +756,9 @@ def nested_cv(
 
 
 # %% [markdown] tags=[]
-# ## 10. Run Comparison
+# <a id="10-run-comparison"></a>
+#
+# ## 10. 运行对照实验
 
 # %% tags=[]
 N_INNER = 3
@@ -731,6 +767,7 @@ NEED_CV = RETRAIN or not CV_PATH.exists()
 
 if NEED_CV:
     print("=" * 60)
+    # 显示文字：正在运行单层交叉验证（有偏）……
     print("Running Single-Loop CV (BIASED)...")
     print("=" * 60)
     single_results = single_loop_cv(
@@ -744,6 +781,7 @@ if NEED_CV:
     )
 
     print("\n" + "=" * 60)
+    # 显示文字：正在运行嵌套交叉验证（避免选择偏差）……
     print("Running Nested CV (UNBIASED)...")
     print("=" * 60)
     nested_results = nested_cv(
@@ -759,12 +797,15 @@ if NEED_CV:
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     joblib.dump({"single_results": single_results, "nested_results": nested_results}, CV_PATH)
+    # 显示文字：结果已保存到 `{display_path(CV_PATH)}`
     print(f"Saved results to {display_path(CV_PATH)}")
 
 # %% [markdown] tags=[]
-# ### Load Cached Results
+# <a id="load-cached-results"></a>
 #
-# If CV results are already cached, load them and verify completeness.
+# ### 载入缓存结果
+#
+# 如已有交叉验证结果缓存，载入后检查是否完整。
 
 # %% tags=[]
 if not NEED_CV:
@@ -776,6 +817,7 @@ if not NEED_CV:
         len(single_results["ic"]) < N_SPLITS_EFFECTIVE
         or len(nested_results["ic"]) < N_SPLITS_EFFECTIVE
     ):
+        # 显示文字：已缓存的交叉验证结果似乎不完整，重新计算。
         print("Cached CV results appear incomplete; recomputing.")
         single_results = single_loop_cv(
             X,
@@ -800,11 +842,15 @@ if not NEED_CV:
         joblib.dump({"single_results": single_results, "nested_results": nested_results}, CV_PATH)
 
 # %% [markdown] tags=[]
-# ## 11. Results Analysis
+# <a id="11-results-analysis"></a>
+#
+# ## 11. 结果分析
 
 
 # %% tags=[]
 def _alpha_range(results: dict) -> str:
+    # 中文说明
+    # 报告实际选中 alpha 的范围；若没有选中任何值则作出说明。
     """The span of the alphas actually selected, or a note when none were."""
     chosen = np.asarray(results["best_alpha"], dtype=float)
     if not np.isfinite(chosen).any():
@@ -817,7 +863,7 @@ single_std_ic = np.nanstd(single_results["ic"])
 nested_mean_ic = np.nanmean(nested_results["ic"])
 nested_std_ic = np.nanstd(nested_results["ic"])
 
-# Calculate inflation
+# 计算高估幅度
 if nested_mean_ic != 0:
     inflation_pct = (single_mean_ic - nested_mean_ic) / abs(nested_mean_ic) * 100
 else:
@@ -834,27 +880,16 @@ comparison_df = pl.DataFrame(
 comparison_df
 
 # %% [markdown] tags=[]
-# **How to read the table.** The two protocols ran on identical outer splits and
-# differ in one respect: where the alpha came from. Single-loop CV chose it by
-# maximizing IC on the very rows it then reports, so its number answers "how
-# well can this model be made to fit this test fold". Nested CV chose it inside
-# the training window and never showed the outer test fold to the search, so its
-# number answers "how well does the procedure generalize". The gap between them
-# is the selection bias, and it is a property of the search, not of Ridge.
+# **如何读表。** 两种方案使用完全相同的外层切分，唯一区别是 alpha 的来源。单层交叉验证直接在将要报告的那些行上最大化 IC 来选 alpha，因此分数回答的是“怎样让模型最贴合这个测试折”。嵌套交叉验证在训练窗口内选择 alpha，搜索时从未见过外层测试折，因此分数回答的是“整个流程的泛化表现如何”。两者差距就是选择偏差，来自搜索过程，而非岭回归本身。
 #
-# The alpha column is the more direct evidence. Selections that jump across
-# orders of magnitude from fold to fold mean the search is tracking each fold's
-# noise rather than a stable property of the data. Selections that cluster mean
-# the inner-loop average is finding something the folds agree on. Compare the
-# spread of the two columns before reading either mean IC.
+# alpha 列是更直接的证据。若不同折选出的值跳过多个数量级，说明搜索可能在追逐各折自身的噪声，而不是数据的某项稳定特性。若选择聚集，说明内层平均捕捉到了不同折共同支持的区域。阅读任一平均 IC 之前，先比较两列 alpha 的分散程度。
 
 # %% [markdown] tags=[]
-# ### Validation Overfitting Diagnostic (3σ Heuristic)
+# <a id="validation-overfitting-diagnostic-3σ-heuristic"></a>
 #
-# The text proposes a concrete diagnostic: if the top configuration's IC exceeds the
-# median by more than 3× the inter-configuration standard deviation, the search is
-# likely overfitting to validation noise. We apply this to the alpha grid from Part A,
-# where each alpha's mean IC across folds serves as a "trial" value.
+# ### 验证集过拟合诊断（3σ 启发式规则）
+#
+# 正文提出一个具体诊断：如果最佳配置的 IC 超过中位数的幅度，大于不同配置间标准差的 3 倍，搜索就可能过度拟合了验证噪声。这里将它用于 A 部分的 alpha 网格，把每个 alpha 的折间平均 IC 作为一次“试验”的取值。
 
 # %% tags=[]
 trial_ics = alpha_stats["mean_ic"].values
@@ -880,20 +915,14 @@ diagnostic_df = pl.DataFrame(
 diagnostic_df
 
 # %% [markdown] tags=[]
-# This diagnostic and the stability classification above measure dispersion in
-# two different directions, and they can disagree without either being wrong.
-# Stability looks *within* an alpha, across folds: it asks whether the same
-# setting scores consistently on different periods. The three-sigma gap looks
-# *across* alphas, at the fold-averaged scores: it asks whether the top setting
-# stands out from the field.
+# 这一诊断与上文的稳定性分类检验的是两个方向的离散程度，结果可以不同而不矛盾。稳定性关注*固定一个 alpha，不同折之间*的变动，问同一参数设置在不同时间段表现是否一致。三倍标准差差距则*比较不同 alpha* 的折间平均分，问最佳设置是否格外突出。
 #
-# A landscape can be smooth across alphas and noisy across folds at the same
-# time, and that combination is the one to watch for. It means the alpha-by-alpha
-# curve looks orderly enough to invite a confident choice, while the evidence
-# behind each point on it is thin.
+# 不同 alpha 间的表现曲线可以很平滑，同时不同折间的表现仍充满噪声，这恰是要警惕的组合。逐个 alpha 画出的曲线整齐到让人自信地作出选择，每一个点背后的证据却可能都很薄弱。
 
 # %% [markdown] tags=[]
-# ## 12. Visualization
+# <a id="12-visualization"></a>
+#
+# ## 12. 可视化
 
 # %% tags=[]
 folds = list(range(1, len(single_results["ic"]) + 1))
@@ -902,94 +931,80 @@ bar_w = 0.35
 
 fig, axes = plt.subplots(1, 2, figsize=(14, 5))
 
-# (a) IC comparison
+# （a）IC 对照
+# 显示文字：单层（有偏）
 axes[0].bar(
     x - bar_w / 2, single_results["ic"], bar_w, label="Single-Loop (Biased)", color=COLORS["blue"]
 )
+# 显示文字：嵌套（避免选择偏差）
 axes[0].bar(
     x + bar_w / 2, nested_results["ic"], bar_w, label="Nested (Unbiased)", color=COLORS["amber"]
 )
 axes[0].set_xticks(x)
 axes[0].set_xticklabels([f"Fold {f}" for f in folds])
+# 显示文字：信息系数
 axes[0].set_ylabel("Information Coefficient")
+# 显示文字：每一折的 IC：单层与嵌套对照
 axes[0].set_title("IC by fold, single-loop against nested")
 axes[0].legend(frameon=False)
 
-# (b) Alpha selection
+# （b）alpha 选择
 axes[1].semilogy(
     folds, single_results["best_alpha"], "o-", color=COLORS["blue"], label="Single-Loop"
 )
 axes[1].semilogy(folds, nested_results["best_alpha"], "s-", color=COLORS["amber"], label="Nested")
 axes[1].set_xlabel("Fold")
+# 显示文字：最佳 alpha（对数刻度）
 axes[1].set_ylabel("Best Alpha (log)")
+# 显示文字：不同流程在各折选出的 alpha
 axes[1].set_title("Alpha chosen in each fold, by procedure")
 axes[1].legend(frameon=False)
 
+# 显示文字：逐折对照单层选择与嵌套选择
 fig.suptitle("Single-loop and nested selection, fold by fold", fontsize=13)
+# 显示文字：两幅图：左图用成对柱形表示每折在单层和嵌套方案下的信息系数；右图以对数坐标绘制两种方案在每折选出的 alpha。
 show_with_alt(
     fig,
     "Two panels: paired bars of information coefficient per fold for the single-loop "
     "and nested protocols, and the alpha each protocol selected per fold on a log axis.",
 )
 # %% [markdown] tags=[]
-# The left panel is the cost of selecting and scoring on the same data. Where the two bars
-# differ, the single-loop score is the more favourable of the pair - less negative where the
-# fold is negative, higher where it is positive - and the nested score is what the procedure
-# is worth when the alpha it picked was chosen without seeing the fold it is scored on. Where
-# the bars are equal, the two procedures happened to select the same alpha.
+# 左图展示在同一数据上选参与评分的代价。两根柱不同时，单层的分数总更好看：负值折中较不负，正值折中更高。嵌套方式则显示了选择 alpha 时未见评分折的情况下，流程实际能取得的表现。两柱等高时，本例中两种方案碰巧选出了相同的 alpha。
 #
-# The gap has one cause and it is not in the right panel: the single-loop procedure picks its
-# alpha using the same fold it is then scored on, so its score is partly a report on how well
-# the choice fitted that fold. Nested selection picks on an inner split and scores on data
-# the choice never saw, which is what makes its number an estimate of the procedure rather
-# than of one fold.
+# 差距的根源只有一个，不在右图。单层方法利用稍后用于评分的折选择 alpha，因此分数部分反映的是这一选择对该折的贴合程度。嵌套方法在内层切分中选参，在选参未见过的数据上评分，因此估计的是整个流程的表现，而不是对某个折的拟合程度。
 #
-# The right panel is worth reading alongside that and does not establish it. It shows the
-# single-loop choice swinging across orders of magnitude while the nested choice moves
-# smoothly, which is a fact about these five folds. Choosing a different alpha for different
-# training data is what an adaptive procedure does and is not itself a defect - nested CV
-# evaluates that procedure honestly whether its choice is stable or not, and a procedure that
-# picked the same alpha every time would be no less exposed to selection bias if it picked it
-# on the evaluation fold.
+# 右图适合配合着看，但它本身不能证明上述因果解释。它展示的是这五个折上的事实：单层选择跨越多个数量级，嵌套选择变化较平缓。不同训练数据产生不同 alpha，本来就是自适应过程的特点，并非缺陷。不论选择是否稳定，嵌套验证都能诚实评估这个过程。反之，即便每次都选同一个 alpha，只要是在评估折上选出，仍会暴露于选择偏差。
 
 
 # %% [markdown] tags=[]
-# ## 13. Key Takeaways
+# <a id="13-key-takeaways"></a>
 #
-# 1. **Report the number the protocol earns.** A hyperparameter chosen on a set
-#    of rows makes any score computed on those same rows a statement about the
-#    search. Nested CV separates the two by keeping the outer test fold out of
-#    the selection entirely, and the difference between the two mean ICs above
-#    is what the separation costs on paper and buys in honesty.
+# ## 13. 要点回顾
 #
-# 2. **The spread of the selected values is the tell.** Where a search chases
-#    noise, its choice moves from fold to fold with nothing in the data driving
-#    it. Plotting the selected alpha per fold, as panel (b) does, diagnoses that
-#    faster than comparing scores.
+# 1. **报告与评估流程相对应的分数。** 在某批数据行上选了超参数，再用同一批行计算的得分就掺入了搜索效果。嵌套交叉验证将外层测试折完全排除在选参之外，因而能区分两者。上面两个平均 IC 的差值，正是诚实评估在纸面上要付出的分数代价。
 #
-# 3. **Two dispersion diagnostics, in different directions.** Fold-to-fold
-#    variation at a fixed alpha and alpha-to-alpha variation of the fold average
-#    answer different questions, and a landscape that is smooth in one can be
-#    dominated by noise in the other.
+# 2. **留意所选数值的离散程度。** 当搜索追逐噪声时，选择会在各折间跳动，却没有稳定的数据规律推动这种变化。像图（b）那样画出各折所选 alpha，比比较分数能更快诊断这一现象。
 #
-# 4. **A wide grid before an expensive search is cheap insurance.** Sweeping
-#    alpha across many orders of magnitude costs one pass and tells you whether
-#    the landscape has a plateau worth searching in at all.
+# 3. **沿不同方向检验离散程度。** 固定 alpha 看折间变化，与比较各 alpha 的折间均值，回答的是不同问题。某一方向的曲线可能很平滑，另一个方向却由噪声主导。
 #
-# 5. **Both loops need the purge.** The inner split has the same overlapping
-#    label as the outer one, so it needs the same gap; an inner loop that
-#    silently produces no folds leaves the search with nothing to optimize and
-#    hands back whatever its sampler tried first.
+# 4. **在昂贵搜索前先扫一遍宽网格，代价很低。** 将 alpha 跨多个数量级扫描一遍，即可知道是否存在值得深入搜索的平台。
 #
-# **Reference**: Cawley and Talbot (2010) document the same bias mechanism
-# across multiple datasets and model classes.
+# 5. **内外层都要剔除重叠。** 内层切分沿用与外层相同的重叠标签，也需要同样的间隔。如果内层循环悄无声息地没有产生任何折，搜索就没有目标可优化，只会交回采样器碰巧最先试到的值。
+#
+# **参考文献**：Cawley 和 Talbot（2010）在多种数据集及模型类别中记录了相同的选择偏差
+# 机制。
 
 # %% tags=[]
+# 显示文字：超参数选择分析已完成
 print("Hyperparameter selection analysis complete")
+# 显示文字：Alpha 网格：已评估 `{len(ALPHAS)}` 个水平，平均 IC 范围从 `{alpha_stats['mean_ic'].min():.4f}` 至 `{alpha_stats['mean_ic'].max():.4f}`
 print(
     f"  Alpha grid: {len(ALPHAS)} levels evaluated, mean IC range "
     f"{alpha_stats['mean_ic'].min():.4f} to {alpha_stats['mean_ic'].max():.4f}"
 )
+# 显示文字：单层平均 IC：`{single_mean_ic:+.4f}`  |  嵌套平均 IC：`{nested_mean_ic:+.4f}`
 print(f"  Single-loop mean IC: {single_mean_ic:+.4f}  |  Nested mean IC: {nested_mean_ic:+.4f}")
+# 显示文字：超参数优化引起的高估：`{inflation_pct:+.1f}`%
 print(f"  HPO inflation:       {inflation_pct:+.1f}%")
+# 显示文字：稳定性标签：`{stability_label}`   |  跨 alpha 差距：`{gap_sigma:.1f}`σ
 print(f"  Stability label:     {stability_label}   |  Cross-alpha gap: {gap_sigma:.1f}σ")

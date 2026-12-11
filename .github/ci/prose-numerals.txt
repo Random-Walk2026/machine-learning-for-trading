@@ -1,22 +1,27 @@
 # Result numerals typed into untagged markdown prose, as they stand today.
+# 中文：清单记录当前直接键入普通 Markdown 正文、且所在单元没有相应标签的结果数值。
 #
 # Clause N1/N2 of `rules/notebook-standards.md`: a number appears in a figure, a table or a
 # cell tagged `results`, nowhere else in prose. A value typed into a markdown cell does not
 # move when the notebook is re-executed, so the sentence and the output beside it disagree and
 # nothing can see that they do.
+# 中文：rules/notebook-standards.md 的 N1/N2 条款规定，数值应写在图、表或带 results 标签的单元中。手工写进 Markdown 的数字不会随重跑而更新，可能与旁边的输出冲突，自动机制也无从发现。
 #
 # These sites are listed rather than fixed, on Stefan's ruling of 2026-09-11 that introduced
 # the clause: apply it to whatever notebook is open and to anything written from now on, and
 # leave a violation alone in a notebook nobody is otherwise touching. The fix - compute the
 # value into the cell instead of typing it - is a code-cell change that costs a re-execution.
 # Listing them gates the rule against NEW ones at no re-execution cost.
+# 中文：按 Stefan 在 2026-09-11 引入该条款时的决定，处理当前正在编辑的笔记本及此后的新增内容。其他尚无人改动的笔记本先在这里登记。要让单元通过计算显示数值，需要改代码单元并重新执行；登记已知位置则能先拦住新增违规，无需马上重跑。
 #
 # HOW TO USE THIS FILE: when you re-execute one of these notebooks for any reason, move its
 # numbers into the figure, the table or a `results` cell and delete the line. The list may only
 # shrink. A count that is now lower than the listed one fails too, so a partial fix must lower
 # the count here rather than leave it.
+# 中文：使用方法：只要要重新执行其中一本，就将数值移到图表或带 results 标签的单元中，并删除相应清单项。清单只可缩短。即使是实际出现次数少于登记次数，检查也会失败；若只修复了一部分，要同步降低这里登记的次数。
 #
 # Regenerate a single file's rows with:
+# 中文：用下列命令重新生成单个文件的清单行，字段依次为路径、数字和出现次数，以制表符分隔。
 #   python .github/scripts/check_prose_numerals.py <path>
 #
 # <path>\t<numeral>\t<count>

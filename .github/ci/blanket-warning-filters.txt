@@ -1,10 +1,12 @@
 # Notebooks still carrying the blanket `warnings.filterwarnings("ignore")`.
+# 中文：这些笔记本仍使用 warnings.filterwarnings("ignore") 一律屏蔽警告。
 #
 # The standard used to prescribe it. `rules/notebook-standards.md` clause M2 was narrowed on
 # 2026-09-08: suppress the noisy messages by name, filtered by
 # category and module, and leave visible anything that may report a real problem -
 # ConvergenceWarning and other optimization failures, RuntimeWarning for overflow,
 # divide-by-zero and invalid value, and anything the notebook's own result depends on.
+# 中文：旧规范曾要求这样做。2026-09-08 收窄了 rules/notebook-standards.md 的 M2 条款，只按名称、类别和模块过滤已知噪声。可能提示真实问题的警告应保留，包括 ConvergenceWarning 和其他优化失败警告，溢出、除以零或无效值引起的 RuntimeWarning，以及对笔记本自身结果有影响的任何警告。
 #
 # These files predate that ruling and conform to the old one. They are listed rather than
 # fixed because removing the call is a code-cell change: the provenance gate marks the
@@ -12,16 +14,19 @@
 # the point of the change is that renders start showing warnings, so the render has to be
 # regenerated. 204 of the 243 files carrying the call are stamped, so this is a re-execution
 # programme rather than a text sweep, and it proceeds a notebook at a time.
+# 中文：这些文件早于规则变更，符合旧规范。先列出待改位置，因为移除这行调用会改变代码单元，让溯源检查将笔记本标为 STALE，并要求重新执行后才能提交。这项要求有其原因：改动的目的就是让警告出现在渲染结果中，因此必须重新生成输出。243 个包含该调用的文件中有 204 个已盖溯源戳，需要逐本重跑，无法通过批量编辑文本完成。
 #
 # HOW TO USE THIS FILE: when you re-execute a notebook for any reason, drop its blanket call
 # first, name whatever noise the run then shows, and delete its line here. The list may only
 # ever shrink - tests/test_blanket_warning_filters.py fails on an entry whose file no longer
 # carries the call, so a stale line cannot sit here unnoticed, and it fails on a file that
 # carries the call and is not listed, so a new notebook cannot add one.
+# 中文：使用方法：无论因为什么原因重跑其中一本，都先移除全局屏蔽调用，指明这次真正要过滤的噪声，然后删除对应清单项。此表只允许缩短。若列出的文件已不含该调用，或新文件带有该调用却未列入清单，tests/test_blanket_warning_filters.py 都会失败。遗漏和过期条目都会被发现。
 #
 # 2026-09-13: 34 case-study notebooks left this list in one sweep. Each now calls
 # `case_studies.utils.warning_policy.apply_notebook_warning_policy()` in place of the blanket
 # call and was re-executed. The eighteen that remain are held for three separate reasons:
+# 中文：2026-09-13 一次从这里移除了 34 个案例笔记本。它们均已改用 case_studies.utils.warning_policy.apply_notebook_warning_policy() 并重新执行。原文将留下的 18 本按以下三类原因说明。
 #
 #   - Eight register backtests. This worktree resolves ml4t-backtest to 0.1.6, whose
 #     `BacktestConfig.to_dict()` carries three fields 0.1.3 did not (`share_rounding`,
@@ -29,17 +34,21 @@
 #     written under the 0.1.3 shape, so re-executing one of these under the current lock
 #     registers it under a different `backtest_hash` and the run goes cold. That re-key is
 #     its own decision; a warnings fix must not be what triggers it.
+# 中文：其中 8 本会登记回测。此工作区将 ml4t-backtest 解析为 0.1.6，其 BacktestConfig.to_dict() 比 0.1.3 多三个字段：share_rounding、lock_notional_update_mode 和 vwap_col。全书已登记回测采用 0.1.3 的结构。在当前依赖锁下重跑，会生成不同的 backtest_hash，无法命中原有登记结果。是否更换这些标识应单独决定。
 #   - Seven belong to `nasdaq100_microstructure` and `us_equities_panel`, which have runs in
 #     flight against their worktrees and registries.
+# 中文：其中 7 本属于 nasdaq100_microstructure 和 us_equities_panel，这两个案例的工作区和登记表上正有任务运行。
 #   - The two `20_strategy_synthesis` notebooks import nothing from `case_studies`, so the
 #     policy helper is the wrong dependency for them and they need a chapter-side
 #     equivalent.
+# 中文：20_strategy_synthesis 的两本笔记本都没有从 case_studies 导入内容，直接使用案例的警告策略辅助函数会增加不合适的依赖，需要在章节侧提供等效实现。
 #
 # Four stage-04 notebooks are the sharpest case: they fork a
 # worker pool from a process holding a BLAS thread pool and filter the 3.14 warning that says
 # the child may deadlock. Two of the four are already fixed on this branch; cme_futures and
 # fx_pairs are stamped and wait for a re-execution, and theirs must not regenerate
 # features/model_based.parquet, whose sha256 keys every model fitted against it.
+# 中文：最需留意的是阶段 04 的四本笔记本：它们从已经持有 BLAS 线程池的进程派生工作进程池，却屏蔽了 Python 3.14 关于子进程可能死锁的警告。本分支已修复其中两本。cme_futures 与 fx_pairs 带有溯源戳，仍待重新执行；重跑时不能重新生成 features/model_based.parquet，因为所有基于该文件拟合的模型都用其 sha256 值作为标识的一部分。
 
 20_strategy_synthesis/03_signal_quality.py
 20_strategy_synthesis/04_signal_to_strategy.py

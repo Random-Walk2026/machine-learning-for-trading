@@ -116,13 +116,13 @@ uv run jupyter nbconvert --to notebook --execute --inplace \
 
 **基础**
 
-- [假设检验与 p 值](https://ml4trading.io/primer/hypothesis-testing-and-p-values/)
+- [假设检验与 p 值（Hypothesis Testing and P-Values）](https://ml4trading.io/primer/hypothesis-testing-and-p-values/)
 
 **进阶**
 
-- [交易系统中的现任–挑战者模型评估与影子模式](https://ml4trading.io/primer/champion-challenger-evaluation-and-shadow-mode-in-trading-systems/)
-- [漂移检测与触发条件设计](https://ml4trading.io/primer/drift-detection-and-trigger-design/)
-- [训练与服务偏差、按历史时点关联与特征库](https://ml4trading.io/primer/training-serving-skew-point-in-time-joins-and-feature-stores/)
+- [交易系统中的现任–挑战者模型评估与影子模式（Champion-Challenger Evaluation and Shadow Mode in Trading Systems）](https://ml4trading.io/primer/champion-challenger-evaluation-and-shadow-mode-in-trading-systems/)
+- [漂移检测与触发条件设计（Drift Detection and Trigger Design）](https://ml4trading.io/primer/drift-detection-and-trigger-design/)
+- [训练与服务偏差、按历史时点关联与特征库（Training-Serving Skew, Point-in-Time Joins, and Feature Stores）](https://ml4trading.io/primer/training-serving-skew-point-in-time-joins-and-feature-stores/)
 
 <!-- primers end -->
 

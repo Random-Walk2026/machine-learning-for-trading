@@ -117,21 +117,21 @@ uv run pytest tests/test_chapter_notebooks.py -v -k "19_risk_management"
 
 **基础**
 
-- [波动率：已实现波动率、隐含波动率及波动率聚集的原因](https://ml4trading.io/primer/volatility-realized-implied-and-why-it-clusters/)
+- [波动率：已实现波动率、隐含波动率及波动率聚集的原因（Volatility: Realized, Implied, and Why It Clusters）](https://ml4trading.io/primer/volatility-realized-implied-and-why-it-clusters/)
 
 **进阶**
 
-- [具有相关性的金融时间序列的自助法](https://ml4trading.io/primer/bootstrap-methods-for-dependent-financial-time-series/)
-- [漂移检测与触发条件设计](https://ml4trading.io/primer/drift-detection-and-trigger-design/)
-- [用含噪的波动率代理指标评估预测](https://ml4trading.io/primer/forecast-evaluation-with-noisy-volatility-proxies/)
-- [多资产组合中的凯利准则与分数凯利](https://ml4trading.io/primer/kelly-criterion-and-fractional-kelly-for-multi-asset-portfolios/)
-- [利用 OHLC 数据中的价格区间估算波动率](https://ml4trading.io/primer/range-based-volatility-estimators-from-ohlc-data/)
-- [系统化组合的压力测试与反向压力测试](https://ml4trading.io/primer/stress-testing-and-reverse-stress-testing-for-systematic-portfolios/)
-- [结构突变诊断与距上次突变时长特征](https://ml4trading.io/primer/structural-break-diagnostics-and-time-since-break-features/)
-- [有限样本下的尾部风险估计](https://ml4trading.io/primer/tail-risk-estimation-under-finite-samples/)
-- [系统化策略的 VaR、CVaR 与预期尾部损失](https://ml4trading.io/primer/value-at-risk-cvar-and-expected-shortfall-for-systematic-strategies/)
-- [风险控制中的波动率预测机制](https://ml4trading.io/primer/volatility-forecasting-mechanics-for-risk-control/)
-- [将 GARCH、EGARCH 和 HAR 波动率模型用作特征提取器](https://ml4trading.io/primer/volatility-models-as-feature-extractors-garch-egarch-and-har/)
+- [具有相关性的金融时间序列的自助法（Bootstrap Methods for Dependent Financial Time Series）](https://ml4trading.io/primer/bootstrap-methods-for-dependent-financial-time-series/)
+- [漂移检测与触发条件设计（Drift Detection and Trigger Design）](https://ml4trading.io/primer/drift-detection-and-trigger-design/)
+- [用含噪的波动率代理指标评估预测（Forecast Evaluation with Noisy Volatility Proxies）](https://ml4trading.io/primer/forecast-evaluation-with-noisy-volatility-proxies/)
+- [多资产组合中的凯利准则与分数凯利（Kelly Criterion and Fractional Kelly for Multi-Asset Portfolios）](https://ml4trading.io/primer/kelly-criterion-and-fractional-kelly-for-multi-asset-portfolios/)
+- [利用 OHLC 数据中的价格区间估算波动率（Range-Based Volatility Estimators from OHLC Data）](https://ml4trading.io/primer/range-based-volatility-estimators-from-ohlc-data/)
+- [系统化组合的压力测试与反向压力测试（Stress Testing and Reverse Stress Testing for Systematic Portfolios）](https://ml4trading.io/primer/stress-testing-and-reverse-stress-testing-for-systematic-portfolios/)
+- [结构突变诊断与距上次突变时长特征（Structural Break Diagnostics and Time-Since-Break Features）](https://ml4trading.io/primer/structural-break-diagnostics-and-time-since-break-features/)
+- [有限样本下的尾部风险估计（Tail-Risk Estimation Under Finite Samples）](https://ml4trading.io/primer/tail-risk-estimation-under-finite-samples/)
+- [系统化策略的 VaR、CVaR 与预期尾部损失（Value-at-Risk, CVaR, and Expected Shortfall for Systematic Strategies）](https://ml4trading.io/primer/value-at-risk-cvar-and-expected-shortfall-for-systematic-strategies/)
+- [风险控制中的波动率预测机制（Volatility Forecasting Mechanics for Risk Control）](https://ml4trading.io/primer/volatility-forecasting-mechanics-for-risk-control/)
+- [将 GARCH、EGARCH 和 HAR 波动率模型用作特征提取器（Volatility Models as Feature Extractors: GARCH, EGARCH, and HAR）](https://ml4trading.io/primer/volatility-models-as-feature-extractors-garch-egarch-and-har/)
 
 <!-- primers end -->
 

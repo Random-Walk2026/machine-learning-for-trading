@@ -140,8 +140,8 @@ uv run python scripts/verify_ch24_notebooks.py
 
 **进阶**
 
-- [正当评分规则](https://ml4trading.io/primer/proper-scoring-rules/)
-- [金融事件预测的正当评分规则](https://ml4trading.io/primer/proper-scoring-rules-for-financial-event-forecasts/)
+- [正当评分规则（Proper Scoring Rules）](https://ml4trading.io/primer/proper-scoring-rules/)
+- [金融事件预测的正当评分规则（Proper Scoring Rules for Financial Event Forecasts）](https://ml4trading.io/primer/proper-scoring-rules-for-financial-event-forecasts/)
 
 <!-- primers end -->
 

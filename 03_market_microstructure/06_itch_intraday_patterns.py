@@ -14,46 +14,52 @@
 # ---
 
 # %% [markdown]
-# # Intraday Patterns: Volume and Volatility Dynamics
+# <a id="intraday-patterns-volume-and-volatility-dynamics"></a>
 #
-# **Chapter 3: Market Microstructure**
+# # 日内模式：成交量与波动率的变化
 #
-# **Docker image**: `ml4t`
+# **第 3 章：市场微观结构**
 #
-# ## Purpose
+# **Docker 镜像**：`ml4t`
 #
-# Quantify the intraday volume U-shape across high-, medium-, and low-liquidity
-# NASDAQ tickers using ITCH-derived trade data, and produce the comparative
-# 30-minute-resolution figures that §3.1 and §3.3 reference.
+# <a id="purpose"></a>
 #
-# ## Learning Objectives
+# ## 目的
 #
-# After completing this notebook, you will be able to:
-# - Resample tick-level trades into 30-minute volume bars and recognize the
-#   open/close hump versus midday lull.
-# - Compare intraday patterns across liquidity tiers (TSLA / mid-tier / illiquid)
-#   and quantify the open-vs-midday volume ratio.
-# - Connect the U-shape to feature engineering choices in Chapter 8 (time-of-day
-#   features, volume-normalized signals).
+# 使用 ITCH 成交数据，量化纳斯达克高、中、低流动性股票的日内成交量 U 形，并生成 §3.1 和 §3.3 引用的 30 分钟分辨率对照图。
 #
-# ## Book reference
+# <a id="learning-objectives"></a>
 #
-# Section §3.1 (intraday-flow narrative) and Section §3.3 (stylized-facts
-# subsection on intraday U-shape).
+# ## 学习目标
 #
-# ## Prerequisites
+# 完成后，你将能够：
 #
-# - The canonical enriched-trade parquet at
-#   `03_market_microstructure/output/nasdaq_itch/trading_activity/trades.parquet` and the matching
-#   `trade_summary.parquet` (used for liquidity-tier symbol selection); both
-#   are produced by `05_itch_trading_activity`.
+# - 将逐笔成交重采样为 30 分钟成交量柱，辨认开盘和收盘高峰以及午间低谷。
+# - 跨流动性组别比较日内模式（TSLA、中等流动性股票、不活跃股票），量化开盘相对午间的成交量比率。
+# - 将 U 形模式与第 8 章的特征设计联系起来，包括日内时段特征与按成交量归一化的信号。
+#
+# <a id="book-reference"></a>
+#
+# ## 书中对应内容
+#
+# §3.1 介绍日内订单流，§3.3 的典型事实小节讨论日内 U 形。
+#
+# <a id="prerequisites"></a>
+#
+# ## 先决条件
+#
+# - 需要 `03_market_microstructure/output/nasdaq_itch/trading_activity/trades.parquet` 中补全字段的统一成交 Parquet，以及配套的 `trade_summary.parquet`（用于选出各流动性组别的证券）。二者均由 `05_itch_trading_activity` 生成。
 #
 # ---
 
 # %% [markdown]
-# ## 1. Setup
+# <a id="1-setup"></a>
+#
+# ## 1. 环境设置
 
 # %%
+# 中文说明
+# 日内模式：从纳斯达克 ITCH 数据观察成交量与波动率的变化。
 """Intraday Patterns — volume and volatility dynamics from NASDAQ ITCH data."""
 
 import matplotlib.pyplot as plt
@@ -65,20 +71,15 @@ from utils.paths import display_path, get_output_dir, require_chapter_inputs
 from utils.style import COLORS, show_with_alt
 
 # %% [markdown]
-# ### Declared parameters
+# <a id="declared-parameters"></a>
 #
-# `MIN_TRADES_LOW` is the floor a ticker must clear to stand for the low-liquidity tier.
-# A ticker that printed a handful of trades all day produces a panel with two points on
-# it, which shows nothing about intraday shape; the floor picks the least active name
-# that still has one.
+# ### 声明参数
 #
-# `PATTERN_TICKERS` is how many of the most actively traded tickers the aggregate
-# U-shape averages over. Averaging over a handful would let one name's day decide the
-# shape; averaging over everything would let thousands of barely traded ones bury it.
+# `MIN_TRADES_LOW` 是代表低流动性组的证券必须达到的最低活动水平。一只全天仅有几笔成交的股票在图上可能只有两个点，无法呈现日内形态；设下限后，可选出活跃度最低、但仍足以展示形态的证券。
 #
-# `PATTERN_FREQ` sets the bar width for that aggregate. Thirty minutes divides the
-# session into thirteen bars, which is fine enough to separate the open and the close
-# from the middle of the day and coarse enough that each bar holds real volume.
+# `PATTERN_TICKERS` 是计算总体 U 形时纳入的最活跃证券数。用太少的证券，一只股票当天的活动就可能左右曲线；把全部证券都纳入，数千只交易极少的股票又可能淹没规律。
+#
+# `PATTERN_FREQ` 设定汇总时的柱宽。以三十分钟为间隔，一个时段有十三根柱，既能区分开盘、收盘和日中，每根柱也有足够的实际成交量。
 
 # %% tags=["parameters"]
 MIN_TRADES_LOW = 500
@@ -90,27 +91,29 @@ NASDAQ_ITCH_OUTPUT = get_output_dir(3, "nasdaq_itch")
 MESSAGE_DIR = load_nasdaq_itch(get_base_path=True)
 TRADING_ACTIVITY_DIR = NASDAQ_ITCH_OUTPUT / "trading_activity"
 
+# 显示文字：输入目录（消息）：`{display_path(MESSAGE_DIR)}`
 print(f"Input directory (messages): {display_path(MESSAGE_DIR)}")
+# 显示文字：输入目录（成交汇总）：`{display_path(TRADING_ACTIVITY_DIR)}`
 print(f"Input directory (trade summary): {display_path(TRADING_ACTIVITY_DIR)}")
 
 # %% [markdown]
-# ## 2. Load Trade Data
+# <a id="2-load-trade-data"></a>
 #
-# Load outputs from `05_itch_trading_activity`:
-# - `trade_summary.parquet`: Aggregated stats by ticker (for symbol selection)
-# - `trades.parquet`: Canonical tick-level trades (for analysis)
+# ## 2. 加载成交数据
 #
-# `trades.parquet` is the table `05_itch_trading_activity` builds by attributing each
-# `E` and `C` execution back to a ticker, so reading it here means the two notebooks
-# cannot disagree about what a trade is.
+# 读取 `05_itch_trading_activity` 的输出：
+#
+# - `trade_summary.parquet`：按证券汇总的统计量，用于选取样本。
+# - `trades.parquet`：统一逐笔成交明细，用于分析。
+#
+# `trades.parquet` 是 `05_itch_trading_activity` 将每条 `E` 与 `C` 成交归属到证券后生成的表。直接复用它，两个 Notebook 的成交口径便能一致。
 
 # %%
-# Load trade summary and canonical trades from notebook 05
+# 加载 Notebook 05 的成交汇总与统一成交明细
 TRADE_SUMMARY_PATH = TRADING_ACTIVITY_DIR / "trade_summary.parquet"
 TRADES_PATH = TRADING_ACTIVITY_DIR / "trades.parquet"
 
-# Substituting well-known tickers for the ones this dataset actually traded would let
-# the notebook finish with nothing to plot, so stop instead and say what is missing.
+# 若用熟悉的代码代替数据中实际交易的证券，程序可能运行结束却无图可画；这里中止并说明缺少什么。
 require_chapter_inputs(
     {
         MESSAGE_DIR: "01_itch_parser",
@@ -119,51 +122,67 @@ require_chapter_inputs(
     }
 )
 
-# Load trade summary for ticker selection
+# 加载成交汇总，用于选择股票
 trade_summary = pl.read_parquet(TRADE_SUMMARY_PATH)
-# Sort explicitly by value to ensure correct selection
+# 显式按成交额排序，确保选取正确
 trade_summary = trade_summary.sort("total_value", descending=True)
 trade_col = next(
     (c for c in ("trade_count", "n_trades", "total_trades") if c in trade_summary.columns),
     None,
 )
 if trade_col is None:
-    # No trade-count column: fall back to the top half by traded value.
+    # 没有成交笔数列时，改取按成交额排名的前一半
     active_summary = trade_summary.head(len(trade_summary) // 2)
 else:
     active_summary = trade_summary.filter(pl.col(trade_col) >= MIN_TRADES_LOW)
 num_syms = len(active_summary)
-high_sym = active_summary["ticker"][0]  # highest value, still traded
-mid_sym = active_summary["ticker"][num_syms // 2]  # middle of active band
-low_sym = active_summary["ticker"][-1]  # lowest value above min-activity floor
+high_sym = active_summary["ticker"][0]  # 仍有交易、成交额最高
+mid_sym = active_summary["ticker"][num_syms // 2]  # 活跃范围的中间位置
+low_sym = active_summary["ticker"][-1]  # 达到最低活跃门槛后成交额最小
+# 显示文字：已载入 `{len(trade_summary)}` 只证券的成交汇总，其中 `{num_syms}` 只超过最低活跃门槛
 print(f"Loaded trade summary: {len(trade_summary)} tickers; {num_syms} above min-activity floor")
 
-# Load canonical trades (single source of truth for trade extraction)
+# 加载统一成交明细，以同一来源定义成交提取口径
 all_trades = pl.read_parquet(TRADES_PATH)
+# 显示文字：已载入统一成交明细：`{len(all_trades):,}` 笔
 print(f"Loaded canonical trades: {len(all_trades):,} trades")
 if "msg_type" in all_trades.columns:
     msg_breakdown = all_trades.group_by("msg_type").len().sort("msg_type")
+    # 显示文字：消息类型构成：
     print("  Message type breakdown:")
     for row in msg_breakdown.iter_rows():
         print(f"    {row[0]}: {row[1]:>12,}")
 
+# 显示文字：选作分析的证券：
 print("\nSelected tickers for analysis:")
+# 显示文字：高流动性：`{high_sym}`
 print(f"  High liquidity:   {high_sym}")
+# 显示文字：中等流动性：`{mid_sym}`
 print(f"  Medium liquidity: {mid_sym}")
+# 显示文字：低流动性：`{low_sym}`
 print(f"  Low liquidity:    {low_sym}")
 
 
 # %% [markdown]
-# ## 3. Intraday Volume and Price by Liquidity Tier
+# <a id="3-intraday-volume-and-price-by-liquidity-tier"></a>
 #
-# We resample tick-level trades into intraday bars for one high-, one medium-,
-# and one low-liquidity ticker, and read the volume and price panels side by
-# side. The bar frequency widens for the illiquid name so its sparse prints
-# still form a legible shape.
+# ## 3. 各流动性组的日内成交量与价格
+#
+# 高、中、低流动性组各取一只股票，将逐笔成交重采样为日内价格柱，同时解读成交量和价格面板。对不活跃的股票，加宽时间间隔，使稀疏的成交仍能形成可读的走势。
 
 
 # %%
 def intraday_resample(trades_df: pl.DataFrame, ticker: str, freq: str = "5m") -> pl.DataFrame:
+    # 中文说明
+    # 筛选单只证券的成交并重采样为日内柱。
+    #
+    # 参数：
+    #     trades_df：Notebook 05 生成的统一成交数据框（trades.parquet）。
+    #     ticker：要筛选的证券代码。
+    #     freq：柱频率，例如 "5m"、"15m"、"30m"。
+    #
+    # 返回值：
+    #     数据框，列为 timestamp、shares、value、price、vwap、trade_count。
     """
     Filter trades for a single ticker and resample to intraday bars.
 
@@ -178,12 +197,12 @@ def intraday_resample(trades_df: pl.DataFrame, ticker: str, freq: str = "5m") ->
     if trades_df is None or len(trades_df) == 0:
         return pl.DataFrame()
 
-    # Filter to ticker
+    # 按证券代码筛选
     df = trades_df.filter(pl.col("ticker") == ticker)
     if len(df) == 0:
         return pl.DataFrame()
 
-    # Ensure we have required columns (compute value if missing)
+    # 确保所需列齐备，缺少成交额时计算
     required = ["timestamp", "shares", "price"]
     if not all(c in df.columns for c in required):
         return pl.DataFrame()
@@ -193,7 +212,7 @@ def intraday_resample(trades_df: pl.DataFrame, ticker: str, freq: str = "5m") ->
 
     df = df.select(["timestamp", "shares", "price", "value"]).sort("timestamp")
 
-    # Resample to bars using group_by_dynamic
+    # 使用 group_by_dynamic 重采样生成时间柱
     bars = df.group_by_dynamic("timestamp", every=freq).agg(
         [
             pl.col("shares").sum().alias("shares"),
@@ -203,7 +222,7 @@ def intraday_resample(trades_df: pl.DataFrame, ticker: str, freq: str = "5m") ->
         ]
     )
 
-    # Calculate VWAP
+    # 计算成交量加权平均价（VWAP）
     bars = bars.with_columns(
         pl.when(pl.col("shares") > 0)
         .then(pl.col("value") / pl.col("shares"))
@@ -216,25 +235,33 @@ def intraday_resample(trades_df: pl.DataFrame, ticker: str, freq: str = "5m") ->
 
 
 # %% [markdown]
-# ### Plot Intraday Bars
-# Resample trades for a ticker and visualize volume and price patterns side by side.
+# <a id="plot-intraday-bars"></a>
+#
+# ### 绘制日内柱
+#
+# 将单只证券的成交重采样，并列展示成交量与价格模式。
 
 
 # %%
 def plot_intraday_bars(trades_df: pl.DataFrame, ticker: str, freq: str = "5m") -> None:
+    # 中文说明
+    # 重采样该证券的成交，绘制成交量和价格模式。
     """Resample trades for ticker and plot volume and price patterns."""
     bars = intraday_resample(trades_df, ticker, freq)
     if len(bars) == 0:
+        # 显示文字：找不到 `{ticker}` 的成交数据。
         print(f"No trade data found for {ticker}.")
         return
 
-    # Convert to pandas for matplotlib
+    # 转为 pandas 数据，以供 matplotlib 绘图
     bars_pd = bars.to_pandas()
 
     fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
+    # 显示文字：`{ticker}`：以 `{freq}` 为间隔的日内交易
     fig.suptitle(f"{ticker}: intraday trading in {freq} bars", fontsize=14)
 
     ax1 = axes[0]
+    # 显示文字：成交股数
     ax1.bar(
         bars_pd["timestamp"],
         bars_pd["shares"],
@@ -246,14 +273,18 @@ def plot_intraday_bars(trades_df: pl.DataFrame, ticker: str, freq: str = "5m") -
     ax1.legend(loc="upper left")
 
     ax1_2 = ax1.twinx()
+    # 显示文字：成交
     ax1_2.plot(bars_pd["timestamp"], bars_pd["trade_count"], color=COLORS["amber"], label="Trades")
+    # 显示文字：成交笔数
     ax1_2.set_ylabel("Number of trades")
     ax1_2.legend(loc="upper right")
 
     ax2 = axes[1]
+    # 显示文字：最后一笔成交价
     ax2.plot(
         bars_pd["timestamp"], bars_pd["price"], label="Last trade price", color=COLORS["slate"]
     )
+    # 显示文字：成交量加权平均价
     ax2.plot(
         bars_pd["timestamp"],
         bars_pd["vwap"],
@@ -261,10 +292,13 @@ def plot_intraday_bars(trades_df: pl.DataFrame, ticker: str, freq: str = "5m") -
         color=COLORS["copper"],
         linestyle="--",
     )
+    # 显示文字：价格（美元，$）
     ax2.set_ylabel("Price ($)")
+    # 显示文字：时间（US/Eastern）
     ax2.set_xlabel("Time (US/Eastern)")
     ax2.legend()
 
+    # 显示文字：`{ticker}` 的上下两图共用一个交易时段的时间轴。上图以柱形表示每个 `{freq}` 时段的成交股数，另用对应右侧纵轴的折线表示该时段的成交笔数。下图画两条价格线，分别为最后成交价和该柱的成交量加权平均价，后者用虚线。
     show_with_alt(
         fig,
         f"Two stacked panels for {ticker} sharing a clock-time axis over one session. The upper panel is a bar chart of shares traded in each {freq} bar, with a line on a second vertical axis giving the number of trades in the same bar. The lower panel plots two price lines, the last trade price and the volume-weighted average price of the bar, the second dashed.",
@@ -272,36 +306,49 @@ def plot_intraday_bars(trades_df: pl.DataFrame, ticker: str, freq: str = "5m") -
 
 
 # %%
+# 显示文字：高成交量证券：`{high_sym}`
 print(f"High-Volume Ticker: {high_sym}")
 plot_intraday_bars(all_trades, high_sym, freq="5m")
 
 # %%
+# 显示文字：中等成交量证券：`{mid_sym}`
 print(f"Medium-Volume Ticker: {mid_sym}")
 plot_intraday_bars(all_trades, mid_sym, freq="5m")
 
 # %%
+# 显示文字：低成交量证券：`{low_sym}`
 print(f"Low-Volume Ticker: {low_sym}")
-plot_intraday_bars(all_trades, low_sym, freq="15m")  # Longer bars for sparse data
+plot_intraday_bars(all_trades, low_sym, freq="15m")  # 稀疏数据使用较长的时间柱
 
 
 # %% [markdown]
-# ## 4. The Intraday U-Shape
+# <a id="4-the-intraday-u-shape"></a>
 #
-# Averaging volume across the top-20 most active tickers reveals the
-# characteristic U-shape: trading concentrates at the open and the close and
-# thins out at midday.
-# - **High at open**: price discovery and overnight-information incorporation.
-# - **Low at midday**: the "lunch lull" of reduced institutional activity.
-# - **High at close**: portfolio rebalancing, index arbitrage, and MOC orders.
+# ## 4. 日内 U 形
 #
-# This regularity drives feature construction in Chapter 8: time-of-day
-# features encode it directly.
+# 对成交最活跃的前 20 只证券取平均，可见典型 U 形：成交集中在开盘、收盘，午间较稀疏。
+#
+# - **开盘较高**：进行价格发现并吸收隔夜信息。
+# - **午间较低**：机构活动减少，形成“午间低谷”。
+# - **收盘较高**：组合调仓、指数套利及收盘市价单（MOC）集中。
+#
+# 第 8 章的日内时段特征直接编码这一规律。
 
 
 # %%
 def compute_intraday_pattern(
     trades_df: pl.DataFrame, tickers: list[str], freq: str = "30m"
 ) -> pl.DataFrame:
+    # 中文说明
+    # 计算多只证券的平均日内模式。
+    #
+    # 参数：
+    #     trades_df：Notebook 05 的统一成交数据框。
+    #     tickers：要分析的证券代码列表。
+    #     freq：柱频率，例如 "30m"。
+    #
+    # 返回值：
+    #     数据框，含 time_slot、vol_pct、trade_count、ticker。
     """
     Compute average intraday patterns across multiple tickers.
 
@@ -320,18 +367,16 @@ def compute_intraday_pattern(
         if len(bars) == 0:
             continue
 
-        # Extract hour and compute relative metrics
+        # 提取小时并计算相对指标
         bars = bars.with_columns(
             pl.col("timestamp").dt.hour().alias("hour"),
             pl.col("timestamp").dt.minute().alias("minute"),
         )
 
-        # Compute time-of-day slot (e.g., 9:30 -> 9.5)
+        # 计算日内时段，以小数小时表示，例如 9:30 → 9.5
         bars = bars.with_columns((pl.col("hour") + pl.col("minute") / 60).alias("time_slot"))
 
-        # Each ticker's bars are expressed as shares of its own daily total, so that a
-        # mega-cap and a mid-cap contribute equally to the average shape rather than in
-        # proportion to their size.
+        # 把每根柱的成交量表示为该证券全天成交量的比例，使超大盘和中盘股对平均形态的贡献相等，不按体量分配权重。
         total_vol = bars["shares"].sum()
         if total_vol > 0:
             bars = bars.with_columns(
@@ -362,8 +407,7 @@ hourly_pattern = (
         pl.col("trade_count").mean().alias("avg_trades"),
     )
     .sort("time_slot")
-    # Regular trading hours only: pre- and post-market bars are a different market with
-    # its own participants, and mixing them in flattens the shape being measured.
+    # 只取常规交易时段。盘前、盘后有不同的参与者，混在一起会压平要测量的形态。
     .filter((pl.col("time_slot") >= 9.5) & (pl.col("time_slot") <= 16))
 )
 
@@ -375,6 +419,7 @@ trades = hourly_pattern["avg_trades"].to_numpy()
 
 fig, axes = plt.subplots(1, 2, figsize=(14, 5))
 
+# 显示文字：跨证券的 ±1 个标准差
 axes[0].fill_between(
     times,
     vol_pct - vol_std,
@@ -383,10 +428,15 @@ axes[0].fill_between(
     color=COLORS["blue"],
     label="±1 standard deviation across tickers",
 )
+# 显示文字：均值
 axes[0].plot(times, vol_pct, color=COLORS["blue"], linewidth=2, marker="o", label="Mean")
+# 显示文字：日内时刻（US/Eastern，以小时计）
 axes[0].set_xlabel("Time of day (US/Eastern, hours)")
+# 显示文字：占该证券全天成交量的比例（%）
 axes[0].set_ylabel("Share of the ticker's daily volume (%)")
+# 显示文字：各时段的成交量分布：最活跃证券的平均值
 axes[0].set_title("Volume by time of day, averaged over the most active tickers")
+# 显示文字：成交量均匀分布时的水平
 axes[0].axhline(
     100 / len(times),
     color=COLORS["negative"],
@@ -398,30 +448,39 @@ axes[0].set_xlim(9.5, 16)
 
 axes[1].bar(times, trades, width=0.4, alpha=0.7, color=COLORS["blue"])
 axes[1].set_xlabel("Time of day (US/Eastern, hours)")
+# 显示文字：每根 `{PATTERN_FREQ}` 柱的平均成交笔数
 axes[1].set_ylabel(f"Mean trades per {PATTERN_FREQ} bar")
+# 显示文字：同一组证券的分时成交笔数
 axes[1].set_title("Number of trades by time of day, the same tickers")
 axes[1].set_xlim(9.5, 16)
 
+# 显示文字：左右两图的横轴均从 09:30 开盘到 16:00 收盘。左图用带圆点的折线表示每根柱占该证券全天成交量的平均比例，阴影带为证券间一个标准差，水平虚线标出全时段均分时的水平。右图以柱形表示相同时段内每根柱的平均成交笔数。
 show_with_alt(
     fig,
     "Two panels side by side, both against time of day from the 09:30 open to the 16:00 close. The left plots the mean share of a ticker's daily volume falling in each bar as a line with circular markers, inside a shaded band of one standard deviation across tickers, with a dashed horizontal line marking the level an even split across the session would give. The right is a bar chart of the mean number of trades in each bar over the same hours.",
 )
 
-# Name the bars by the clock, not by position: the number of bars follows from
-# PATTERN_FREQ, so an index into the middle is not a fixed time of day.
+# 用时钟时刻标记各柱。柱数取决于 PATTERN_FREQ，中间位置的索引并不代表固定时刻。
 
 
 def slot_label(slot: float) -> str:
+    # 中文说明
+    # 把 12.5 等小数小时转为时钟时间。
     """Render a decimal hour such as 12.5 as a clock time."""
     hour, minute = divmod(round(slot * 60), 60)
     return f"{hour:02d}:{minute:02d}"
 
 
 midday = int(np.argmin(np.abs(times - 12.5)))
+# 显示文字：各 `{PATTERN_FREQ}` 柱占全天成交量的比例，对所选证券取平均：
 print(f"Share of daily volume by {PATTERN_FREQ} bar, averaged over the selected tickers:")
+# 显示文字：开盘柱（`{slot_label(times[0])}`）：`{vol_pct[0]:.1f}`%
 print(f"  Opening bar   ({slot_label(times[0])}): {vol_pct[0]:.1f}%")
+# 显示文字：午间柱（`{slot_label(times[midday])}`）：`{vol_pct[midday]:.1f}`%
 print(f"  Midday bar    ({slot_label(times[midday])}): {vol_pct[midday]:.1f}%")
+# 显示文字：收盘柱（`{slot_label(times[-1])}`）：`{vol_pct[-1]:.1f}`%
 print(f"  Closing bar   ({slot_label(times[-1])}): {vol_pct[-1]:.1f}%")
+# 显示文字：开盘、收盘柱相对午间柱的倍数：`{(vol_pct[0] + vol_pct[-1]) / (2 * vol_pct[midday]):.1f}` 倍
 print(
     f"  Opening and closing bars against the midday bar: "
     f"{(vol_pct[0] + vol_pct[-1]) / (2 * vol_pct[midday]):.1f}x"
@@ -429,38 +488,29 @@ print(
 
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Volume is not spread evenly across a session.** The opening and closing bars carry
-#    a multiple of what a midday bar carries; the figure above draws the level an even
-#    split would give, and the printed ratio says by how much the ends exceed the middle.
-#    Any statistic computed per bar - a volatility, a spread, an average trade size - is
-#    estimated from very different sample sizes depending on when the bar falls.
-# 2. **Normalise each ticker before averaging shapes.** Expressing every bar as a share
-#    of that ticker's own day is what makes the average a shape rather than a picture of
-#    whichever ticker traded most.
-# 3. **Read the bar by the clock, not by its index.** The number of bars follows from the
-#    chosen frequency, so 'the middle one' is a different time of day at 15 minutes than
-#    at 30, and a label written against one is wrong for the other.
-# 4. **Time of day is a feature.** Chapter 8 encodes it directly, and this is the shape
-#    it encodes.
+# ## 要点
 #
-# ### Known limitations
+# 1. **成交量在时段内分布不均。** 开盘和收盘的量是午间的数倍。图上标出均分基准，数值给出两端超过中部多少。按柱估算的波动率、价差和平均每笔规模，其样本量都随柱所在时段而显著变化。
+# 2. **先逐股归一化，再平均形态。** 每根柱先除以本股全天成交量，所得平均才描绘日内形态，不会变成最大成交量股票的写照。
+# 3. **按实际时刻解读每根柱。** 柱数取决于频率，“中间一根”在 15 分钟与 30 分钟设置下不对应同一时刻，按一种频率写死的标记不能用到另一种。
+# 4. **日内时段本身就是特征。** 第 8 章直接编码的正是这种形态。
 #
-# - One venue and one session. The U-shape is a well-established regularity, and one day
-#   of one venue illustrates it rather than establishing it.
-# - The three per-tier panels are one ticker each, chosen by traded value. They show what
-#   the shape looks like at different activity levels; they do not test whether it varies
-#   systematically with liquidity, which would need the whole cross-section.
-# - Regular trading hours only. Pre- and post-market bars are dropped rather than shown.
+# <a id="known-limitations"></a>
 #
-# **Next**: `07_itch_stylized_facts` for bid-ask bounce and liquidity.
+# ### 已知局限
+#
+# - 一个交易场所、一个交易时段。U 形是已广泛记录的规律，本例只是用当天的一个场所展示它。
+# - 三组面板各对应一只按成交额选出的股票，用于展示不同活跃程度下的形态。要检验流动性与形态是否存在系统性关系，需要使用整个横截面。
+# - 只观察常规交易时段，图中不显示盘前和盘后。
+#
+# **下一步**：`07_itch_stylized_facts` 讨论买卖价跳动与流动性。
 #
 # ---
 #
-# ## Reference
+# <a id="reference"></a>
 #
-# Bouchaud, J.-P., Bonart, J., Donier, J., & Gould, M. (2018).
-# *Trades, Quotes and Prices: Financial Markets Under the Microscope*.
-# Cambridge University Press.
-# [https://doi.org/10.1017/9781009028943](https://doi.org/10.1017/9781009028943)
+# ## 参考文献
+#
+# Bouchaud, J.-P., Bonart, J., Donier, J., & Gould, M. (2018)。*Trades, Quotes and Prices: Financial Markets Under the Microscope*（《交易、报价与价格：显微镜下的金融市场》）。Cambridge University Press。[https://doi.org/10.1017/9781009028943](https://doi.org/10.1017/9781009028943)

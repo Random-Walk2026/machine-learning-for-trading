@@ -142,31 +142,31 @@ uv run pytest tests/test_chapter_notebooks.py -v -k "14_latent_factors"
 
 **基础**
 
-- [协方差矩阵及其估计为何失灵](https://ml4trading.io/primer/covariance-matrices-estimation-and-why-they-break/)
-- [特征值、特征向量与协方差的几何解释](https://ml4trading.io/primer/eigenvalues-eigenvectors-and-the-geometry-of-covariance/)
-- [假设检验与 p 值](https://ml4trading.io/primer/hypothesis-testing-and-p-values/)
-- [动量与均值回归](https://ml4trading.io/primer/momentum-and-mean-reversion/)
-- [多重检验与研究者的陷阱](https://ml4trading.io/primer/multiple-testing-and-the-researchers-trap/)
-- [信息系数](https://ml4trading.io/primer/the-information-coefficient/)
-- [训练神经网络](https://ml4trading.io/primer/training-neural-networks/)
+- [协方差矩阵及其估计为何失灵（Covariance Matrices, Estimation, and Why They Break）](https://ml4trading.io/primer/covariance-matrices-estimation-and-why-they-break/)
+- [特征值、特征向量与协方差的几何解释（Eigenvalues, Eigenvectors, and the Geometry of Covariance）](https://ml4trading.io/primer/eigenvalues-eigenvectors-and-the-geometry-of-covariance/)
+- [假设检验与 p 值（Hypothesis Testing and P-Values）](https://ml4trading.io/primer/hypothesis-testing-and-p-values/)
+- [动量与均值回归（Momentum and Mean Reversion）](https://ml4trading.io/primer/momentum-and-mean-reversion/)
+- [多重检验与研究者的陷阱（Multiple Testing and the Researcher’s Trap）](https://ml4trading.io/primer/multiple-testing-and-the-researchers-trap/)
+- [信息系数（The Information Coefficient）](https://ml4trading.io/primer/the-information-coefficient/)
+- [训练神经网络（Training Neural Networks）](https://ml4trading.io/primer/training-neural-networks/)
 
 **进阶**
 
-- [CAPM、APT 与 Fama–French 模型：从贝塔到多因子定价](https://ml4trading.io/primer/capm-apt-and-fama-french-from-beta-to-multifactor-pricing/)
-- [将经典统计检验表述为线性模型](https://ml4trading.io/primer/classical-statistical-tests-as-linear-models/)
-- [用于组合配置的协方差收缩估计](https://ml4trading.io/primer/covariance-shrinkage-for-portfolio-allocation/)
-- [HAC 标准误与稳健推断](https://ml4trading.io/primer/hac-standard-errors-and-robust-inference/)
-- [复现争论后的多重检验、研究复现与因子动物园](https://ml4trading.io/primer/multiple-testing-replication-and-the-factor-zoo-after-the-replication-wars/)
-- [解读信息系数：稳定性、ICIR 与期限衰减](https://ml4trading.io/primer/reading-the-information-coefficient-stability-icir-and-horizon-decay/)
-- [随机贴现因子、无套利矩条件与 HJ 距离](https://ml4trading.io/primer/stochastic-discount-factors-no-arbitrage-moments-and-hj-distance/)
+- [CAPM、APT 与 Fama–French 模型：从贝塔到多因子定价（CAPM, APT, and Fama-French: From Beta to Multifactor Pricing）](https://ml4trading.io/primer/capm-apt-and-fama-french-from-beta-to-multifactor-pricing/)
+- [将经典统计检验表述为线性模型（Classical Statistical Tests as Linear Models）](https://ml4trading.io/primer/classical-statistical-tests-as-linear-models/)
+- [用于组合配置的协方差收缩估计（Covariance Shrinkage for Portfolio Allocation）](https://ml4trading.io/primer/covariance-shrinkage-for-portfolio-allocation/)
+- [HAC 标准误与稳健推断（HAC Standard Errors and Robust Inference）](https://ml4trading.io/primer/hac-standard-errors-and-robust-inference/)
+- [复现争论后的多重检验、研究复现与因子动物园（Multiple Testing, Replication, and the Factor Zoo After the Replication Wars）](https://ml4trading.io/primer/multiple-testing-replication-and-the-factor-zoo-after-the-replication-wars/)
+- [解读信息系数：稳定性、ICIR 与期限衰减（Reading the Information Coefficient: Stability, ICIR, and Horizon Decay）](https://ml4trading.io/primer/reading-the-information-coefficient-stability-icir-and-horizon-decay/)
+- [随机贴现因子、无套利矩条件与 HJ 距离（Stochastic Discount Factors, No-Arbitrage Moments, and HJ Distance）](https://ml4trading.io/primer/stochastic-discount-factors-no-arbitrage-moments-and-hj-distance/)
 
 **高级**
 
-- [条件因子结构：为什么特征能够预测载荷](https://ml4trading.io/primer/conditional-factor-structure-why-characteristics-predict-loadings/)
-- [因子模拟组合](https://ml4trading.io/primer/factor-mimicking-portfolios/)
-- [缺乏弹性的市场与资金流驱动的价格](https://ml4trading.io/primer/inelastic-markets-and-flow-driven-prices/)
-- [金融 PCA 中的随机矩阵理论](https://ml4trading.io/primer/random-matrix-theory-for-pca-in-finance/)
-- [方差排名为何不同于定价排名：RP-PCA 背后的数学](https://ml4trading.io/primer/why-variance-rank-is-not-pricing-rank-the-math-behind-rp-pca/)
+- [条件因子结构：为什么特征能够预测载荷（Conditional Factor Structure: Why Characteristics Predict Loadings）](https://ml4trading.io/primer/conditional-factor-structure-why-characteristics-predict-loadings/)
+- [因子模拟组合（Factor-Mimicking Portfolios）](https://ml4trading.io/primer/factor-mimicking-portfolios/)
+- [缺乏弹性的市场与资金流驱动的价格（Inelastic Markets and Flow-Driven Prices）](https://ml4trading.io/primer/inelastic-markets-and-flow-driven-prices/)
+- [金融 PCA 中的随机矩阵理论（Random Matrix Theory for PCA in Finance）](https://ml4trading.io/primer/random-matrix-theory-for-pca-in-finance/)
+- [方差排名为何不同于定价排名：RP-PCA 背后的数学（Why Variance Rank Is Not Pricing Rank: The Math Behind RP-PCA）](https://ml4trading.io/primer/why-variance-rank-is-not-pricing-rank-the-math-behind-rp-pca/)
 
 <!-- primers end -->
 

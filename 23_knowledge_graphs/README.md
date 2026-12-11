@@ -125,11 +125,11 @@ MPLBACKEND=Agg PLOTLY_RENDERER=json uv run python 23_knowledge_graphs/<notebook>
 
 **进阶**
 
-- [用图中心性衡量结构性风险](https://ml4trading.io/primer/graph-centrality-as-a-structural-risk-signal/)
+- [用图中心性衡量结构性风险（Graph Centrality as a Structural Risk Signal）](https://ml4trading.io/primer/graph-centrality-as-a-structural-risk-signal/)
 
 **高级**
 
-- [金融统计网络与过滤相关图](https://ml4trading.io/primer/statistical-financial-networks-and-filtered-correlation-graphs/)
+- [金融统计网络与过滤相关图（Statistical Financial Networks and Filtered Correlation Graphs）](https://ml4trading.io/primer/statistical-financial-networks-and-filtered-correlation-graphs/)
 
 <!-- primers end -->
 

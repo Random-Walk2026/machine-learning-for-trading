@@ -14,57 +14,53 @@
 # ---
 
 # %% [markdown]
-# # Macro Data Alignment: Multi-Frequency Integration
+# <a id="macro-data-alignment-multi-frequency-integration"></a>
 #
-# **Chapter 4: Fundamental and Alternative Data**
-# **Docker image**: `ml4t`
-# **Section Reference**: Section 4.3 (Fundamentals Across the Asset-Class Spectrum)
+# # 宏观数据对齐：整合不同发布频率的序列
 #
-# ## Purpose
+# **第 4 章：基本面数据与另类数据**
+# **Docker 镜像**：`ml4t`
+# **对应小节**：第 4.3 节（不同资产类别的基本面）
 #
-# The previous notebook established that the shipped macro panel sits on a calendar-day grid
-# with every series carried forward from the date it is stamped with. That grid is convenient
-# and, used directly, wrong for a backtest, because a macro observation is stamped with the
-# period it *measures* and not with the day it was *published*. The January unemployment rate is
-# stamped 1 January and reaches the public in early February. Read straight off the grid, a
-# model dated 15 January is trading on a number nobody had for another three weeks.
+# <a id="purpose"></a>
 #
-# This notebook closes that gap. It attaches a publication date to each observation, rebuilds
-# the daily panel so that every date carries only what had been released by then, measures how
-# far the two versions differ, and then builds features on the corrected panel. It finishes with
-# the second source of the same error: the value that was published first is often not the value
-# that is in the database today.
+# ## 目的
 #
-# ## Learning Objectives
+# 上一本笔记本已确认，随书宏观面板采用自然日网格，从各序列标注的日期起向前沿用其数值。这样排列很方便，但直接回测会出错，因为宏观观测标记的是它所*衡量*的期间，并非*公布*日期。一月失业率标为一月一日，公众要到二月初才能看到。若直接读取网格，一月十五日的模型就在依据三周后才公布的数字交易。
 #
-# After completing this notebook, you will be able to:
+# 本笔记本为每次观测补上发布日期，重建每日面板，让各日仅包含截至当时已经公布的数据；随后衡量新旧面板的差距，并在校正后构建特征。最后还会处理另一种前视偏差：最先公布的数字，往往不同于今天数据库里的修订值。
 #
-# - Recover the period an observation measures from the date it is stamped with, given the
-#   series' release frequency.
-# - Compute the date an observation became public, from the end of its period and its release
-#   lag, and state where that lag comes from.
-# - Rebuild a daily panel with a backward as-of join so that each date carries only what was
-#   published by then, and measure how many days of look-ahead the naive version carried.
-# - Build stationary features - changes, z-scores and regimes - with windows counted on the
-#   grid they are named for.
-# - Compare a series as first published against the same series as it stands after revision,
-#   and say what that difference does to a backtest.
-# - Join a macro panel onto a price series without letting the macro grid create trading days
-#   that do not exist.
+# <a id="learning-objectives"></a>
 #
-# ## Prerequisites
+# ## 学习目标
 #
-# - [`06_fred_macro_eda`](06_fred_macro_eda.ipynb) for what the shipped panel contains.
-# - `python data/macro/download.py` for the panel itself, and
-#   `python data/macro/download_alfred.py` for the initial-release panel used in Part 6.
+# 学完本笔记本，你将能够：
 #
-# ## Cross-References
+# - 根据序列的发布频率，从观测日期标签还原它所衡量的期间。
+# - 根据报告期末及发布时滞计算观测的公开日期，并说明时滞的依据。
+# - 用向后查找的历史时点连接重建每日面板，使每个日期只包含当时已公布的信息，并量化原面板提前使用了多少天的信息。
+# - 构建变化量、z 分数和状态分类等平稳化特征，让窗口长度按其名称所指的时间网格计数。
+# - 比较同一序列初次发布值与修订后数值，并说明差异对回测的影响。
+# - 将宏观面板连接到价格序列，同时保留真实交易日历，避免凭空产生交易日。
 #
-# - **Upstream**: [`06_fred_macro_eda`](06_fred_macro_eda.ipynb), `data/macro/download.py`
-# - **Downstream**: `08_financial_features/04_fundamentals_macro_calendar.py` (macro regime features)
-# - **Related**: [`09_onchain_fundamentals`](09_onchain_fundamentals.ipynb) (crypto fundamentals)
+# <a id="prerequisites"></a>
+#
+# ## 先修知识
+#
+# - 了解随书面板的内容，见 [`06_fred_macro_eda`](06_fred_macro_eda.ipynb)。
+# - 面板本身见 `python data/macro/download.py`，第 6 部分所用的首次发布版本面板见 `python data/macro/download_alfred.py`。
+#
+# <a id="cross-references"></a>
+#
+# ## 相关资料
+#
+# - **上游来源**：[`06_fred_macro_eda`](06_fred_macro_eda.ipynb)、`data/macro/download.py`
+# - **后续示例**：`08_financial_features/04_fundamentals_macro_calendar.py`（宏观状态特征）
+# - **相关示例**：[`09_onchain_fundamentals`](09_onchain_fundamentals.ipynb)（加密资产基本面）
 
 # %%
+# 中文说明
+# 宏观数据对齐：为日频交易模型按历史信息时点整合多频率宏观数据。
 """Macro Data Alignment - align multi-frequency macro data for daily trading models with PIT correctness."""
 
 import plotly.express as px
@@ -75,62 +71,46 @@ from plotly.subplots import make_subplots
 from data import load_etfs, load_macro, load_macro_metadata
 from data.macro.loader import load_macro_initial_release
 
-# Importing utils.style registers and activates the ML4T Plotly template
-# (palette, fonts, backgrounds) as the repo-wide default.
+# 导入 utils.style 后，在整个仓库中注册并默认启用 ML4T 的 Plotly 模板，包括配色、字体和背景。
 from utils.style import COLORS, show_plotly_with_alt
 
 # %% [markdown]
-# Two settings decide what the notebook shows rather than how it computes. The charts open in
-# 2020 so the COVID shock and the tightening cycle are both in frame, and the price join at the
-# end uses the most liquid US equity ETF as the thing a macro feature would be attached to.
+# 两个参数决定展示的内容，不影响计算方法。图表从 2020 年开始，能同时涵盖疫情冲击与紧缩周期。最后的价格连接选用流动性最强的美国股票 ETF，演示将宏观特征附到交易资产上的做法。
 
 # %% tags=["parameters"]
-VIZ_START = "2020-01-01"  # left edge of every windowed chart
-PRICE_SYMBOL = "SPY"  # the price series the macro features are joined onto in Part 7
+VIZ_START = "2020-01-01"  # 各幅窗口图的起始日期
+PRICE_SYMBOL = "SPY"  # 第 7 部分将宏观特征连接到的价格序列
 
 # %% [markdown]
-# ## 1. Two dates, and why only one of them is usable
+# <a id="1-two-dates-and-why-only-one-of-them-is-usable"></a>
 #
-# Every macro observation carries a **reference period**, the stretch of time it measures, and a
-# **release date**, the day the statistical agency published it. FRED stamps an observation with
-# the first day of its reference period, which is convenient for lining series up and is not a
-# date on which anyone knew the value.
+# ## 1. 两个日期，哪一个可以用于回测？
 #
-# The gap between them is the **release lag**, and it has two parts: the period has to finish,
-# and then the agency needs time to collect and publish. Both parts have to be paid.
+# 每项宏观观测都对应一个**参考期**，即它衡量的那段时间，还对应一个**发布日期**，即统计机构向公众披露的那天。FRED 常用参考期第一天给观测标记日期，便于对齐序列，但那一天还没人知道该数值。
+#
+# 两个日期之差是**发布时滞**。首先要等参考期本身结束，其次要等机构收集并公布数据。两段时间都必须计入。
 
 # %% [markdown]
-# The lags below are counted in calendar days from the **end** of the reference period, which is
-# how each agency states its own schedule. The length of the period is added separately, in the
-# next section, from the series' release frequency. Writing the lag this way rather than as a
-# distance from the stamp is what keeps a monthly series from appearing four weeks early: the
-# Bureau of Labor Statistics publishes the employment report for a month on the first Friday of
-# the month after, which is at most seven days past the period end and about thirty-six days past
-# the stamp FRED puts on it.
+# 下列滞后按从参考期**期末**起算的自然日数表示，这与各机构表述发布时间的口径相同。下一节会依发布频率另加参考期长度。把两部分分开，才能避免月度序列提前约四周出现。例如劳工统计局在次月第一个星期五公布上月就业报告，距上月末至多七天，距 FRED 标出的上月初却约有三十六天。
 #
-# **These are schedule bounds, not recorded release dates.** A release schedule that says "the
-# first Friday" or "around the middle of the month" gives a range, so each lag below is set at
-# the late end of its range: the panel is then a few days conservative rather than occasionally
-# a day early, and a day early is the failure that matters. What removes the approximation
-# entirely is the vintage date attached to each observation in an archive, which is what Part 6
-# uses; this panel does not carry one.
+# **这些数值是发布日程的边界，并非逐次记录的实际发布日期。**「第一个星期五」「大约月中」规定的是一个范围，所以下面的时滞都取该范围偏晚的一端。宁可在面板中保守几天，也应避免偶尔提前一天，后者才会造成前视偏差。若要彻底消除近似误差，需使用历史档案为每项观测记录的版本日期，第 6 部分便采用它。本面板本身不带此项。
 
 # %%
 RELEASE_LAGS = {
-    "icsa": 5,  # weekly claims: Thursday, for the week ending the previous Saturday. Exact.
-    "walcl": 2,  # Fed H.4.1: Thursday afternoon, for the Wednesday balance sheet
-    "unrate": 7,  # employment situation: the first Friday after the month, so 1 to 7 days
+    "icsa": 5,  # 每周初请失业金人数：周四公布截至前一个周六的一周数据，时滞固定。
+    "walcl": 2,  # 美联储 H.4.1：周四下午公布周三的资产负债表
+    "unrate": 7,  # 就业形势报告：次月首个周五，即月末后 1 至 7 天
     "payems": 7,
     "civpart": 7,
-    "cpiaucsl": 18,  # CPI: between the 10th and the 15th of the following month
+    "cpiaucsl": 18,  # CPI：次月 10 至 15 日
     "cpilfesl": 18,
-    "indpro": 18,  # industrial production, G.17: around the 15th to 17th
-    "m2sl": 28,  # money stock, H.6: the fourth Tuesday
-    "pcepi": 31,  # personal income and outlays: near the end of the following month
-    "gdp": 31,  # GDP advance estimate: the last week of the month after the quarter
+    "indpro": 18,  # 工业产出 G.17：约在 15 至 17 日
+    "m2sl": 28,  # 货币存量 H.6：第四个星期二
+    "pcepi": 31,  # 个人收入与支出：约在次月末
+    "gdp": 31,  # GDP 预估值：季末后第一个月的最后一周
     "gdpc1": 31,
 }
-# Daily market series carry no lag: the value for a date is published that evening.
+# 日频市场序列按天计无需额外滞后，因为当日数值在当天傍晚公布。
 DAILY_SERIES = [
     "dff",
     "dgs1",
@@ -157,15 +137,17 @@ lag_table = (
 lag_table
 
 # %% [markdown]
-# ## 2. The panel as shipped
+# <a id="2-the-panel-as-shipped"></a>
 #
-# The daily panel is what Part 3 corrects, so it is worth seeing its shape and its stamping
-# convention once more before it is changed. A monthly series changes value on the first day of
-# each month, which is the stamping convention stated above rather than a property of the data.
+# ## 2. 随书提供的原面板
+#
+# 第 3 部分将校正这个每日面板，动手前再看一下表的结构与日期标记惯例。月度序列每月第一天就显示新值，这是上述标记习惯造成的，并非数据本身在当日已知。
 
 # %%
 macro = load_macro().sort("timestamp")
+# 显示文字：行数：`{len(macro):,}`　序列数：`{len(macro.columns) - 1}`
 print(f"Rows: {len(macro):,}   Series: {len(macro.columns) - 1}")
+# 显示文字：覆盖期：`{macro['timestamp'].min()}` 至 `{macro['timestamp'].max()}`
 print(f"Span: {macro['timestamp'].min()} to {macro['timestamp'].max()}")
 
 first_changes = (
@@ -175,63 +157,54 @@ first_changes = (
     .select("timestamp", "cpiaucsl")
     .head(4)
 )
+# 显示文字：2024 年 CPI 出现新数值的日期：
 print("The dates CPI takes a new value in 2024:")
 first_changes
 
 # %% [markdown]
-# ## 3. Re-dating an observation to the day it was published
+# <a id="3-re-dating-an-observation-to-the-day-it-was-published"></a>
 #
-# The correction has three steps, and none of them needs anything the panel does not already
-# carry. Take the reference period each observation belongs to; add the length of that period to
-# reach its end; add the release lag to reach the day it was published. Then a date in the daily
-# panel may carry an observation only if that publication date has already passed.
+# ## 3. 将观测重新标到实际发布的日期
 #
-# The last step is a **backward as-of join**: for each row of the daily grid, take the most
-# recent observation whose publication date is on or before it. `join_asof` does exactly this
-# and does it in one pass, which matters here only for clarity - the alternative is a nested
-# loop that is easy to get subtly wrong at period boundaries.
+# 校正分三步，所需信息都可从现有面板及前述日程取得。先找出观测所属参考期，加上期间长度到达期末，再加发布时滞到达公布日。随后每日面板上的某日只有在该观测已公布时才可载入此值。
+#
+# 最后一步是**向后查找的历史时点连接**：对每日网格中的每一行，选取发布日期不晚于当日的最近一次观测。`join_asof` 一次遍历即可完成。这里更重要的是语义清楚，自己写嵌套循环很容易在报告期边界处留下细微错误。
 
 
 # %% [markdown]
-# Recovering the observations means finding the dates the forward fill starts carrying each new
-# value, and the two frequencies need different routes.
+# 要从面板复原原始观测，需要找出向前填充何时开始携带一次新发布的数值。不同频率的处理方法不同。
 #
-# A monthly or quarterly series is stamped on the first day of its period, so grouping the panel
-# by month or quarter and taking the first row recovers every release, including one that repeats
-# the previous reading.
+# 月度、季度序列标在期间第一天，因此按月或季分组再取首行，可以找回每次发布，即使其数值碰巧与前一期相同。
 #
-# A weekly series is stamped on the weekday the agency chose - Saturday for jobless claims,
-# Wednesday for the Fed balance sheet - and no calendar library picks that boundary. What
-# identifies it is the data: the weekday on which the column changes most often is the weekday it
-# is stamped on. Selecting every panel row falling on that weekday then gives one row per week,
-# repeats included, which matters because the four-week average later in this notebook is an
-# average of four weeks and not of four distinct readings.
+# 周度序列标在机构选定的星期几，例如初请失业金人数标周六，美联储资产负债表标周三。日历库不知道该选哪天，要从数据中判断：一列最常在哪个星期几改变，那就是其标记日。选取每周的所有该日记录，就能每周保留一行，包括数值重复的周。这一点很重要，因为后面要算四周平均，是四个星期的平均，而非四个不同数值的平均。
 
 
 # %%
 def stamp_weekday(values: pl.Series, dates: pl.Series) -> int:
+    # 中文说明
+    # 周度序列的标记日是该数值最常发生变化的星期几。
     """The weekday a weekly series is stamped on: the one its value changes on most often."""
     changed = dates.filter(values.ne_missing(values.shift(1)))
     return int(changed.dt.weekday().mode().item())
 
 
 def published_observations(panel: pl.DataFrame, series: str, frequency: str, lag: int):
+    # 中文说明
+    # 为 `series` 每次发布生成一行，记录参考期及对应的发布日期。
     """One row per release of `series`: its reference period, and the date it was published."""
     rows = panel.select(
         pl.col("timestamp").alias("stamped_on"), pl.col(series).alias("value")
     ).drop_nulls()
     period_length = {"monthly": "1mo", "quarterly": "1q"}.get(frequency)
     if period_length is None:
-        # Weekly: every row on the stamping weekday, so a week repeating the previous reading is
-        # still an observation. The stamp already closes the week it covers.
+        # 周频：每逢标记日都取一行，即使与上周读数相同仍是本周的观测。日期标签已是该周的截止日。
         weekday = stamp_weekday(rows["value"], rows["stamped_on"])
         return (
             rows.filter(pl.col("stamped_on").dt.weekday() == weekday)
             .with_columns(period_end=pl.col("stamped_on"))
             .with_columns(published_on=pl.col("period_end").dt.offset_by(f"{lag}d"))
         )
-    # Monthly or quarterly: stamped on the first day of the period, which runs to the day before
-    # the next one begins.
+    # 月频或季频：日期标为本期第一天，本期于下期开始前一天结束。
     return (
         rows.group_by(pl.col("stamped_on").dt.truncate(period_length).alias("period"))
         .agg(pl.col("stamped_on").min(), pl.col("value").first())
@@ -245,22 +218,20 @@ def published_observations(panel: pl.DataFrame, series: str, frequency: str, lag
 
 
 # %% [markdown]
-# Applied to CPI, the three columns say the whole thing: the value stamped at the start of a
-# month describes that month, is complete at its end, and reaches the public around the middle
-# of the month after.
+# 将此法用于 CPI，三列就能说清全部时间关系：月初标记的数值衡量整个月，到月底才完整，并在次月中旬左右公开。
 
 # %%
 cpi_releases = published_observations(macro, "cpiaucsl", "monthly", RELEASE_LAGS["cpiaucsl"])
 cpi_releases.filter(pl.col("stamped_on").dt.year() == 2024).head(4)
 
 # %% [markdown]
-# The as-of join then rebuilds the daily column. Every series that is published on a lag is
-# rebuilt this way; the daily market series are carried through unchanged, because for them the
-# reference period and the publication date are the same day.
+# 随后按历史时点连接，重建每日列。凡存在发布时滞的序列都如此处理，日频市场序列则直接沿用，因为它们的参考日与发布日期是同一天。
 
 
 # %%
 def point_in_time_panel(panel: pl.DataFrame, metadata: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 重建 `panel`，使每个日期仅带有截至当日已公布的观测。
     """Rebuild `panel` so each date carries only what had been published by that date."""
     frequency_of = dict(zip(metadata["series"], metadata["native_frequency"], strict=True))
     result = panel.select("timestamp", *DAILY_SERIES)
@@ -279,15 +250,16 @@ def point_in_time_panel(panel: pl.DataFrame, metadata: pl.DataFrame) -> pl.DataF
 
 
 pit = point_in_time_panel(macro, meta)
+# 显示文字：按历史时点重建的面板：`{pit.shape[0]:,}` 行 × `{pit.shape[1]}` 列
 print(f"Point-in-time panel: {pit.shape[0]:,} rows x {pit.shape[1]} columns")
 pit.select("timestamp", "cpiaucsl", "unrate", "gdp").tail(5)
 
 # %% [markdown]
-# ### How much look-ahead the shipped panel carried
+# <a id="how-much-look-ahead-the-shipped-panel-carried"></a>
 #
-# The two panels can be compared directly: on any date, how old is the newest observation each
-# of them offers? The naive panel offers the observation stamped at the start of the current
-# period; the point-in-time panel offers the newest one that had actually been published.
+# ### 随书面板究竟提前用了多少信息？
+#
+# 可以直接比较两个面板在同一天提供的最新观测分别有多旧。原面板给出标在当前参考期首日的观测，历史时点面板只给出实际已公布的最新观测。
 
 # %%
 comparison = (
@@ -296,6 +268,7 @@ comparison = (
     .drop_nulls()
     .with_columns(same=pl.col("as_shipped") == pl.col("as_published"))
 )
+# 显示文字：两个面板的 CPI 水平相同的日期数：`{comparison['same'].mean():.1%}`
 print(f"Dates where the two panels agree on the CPI level: {comparison['same'].mean():.1%}")
 
 lead = (
@@ -313,15 +286,14 @@ fig = px.line(
     labels={"timestamp": "Date", "cpi": "CPI index level", "panel": ""},
 )
 fig.update_layout(height=420, legend=dict(orientation="h", y=1.02, yanchor="bottom"))
+# 显示文字：两条阶梯线展示 2020 年以来的 CPI 指数水平，一条取自随书面板，一条重新标到公布日。两者形状相同，但按公布日绘制的线每次约晚七周才迈上新台阶。
 show_plotly_with_alt(
     fig,
     "Two staircase lines of the CPI index level from 2020, one from the panel as shipped and one re-dated to publication. They have the same shape and the published line steps up about seven weeks later at every step.",
 )
 
 # %% [markdown]
-# The two lines are the same staircase offset horizontally, and the offset is the whole point.
-# Everything a model reads off the earlier line, it reads before the number existed. The offset
-# is largest for GDP, whose reference period is a quarter, and smallest for weekly claims.
+# 两条线是水平错开的同一条阶梯，错开的这段正是问题所在。模型从较早那条线读取任何数字，都会早于其公开时间。GDP 的参考期为一季度，偏移最大；每周初请失业金人数的偏移则最小。
 
 # %%
 staleness = []
@@ -340,22 +312,19 @@ for series, lag in RELEASE_LAGS.items():
 pl.DataFrame(staleness).sort("median_days_stamp_to_publication", descending=True)
 
 # %% [markdown]
-# ## 4. Features, with windows counted on the grid they name
+# <a id="4-features-with-windows-counted-on-the-grid-they-name"></a>
 #
-# A raw macro level trends and a model fitted on it will fit the trend. The usual corrections
-# are a change over a window, a z-score against a rolling window, and a threshold classification
-# into regimes.
+# ## 4. 构建特征，按窗口所指的网格计数
 #
-# The one thing to be careful about is what a window means here. This panel has a row per
-# **calendar** day, so a window of 252 rows is 252 calendar days, which is eight months and not
-# the trading year the number is normally shorthand for. Every window below is therefore named
-# and counted in calendar days: 365 for a year, 90 for a quarter, 30 for a month.
+# 原始宏观水平值常有趋势，直接拟合会使模型学到趋势本身。常见处理包括计算一段窗口内的变化、相对于滚动窗口的 z 分数，以及按阈值划分经济状态。
+#
+# 先明确窗口的时间含义。本面板一行代表一个**自然**日，所以 252 行是 252 个自然日，即约八个月，而非这个数字通常代指的一个交易年。因此下文按自然日命名和计算所有窗口：一年 365 天，一季 90 天，一月 30 天。
 
 # %%
 CALENDAR_YEAR, CALENDAR_QUARTER, CALENDAR_MONTH = 365, 90, 30
 
 features = pit.with_columns(
-    # Yield curve: level, momentum over a quarter, and position within its own year.
+    # 收益率曲线：当前水平、季度动量、在过去一年取值中的相对位置。
     yield_curve_change_90d=pl.col("t10y2y") - pl.col("t10y2y").shift(CALENDAR_QUARTER),
     yield_curve_zscore_365d=(pl.col("t10y2y") - pl.col("t10y2y").rolling_mean(CALENDAR_YEAR))
     / pl.col("t10y2y").rolling_std(CALENDAR_YEAR),
@@ -367,7 +336,7 @@ features = pit.with_columns(
     .then(pl.lit("normal"))
     .otherwise(pl.lit("steep"))
     .alias("yield_curve_regime"),
-    # Volatility: a shorter memory, because the VIX mean-reverts in weeks rather than years.
+    # 波动率：采用更短的回看期，因为 VIX 往往在数周内均值回归，无须以年计。
     vix_change_30d=pl.col("vixcls") - pl.col("vixcls").shift(CALENDAR_MONTH),
     vix_zscore_90d=(pl.col("vixcls") - pl.col("vixcls").rolling_mean(CALENDAR_QUARTER))
     / pl.col("vixcls").rolling_std(CALENDAR_QUARTER),
@@ -379,7 +348,7 @@ features = pit.with_columns(
     .then(pl.lit("unsettled"))
     .otherwise(pl.lit("frightened"))
     .alias("volatility_regime"),
-    # Labour market: the change over a year, which is what recession dating reads.
+    # 劳动力市场：取过去一年的变化，这也是判断衰退起止时参考的指标。
     unemployment_change_365d=pl.col("unrate") - pl.col("unrate").shift(CALENDAR_YEAR),
     labor_market_regime=pl.when(pl.col("unrate") < 4.0)
     .then(pl.lit("tight"))
@@ -387,7 +356,7 @@ features = pit.with_columns(
     .then(pl.lit("normal"))
     .otherwise(pl.lit("slack"))
     .alias("labor_market_regime"),
-    # Inflation: a year-over-year rate off an index level, on a calendar-day grid.
+    # 通胀：在自然日网格上由指数水平计算同比增速。
     inflation_yoy=pl.col("cpiaucsl") / pl.col("cpiaucsl").shift(CALENDAR_YEAR) - 1,
 )
 features.select(
@@ -399,14 +368,11 @@ features.select(
 ).tail(5)
 
 # %% [markdown]
-# ### The four-week claims average, computed on weekly observations
+# <a id="the-four-week-claims-average-computed-on-weekly-observations"></a>
 #
-# The Department of Labor reports a four-week moving average of initial claims alongside the
-# weekly number, because the weekly series is noisy. The average is over four weekly
-# observations, so it is computed on the weekly observations and then joined back onto the daily
-# grid. A rolling mean taken over the forward-filled daily panel is a different statistic: it
-# averages carried-forward days, which weights each week by how many days of the window it
-# happened to occupy.
+# ### 用周度观测计算四周平均初请人数
+#
+# 美国劳工部除公布每周初请失业金人数外，还报告四周移动平均，因为单周数据噪声较大。平均应直接取连续四条周度观测，再将结果连接回每日网格。对向前填充后的日面板取滚动平均，算出的是另一种统计量：它平均的是填充后的每一天，等于按每周在窗口里碰巧占了几天给予不同权重。
 
 # %%
 claims_releases = published_observations(
@@ -421,11 +387,11 @@ features = features.join_asof(
 features.select("timestamp", "icsa", "claims_4wk_average").tail(5)
 
 # %% [markdown]
-# ## 5. What the regimes look like
+# <a id="5-what-the-regimes-look-like"></a>
 #
-# Three of the four regime classifications are worth seeing against the series that produced
-# them, because a threshold that never fires and a threshold that fires constantly are both
-# useless and both invisible from the definition alone.
+# ## 5. 各类状态的实际分布
+#
+# 四种状态分类中的三种，可对照生成它们的原始序列查看。一个从不触发的阈值和一个始终触发的阈值都没有用，只看定义却发现不了。
 
 # %%
 viz = features.filter(pl.col("timestamp") >= pl.lit(VIZ_START).str.to_date()).to_pandas()
@@ -458,14 +424,19 @@ fig.add_trace(
     col=1,
 )
 fig.add_hline(y=20, line_dash="dash", line_color=COLORS["neutral"], row=3, col=1)
+# 显示文字：百分点
 fig.update_yaxes(title_text="Percentage points", row=1, col=1)
+# 显示文字：占劳动力人口的百分比
 fig.update_yaxes(title_text="% of labour force", row=2, col=1)
+# 显示文字：指数
 fig.update_yaxes(title_text="Index", row=3, col=1)
+# 显示文字：划分状态的三个原始序列
 fig.update_layout(
     height=700,
     title_text="The three series the regime classifications are cut from",
     showlegend=False,
 )
+# 显示文字：三幅图上下排列，共用从 2020 年开始的时间轴，依次为十年期减两年期国债利差（含零线）、按公布日排列的失业率，以及以二十为参考线的 VIX。
 show_plotly_with_alt(
     fig,
     "Three stacked panels sharing a time axis from 2020: the ten-year minus two-year Treasury spread with a zero line, the unemployment rate as published, and the VIX with a rule at twenty.",
@@ -484,6 +455,7 @@ shares = pl.concat(
         for column in regime_columns
     ]
 )
+# 显示文字：各种状态标签都曾出现，且没有一种覆盖整个窗口
 fig = px.bar(
     shares.to_pandas(),
     x="share",
@@ -494,23 +466,20 @@ fig = px.bar(
     labels={"share": "Share of days since the window opened", "classification": ""},
 )
 fig.update_layout(height=320, xaxis_tickformat=".0%")
+# 显示文字：每种状态分类绘一根水平堆叠柱，显示各标签占总天数的比例。每种分类都跨多个标签，没有任何一根柱完全由单一标签占满。
 show_plotly_with_alt(
     fig,
     "Horizontal stacked bars, one per regime classification, showing the share of days each regime label held. Every classification is split across several labels and none is filled by a single one.",
 )
 
 # %% [markdown]
-# ## 6. The second look-ahead: revisions
+# <a id="6-the-second-look-ahead-revisions"></a>
 #
-# Re-dating an observation to its publication date fixes *when* a value becomes visible. It does
-# nothing about *which* value. A statistical agency publishes an estimate and then revises it,
-# sometimes for years, and the number sitting in the database today is the revised one. A
-# backtest that reads today's database reads a number that did not exist on the date it trades.
+# ## 6. 第二种前视偏差：数据修订
 #
-# The archive that answers this is ALFRED, which keeps every vintage FRED has ever published.
-# `data/macro/download_alfred.py` materializes one slice of it: for each observation date, the
-# value as first released. Comparing that against the current panel measures the revisions
-# directly, on real data, rather than describing them.
+# 把观测移到发布日期，解决的是*何时*能看到数值，却没有解决能看到*哪个版本*。统计机构首先发布估计值，再进行修订，有时延续数年；今天数据库里保存的是修订值。用今天的数据库回测，就可能读取交易当日还不存在的数字。
+#
+# ALFRED 保存了 FRED 发布过的各个历史版本，可解答此问题。`data/macro/download_alfred.py` 生成其中一个切片：对于每个观测日期，保留初次发布值。将它与当前面板比较，就能直接在真实数据中测出修订幅度。
 
 # %%
 initial = load_macro_initial_release()
@@ -522,6 +491,10 @@ vintages = initial.select("timestamp", *revisable).join(
 
 
 def revision_episodes(frame: pl.DataFrame, column: str) -> pl.DataFrame:
+    # 中文说明
+    # 从两个向前填充的面板中提取 `column` 的各次独立修订，每次一行。
+    #
+    # 两个面板都会将数值延续到周末或假日，一次周五读数的修订因而可能表现为连续三个日期的数值不同。若相邻差异日期对应的是同一对数值，应合并为一次修订。
     """The distinct revisions of `column`, one row each, from two forward-filled panels.
 
     Both panels carry each value forward over weekends and holidays, so a single revised
@@ -540,8 +513,7 @@ def revision_episodes(frame: pl.DataFrame, column: str) -> pl.DataFrame:
     )
     if differing.is_empty():
         return differing.with_columns(episode=pl.lit(None, dtype=pl.Int64))
-    # A new episode starts where the dates are not consecutive, or where either side takes a
-    # new value: comparing only the difference merges runs that happen to differ by as much.
+    # 若日期不连续，或任一侧的数值改变，就开始新一段。仅比较差值会把两次碰巧差得一样多的修订合并。
     breaks = (
         ((pl.col("timestamp") - pl.col("timestamp").shift(1)).dt.total_days() > 1)
         | pl.col("first_published").ne_missing(pl.col("first_published").shift(1))
@@ -576,30 +548,22 @@ revision_summary = pl.DataFrame(
 revision_summary
 
 # %% [markdown]
-# These are daily market rates, the series least likely to be revised at all, and they are
-# revised: a handful of observations in each, by amounts that are small against the level and
-# large against a day's move. Series built from surveys move far more. Gross domestic product is
-# published as an advance estimate about four weeks after the quarter, revised twice within
-# three months, and revised again in each of the following years' annual updates.
+# 日频市场利率原本是最不可能被修订的序列，却仍可见两者各有少数观测被更改。改动与利率水平相比很小，与一天的波幅相比却不小。由调查编制的序列修订幅度更大。GDP 在季末约四周后公布预估值，三个月内再修订两次，随后几年每次年度更新还会修订。
 #
-# The consequence for a strategy is not that the numbers are slightly different. It is that a
-# rule with a threshold in it can fire on the revised series and not on the released one, and a
-# backtest reading the revised series will report a trade that could not have been taken. The
-# chart below shows where the two vintages of the ten-year yield actually part company.
+# 对策略而言，问题并非数字略有不同。带阈值的规则可能在修订序列上触发，却未在最初公布的序列上触发。此时回测报告的交易，在当时根本做不出来。下图指出十年期收益率两个版本实际出现分歧的位置。
 
 # %%
 gap = revision_episodes(vintages, "dgs10")
+# 显示文字：自档案开始以来，10 年期收益率修订次数：`{len(gap)}`
 print(f"Times the 10-year yield has been revised since the archive begins: {len(gap)}")
 gap
 
 # %% [markdown]
-# ## 7. Joining macro onto prices
+# <a id="7-joining-macro-onto-prices"></a>
 #
-# The join direction is the last place this can go wrong. Prices exist on trading days and the
-# macro panel exists on every calendar day, so joining the price series onto the macro panel
-# would invent a row for every weekend and holiday, each with a null price that a later
-# forward-fill would quietly fill. Prices go on the left; the macro columns are attached to the
-# days on which trading actually happened.
+# ## 7. 将宏观数据连接到价格
+#
+# 最后一个容易出错之处是连接方向。价格仅存在于交易日，宏观面板则每天都有记录。若把价格连接到宏观面板，周末和假日都会出现空价格行，后面的向前填充还可能悄然填入价格。应将价格表置于左侧，只为实际发生交易的日期附上宏观列。
 
 # %%
 prices = (
@@ -610,32 +574,24 @@ prices = (
 )
 combined = prices.join(features, on="timestamp", how="left")
 
+# 显示文字：交易日数：`{len(prices):,}`
 print(f"Trading days: {len(prices):,}")
+# 显示文字：连接后的行数：`{len(combined):,}`
 print(f"Rows after the join: {len(combined):,}")
+# 显示文字：未连接到宏观数据的行数：`{combined['yield_curve_regime'].is_null().sum()}`
 print(f"Rows with no macro attached: {combined['yield_curve_regime'].is_null().sum()}")
 combined.select(
     "timestamp", "close", "daily_return", "yield_curve_regime", "volatility_regime"
 ).tail(5)
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. A macro observation is stamped with the period it measures, not the day it was published.
-#    The distance between the two is the length of the period plus the agency's release lag, and
-#    both parts have to be subtracted before a backtest may read the value.
-# 2. A backward as-of join on the publication date is the operation that enforces it: for each
-#    date, the most recent observation that had already been released. It is one call, and the
-#    hand-rolled alternatives get period boundaries wrong.
-# 3. A window is counted in rows, so its meaning depends on the grid. On a calendar-day panel,
-#    252 rows is eight months rather than a trading year. Name the window for the grid it runs
-#    on, or move to the grid the name assumes.
-# 4. A statistic whose inputs were carried forward is not the statistic its name claims. A
-#    four-week average of a weekly series is computed on the weekly observations; a rolling mean
-#    over the forward-filled daily panel weights each week by how many days it happened to
-#    cover.
-# 5. Publication date and vintage are two separate corrections, and doing the first does not do
-#    the second. Even daily market rates are revised after the fact, and any rule with a
-#    threshold in it can fire on the revised series and not on the released one.
-# 6. Put the price series on the left of the join and attach the macro columns to it. The macro
-#    panel has a row for every calendar day, so a join with the macro panel on the left produces
-#    weekend and holiday rows that were never trading days.
+# ## 要点回顾
+#
+# 1. 宏观观测的日期标签代表衡量期间，发布日期另有其日。二者的距离包含参考期全长和机构发布时滞两部分。决定回测在某日能读取哪一期时，必须将这两部分滞后都计入。
+# 2. 按发布日期向后查找的历史时点连接可以落实这一约束：对每个日期选取截至当日已公布的最新观测。一次调用即可，手写替代方案容易误判期界。
+# 3. 窗口以行计数，实际含义取决于网格。自然日面板中的 252 行约为八个月，不能当成一个交易年。应按当前网格命名窗口，或将数据移到名称所指的网格。
+# 4. 若输入已向前填充，用它计算的统计量可能与名称不符。周度序列的四周平均须用四个周度观测；在填充后的日频面板上滚动求均值，会按每周实际占用的天数加权。
+# 5. 发布日期与数据版本需要分别校正，做完前者并不意味着后者也正确。即使日频市场利率也可能事后修订，任何带阈值的规则都可能只在修订版触发。
+# 6. 将价格序列放在连接左边，再将宏观列附上去。若以每日都有一行的宏观面板为左表，就会多出周末和假日，而那些天并未交易。

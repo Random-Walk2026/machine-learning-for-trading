@@ -14,122 +14,122 @@
 # ---
 
 # %% [markdown]
-# # Chen-Pelger-Zhu Academic Asset Pricing Dataset
+# <a id="chen-pelger-zhu-academic-asset-pricing-dataset"></a>
 #
-# **Chapter 4: Fundamental and Alternative Data**
-# **Docker image**: `ml4t`
-# **Section Reference**: Section 4.1 (The Point-in-Time Pipeline)
+# # Chen–Pelger–Zhu 学术资产定价数据集
 #
-# ## Purpose
+# **第 4 章：基本面数据与另类数据**
+# **Docker 镜像**：`ml4t`
+# **对应小节**：第 4.1 节（按历史时点取数的流水线）
 #
-# Research on machine learning for asset pricing is hard to reproduce because the underlying
-# firm data usually sits behind a WRDS subscription. Chen, Pelger and Zhu (2021) removed that
-# barrier by publishing the panel they used: fifty years of monthly US equity observations,
-# each carrying 46 firm characteristics and the return earned over the following month, with
-# company names and CRSP identifiers stripped out. This notebook reads that panel, shows what
-# is in it, and measures how strongly each characteristic lines up with next-month returns.
+# <a id="purpose"></a>
 #
-# It is the reference dataset for the `us_firm_characteristics` case study, so the shape,
-# the split boundaries and the normalization conventions established here are the ones every
-# model in that case study inherits.
+# ## 目的
 #
-# ## Learning Objectives
+# 用机器学习进行资产定价的研究往往难以复现，因为底层公司数据通常需要订阅 WRDS 才能获取。Chen、Pelger 和 Zhu（2021）公开了研究面板，消除了这一障碍。面板含五十年美国股票的月度观测，每条记录有 46 项公司特征和随后一个月的收益率，公司名称和 CRSP 标识符均已移除。本笔记本读取并介绍这个面板，测量各项特征与下个月收益率的关联强度。
 #
-# After completing this notebook, you will be able to:
+# 这是 `us_firm_characteristics` 案例研究的基准数据集。该案例的所有模型都会沿用这里确定的数据结构、样本划分边界和标准化规则。
 #
-# - Load the published panel and report how many stocks it covers in each month of its history.
-# - Read the 46 characteristics as eight economic groups, and say which quantity each group measures.
-# - Confirm that a cross-sectional rank normalization has been applied, by checking the range
-#   each characteristic occupies.
-# - Measure the information coefficient - the rank correlation between a characteristic and the
-#   return that follows it - one month at a time, and average it over the training period.
-# - Correct the significance test on that average for the serial correlation between adjacent
-#   months, and say how far the correction moves it.
-# - State what the anonymous identifiers in this panel allow and what they rule out.
+# <a id="learning-objectives"></a>
 #
-# ## Cross-References
+# ## 学习目标
 #
-# - **Downstream**: Ch11 `case_studies/us_firm_characteristics/05_linear.py`, Ch12 `06_gbm.py`
-# - **Related**: Ch14 `case_studies/us_firm_characteristics/08_latent_factors.py`
-# - **Synthesis**: `case_studies/us_firm_characteristics/10_model_analysis.py`
+# 完成本笔记本后，你将能够：
 #
-# ## Prerequisites
+# - 加载公开的面板，报告历史上每个月覆盖的股票数量。
+# - 从八个经济类别理解 46 项特征，并说明每一类度量的经济量。
+# - 通过检查各特征的取值范围，验证数据已经过横截面秩标准化。
+# - 逐月计算信息系数，即某项特征与随后一期收益率的秩相关系数，再求整个训练期的均值。
+# - 针对相邻月份间的序列相关，对上述均值的显著性检验进行校正，并说明校正幅度。
+# - 说明面板内匿名标识符能支持哪些研究，又排除了哪些用法。
 #
-# Download the dataset before running this notebook:
+# <a id="cross-references"></a>
+#
+# ## 相关内容
+#
+# - **下游应用**：第 11 章 `case_studies/us_firm_characteristics/05_linear.py`，第 12 章 `06_gbm.py`
+# - **相关章节**：第 14 章 `case_studies/us_firm_characteristics/08_latent_factors.py`
+# - **综合分析**：`case_studies/us_firm_characteristics/10_model_analysis.py`
+#
+# <a id="prerequisites"></a>
+#
+# ## 先修知识
+#
+# 运行本笔记本前请下载数据集：
 # ```bash
 # python data/equities/firm_characteristics/download.py
 # ```
 #
-# ## Data Source
+# <a id="data-source"></a>
 #
-# | Attribute | Value |
+# ## 数据来源
+#
+# | 项目 | 内容 |
 # |-----------|-------|
-# | **Paper** | "Deep Learning in Asset Pricing" (Chen, Pelger, Zhu, 2021) |
-# | **Repository** | https://github.com/jasonzy121/Deep_Learning_Asset_Pricing |
-# | **Features** | 46 firm characteristics, rank-normalized each month |
-# | **Returns** | Next-month excess returns, left in their original scale |
-# | **Period** | January 1967 to December 2016 |
-# | **Identifiers** | Anonymous array positions; each split uses its own numbering |
+# | **论文** | 《资产定价中的深度学习》（“Deep Learning in Asset Pricing”，Chen、Pelger、Zhu，2021） |
+# | **仓库** | https://github.com/jasonzy121/Deep_Learning_Asset_Pricing |
+# | **特征** | 46 项公司特征，每月按横截面秩标准化 |
+# | **收益率** | 下个月的超额收益率，保留原始尺度 |
+# | **时期** | 1967 年 1 月至 2016 年 12 月 |
+# | **标识符** | 数组中的匿名位置，各样本划分独立编号 |
 #
-# ## Data Construction (from paper Section III.A)
+# <a id="data-construction-from-paper-section-iiia"></a>
 #
-# ### Stock Universe
-# - Source: All securities on CRSP
-# - Only stocks with all 46 characteristics available are included
-# - That requirement removes predominantly small-cap stocks with missing data
-# - The released panel covers roughly two thousand stocks in a typical month
+# ## 数据是如何构造的（依据论文第 III.A 节）
 #
-# ### 46 Firm Characteristics
-# Characteristics are sourced from:
-# 1. Kenneth French Data Library
-# 2. Freyberger, Neuhierl, and Weber (2020)
+# <a id="stock-universe"></a>
 #
-# **Categories** (cf. Table A.II in paper; this notebook groups them as):
-# - **Valuation**: BEME, E2P, S2P, CF2P, D2P, A2ME, Q
-# - **Profitability**: ROA, ROE, PROF, OP, PM, PCM, NI, RNA
-# - **Investment**: Investment, NOA, OA, AC, AT, D2A
-# - **Momentum / past returns**: r2_1, r12_2, r12_7, r36_13, ST_REV, LT_Rev, Rel2High
-# - **Risk**: Beta, MktBeta, IdioVol, Variance, Resid_Var
-# - **Liquidity / Size**: LME, LTurnover, Spread, SUV
-# - **Leverage**: Lev, OL, FC2Y, C, CF, DPI2A
-# - **Other**: ATO, CTO, SGA2S
+# ### 股票池
+# - 来源：CRSP 中的全部证券。
+# - 只纳入 46 项特征全部可用的股票。
+# - 因缺失数据而被这项要求排除的，主要是小市值股票。
+# - 在典型月份，发布的面板覆盖约两千只股票。
 #
-# **Construction**:
-# - Yearly variables: Updated end of June (Fama-French convention)
-# - Monthly variables: Updated end of month for use in next month
-# - All from CRSP/Compustat accounting data or CRSP past returns
+# <a id="46-firm-characteristics"></a>
 #
-# ### Macroeconomic companion series
-# The paper pairs the firm panel with 178 macroeconomic time series: 124 from the FRED-MD
-# database (McCracken and Ng, 2016), 46 cross-sectional medians of the firm characteristics
-# themselves, and 8 equity-premium predictors from Welch and Goyal (2007). Conditional models
-# such as the stochastic discount factor GAN of Chapter 14 use them as state variables. They
-# are distributed separately from the firm panel; assemble them from the paper repository and
-# join on `timestamp`.
+# ### 46 项公司特征
+# 特征来源如下：
+# 1. Kenneth French 数据图书馆
+# 2. Freyberger、Neuhierl 和 Weber（2020）
 #
-# ### Cross-Sectional Rank Normalization
-# Following Kelly, Pruitt, Su (2019) and Kozak, Nagel, Santosh (2020), each characteristic is
-# ranked across all stocks within a month and the ranks are mapped onto the interval
-# $\left[-\frac{1}{2}, +\frac{1}{2}\right]$. Two consequences matter for everything below.
-# Every characteristic then occupies the same range whatever its raw units were, so a
-# price-to-book ratio and a turnover rate enter a model on equal footing. And because the
-# ranking keeps only the ordering, an extreme raw value becomes an extreme rank rather than an
-# extreme number, which bounds the influence any one stock can have on a fitted coefficient.
+# **类别**（参见论文表 A.II；本笔记本采用以下分组）：
+# - **估值**：BEME、E2P、S2P、CF2P、D2P、A2ME、Q
+# - **盈利能力**：ROA、ROE、PROF、OP、PM、PCM、NI、RNA
+# - **投资**：Investment、NOA、OA、AC、AT、D2A
+# - **动量／历史收益**：r2_1、r12_2、r12_7、r36_13、ST_REV、LT_Rev、Rel2High
+# - **风险**：Beta、MktBeta、IdioVol、Variance、Resid_Var
+# - **流动性／规模**：LME、LTurnover、Spread、SUV
+# - **杠杆**：Lev、OL、FC2Y、C、CF、DPI2A
+# - **其他**：ATO、CTO、SGA2S
 #
-# ## Key Concepts
+# **构造规则**：
+# - 年度变量在六月底更新（Fama–French 惯例）。
+# - 月度变量在月底更新，供下个月使用。
+# - 数据全部来自 CRSP/Compustat 会计数据或 CRSP 历史收益率。
 #
-# - **Information coefficient (IC)**: the rank correlation, within one month's cross-section,
-#   between a characteristic and the return realized over the month that follows. It is the
-#   standard summary of how well a single signal orders stocks.
-# - **Excess return**: a return measured net of the risk-free rate. The `ret` column holds the
-#   excess return of the following month and is the quantity every model here predicts.
-# - **Anonymous identifier**: the `symbol` column holds a firm's position on the axis of the
-#   array the authors published, which stands in for the company whose name was removed. It
-#   links a firm's observations across months within one split, and no further.
+# <a id="macroeconomic-companion-series"></a>
+#
+# ### 配套宏观经济序列
+# 论文把公司面板与 178 条宏观时间序列配合使用：124 条来自 FRED-MD（McCracken 和 Ng，2016），46 条是各公司特征自身的横截面中位数，另外 8 条是 Welch 和 Goyal（2007）的股票溢价预测变量。第 14 章的随机贴现因子 GAN 等条件模型将它们用作状态变量。它们与公司面板分开发布；请从论文仓库整理后按 `timestamp` 连接。
+#
+# <a id="cross-sectional-rank-normalization"></a>
+#
+# ### 横截面秩标准化
+# 依照 Kelly、Pruitt、Su（2019）和 Kozak、Nagel、Santosh（2020），在每个月的所有股票中对每项特征排名，再把秩映射到区间 $\left[-\frac{1}{2}, +\frac{1}{2}\right]$。这带来两个重要结果。第一，无论原来用什么单位，每个特征现在占据相同的取值范围，市净率和换手率等指标可以在相同尺度上进入模型。第二，排名只保留先后次序，原始极端值变成极端名次，不再保留原来的极端数值，从而限制任何一只股票对拟合系数的影响。
+#
+# <a id="key-concepts"></a>
+#
+# ## 关键概念
+#
+# - **信息系数（IC）**：在一个月的股票横截面中，特征与随后一个月实际收益率之间的秩相关。它是衡量单个信号能否正确排列股票的常用指标。
+# - **超额收益率**：扣除无风险利率后的收益率。`ret` 列保存的是随后一个月的超额收益率，也是这里所有模型要预测的量。
+# - **匿名标识符**：`symbol` 列记录公司在作者发布的数组轴上的位置，用其代替已删除名称的公司。它只能在同一个样本划分内跨月连接同一家公司。
 #
 # ---
 
 # %%
+# 中文说明
+# Chen–Pelger–Zhu 学术资产定价数据集：探索用于机器学习基准比较的匿名公司特征。
 """Chen-Pelger-Zhu Academic Asset Pricing Dataset - explore anonymized firm characteristics for ML benchmarking."""
 
 import numpy as np
@@ -142,18 +142,14 @@ from data import load_firm_characteristics
 from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, ml4t_diverging, show_plotly_with_alt
 
-# Importing utils.style registers and activates the ML4T Plotly template
-# (palette, gridlines, fonts) repo-wide; px/go figures below inherit its colorway.
+# 导入 utils.style 会在整个仓库注册并启用 ML4T 的 Plotly 模板（配色、网格线、字体）。下文的 px/go 图均继承其配色方案。
 
 # %% tags=["parameters"]
-# Production defaults - Papermill injects overrides for CI
+# 生产环境的默认值；在持续集成（CI）中由 Papermill 注入覆盖参数
 SEED = 42
-# The panel's label is the return of the single month that follows, so consecutive monthly
-# ICs are built from returns that do not overlap. The HAC lag selection below is told so.
+# 面板的标签只覆盖随后一个月的收益，所以相邻月份的 IC 使用的是互不重叠的收益区间。下面选择 HAC 滞后阶数时会明确这一点。
 LABEL_HORIZON_MONTHS = 1
-# Two characteristics are treated as redundant when the magnitude of their correlation
-# reaches this level; it is the threshold used to list pairs in Section 3, not a modelling
-# decision, and lowering it lengthens the list rather than changing any fitted result.
+# 当两项特征的相关系数绝对值达到这个水平时，将其列为冗余。这是第 3 节列出特征对的阈值，不是建模决策。降低阈值会让清单变长，不改变任何拟合结果。
 REDUNDANCY_THRESHOLD = 0.5
 
 # %%
@@ -162,11 +158,11 @@ set_global_seeds(SEED)
 # %% [markdown]
 # ---
 #
-# ## Section 1: What is in the panel
+# <a id="section-1-what-is-in-the-panel"></a>
 #
-# The published file holds one row per stock and month. Alongside the 46 characteristics it
-# carries `ret`, the excess return of the following month, `split`, the train/validation/test
-# label assigned by the authors, and `symbol`, the anonymous integer identifier.
+# ## 第 1 节：面板里有什么
+#
+# 公开文件中，每只股票在每个月占一行。除 46 项特征外，`ret` 是随后一个月的超额收益率，`split` 是作者分配的训练／验证／测试标签，`symbol` 是匿名整数标识符。
 
 # %%
 df = load_firm_characteristics(split="all")
@@ -176,13 +172,11 @@ feature_cols = [c for c in df.columns if c not in ID_COLS]
 
 print(f"Rows: {len(df):,}")
 print(f"Characteristics: {len(feature_cols)}")
+# 显示文字：不同的匿名标识符数量：`{df['symbol'].n_unique():,}`
 print(f"Distinct anonymous identifiers: {df['symbol'].n_unique():,}")
 
 # %% [markdown]
-# The authors split the history by date rather than at random, which is the only split that
-# respects the arrow of time: a model is fitted on the earliest years, tuned on the middle
-# ones, and judged on the most recent. The boundaries below are read from the file rather
-# than assumed, because every figure in this notebook marks them.
+# 作者按日期而非随机划分历史，只有这样才符合时间先后关系：用最早的年份拟合，在中间的年份调参，用最近的年份评估。下面直接从文件读取分界日期，不自行假定，因为笔记本中的每张图都标记了这些边界。
 
 # %%
 split_bounds = (
@@ -198,18 +192,13 @@ split_bounds = (
 split_bounds
 
 # %% [markdown]
-# ### What the identifier is, and how far it reaches
+# <a id="what-the-identifier-is-and-how-far-it-reaches"></a>
 #
-# The authors publish each split as its own array whose second axis runs over firms. A firm
-# keeps its position on that axis for the whole split, and that position is what
-# `download.py` writes as `symbol`. No mapping between the three arrays is published, so a
-# position in the training array and the same position in the test array are not known to be
-# the same company; the loader offsets the three numberings by a million each so that they
-# cannot be joined by accident.
+# ### 标识符表示什么，能追踪到哪里
 #
-# The useful half of that is measurable. If `symbol` were a row number rather than a firm, each
-# value would appear once. Counting the months each identifier appears in over the training
-# split shows what it actually is.
+# 作者将每个划分分别发布为一个数组，第二个轴按公司排列。公司在整个划分期间保持同一位置，`download.py` 将这个位置写成 `symbol`。三个数组之间没有公开的映射，因此训练数组和测试数组中的同一位置未必对应同一家公司。加载器将三套编号各错开一百万，以防误连。
+#
+# 标识符在划分内的用途可以验证。如果 `symbol` 是行号而非公司编号，每个值只应出现一次。数一数同一编号在训练期内跨越多少个月，就知道它实际代表什么。
 
 # %%
 months_per_symbol = (
@@ -217,20 +206,25 @@ months_per_symbol = (
 )
 n_train_months = df.filter(pl.col("split") == "train")["timestamp"].n_unique()
 
+# 显示文字：训练期月份数：`{n_train_months}`
 print(f"Months in the training split: {n_train_months}")
+# 显示文字：训练期标识符数：`{len(months_per_symbol):,}`
 print(f"Identifiers in the training split: {len(months_per_symbol):,}")
+# 显示文字：每个标识符出现月数的中位数：`{months_per_symbol['months'].median():.0f}`
 print(f"Median months per identifier: {months_per_symbol['months'].median():.0f}")
+# 显示文字：最长历史：`{months_per_symbol['months'].max()}` 个月
 print(f"Longest history: {months_per_symbol['months'].max()} months")
+# 显示文字：至少出现满一年（月度观测）的标识符占比：`{(months_per_symbol['months'] >= 12).mean():.1%}`
 print(
     f"Share appearing in at least a year of months: {(months_per_symbol['months'] >= 12).mean():.1%}"
 )
 
 # %% [markdown]
-# ### How wide is the cross-section?
+# <a id="how-wide-is-the-cross-section"></a>
 #
-# The number of stocks available in a given month decides how much a cross-sectional statistic
-# computed on that month can be trusted, and it moves a great deal over fifty years. The
-# vertical rules mark the two split boundaries read above.
+# ### 横截面有多宽？
+#
+# 某月有多少只股票可用，影响该月横截面统计量的可信度；五十年间这一数量变化很大。竖线标出上面读得的两处样本分界。
 
 # %%
 monthly_counts = df.group_by("timestamp").len().sort("timestamp")
@@ -257,6 +251,7 @@ for boundary, label in [(valid_start, "Validation"), (test_start, "Test")]:
         showarrow=False,
         font=dict(color=COLORS["neutral"]),
     )
+# 显示文字：折线图展示 1967 至 2016 年每月横截面的股票数，从约四百只上升，在 2000 年代中期接近峰值两千八百只，期末回落至约一千九百只。两条垂直虚线分别标记验证期与测试期的起点。
 show_plotly_with_alt(
     fig,
     "Line chart of the number of stocks in each monthly cross-section from 1967 to 2016, rising from about four hundred to a peak near two thousand eight hundred in the mid-2000s and easing to about nineteen hundred by the end. Two dashed vertical rules mark the validation and test split boundaries.",
@@ -265,14 +260,11 @@ show_plotly_with_alt(
 # %% [markdown]
 # ---
 #
-# ## Section 2: The characteristic taxonomy
+# <a id="section-2-the-characteristic-taxonomy"></a>
 #
-# The 46 columns are not 46 independent ideas. They fall into eight groups, each measuring one
-# economic quantity in several ways: how cheap a firm is relative to its accounting value, how
-# profitable it is, how fast it is growing its asset base, how its price has moved recently,
-# how volatile it is, how easily it trades, how much debt it carries, and how efficiently it
-# turns assets into sales. Grouping them is what makes the correlation structure in Section 3
-# and the information coefficients in Section 4 readable.
+# ## 第 2 节：特征分类
+#
+# 这 46 列并非 46 个独立的想法。它们分成八组，每组从不同角度测量同一种经济量：相对会计价值的便宜程度、盈利能力、资产基础增长速度、近期价格变化、波动大小、交易难易、债务多少，以及将资产转为销售额的效率。了解这些分组，才能读懂第 3 节的相关结构与第 4 节的信息系数。
 
 # %%
 CHARACTERISTIC_CATEGORIES = {
@@ -298,30 +290,26 @@ for category, features in CHARACTERISTIC_CATEGORIES.items():
     print(f"{category} ({len(features)}): {', '.join(features)}")
 
 # %% [markdown]
-# ### Checking that the ranks were applied
+# <a id="checking-that-the-ranks-were-applied"></a>
 #
-# The normalization described in the preamble makes a claim the data can be held to: every
-# characteristic, in every month, occupies the same bounded range. The check is the smallest
-# and largest value any of the 46 columns reaches anywhere in the panel. Reading it also
-# confirms that nothing is missing, which matters because the authors admitted only stocks
-# with a complete set of characteristics.
+# ### 检验数据是否已经过秩变换
+#
+# 前述标准化方法提出了一个可以核验的预期：每个月中每项特征都落入同一有界区间。检查整个面板 46 列各自达到的最小值和最大值，同时确认没有缺失。后者很重要，因为作者只纳入所有特征均完整的股票。
 
 # %%
 lowest = min(df.select(feature_cols).min().row(0))
 highest = max(df.select(feature_cols).max().row(0))
+# 显示文字：任一特征达到的最低值：`{lowest:.3f}`
 print(f"Lowest value reached by any characteristic: {lowest:.3f}")
+# 显示文字：任一特征达到的最高值：`{highest:.3f}`
 print(f"Highest value reached by any characteristic: {highest:.3f}")
+# 显示文字：已检查的特征数：`{len(feature_cols)}`
 print(f"Characteristics checked: {len(feature_cols)}")
+# 显示文字：这些特征中的缺失值数：`{df.select(feature_cols).null_count().to_numpy().sum()}`
 print(f"Missing values among them: {df.select(feature_cols).null_count().to_numpy().sum()}")
 
 # %% [markdown]
-# Staying inside the interval is not the same as filling it evenly. Wherever many stocks tie on
-# a characteristic, the ranking piles them at one value and leaves gaps elsewhere, and it is
-# then carrying less information than its range suggests. Ties depend on the raw variable, so
-# this has to be measured on each characteristic rather than argued from the procedure. Cutting
-# the interval into ten equal bins and comparing the fullest with the emptiest gives one number
-# per characteristic: at one they are equally full, and the further above one, the more the
-# values bunch.
+# 落在同一范围不代表均匀填满该范围。若大量股票的原始特征并列，秩值就会挤在一起，其他位置留下空档，实际信息量比取值范围看起来要少。并列取决于各原始变量，必须逐项测量，不能单凭变换方法推断。把区间等分成十组，用观测最多组的数量除以最少组的数量，每个特征得到一个比值：等于一表示两组一样满，越大于一表示堆积越明显。
 
 # %%
 DECILE_EDGES = np.linspace(-0.5, 0.5, 11)
@@ -332,12 +320,13 @@ fill_ratios = {
     for feature in feature_cols
 }
 least_even = max(fill_ratios, key=fill_ratios.get)
+# 显示文字：分布最不均匀的特征：`{least_even}`
 print(f"Least evenly filled characteristic: {least_even}")
+# 显示文字：最满一组与最空一组的数量之比：`{fill_ratios[least_even]:.4f}`
 print(f"Its fullest bin against its emptiest: {fill_ratios[least_even]:.4f}")
 
 # %% [markdown]
-# The measurement covers all 46; the histogram shows one of them, so that the flatness the
-# number reports has a shape a reader can recognize when they meet it on their own data.
+# 指标覆盖所有 46 个特征；直方图选其中一个，让读者看清数字所指的“平坦”是什么形状，方便在自己的数据中识别。
 
 # %%
 fig = px.histogram(
@@ -348,6 +337,7 @@ fig = px.histogram(
     title="Ranking spreads a characteristic evenly across the interval",
     labels={"BEME": "BEME (book-to-market, cross-sectionally ranked)", "count": "Stock-months"},
 )
+# 显示文字：使用所有股票月份，绘出经横截面排名的账面市值比直方图。从负二分之一到正二分之一，整个区间近似平坦。
 show_plotly_with_alt(
     fig,
     "Histogram of every stock-month of the cross-sectionally ranked book-to-market characteristic, flat across the whole interval from minus one-half to plus one-half.",
@@ -356,17 +346,13 @@ show_plotly_with_alt(
 # %% [markdown]
 # ---
 #
-# ## Section 3: Correlation structure
+# <a id="section-3-correlation-structure"></a>
 #
-# Characteristics built from overlapping accounting inputs move together. Two measures of
-# volatility computed over different windows, or two valuation ratios sharing a denominator,
-# carry much of the same information, and a linear model fitted on both splits the coefficient
-# between them arbitrarily. Measuring the redundancy first is what tells you whether the model
-# you reach for later needs to handle it.
+# ## 第 3 节：相关结构
 #
-# Because each month is normalized on its own, pooling every stock-month into one correlation
-# measures how the characteristics co-vary within a cross-section, which is the relevant
-# question here, rather than how their levels drift over the decades.
+# 使用相同会计输入构建的特征往往一起变动。不同窗口的两个波动率指标，或分母相同的两个估值比率，都携带许多重复信息；若线性模型同时使用二者，系数可能任意分摊。先测量冗余程度，才能判断后续模型是否需要专门处理它。
+#
+# 因为各月分别标准化，汇集所有股票月份计算相关性，度量的是特征在横截面内如何共同变化，正好回答当前问题；它不反映特征的绝对水平如何跨年代漂移。
 
 # %%
 corr_matrix = np.corrcoef(df.select(feature_cols).to_numpy(), rowvar=False)
@@ -387,21 +373,21 @@ fig = go.Figure(
         colorbar=dict(title="Correlation"),
     )
 )
+# 显示文字：特征形成若干相关性较强的组，46 项特征远非相互独立
 fig.update_layout(
     title="Characteristics form correlated blocks, so the 46 are far from independent",
     width=1000,
     height=900,
     xaxis_tickangle=-45,
 )
+# 显示文字：46 项公司特征的相关热图使用固定在负一至正一的双向色阶。对角线附近高相关的方块表明，通过相同会计输入构造的特征聚集在一起。
 show_plotly_with_alt(
     fig,
     "Correlation heatmap of the 46 firm characteristics on a diverging scale fixed between minus one and one, showing square blocks of high correlation along the diagonal where characteristics built from the same accounting inputs group together.",
 )
 
 # %% [markdown]
-# The blocks in the heatmap are easier to act on as a list. The pairs below are the ones whose
-# correlation reaches the redundancy threshold declared in the parameters cell, ordered from
-# most positive to most negative.
+# 将热图中的成组关系列成清单，更便于采取行动。下表按相关系数从最正到最负排列达到参数单元格所声明的冗余阈值的特征对。
 
 # %%
 upper = np.triu_indices_from(corr_matrix, k=1)
@@ -416,46 +402,38 @@ redundant_pairs = (
     .filter(pl.col("correlation").abs() >= REDUNDANCY_THRESHOLD)
     .sort("correlation", descending=True)
 )
+# 显示文字：绝对值达到或超过 |`{REDUNDANCY_THRESHOLD}`| 的特征对数：`{len(redundant_pairs)}`
 print(f"Pairs at or above |{REDUNDANCY_THRESHOLD}|: {len(redundant_pairs)}")
 redundant_pairs
 
 # %% [markdown]
 # ---
 #
-# ## Section 4: How each characteristic relates to next-month returns
+# <a id="section-4-how-each-characteristic-relates-to-next-month-returns"></a>
 #
-# The information coefficient answers one question per month: if you had ordered every stock in
-# the cross-section by this characteristic, how well would that ordering have matched the order
-# of the returns that followed? Rank correlation is the right measure because only the ordering
-# is meaningful once the characteristic has been ranked, and because a single extreme return
-# then moves the statistic by one rank rather than by its full magnitude. Averaging the monthly
-# values gives the characteristic's average ordering power, which is the Fama-MacBeth template.
+# ## 第 4 节：各项特征与下月收益有何关系
 #
-# **Everything in this section is computed on the training split alone.** Ranking
-# characteristics by how well they predicted returns is a selection decision, and a selection
-# decision taken over the validation and test years leaks those years into every model built on
-# the ranking, including the ones fitted in Chapters 11 and 12. The panel ships with the split
-# labels so that the line can be drawn here.
+# 信息系数每月回答一个问题：按某项特征给当月所有股票排序，这个顺序与随后实现的收益率排名有多一致？应使用秩相关，一是特征经过排名后只有次序有意义，二是单个极端回报对统计量的影响体现为一个名次，而非完整的极端数值。对月度 IC 取平均，便得到该特征的平均排序能力，这遵循 Fama–MacBeth 的计算思路。
+#
+# **本节所有计算只使用训练集。** 按预测收益的能力对特征排名，本身就是选择决策。如果使用验证期和测试期来选择，会把这些年份的信息泄漏到之后依据排名构造的所有模型，包括第 11、12 章拟合的模型。发布的面板自带划分标签，正是为了守住这条界线。
 
 # %%
 train = df.filter(pl.col("split") == "train")
 train_returns = train.select("symbol", "timestamp", pl.col("ret").alias("forward_return"))
 
+# 显示文字：训练月份数：`{train['timestamp'].n_unique()}`
 print(f"Training months: {train['timestamp'].n_unique()}")
+# 显示文字：训练行数：`{len(train):,}`
 print(f"Training rows: {len(train):,}")
 
 # %% [markdown]
-# ### The two significance tests, and why they differ
+# <a id="the-two-significance-tests-and-why-they-differ"></a>
 #
-# A t-statistic on the average of the monthly ICs divides that average by the standard error of
-# the mean, and computing the standard error that way assumes each month is an independent draw.
-# The months are not independent: slow-moving common factors keep a characteristic in or out of
-# favour for stretches at a time, so a run of positive ICs is followed by more positive ICs more
-# often than chance allows. Newey and West's estimator widens the standard error by the amount
-# of that serial correlation, using a lag window chosen from the length of the series.
+# ### 两种显著性检验及其差异
 #
-# `compute_ic_hac_stats` reports both: the corrected t-statistic and the uncorrected one, so the
-# gap between them is visible rather than asserted.
+# 对月度 IC 均值计算 t 统计量，就是将均值除以其标准误。按常规方法计算标准误，假定各月为独立抽样。但缓慢变化的共同因子会使某项特征连续一段时间受欢迎或失宠，一串正 IC 之后继续出现正 IC 的频率高于独立随机情形。Newey 和 West 的估计量通过按序列长度选择滞后窗口，把这种序列相关计入标准误。
+#
+# `compute_ic_hac_stats` 同时报告校正前后的 t 统计量，让读者直接比较二者的差距。
 
 # %%
 ic_rows = []
@@ -483,11 +461,10 @@ ic_df = pl.DataFrame(ic_rows).sort("IC", descending=True)
 ic_df
 
 # %% [markdown]
-# Plotted in the order above, the ICs show two things at once: how small the largest of them is,
-# and that the characteristics at the two ends of the range are the ones a reader of the factor
-# literature would expect there.
+# 按上述顺序绘出的 IC 同时揭示两点：绝对值最大的 IC 仍然很小；排在两端的那些特征，也正是熟悉因子文献的读者会预期出现的特征。
 
 # %%
+# 显示文字：没有任何单一特征具有很大的信息系数
 fig = px.bar(
     ic_df.with_columns(
         pl.when(pl.col("IC") > 0)
@@ -511,21 +488,18 @@ fig = px.bar(
 )
 fig.update_layout(xaxis_tickangle=-45, height=520)
 fig.add_hline(y=0, line_dash="dash", line_color=COLORS["neutral"])
+# 显示文字：条形图展示各特征与下月收益率的平均月度秩相关，按数值从最正到最负排列，并依符号着色。所有条形的绝对值都很小，动量与价值在正端，波动率和短期反转在负端。
 show_plotly_with_alt(
     fig,
     "Bar chart of each characteristic's mean monthly rank correlation with the next month's return, sorted from most positive to most negative and coloured by sign. Every bar is small in absolute terms, with momentum and value at the positive end and volatility and short-term reversal at the negative one.",
 )
 
 # %% [markdown]
-# The correction for serial correlation is worth seeing directly. Each point below is one
-# characteristic, placed by its uncorrected t-statistic and its corrected one. Points on the
-# diagonal are unaffected by the correction; points pulled toward the horizontal centre line
-# have had their significance reduced by it. The dotted rules sit at the conventional
-# two-standard-error threshold, so a point between them fails that test on the corrected
-# statistic.
+# 序列相关校正的影响值得直接观察。下图每一点代表一项特征，由校正前后的 t 统计量定位。对角线上的点未受影响；向水平中线靠拢的点，校正后显著性降低。点状参考线位于常用的正负两个标准误阈值，两线之间的点未通过基于校正统计量的检验。
 
 # %%
 t_limit = float(np.ceil(max(ic_df["t_stat_naive"].abs().max(), ic_df["t_stat_HAC"].abs().max())))
+# 显示文字：校正逐月持续性后，t 统计量有升有降
 fig = px.scatter(
     ic_df.to_pandas(),
     x="t_stat_naive",
@@ -549,6 +523,7 @@ fig.add_shape(
 for threshold in (-2, 2):
     fig.add_hline(y=threshold, line_dash="dot", line_color=COLORS["neutral"])
 fig.update_layout(height=520)
+# 显示文字：将各特征的 Newey–West 校正 t 统计量与未校正值画成散点图。对角虚线表示二者相等，正负二处为点线。各点接近对角线，分布在两侧。
 show_plotly_with_alt(
     fig,
     "Scatter of each characteristic's Newey-West-corrected t-statistic against its uncorrected one, with a dashed diagonal for equality and dotted rules at plus and minus two. Points lie close to the diagonal and fall on both sides of it.",
@@ -557,15 +532,13 @@ show_plotly_with_alt(
 # %% [markdown]
 # ---
 #
-# ## Section 5: The return distribution
+# <a id="section-5-the-return-distribution"></a>
 #
-# The characteristics were ranked; `ret` was not. It stays in its original scale because a
-# prediction of it has to be readable as a return, which is what makes the loss function of a
-# model fitted on this panel comparable to an economic quantity.
+# ## 第 5 节：收益率分布
 #
-# Monthly equity returns have far heavier tails than a normal distribution, and the tails grow
-# heavier in the later decades of this sample. The table gives the moments; the figure gives
-# the shape.
+# 各特征经过排名，`ret` 则没有。其预测值必须能直接解释为收益率，因此保留原量纲，也使在此面板拟合模型时使用的损失函数可以与经济量相比较。
+#
+# 与正态分布相比，月度股票收益率有更厚的尾部，而且在样本后期的年代，尾部进一步变厚。表格列出统计矩，图形呈现分布形状。
 
 # %%
 return_stats = df.group_by("split").agg(
@@ -579,11 +552,7 @@ return_stats = df.group_by("split").agg(
 return_stats.sort("split")
 
 # %% [markdown]
-# The histogram below is drawn as a density rather than a count, because the three splits hold
-# very different numbers of rows and raw counts would compare their sizes instead of their
-# shapes. The horizontal axis is clipped at plus and minus sixty percent: the largest returns in
-# the panel run to many multiples of that, and leaving them in the frame compresses every bar
-# into a single spike. The `max` column in the table above is where the full range is reported.
+# 下图比较密度而非观测数量，因为三个划分的行数差别很大。直接比较频数反映的是样本量，而不是分布形态。横轴截取正负百分之六十，面板中的最大收益率可达该值的数倍，全部绘出会让所有柱条挤成一个尖峰。完整取值范围记录在上表的 `max` 列。
 
 # %%
 fig = px.histogram(
@@ -600,6 +569,7 @@ fig = px.histogram(
     opacity=0.6,
     barmode="overlay",
 )
+# 显示文字：叠加展示训练、验证与测试集下月超额收益率的密度直方图，横轴截在正负百分之六十。后两个划分的分布比训练期更宽，峰值也明显较低。
 show_plotly_with_alt(
     fig,
     "Overlaid density histograms of next-month excess returns for the training, validation and test splits, clipped to plus and minus sixty percent. The later splits are visibly wider and lower-peaked than the training split.",
@@ -608,56 +578,31 @@ show_plotly_with_alt(
 # %% [markdown]
 # ---
 #
-# ## Section 6: What this panel supports
+# <a id="section-6-what-this-panel-supports"></a>
 #
-# The anonymization decides which questions this data can answer. Inside a split, an identifier
-# follows one firm from month to month, so anything that needs a firm's own history is
-# available: a fixed effect, a per-firm time series, or a portfolio held and rebalanced across
-# months. That last one is what `case_studies/us_firm_characteristics/11_backtest.py` does - it
-# ranks each month's cross-section on the model's prediction, weights the top and bottom names,
-# and compounds the realized excess returns those weights earned. A return-based backtest needs
-# weights and realized returns, and both are here.
+# ## 第 6 节：这份面板可以支持哪些研究
 #
-# Across a split boundary the identifiers are not comparable. The archive publishes no mapping
-# between the three arrays, so a position cannot be carried from the training years into the
-# test years and no strategy can be simulated end to end over the full fifty years.
+# 匿名处理决定了可回答的问题。在一个划分内，同一编号可以逐月追踪同一家公司，因此可以估计固定效应、构造公司自身的时间序列，或跨月持有并调仓。`case_studies/us_firm_characteristics/11_backtest.py` 用的就是最后一种方法：每月在横截面上按模型预测排名，给排名最前和最后的公司分配权重，再对这些权重赚取的实际超额收益进行复利累积。按收益率回测所需的权重和实现收益，这里都有。
 #
-# What is missing is price. Without one there is no market value to weight a portfolio by in
-# currency, no spread or depth to charge a trade against, and no way to say what a position
-# would have cost to enter. The case studies that ship prices are where execution and cost are
-# measured; what this panel supports is prediction, and the frictionless portfolio return that
-# a prediction implies.
+# 一旦跨越划分边界，标识符就不可比较。数据包未公布三个数组之间的公司映射，因此不能将训练期的某个仓位直接延续到测试期，也无法把一项策略连续模拟整个五十年。
 #
-# Used within those limits, the panel is the cleanest available benchmark for comparing model
-# families on identical data: the same 46 inputs, the same target, and the same date-ordered
-# split for every model, so a difference in measured accuracy is a difference between the
-# models rather than between their datasets.
+# 这里缺少的是价格。没有价格，便没有用货币金额给投资组合加权所需的市场价值，也没有可用来估计成交成本的价差或深度，更不能判断建仓本来要付多少钱。执行与成本要在提供价格的案例中测量；本面板能支持预测，以及该预测所隐含的无摩擦组合收益。
+#
+# 在这些限制内，它是用相同数据比较模型家族的干净基准。各模型使用相同的 46 项输入、相同的目标和按日期划分的相同样本。因而观测到的准确性差异源自模型，而非各自使用的数据集。
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. Cross-sectional rank normalization puts every characteristic on the same bounded scale each
-#    month, which removes the units and caps the influence of any single extreme observation.
-#    It also discards the levels, so nothing computed from this panel can speak to how expensive
-#    the market was in a given year.
-# 2. Characteristics arrive in correlated blocks, because several of them are built from the
-#    same accounting inputs. Fitting an unregularized linear model on all 46 splits coefficients
-#    arbitrarily within a block; regularization and tree ensembles are the standard answers, and
-#    Chapters 11 and 12 apply both to this panel.
-# 3. Single-characteristic information coefficients are small in absolute terms. That is the
-#    normal state of a cross-sectional equity signal and it is why the case study fits models on
-#    all 46 jointly rather than trading any one of them.
-# 4. Averaging monthly ICs and testing the average as if the months were independent overstates
-#    significance, because a characteristic stays in favour for stretches. Report the
-#    Newey-West-corrected statistic, and check how far it moved before drawing a conclusion from
-#    either.
-# 5. Evaluating characteristics on the training split alone is not a formality. Any ranking
-#    computed over the whole history has already read the test years, and a model built on that
-#    ranking inherits the leak.
+# ## 要点回顾
 #
-# **Known limitations**: the panel carries no prices and no company names; identifiers are not
-# comparable across the three splits; and the requirement that all 46 characteristics be present
-# tilts the universe away from small caps, so coverage is not a random sample of CRSP.
+# 1. 逐月对横截面进行秩标准化，使各特征处于同一有界尺度，既消除了单位，也限制单个极端观测的影响。同时也舍弃了绝对水平，因此无法利用此面板判断某一年整个市场的估值有多贵。
+# 2. 若多项特征根据相同会计数据构造，便会形成相关的组。在全部 46 项上拟合无正则化线性模型时，模型可能在组内任意分摊系数。常见的应对方法是正则化和树集成，第 11、12 章会对本面板使用两种方法。
+# 3. 单项特征的信息系数绝对值很小，是股票横截面信号的常态。因此案例会联合拟合全部 46 项特征，而非把其中任意一项直接用于交易。
+# 4. 求月度 IC 均值并按月份独立来检验，会夸大显著性，因为特征的有效性会连续维持一段时间。应报告经 Newey–West 校正的统计量，并先看它移动了多少，再依据任一版本下结论。
+# 5. 只在训练集上评估特征有实质意义。在全部历史上计算的任何排名都已经看过测试年份，依据这种排名建立的模型也会继承泄漏。
 #
-# **Next**: `case_studies/us_firm_characteristics/` fits linear, tree and neural models to this
-# panel.
+# **已知局限**：面板没有价格或公司名称，不同样本划分的标识符
+# 无法比较；同时要求 46 项特征全部存在，会使标的池偏离小市值股票，因此覆盖样本并非从 CRSP 随机抽取。
+#
+# **下一步**：`case_studies/us_firm_characteristics/` 将在本
+# 面板上拟合线性模型、树模型和神经网络模型。

@@ -53,6 +53,8 @@
   <img src="assets/workflow.png" width="90%" alt="ML4T 工作流程：先搭建数据基础设施并开展策略研究，以证据边界区分调参与评估；部署后依据监控反馈决定重训、暂停或退役。">
 </p>
 
+[流程图及第 6–10 章插图的中文对照](assets/chapter_figures/README.zh-CN.md)
+
 前两版按技术逐项推进，第三版从头到尾走完同一套流程，并补充了以下内容：
 
 - **更多建模工具**：从梯度提升（XGBoost、LightGBM、CatBoost），到深度时间序列架构（PatchTST、iTransformer、TSMixer、TCN、Mamba），再到较新的表格数据模型与潜在因子模型（TabPFN、TabM、条件自编码器和监督式自编码器）。

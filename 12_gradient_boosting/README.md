@@ -34,7 +34,7 @@
 
 本节是全章的实务重点。它说明几种 GBM 共用的提升框架，以及 GBM 适合金融表格数据的原因，比较 XGBoost、LightGBM 和 CatBoost 在正则化、速度、类别处理、GPU 表现和部署取舍上的差异。进一步讨论何时排序比点预测更重要、何时单调约束有助于提高稳健性，以及为什么只看软件库自带的特征重要性还不够。
 
-- [`02_gbm_comparison`](02_gbm_comparison.ipynb) — 系统评测 GBM：在 ETF 面板上测试 4 个库 × 3 套预设，分别比较 CPU 和 GPU；另有 500 万行规模测试、排序学习与单调约束演示。_运行约 45 分钟，峰值内存约 52 GB，建议使用 GPU。_
+- [`02_gbm_comparison`](02_gbm_comparison.ipynb) — 系统评测 GBM：在 ETF 面板上测试 4 个库 × 3 套预设，分别比较 CPU 和 GPU；另有 5M 行（500 万行）规模测试、排序学习与单调约束演示。_运行约 45 分钟，峰值内存约 52 GB，建议使用 GPU。_
 
 <a id="123-deep-learning-alternatives-for-tabular-data"></a>
 
@@ -95,16 +95,16 @@ uv run pytest tests/test_chapter_notebooks.py -v -k "12_gradient_boosting"
 
 **基础**
 
-- [偏差与方差的权衡](https://ml4trading.io/primer/the-bias-variance-tradeoff/)
-- [时间序列的前向滚动验证](https://ml4trading.io/primer/walk-forward-validation-for-time-series/)
+- [偏差与方差的权衡（The Bias-Variance Tradeoff）](https://ml4trading.io/primer/the-bias-variance-tradeoff/)
+- [时间序列的前向滚动验证（Walk-Forward Validation for Time Series）](https://ml4trading.io/primer/walk-forward-validation-for-time-series/)
 
 **进阶**
 
-- [时间依赖条件下的贝叶斯超参数优化](https://ml4trading.io/primer/bayesian-hyperparameter-optimization-under-temporal-dependence/)
-- [金融机器学习中防止信息泄漏的类别编码](https://ml4trading.io/primer/leakage-safe-categorical-encoding-for-financial-ml/)
-- [损失函数、误差指标及其掩盖的信息](https://ml4trading.io/primer/loss-functions-error-metrics-and-what-they-hide/)
-- [正则化的几何意义：岭回归、LASSO 与弹性网如何发挥作用](https://ml4trading.io/primer/regularization-geometry-how-ridge-lasso-and-elastic-net-actually-work/)
-- [调参中的选择偏差：为什么最佳验证分数会误导你](https://ml4trading.io/primer/selection-bias-in-model-tuning-why-your-best-validation-score-lies/)
+- [时间依赖条件下的贝叶斯超参数优化（Bayesian Hyperparameter Optimization Under Temporal Dependence）](https://ml4trading.io/primer/bayesian-hyperparameter-optimization-under-temporal-dependence/)
+- [金融机器学习中防止信息泄漏的类别编码（Leakage-Safe Categorical Encoding for Financial ML）](https://ml4trading.io/primer/leakage-safe-categorical-encoding-for-financial-ml/)
+- [损失函数、误差指标及其掩盖的信息（Loss Functions, Error Metrics, and What They Hide）](https://ml4trading.io/primer/loss-functions-error-metrics-and-what-they-hide/)
+- [正则化的几何意义：岭回归、LASSO 与弹性网如何发挥作用（Regularization Geometry: How Ridge, LASSO, and Elastic Net Actually Work）](https://ml4trading.io/primer/regularization-geometry-how-ridge-lasso-and-elastic-net-actually-work/)
+- [调参中的选择偏差：为什么最佳验证分数会误导你（Selection Bias in Model Tuning: Why Your Best Validation Score Lies）](https://ml4trading.io/primer/selection-bias-in-model-tuning-why-your-best-validation-score-lies/)
 
 <!-- primers end -->
 

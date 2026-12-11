@@ -14,35 +14,41 @@
 # ---
 
 # %% [markdown]
-# # Data Quality Framework: Validation, Anomalies, and Remediation
+# <a id="data-quality-framework-validation-anomalies-and-remediation"></a>
 #
-# **Docker image**: `ml4t`
+# # 数据质量框架：验证、异常识别与修复
 #
-# ## Purpose
-# Demonstrate the four pillars of a production data-quality pipeline applied to US equities
-# daily OHLCV: structural validation (OHLC invariants, nulls, duplicates), anomaly detection
-# (return outliers, volume spikes, price staleness), distribution drift (PSI), and ingestion
-# hygiene (gaps, duplicates, corporate-action detection). All checks come from the
-# `ml4t.data.validation` and `ml4t.data.anomaly` modules.
+# **Docker 镜像**：`ml4t`
 #
-# ## Learning Objectives
-# - Run `OHLCVValidator` and read its issue report, including on data with injected faults.
-# - See why MAD, Z-score and IQR flag different numbers of events at the same threshold.
-# - Compute the Population Stability Index, and see what its binning discards.
-# - Score a corporate-action detector against the split and dividend columns of the same file.
+# <a id="purpose"></a>
 #
-# ## Book reference
-# Chapter 2, §2.3 (data quality framework). Downstream chapters that consume the cleaned panel:
-# `14_point_in_time_validation` (bitemporal hygiene), `15_survivorship_bias_detection`,
-# `17_complete_pipeline`.
+# ## 目的
 #
-# ## Prerequisites
-# - Quandl/Wiki US equities parquet materialized under `ML4T_DATA_PATH` (the legacy dataset;
-#   ends 2018-03-27).
-# - Loader `data.load_us_equities`.
-# - Library packages `ml4t.data.validation` and `ml4t.data.anomaly`.
+# 用美国股票日频 OHLCV 数据演示生产数据质量流程的四个支柱：结构验证（OHLC 约束、空值、重复项）、异常识别（异常收益、放量、价格不更新）、分布漂移（PSI）以及数据接入检查（缺口、重复项和公司行为识别）。所有检查都来自 `ml4t.data.validation` 和 `ml4t.data.anomaly` 模块。
+#
+# <a id="learning-objectives"></a>
+#
+# ## 学习目标
+# - 运行 `OHLCVValidator` 并解读问题报告，包括人为注入错误后的报告。
+# - 理解为何在同一阈值下，MAD、Z 分数和 IQR 标记的事件数不同。
+# - 计算群体稳定性指数，了解分箱会丢掉哪些信息。
+# - 利用同一文件中的拆股和股息列，评估公司行为检测器。
+#
+# <a id="book-reference"></a>
+#
+# ## 对应书中章节
+# 第 2 章 §2.3（数据质量框架）。后续使用清洗后的面板的笔记本包括 `14_point_in_time_validation`（双时态数据检查）、`15_survivorship_bias_detection` 和 `17_complete_pipeline`。
+#
+# <a id="prerequisites"></a>
+#
+# ## 前置条件
+# - `ML4T_DATA_PATH` 下已有 Quandl/Wiki 美国股票 Parquet 数据（旧版数据集，止于 2018-03-27）。
+# - 加载器 `data.load_us_equities`。
+# - 库包 `ml4t.data.validation` 和 `ml4t.data.anomaly`。
 
 # %%
+# 中文说明
+# 数据质量框架：验证、异常识别与修复。
 """Data Quality Framework: validation, anomaly detection, and remediation."""
 
 import logging
@@ -72,78 +78,74 @@ from utils.paths import get_output_dir
 from utils.style import COLORS, show_plotly_with_alt
 
 # %% [markdown]
-# ### Quieting the library, not the interpreter
+# <a id="quieting-the-library-not-the-interpreter"></a>
 #
-# The anomaly and validation libraries log a line per symbol per detector through structlog,
-# which bypasses stdlib logging, so the cells below would print the library's debug stream
-# rather than their own results. Filtering structlog at WARNING fixes that and leaves
-# Python's own warnings alone. A blanket `warnings.filterwarnings("ignore")` would also do
-# it, and would hide the warnings this notebook needs to see: a plotting call that drops its
-# alt text warns, and under Papermill that warning is the only sign it happened.
+# ### 降低库的日志噪声，保留解释器警告
+#
+# 异常识别库和验证库通过 structlog 为每个代码的每个检测器记录一行日志，并绕过标准库的日志系统。如果不处理，下方单元就会大段输出库的调试日志，淹没自己的结果。把 structlog 的过滤级别设为 WARNING 即可，不影响 Python 自身的警告。全局调用 `warnings.filterwarnings("ignore")` 也能使输出安静，但会连同本篇必须看到的警告一起隐藏。比如，绘图调用若丢失替代说明文字会发出警告；在 Papermill 下，这个警告是发现该问题的唯一线索。
 
 # %%
 structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(logging.WARNING))
 
 
 def _to_date(value: object) -> object:
+    # 中文说明
+    # 将 Polars 时间戳标量统一为 datetime.date，以便打印。
     """Normalize a polars timestamp scalar to a datetime.date for printing."""
     return value.date() if hasattr(value, "date") else value
 
 
 # %% [markdown]
-# ### Declared parameters
+# <a id="declared-parameters"></a>
 #
-# Every threshold each detector uses is declared here rather than written into the call that
-# uses it. Two of them are worth reading before the sections that consume them.
+# ### 声明参数
 #
-# `OUTLIER_THRESHOLD` is passed unchanged to three detectors that use it as a multiplier on
-# three different scale estimates, so the same number produces three different cutoffs in
-# return space. Section 2 measures those cutoffs rather than leaving the comparison implicit.
+# 所有检测器使用的阈值都集中声明，而不分散写在各次调用中。阅读对应章节之前，有两项尤其值得先了解。
 #
-# `SYMBOLS` holds five large-cap tickers as the legacy Wiki/Quandl vintage writes them, which
-# means FB rather than META.
+# `OUTLIER_THRESHOLD` 原样传给三个检测器，它们分别将这个数乘以三种不同的尺度估计，因此在收益率尺度上得到三个不同的截断界限。第 2 节会实际测量这些界限，明确比较的是什么。
 #
-# `CORPORATE_ACTION_THRESHOLD` is the overnight return above which a move is treated as a
-# candidate corporate action. The Wiki/Quandl panel carries the actual split ratios and
-# ex-dividend amounts in its own columns, so Section 4 scores the threshold against them
-# instead of eyeballing the flagged dates.
+# `SYMBOLS` 包含五个大盘股代码，遵循旧版 Wiki/Quandl 数据中的写法，因此使用 FB 而非 META。
+#
+# `CORPORATE_ACTION_THRESHOLD` 是将隔夜变动视为候选公司行为的收益率门槛。Wiki/Quandl 面板自身就有实际拆股比例和除息金额列，因此第 4 节直接用它们评估阈值，而不只目测标记日期。
 
 # %% tags=["parameters"]
 SYMBOLS = ["AAPL", "MSFT", "GOOGL", "NVDA", "FB"]
 DEMO_SYMBOL = "AAPL"
 
-# Structural validation.
-MAX_RETURN_THRESHOLD = 0.5  # flag a daily move larger than this
-STALENESS_DAYS_VALIDATOR = 5  # flag this many identical prices in a row
+# 结构验证。
+MAX_RETURN_THRESHOLD = 0.5  # 标记幅度超过此值的单日变动
+STALENESS_DAYS_VALIDATOR = 5  # 价格连续相同达到这个次数即标记
 
-# Anomaly detection.
-OUTLIER_THRESHOLD = 3.0  # multiplier on each method's scale estimate
+# 异常识别。
+OUTLIER_THRESHOLD = 3.0  # 乘以各方法尺度估计值的系数
 OUTLIER_MIN_SAMPLES = 20
-MAD_NORMAL_SCALE = 0.6745  # MAD of a standard normal; rescales MAD to a sigma-like unit
+MAD_NORMAL_SCALE = 0.6745  # 标准正态分布的 MAD，用于把 MAD 缩放到类似标准差的单位
 VOLUME_WINDOW = 20
 VOLUME_THRESHOLD = 3.0
 STALENESS_DAYS_DETECTOR = 3
 
-# Drift.
+# 分布漂移。
 PSI_BINS = 10
-PSI_MODERATE = 0.1  # below this, no material change
-PSI_SIGNIFICANT = 0.25  # above this, act
+PSI_MODERATE = 0.1  # 低于此值，表示无实质变化
+PSI_SIGNIFICANT = 0.25  # 高于此值，需要采取行动
 
-# Hygiene.
-MAX_GAP_DAYS = 5  # a longer gap than any holiday weekend produces
-CORPORATE_ACTION_THRESHOLD = 0.25  # overnight return treated as a candidate action
+# 数据接入检查。
+MAX_GAP_DAYS = 5  # 超过任何节假日与周末相连时可能出现的间隔
+CORPORATE_ACTION_THRESHOLD = 0.25  # 被视为候选公司行为的隔夜收益率
 
 # %%
 OUTPUT_DIR = get_output_dir(2, "quality")
 
 # %% [markdown]
-# ## Load Sample Data
+# <a id="load-sample-data"></a>
 #
-# The pre-2018 Wiki/Quandl US equities panel. The validation and anomaly detectors operate on
-# any DataFrame carrying `timestamp / open / high / low / close / volume`.
+# ## 加载样本数据
+#
+# 采用截至 2018 年的 Wiki/Quandl 美国股票历史面板。验证和异常检测工具可以处理任何包含 `timestamp / open / high / low / close / volume` 的数据框。
 
 # %%
 wiki_df = load_us_equities()
+# 显示文字：已加载美国股票数据：`{len(wiki_df):,}` 行；`{wiki_df['timestamp'].min()}` 至 `{wiki_df['timestamp'].max()}`
 print(
     f"US equities loaded: {len(wiki_df):,} rows; "
     f"{wiki_df['timestamp'].min()} to {wiki_df['timestamp'].max()}"
@@ -175,20 +177,21 @@ per_symbol_rows
 # %% [markdown]
 # ---
 #
-# ## Part 1: OHLC Invariant Validation
+# <a id="part-1-ohlc-invariant-validation"></a>
 #
-# **OHLC invariants** are relationships that hold by the definition of the four fields:
+# ## 第 1 部分：验证 OHLC 约束
 #
-# | Invariant          | Why it holds        |
+# **OHLC 约束**是由四个价格字段的定义决定的关系：
+#
+# | 约束 | 成立原因 |
 # |--------------------|---------------------|
-# | High >= Low        | by definition       |
-# | High >= Open, Close| high is the maximum |
-# | Low <= Open, Close | low is the minimum  |
-# | Prices > 0         | no negative prices  |
-# | Volume >= 0        | no negative volume  |
+# | 最高价 >= 最低价 | 由定义决定 |
+# | 最高价 >= 开盘价、收盘价 | 最高价是最大值 |
+# | 最低价 <= 开盘价、收盘价 | 最低价是最小值 |
+# | 价格 > 0 | 不应有负价格 |
+# | 成交量 >= 0 | 不应有负成交量 |
 #
-# A violation is a provider error, transmission corruption, or an adjustment applied to some
-# fields and not others.
+# 出现违规可能是供应商数据错误、传输损坏，也可能是只对某些字段做了调整而遗漏其他字段。
 
 # %%
 validator = OHLCVValidator(
@@ -219,12 +222,11 @@ validation_summary = pl.DataFrame(
 validation_summary
 
 # %% [markdown]
-# ### A check that passes has not been tested
+# <a id="a-check-that-passes-has-not-been-tested"></a>
 #
-# Every symbol passes, which is the outcome a clean panel should produce and also the outcome
-# a broken validator would produce. The two are told apart by giving it data known to be bad:
-# three faults are injected into the demo symbol below, one of each kind the validator claims
-# to catch, and the report is checked for all three.
+# ### 检查通过，并不能证明检查有效
+#
+# 所有代码都通过了验证，这既是干净面板应有的结果，也是失效的验证器可能给出的结果。要区分二者，就给它已知有错的数据：下面在示例代码的数据中注入三个错误，分别对应验证器声称能捕捉的三类问题，再检查报告是否把三类都报出来。
 
 # %%
 clean_df = datasets[DEMO_SYMBOL]
@@ -238,8 +240,7 @@ FAULT_NULL_ROW = 30
 
 highs[FAULT_ROWS] = lows[FAULT_ROWS] - 1.0
 volumes[FAULT_VOLUME_ROW] = -1000
-# A genuine null, not NumPy NaN: polars stores np.nan as a float NaN that the null check
-# ignores, so only a real null exercises OHLCVValidator's check_nulls.
+# 这里需要真正的空值，而非 NumPy NaN。Polars 将 np.nan 存为浮点 NaN，空值检查会跳过它，只有真正的 null 才能检验 OHLCVValidator 的 check_nulls。
 close_col = pl.Series("close", clean_df["close"].to_numpy()).scatter(FAULT_NULL_ROW, None)
 
 dirty_df = pl.DataFrame(
@@ -255,7 +256,9 @@ dirty_df = pl.DataFrame(
 )
 
 dirty_result = validator.validate(dirty_df)
+# 显示文字：是否通过验证：`{dirty_result.passed}`
 print(f"Validation passed: {dirty_result.passed}")
+# 显示文字：严重问题：`{dirty_result.critical_count}`，错误：`{dirty_result.error_count}`
 print(f"Critical: {dirty_result.critical_count}, Errors: {dirty_result.error_count}")
 
 _checks_fired = {issue.check for issue in dirty_result.issues}
@@ -282,34 +285,32 @@ dirty_issues
 # %% [markdown]
 # ---
 #
-# ## Part 2: Anomaly Detection
+# <a id="part-2-anomaly-detection"></a>
 #
-# Validation asks whether the data is structurally possible. Anomaly detection asks whether
-# structurally valid data is unusual:
+# ## 第 2 部分：异常识别
 #
-# | Detector               | What it finds                  | Method                |
+# 结构验证问的是数据在定义上是否可能；异常检测问的是结构上有效的数据是否异乎寻常：
+#
+# | 检测器 | 查找的现象 | 方法 |
 # |------------------------|--------------------------------|-----------------------|
-# | ReturnOutlierDetector  | flash crashes, splits, pumps   | MAD, Z-score, IQR     |
-# | VolumeSpikeDetector    | unusual trading activity       | rolling Z-score       |
-# | PriceStalenessDetector | data gaps, illiquid securities | consecutive-unchanged |
+# | ReturnOutlierDetector | 闪崩、拆股、拉升 | MAD、Z 分数、IQR |
+# | VolumeSpikeDetector | 异常交易活动 | 滚动 Z 分数 |
+# | PriceStalenessDetector | 数据中断或证券缺乏流动性 | 检查价格连续不变 |
 
 # %% [markdown]
-# ### The same threshold is three different cutoffs
+# <a id="the-same-threshold-is-three-different-cutoffs"></a>
 #
-# All three return-outlier methods take a threshold and compare a scaled deviation against it.
-# They do not scale by the same thing:
+# ### 同一个阈值，对应三个不同的截断界限
 #
-# - **MAD** flags a return when $|r - \mathrm{median}|$ exceeds $\tau \cdot \mathrm{MAD} /
-#   c$, where MAD is the median absolute deviation from the median and $c$, declared as
-#   `MAD_NORMAL_SCALE`, is the MAD of a standard normal, which puts the result on the same
-#   footing as a standard deviation.
-# - **Z-score** flags it when $|r - \mathrm{mean}|$ exceeds $\tau \cdot \sigma$.
-# - **IQR** flags it when $r$ falls outside $[Q_1 - \tau \cdot \mathrm{IQR},\ Q_3 + \tau \cdot
-#   \mathrm{IQR}]$.
+# 三种收益异常检测方法都将标准化后的偏差与给定阈值比较，但用于标准化的尺度不同：
 #
-# Running all three at one threshold therefore compares three different cutoffs, not three
-# ways of applying one. The next cell prints the cutoffs the shared threshold implies in
-# return space, so the counts that follow can be read against the boundary that produced them.
+# - **MAD**：若 $|r - \mathrm{median}|$ 超过 $\tau \cdot \mathrm{MAD} /
+#   c$，标记该收益。MAD 是相对于中位数的绝对偏差的中位数，常数 $c$ 在代码中声明为 `MAD_NORMAL_SCALE`，取标准正态分布的 MAD，以使所得尺度可与标准差相比。
+# - **Z 分数**：若 $|r - \mathrm{mean}|$ 超过 $\tau \cdot \sigma$，即标记。
+# - **IQR**：若 $r$ 落在 $[Q_1 - \tau \cdot \mathrm{IQR},\ Q_3 + \tau \cdot
+#   \mathrm{IQR}]$ 之外，即标记。
+#
+# 因此，以同一阈值运行三种方法，比较的是三个不同的截断界限，并不是同一界限的三种实现。下一单元打印这个共用阈值在收益率尺度上实际产生的三个界限，便于结合边界理解之后的标记数量。
 
 # %%
 sample_df = datasets[DEMO_SYMBOL]
@@ -337,6 +338,7 @@ cutoffs = pl.DataFrame(
         ],
     }
 )
+# 显示文字：`{DEMO_SYMBOL}` 日收益率：阈值 `{OUTLIER_THRESHOLD}` 所对应的实际截断界限：
 print(f"{DEMO_SYMBOL} daily returns, cutoffs implied by threshold {OUTLIER_THRESHOLD}:")
 cutoffs
 
@@ -363,16 +365,9 @@ method_summary = pl.DataFrame(
 method_summary
 
 # %% [markdown]
-# The counts follow the cutoffs: the method with the narrowest band flags the most, and the
-# ordering of the counts is the ordering of the bands.
+# 标记数取决于界限：区间最窄的方法标记最多，各方法标记数的先后与区间宽窄一一对应。
 #
-# The reason MAD's band is narrowest is worth stating carefully, because the intuitive version
-# has it backwards. MAD is a robust scale estimate, meaning the extreme returns barely move it:
-# it is the median of the absolute deviations, and a handful of enormous days cannot shift a
-# median. The standard deviation has no such protection and is inflated by those same days. So
-# on a heavy-tailed return series MAD comes out much smaller than sigma, the cutoff built from
-# it is tighter, and more returns fall outside. MAD flags more because it *ignores* the tails
-# when measuring scale, not because it is sensitive to them.
+# 值得仔细说明为什么 MAD 最窄，因为直觉很容易把机制说反。MAD 是稳健的尺度估计，极端收益几乎不能改变它：它是绝对偏差的中位数，少数几个波动极大的交易日推不动这个中位数。标准差没有这样的保护，同一批极端交易日会把它抬高。因此对于厚尾收益序列，MAD 显著小于标准差 σ，以其构造的界限更紧，落到界外的收益自然更多。MAD 标记多，是因为估计尺度时*忽略*了尾部的影响，而非因为尺度估计对尾部更敏感。
 
 # %%
 fig = go.Figure(
@@ -384,12 +379,15 @@ fig = go.Figure(
         textposition="outside",
     )
 )
+# 显示文字：各方法标记的 `{DEMO_SYMBOL}` 异常收益
+# 显示文字：标记事件数
 fig.update_layout(
     title=f"{DEMO_SYMBOL} return outliers flagged, by method",
     xaxis_title="Method",
     yaxis_title="Events flagged",
     height=400,
 )
+# 显示文字：三根柱分别标记 MAD、ZSCORE 和 IQR，表示各方法发现的收益异常数。MAD 柱比另外两根高出数倍，后两根高度相近，其中 IQR 最低。
 show_plotly_with_alt(
     fig,
     "A bar chart of three bars labelled MAD, ZSCORE and IQR, each showing how many return "
@@ -398,12 +396,11 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ### What the detector cannot tell you
+# <a id="what-the-detector-cannot-tell-you"></a>
 #
-# The largest flagged moves in this series are not data faults. They are stock splits and an
-# earnings crash, in a panel that stores prices unadjusted. A return-outlier detector locates
-# large moves and has no way to attribute them, so the table below is a work queue rather than
-# a defect list, and Section 4 shows what it takes to resolve one.
+# ### 检测器无法告诉你什么？
+#
+# 序列中被标出的最大变动并不是数据缺陷，而是未复权面板中的拆股和一次业绩公布后的股价暴跌。收益异常检测器只能定位大幅变动，不能判断成因。因此，下表是待调查事项，不是缺陷清单。第 4 节演示确定原因还需要什么。
 
 # %%
 mad_anomalies = ReturnOutlierDetector(
@@ -416,7 +413,7 @@ top_mad = pl.DataFrame(
     [
         {
             "date": _to_date(a.timestamp),
-            "return_pct": float(a.value),  # value is already a percentage
+            "return_pct": float(a.value),  # 该值已经是百分数
         }
         for a in sorted(mad_anomalies, key=lambda x: abs(x.value), reverse=True)[:5]
     ]
@@ -452,12 +449,16 @@ fig.add_trace(
         name="MAD-flagged",
     )
 )
+# 显示文字：`{DEMO_SYMBOL}` 日收益率及 MAD 标记的日期
+# 显示文字：日期
+# 显示文字：收益率（%）
 fig.update_layout(
     title=f"{DEMO_SYMBOL} daily returns, with MAD-flagged days marked",
     xaxis_title="Date",
     yaxis_title="Return (%)",
     height=420,
 )
+# 显示文字：折线图展示近四十年的每日百分比收益，另用点标出异常日。大部分折线挤在宽数个百分点的密集带内，偶有大幅偏离，其中一次远低于序列其他任何位置。标记点始终位于带的外缘；在较早且波动较大的时期，比后期更密集。
 show_plotly_with_alt(
     fig,
     "A line chart of daily percentage returns across nearly four decades, with flagged days "
@@ -468,9 +469,11 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ### VolumeSpikeDetector
+# <a id="volumespikedetector"></a>
 #
-# Flags rolling-window volume Z-scores above a threshold.
+# ### VolumeSpikeDetector 成交量突增检测器
+#
+# 当滚动窗口成交量 Z 分数超过阈值时作标记。
 
 # %%
 volume_anomalies = VolumeSpikeDetector(
@@ -494,31 +497,33 @@ top_volume = pl.DataFrame(
         for a in sorted(volume_anomalies, key=lambda x: x.value, reverse=True)[:5]
     ]
 )
+# 显示文字：`{DEMO_SYMBOL}` 的成交量突增次数：`{len(volume_anomalies)}`
 print(f"{DEMO_SYMBOL} volume spikes: {len(volume_anomalies)}")
 top_volume
 
 # %% [markdown]
-# ### PriceStalenessDetector
+# <a id="pricestalenessdetector"></a>
 #
-# Flags runs of consecutive identical prices, which is what a feed outage and an untraded
-# security both look like from inside the file.
+# ### PriceStalenessDetector 价格停滞检测器
+#
+# 标记连续多期价格完全相同的区间。单从数据文件看，行情源中断和证券没有成交都可能呈现这个样子。
 
 # %%
 stale_anomalies = PriceStalenessDetector(
     config=PriceStalenessConfig(max_unchanged_days=STALENESS_DAYS_DETECTOR, check_close_only=False)
 ).detect(sample_df, symbol=DEMO_SYMBOL)
+# 显示文字：`{DEMO_SYMBOL}` 中价格连续不变超过 `{STALENESS_DAYS_DETECTOR}` 天的区间数：`{len(stale_anomalies)}`
 print(
     f"{DEMO_SYMBOL} stale-price runs longer than {STALENESS_DAYS_DETECTOR} days: "
     f"{len(stale_anomalies)}"
 )
 
 # %% [markdown]
-# ### AnomalyManager: running all three across the universe
+# <a id="anomalymanager-running-all-three-across-the-universe"></a>
 #
-# `AnomalyManager` orchestrates the three detectors and reports per symbol. It concatenates
-# what each detector returns without reconciling them, so a day that is both a return outlier
-# and a volume spike appears twice. The per-row column below is therefore events per row and
-# not the share of rows that carry an event, and it can exceed one.
+# ### AnomalyManager：对整个投资范围运行三个检测器
+#
+# `AnomalyManager` 统一调度三个检测器，逐个代码报告结果。它把各检测器返回的记录直接拼接，不会合并同一事件；某一天若同时出现收益异常和成交量突增，就会出现两次。因此下表的“每行”列表示每条数据记录对应的事件数，并非出现事件的记录占比，可以大于一。
 
 # %%
 anomaly_config = AnomalyConfig(
@@ -547,36 +552,35 @@ batch_summary
 # %% [markdown]
 # ---
 #
-# ## Part 3: Population Stability Index (PSI)
+# <a id="part-3-population-stability-index-psi"></a>
 #
-# PSI measures distribution drift: whether recent data follows the same distribution as a
-# historical baseline. Bin the baseline into quantiles, count how much of the current series
-# lands in each of those bins, and sum
+# ## 第 3 部分：群体稳定性指数（PSI）
+#
+# PSI 衡量分布漂移，即近期数据是否仍服从历史基准的分布。先按分位数将基准样本分箱，计算当前序列分别有多少比例落入各箱，再求和：
 #
 # $$\mathrm{PSI} = \sum_i (p_i^{\text{current}} - p_i^{\text{baseline}})
 # \log \frac{p_i^{\text{current}}}{p_i^{\text{baseline}}}$$
 #
-# The conventional reading thresholds are declared in the parameters cell and printed below
-# rather than written into this paragraph, so the code and the description cannot drift apart.
+# 常用的解读阈值已在参数单元中声明，并在下方打印，不在本段硬写数字，以免文字说明与代码逐渐脱节。
 
 # %%
+# 显示文字：已声明的 PSI 解读阈值：
 print("PSI reading thresholds, as declared:")
+# 显示文字：低于 `{PSI_MODERATE:<12}`：无实质变化
 print(f"  below {PSI_MODERATE:<12} no material change")
+# 显示文字：`{f'{PSI_MODERATE} to {PSI_SIGNIFICANT}':<18}`：中度偏移，应调查
 print(f"  {f'{PSI_MODERATE} to {PSI_SIGNIFICANT}':<18} moderate shift, investigate")
+# 显示文字：高于 `{PSI_SIGNIFICANT:<12}`：显著偏移，应采取行动
 print(f"  above {PSI_SIGNIFICANT:<12} significant shift, act")
 
 # %% [markdown]
-# ### The binning decides what the measure can see
+# <a id="the-binning-decides-what-the-measure-can-see"></a>
 #
-# The bin edges come from the baseline's quantiles, so the outermost edges are the baseline's
-# own minimum and maximum. A current observation beyond either edge falls outside every bin,
-# and a histogram silently drops it.
+# ### 分箱方式决定了指标能看到什么
 #
-# That is a problem specific to the thing PSI exists to detect. An observation more extreme
-# than anything in the baseline is the strongest possible evidence of drift, and closed edges
-# discard exactly those. The implementation below opens the outer bins to infinity and reports
-# how many observations that recovers, so the cost of the closed version is visible rather
-# than assumed to be small.
+# 箱边界由基准样本分位数决定，因此最外侧边界就是基准样本自身的最小值和最大值。如果当前观测越过其中任一边界，就不会落入任何箱，普通直方图会默默丢弃它。
+#
+# 这恰恰会漏掉 PSI 要检测的现象。比基准样本中任何值都更极端的观测，是最强的漂移证据，而封闭的边界丢掉的正是这些观测。下面的实现把首尾两箱延伸至无穷，并报告这样找回多少条观测，使封闭边界的代价直接可见，而非想当然地认为很小。
 
 
 # %%
@@ -587,6 +591,10 @@ def calculate_psi(
     epsilon: float = 1e-6,
     open_outer_bins: bool = True,
 ) -> tuple[float, pl.DataFrame]:
+    # 中文说明
+    # 计算基准分布与当前分布之间的群体稳定性指数。
+    #
+    # 启用 `open_outer_bins` 时，首尾两箱分别延伸至 -inf 和 +inf，所有当前观测都被计入。关闭时，外围边界取基准自身的极值，超出范围的观测会被丢弃；这就是普通直方图的行为。
     """Population Stability Index between a baseline and a current distribution.
 
     With ``open_outer_bins`` the first and last bins extend to -inf and +inf, so every current
@@ -646,15 +654,20 @@ psi_severity = (
     if psi_value < PSI_SIGNIFICANT
     else "significant shift"
 )
+# 显示文字：`{DEMO_SYMBOL}` 日收益率 PSI：`{psi_value:.4f}`（`{psi_severity}`）
+# 基准期：`{_to_date(df['timestamp'][0])}` 至 `{_to_date(df['timestamp'][midpoint])}`
+# 当前期：`{_to_date(df['timestamp'][midpoint])}` 至 `{_to_date(df['timestamp'][-1])}`
 print(
     f"{DEMO_SYMBOL} daily-return PSI: {psi_value:.4f} ({psi_severity})\n"
     f"Baseline: {_to_date(df['timestamp'][0])} to {_to_date(df['timestamp'][midpoint])}\n"
     f"Current:  {_to_date(df['timestamp'][midpoint])} to {_to_date(df['timestamp'][-1])}"
 )
+# 显示文字：若按基准自身的范围封闭外围分箱：PSI 为 `{psi_closed:.4f}`，当前期 `{_current_n:,}` 个观测中有 `{_dropped}` 个完全没有计入任何箱。
 print(
     f"\nWith the outer bins closed at the baseline's own range: PSI {psi_closed:.4f}, "
     f"and {_dropped} of {_current_n:,} current observations counted in no bin at all."
 )
+# 显示文字：这些观测超出了基准样本所包含的一切情况，而该指标正是为了识别这种情况。
 print(
     "  Those observations lie outside everything the baseline contained, which is the case "
     "the measure is for."
@@ -662,21 +675,20 @@ print(
 psi_breakdown
 
 # %% [markdown]
-# ### The baseline bins are not equal, and the largest one drives the result
+# <a id="the-baseline-bins-are-not-equal-and-the-largest-one-drives-the-result"></a>
 #
-# Quantile bins are supposed to hold an equal share of the baseline each, and the table above
-# shows two that do not. Quantile edges cannot split a point mass: if one value occurs often
-# enough to straddle an edge, every copy of it lands on one side and the two neighbouring
-# bins come out lopsided. Daily returns have exactly such a point mass at zero, which the next
-# cell measures on both halves.
+# ### 基准各箱并不等大，最大贡献来自其中一个箱
 #
-# This is not bookkeeping. The per-bin contributions show where the statistic comes from.
+# 按分位数分箱，本应使每个箱容纳相同比例的基准观测，但上表显示有两个箱并非如此。分位数边界分不开集中在同一数值的概率质量：若一个值重复出现得足以横跨边界，其所有副本都会落到同一侧，导致相邻两箱失衡。日收益率在零点恰有这样的集中现象，下一单元分别在前后两半样本中测量它。
+#
+# 这不只关系到如何记数。分箱贡献直接说明总统计量主要来自哪里。
 
 # %%
 _zero_baseline = (baseline_returns.drop_nulls() == 0).sum()
 _zero_current = (current_returns.drop_nulls() == 0).sum()
 _n_baseline = baseline_returns.drop_nulls().len()
 _n_current = current_returns.drop_nulls().len()
+# 显示文字：收益率恰为零：基准期 `{_n_baseline:,}` 个中的 `{_zero_baseline:,}` 个（`{100 * _zero_baseline / _n_baseline:.2f}`%），当前期 `{_n_current:,}` 个中的 `{_zero_current:,}` 个（`{100 * _zero_current / _n_current:.2f}`%）
 print(
     f"Returns of exactly zero: baseline {_zero_baseline:,} of {_n_baseline:,} "
     f"({100 * _zero_baseline / _n_baseline:.2f}%), current {_zero_current:,} of "
@@ -684,23 +696,20 @@ print(
 )
 
 _top = psi_breakdown.sort("psi_contribution", descending=True).row(0, named=True)
+# 显示文字：贡献最大的单一分箱：第 `{_top['bin']}` 箱，贡献 `{_top['psi_contribution']:.4f}`，总 PSI 为 `{psi_value:.4f}`，即占 `{100 * _top['psi_contribution'] / psi_value:.0f}`%
 print(
     f"Largest single contribution: bin {_top['bin']}, "
     f"{_top['psi_contribution']:.4f} of the total {psi_value:.4f} "
     f"({100 * _top['psi_contribution'] / psi_value:.0f}%)"
 )
+# 显示文字：该箱在基准期的占比为 `{psi_breakdown['baseline_pct'][_top['bin'] - 1]:.1%}`，并非均匀分组本应得到的 `{1 / PSI_BINS:.0%}`
 print(
     f"  its baseline share is {psi_breakdown['baseline_pct'][_top['bin'] - 1]:.1%}, "
     f"not the {1 / PSI_BINS:.0%} an equal split would give"
 )
 
 # %% [markdown]
-# The zero-return tie group is large in the first half and nearly gone in the second, and the
-# bin beside it supplies the majority of the whole statistic. The natural next move is to
-# explain the tie group away, and the natural explanation is the tick size: US equities quoted
-# in fractions until decimalization in 2001, so a small move could round to no move. That
-# explanation is testable from this file, because it predicts *when* the tie group should
-# disappear.
+# 零收益并列组在前半段很大，后半段几乎消失；它旁边的箱贡献了整个统计量的大部分。一个自然的解释是最小报价单位：美国股票直到 2001 年才改为十进制报价，此前以分数报价，小幅变动可能被舍入为零。这个解释能用同一文件检验，因为它预测了并列组应在*什么时候*消失。
 
 # %%
 zeros_by_year = (
@@ -709,26 +718,17 @@ zeros_by_year = (
     .agg((pl.col("return_pct") == 0).mean().alias("zero_share"), pl.len().alias("days"))
     .sort("year")
 )
+# 显示文字：逐年统计 `{DEMO_SYMBOL}` 收益率恰为零的交易日占比：
 print(f"Share of {DEMO_SYMBOL} days with a return of exactly zero, by year:")
 with pl.Config(tbl_rows=-1):
     print(zeros_by_year)
 
 # %% [markdown]
-# The prediction fails. The tie group does not thin out at decimalization; it thins out in the
-# late 1990s, several years earlier, and is already down to a couple of percent before 2001.
-# Whatever ended it - the earlier move from eighths to sixteenths, this stock's price level
-# and turnover rising through that period, or something else - one tick-size event on a known
-# date does not fit the timing, and nothing computed here separates the candidates.
+# 这一预测没有成立。并列组不是在十进制报价改革时缩小的，而是在更早几年的 1990 年代后期就开始缩小，2001 年前比例已降至约百分之二。原因可能是更早一次从八分之一美元改为十六分之一美元的报价调整，可能是该股票在此期间价位和换手率上升，也可能另有原因。一个发生在已知日期的报价单位变动与实际时间点不符，本分析也无法区分其他解释。
 #
-# So the section ends where the evidence does. The distribution genuinely changed. Most of the
-# statistic comes from one bin, that bin's baseline share is distorted by a tie group, and the
-# tie group thinned out over the late 1990s for reasons this file cannot settle. The reading
-# the headline number invites - that returns grew calmer - rests on the outer bins, which do
-# lose mass and which contribute a small part of the total.
+# 因此，结论只到证据所及之处。分布确实变了；统计量的大部分来自一个箱，该箱基准占比受到零收益并列组的影响，而这个组在 1990 年代后期因本文件无法确定的原因而缩小。总 PSI 容易让人以为收益率波动变得平缓；支持这层解读的其实是两端的分箱，它们的占比确实减少，但对统计量的贡献很小。
 #
-# The general form: **a drift score locates a change and cannot attribute one.** Reading the
-# per-bin contributions turns it into a question worth asking, and answering that question
-# takes evidence from outside the series.
+# 普遍规律是：**漂移分数能定位变化，不能解释变化原因。** 分箱贡献能把异常变成一个值得研究的问题，答案则需要序列以外的证据。
 
 # %%
 fig = go.Figure()
@@ -749,6 +749,9 @@ fig.add_trace(
     )
 )
 fig.add_hline(y=100 / PSI_BINS, line_dash="dash", line_color=COLORS["amber"], line_width=1)
+# 显示文字：`{DEMO_SYMBOL}` 收益率的十分位分箱：基准期与当前期比较
+# 显示文字：按基准期十分位数划分的箱
+# 显示文字：观测占比（%）
 fig.update_layout(
     title=f"{DEMO_SYMBOL} return-decile membership, baseline against current",
     xaxis_title="Baseline decile bin",
@@ -756,6 +759,7 @@ fig.update_layout(
     barmode="group",
     height=420,
 )
+# 显示文字：分组柱状图横轴为基准期的十个十分位箱，每箱两根柱分别表示基准期与当前期占比，虚线标出百分之十。多数基准柱位于参考线上，但第五箱明显低于参考线，第六箱明显高于参考线。当前期最外侧的两端均低于参考线，中部的箱则超过参考线；第五箱最明显，当前柱是基准柱的两倍多。
 show_plotly_with_alt(
     fig,
     "A grouped bar chart with ten baseline decile bins on the horizontal axis and two bars "
@@ -769,23 +773,24 @@ show_plotly_with_alt(
 # %% [markdown]
 # ---
 #
-# ## Part 4: Data Hygiene
+# <a id="part-4-data-hygiene"></a>
 #
-# Gap detection, deduplication, and corporate-action signalling.
+# ## 第 4 部分：数据接入检查
+#
+# 检测缺口、去重，并标记可能的公司行为。
 
 # %% [markdown]
-# ### Gap Detection
+# <a id="gap-detection"></a>
 #
-# A weekend puts three calendar days between consecutive rows, a holiday next to one puts four,
-# and a holiday on both sides of a weekend puts five. The threshold has to sit above whatever
-# the calendar produces, so the distribution of step sizes is printed first and the threshold
-# is read against it. What matters is whether the distribution has a break: if the ordinary
-# cases stop at one value and the next occupied value is well beyond it, a threshold in
-# between separates calendar from incident. If they shade into each other, no threshold does.
+# ### 检测缺口
+#
+# 相邻记录跨周末相隔三个日历日；若周末一侧再接一个假日则为四天，两侧各接假日则为五天。阈值应高于正常日历可能产生的间隔，因此先打印实际步长分布，再据此判断阈值。要看分布是否断开：若正常间隔止于某值，而下一个有记录的间隔远大于它，在两者之间设阈值便能分开正常日历与异常事件；若两者平滑相连，则没有阈值能完成这个区分。
 
 
 # %%
 def detect_gaps(df: pl.DataFrame, max_gap_days: int = MAX_GAP_DAYS) -> pl.DataFrame:
+    # 中文说明
+    # 返回与上一时间戳间隔超过 `max_gap_days` 的记录。
     """Return rows whose gap from the previous timestamp exceeds `max_gap_days`."""
     return (
         df.sort("timestamp")
@@ -813,6 +818,7 @@ gap_sizes = (
     .len()
     .sort("days")
 )
+# 显示文字：所有代码合并后，相邻记录间的日历天数：
 print("Calendar days between consecutive rows, pooled across the universe:")
 print(gap_sizes)
 
@@ -832,26 +838,24 @@ gap_table = (
     if gap_rows
     else pl.DataFrame({"symbol": [], "prev_date": [], "next_date": [], "days": []})
 )
+# 显示文字：超过 `{MAX_GAP_DAYS}` 天的缺口数：`{gap_table.height}`
 print(f"\nGaps longer than {MAX_GAP_DAYS} days: {gap_table.height}")
 gap_table
 
 # %% [markdown]
-# One date, and every symbol that was listed at the time carries it: the NYSE closure that
-# followed 11 September 2001. The two symbols without it had not listed yet, which the
-# coverage table at the top of the notebook shows. A gap that appears in every symbol trading
-# at the time is a market event; a gap in one symbol while its peers keep quoting is the one
-# worth investigating.
+# 所有缺口指向同一个日期，当时已上市的每个代码都遇到了它：2001 年 9 月 11 日事件后纽约证券交易所休市。另外两个代码当时尚未上市，可在本篇开头的覆盖表中核实。所有当时在交易的证券共同出现的缺口是市场事件；同类证券继续报价而单个代码存在缺口，才是值得调查的情形。
 
 # %% [markdown]
-# ### Deduplication
+# <a id="deduplication"></a>
 #
-# Duplicates appear when a provider re-sends an overlapping date range in an incremental
-# update. Whether to keep the first or the last copy is a question about whether the original
-# feed or the correction is more trustworthy, and it is not answerable from the row count.
+# ### 去除重复记录
+#
+# 供应商增量更新时若重发一段重叠日期，就会产生重复记录。保留第一份还是最后一份，取决于原始行情与后续更正哪一个更可信，单看行数无法回答。
 
 # %%
 sample = datasets[DEMO_SYMBOL].head(100)
 df_with_dups = pl.concat([sample, sample.head(10)]).sort("timestamp")
+# 显示文字：原始数据：`{len(df_with_dups)}` 行；保留第一份：`{df_with_dups.unique(subset=['timestamp'], keep='first').shape[0]}` 行；保留最后一份：`{df_with_dups.unique(subset=['timestamp'], keep='last').shape[0]}` 行
 print(
     f"Original: {len(df_with_dups)} rows; keep first: "
     f"{df_with_dups.unique(subset=['timestamp'], keep='first').shape[0]} rows; "
@@ -859,22 +863,21 @@ print(
 )
 
 # %% [markdown]
-# ### Corporate-Action Detection, Scored Against the File's Own Answer
+# <a id="corporate-action-detection-scored-against-the-files-own-answer"></a>
 #
-# Splits and large special distributions produce overnight returns far outside the ordinary
-# range, and a threshold on the overnight return will find them. It will also find every large
-# genuine move, and from the return alone the two are indistinguishable.
+# ### 公司行为检测：用文件已有的答案评估
 #
-# This panel does not require guessing. It carries `split_ratio` and `ex-dividend` columns
-# alongside the prices, so the threshold's output can be scored: every date carrying a split
-# ratio other than one is a corporate action, and the flags that match none of them are what
-# the threshold costs.
+# 拆股和大额特别分派会造成远超正常范围的隔夜收益率，设置幅度阈值可以找到它们，但同样会标出所有真实的大幅涨跌，仅凭收益率分不清两者。
+#
+# 这里不必猜测。价格旁有 `split_ratio` 和 `ex-dividend` 两列，可据此评估检测结果：凡拆股比例不等于一的日期都发生了公司行为；未匹配到这些日期的标记则反映使用该阈值需付出的复核代价。
 
 
 # %%
 def detect_corporate_actions(
     df: pl.DataFrame, threshold: float = CORPORATE_ACTION_THRESHOLD
 ) -> pl.DataFrame:
+    # 中文说明
+    # 标记绝对幅度超过 `threshold` 的隔夜收益。
     """Flag overnight returns whose magnitude exceeds `threshold`."""
     return (
         df.with_columns(pl.col("close").shift(1).alias("prev_close"))
@@ -916,9 +919,13 @@ _caught = truth.join(
 _recall_num = _caught.filter(pl.col("flagged").is_not_null()).height
 _not_splits = scored.filter(pl.col("split_ratio").is_null())
 
+# 显示文字：本投资范围内记录的拆股次数：`{truth.height}`
 print(f"Recorded splits in this universe: {truth.height}")
+# 显示文字：被 `{CORPORATE_ACTION_THRESHOLD:.0%}` 隔夜变动阈值标出的拆股：`{_recall_num}`
 print(f"  flagged by the {CORPORATE_ACTION_THRESHOLD:.0%} overnight threshold: {_recall_num}")
+# 显示文字：触发的标记总数：`{events_table.height}`
 print(f"Flags raised in total: {events_table.height}")
+# 显示文字：其中未匹配任何已记录拆股的标记：`{_not_splits.height}`（`{100 * _not_splits.height / events_table.height:.0f}`%）
 print(
     f"  of which match no recorded split: {_not_splits.height} "
     f"({100 * _not_splits.height / events_table.height:.0f}%)"
@@ -926,16 +933,9 @@ print(
 _not_splits.select("symbol", "date", "prev_close", "open", "overnight_pct").sort("date")
 
 # %% [markdown]
-# The threshold misses no split in this universe, and one flag in three matches no split at
-# all. One of those is still a corporate action recorded elsewhere in the same file: the GOOGL
-# Class C distribution of April 2014 appears in the `ex-dividend` column rather than as a
-# split ratio, which is a reminder that "corporate action" is several columns, not one. The
-# rest are ordinary large moves, an earnings crash among them.
+# 本投资范围内没有拆股被漏检，但约每三个标记就有一个根本匹配不到拆股。其中一个仍属公司行为，只是记录在同一文件的另一列：2014 年 4 月 GOOGL 的 C 类股分派出现在 `ex-dividend` 列，而非拆股比例列。这提醒我们，公司行为涉及多个字段。其余标记则是正常市场中的剧烈波动，其中包括一次业绩公布后的暴跌。
 #
-# So the detector's output is a candidate list whose false-positive rate is knowable here only
-# because the file carries the answer. On a feed that does not, the same threshold produces
-# the same list with no way to score it, and the difference between the two situations is the
-# corporate-action feed, not the detection code.
+# 因此，检测器输出的是候选清单。此处能够计算误报率，只因文件自带答案；换一个没有公司行为记录的数据源，同样阈值给出同样的清单，结果却无从评分。差异在于有没有公司行为数据，而非检测代码是否不同。
 
 # %%
 fig = go.Figure()
@@ -961,12 +961,16 @@ for sign in (1, -1):
         line_color=COLORS["amber"],
         line_width=1,
     )
+# 显示文字：按是否匹配拆股区分被标记的隔夜收益率
+# 显示文字：日期
+# 显示文字：隔夜收益率（%）
 fig.update_layout(
     title="Flagged overnight returns, split-matched and not",
     xaxis_title="Date",
     yaxis_title="Overnight return (%)",
     height=420,
 )
+# 显示文字：散点图按日期展示被标记的隔夜收益率，用两种颜色区分是否匹配已记录的拆股。虚线为正负阈值。多数点位于负百分之五十附近，能匹配拆股，其中一点跌幅远深于其余点。未匹配点分布在正负两侧，多数刚刚越过阈值线。
 show_plotly_with_alt(
     fig,
     "A scatter plot of flagged overnight returns against date, in two colours for whether the "
@@ -978,10 +982,11 @@ show_plotly_with_alt(
 # %% [markdown]
 # ---
 #
-# ## Part 5: Production Quality Pipeline
+# <a id="part-5-production-quality-pipeline"></a>
 #
-# Validation, anomaly detection and deduplication wired together, with quarantine routing for
-# critical failures.
+# ## 第 5 部分：生产环境的数据质量流程
+#
+# 把验证、异常识别和去重串联起来，遇到严重故障时将数据送入隔离区。
 
 
 # %%
@@ -991,6 +996,8 @@ def quality_check_pipeline(
     quarantine_dir: Path,
     anomaly_cfg: AnomalyConfig | None = None,
 ) -> tuple[pl.DataFrame, dict]:
+    # 中文说明
+    # 依次执行验证、异常识别和去重；遇到严重问题就隔离。
     """Run validation, then anomaly detection, then dedup; quarantine on critical issues."""
     results: dict = {
         "symbol": symbol,
@@ -1051,47 +1058,22 @@ pipeline_summary
 # %% [markdown]
 # ---
 #
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **A validator that passes has told you nothing until it has been shown a fault.** Every
-#    symbol here passes, and so would a validator with its checks switched off. Injecting one
-#    fault of each kind and confirming which check fires is what separates the two, and it is
-#    three lines of setup.
+# ## 要点回顾
 #
-# 2. **One threshold across three methods is three different cutoffs.** MAD, Z-score and IQR
-#    each multiply the threshold by their own scale estimate, so the numbers they flag are not
-#    comparable until those cutoffs are printed in the units of the data. They are printed
-#    above, and the ordering of the flag counts is the ordering of the cutoffs.
+# 1. **除非用已知错误测试过，否则全部通过说明不了验证器是否有效。** 这里每个代码都通过了；关闭所有检查的验证器也会如此。每类问题注入一个例子，确认相应检查确实触发，才能分辨两者，而设置只需三行。
 #
-# 3. **MAD flags more because it ignores the tails, not because it sees them.** Its scale
-#    estimate is a median of deviations, which extreme days cannot move, so on a heavy-tailed
-#    series it comes out well below the standard deviation and the band built from it is
-#    correspondingly narrow. The intuitive explanation runs the other way and gets the
-#    mechanism backwards.
+# 2. **三种方法共用一个阈值，实际得到三个不同的截断界限。** MAD、Z 分数、IQR 分别用自己的尺度估计乘以阈值。在用原始数据单位打印界限之前，不能直接比较标记数。上文已列出界限，标记数的先后由区间宽窄决定。
 #
-# 4. **Most of a PSI can come from one bin that is not a decile.** Quantile edges cannot split
-#    a point mass, and daily returns have one at zero, so two neighbouring bins come out
-#    lopsided and the larger deviation sits beside the tie group rather than in the tails.
-#    Reading the per-bin contributions is what shows this; the headline value does not. What
-#    caused the tie group to thin is a further question, and the yearly counts above rule out
-#    the obvious answer without supplying another.
+# 3. **MAD 标记较多，因为估计尺度时它不理会尾部，而非格外容易被尾部带动。** 它采用偏差的中位数，极端交易日难以改变中位数，因此在厚尾序列中显著小于标准差，所得区间相应较窄。常见的直观解释正好弄反了机制。
 #
-# 5. **PSI's binning also discards the observations PSI exists to find.** Bin edges taken from
-#    baseline quantiles end at the baseline's own extremes, so a current observation more
-#    extreme than anything seen before falls in no bin and is dropped by the histogram. The
-#    count dropped is printed above. Opening the outer bins costs nothing and removes a blind
-#    spot aimed squarely at the strongest evidence of drift.
+# 4. **PSI 的大部分可能出自一个其实并不包含十分之一观测的箱。** 分位数边界切不开集中在同一数值上的质量；日收益率在零点正有这种集中，导致相邻两个箱不均衡。最大的偏差出现在并列组附近，而非分布两端。只有看分箱贡献才能发现这一点，总指标看不出来。为什么并列组缩小是另一个问题；上面的逐年计数排除了最直观的解释，却没有给出替代答案。
 #
-# 6. **An anomaly detector produces a work queue, and cannot resolve one.** The overnight-return
-#    threshold misses none of this universe's recorded splits, and better than a third of its
-#    flags match no split at all: one corporate action recorded in a different column of the
-#    same file, and several ordinary large moves. Scoring it was possible only because this file carries
-#    the split and dividend columns; on a feed that does not, the same list arrives with no way
-#    to grade it.
+# 5. **PSI 的分箱方式还可能丢弃它本来要找的观测。** 基准分位数的端点止于基准自身的极值；当前期若出现比历史更极端的值，就不落入任何箱，被直方图排除。上文已打印被丢弃的数量。将最外侧分箱打开几乎没有额外代价，却能消除一个恰好针对最强漂移证据的盲点。
 #
-# 7. **An unadjusted panel makes correct detectors fire on real events.** Either adjust
-#    upstream or give the pipeline a corporate-action source to consult before it quarantines
-#    anything, because the alternative is quarantining the days the market actually moved.
+# 6. **异常检测器能生成待查清单，却不能自行结案。** 隔夜收益率阈值找到了此投资范围内的所有已记录拆股，但超过三分之一的标记根本不匹配拆股：一次公司行为记录在同一文件的另一列，其余是几次正常的大幅变动。只有因为这个文件同时提供拆股和股息列，才能给检测结果评分；若行情源不提供这些信息，同样的清单就无从评估。
 #
-# **Next**: `14_point_in_time_validation` adds the temporal dimension, bitemporal queries, on
-# top of the structural checks shown here.
+# 7. **面对未复权面板，工作正常的检测器也会对真实事件报警。** 要么在上游复权，要么让流程在隔离数据前查询公司行为来源，否则实际发生市场变动的日期也会被隔离。
+#
+# **下一篇**：`14_point_in_time_validation` 在这里的结构检查之上加入时间维度，演示双时态查询。

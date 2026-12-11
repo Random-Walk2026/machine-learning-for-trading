@@ -14,50 +14,51 @@
 # ---
 
 # %% [markdown]
-# # SEC Form 4: Insider Transaction Analysis
+# <a id="sec-form-4-insider-transaction-analysis"></a>
 #
-# **Chapter 4: Fundamental and Alternative Data**
-# **Docker image**: `ml4t`
-# **Section Reference**: Section 4.1 (The Point-in-Time Pipeline)
+# # SEC Form 4：内部人交易分析
 #
-# ## Purpose
+# **第 4 章：基本面数据与另类数据**
+# **Docker 镜像**：`ml4t`
+# **对应小节**：第 4.1 节（构建符合历史时点的数据流程）
 #
-# A Form 4 is filed when a company's officer, director or ten-percent shareholder trades its
-# stock, and it is due within two business days of the trade. That deadline is short enough
-# that the filing arrives while the information is still current, which is what makes the form
-# worth parsing at all. The previous notebook read Form 4s through a library that had already
-# parsed them. This one works from the XML the SEC publishes, because a feature built on
-# insider activity is only as trustworthy as the reader that produced it, and the failure modes
-# live in the parsing.
+# <a id="purpose"></a>
 #
-# ## Learning Objectives
+# ## 目的
 #
-# After completing this notebook, you will be able to:
+# 公司高管、董事或持股达百分之十的股东交易本公司股票时，须在交易后两个工作日内提交 Form 4。由于期限很短，申报抵达时信息往往仍具时效性，这也正是值得解析它的原因。上一本笔记本通过现成的解析库读取 Form 4。本篇从 SEC 发布的原始 XML 入手：内部人活动特征是否可信，取决于数据读取过程，而许多失误就发生在解析环节。
 #
-# - Read a Form 4 XML document and name the elements that carry the issuer, the reporting
-#   insider and each individual trade.
-# - Extract one row per trade with its transaction code, date, share count, price and
-#   direction, keeping every field attached to the trade it came from.
-# - Reconcile the rows you extracted against the trades present in the raw files, and account
-#   for every one you did not keep.
-# - Separate trades that reflect a decision to buy or sell from the compensation events that
-#   make up most of the volume, using the transaction code.
-# - Aggregate priced trades into a per-insider dollar total without letting an unpriced row
-#   silently enter it.
+# <a id="learning-objectives"></a>
 #
-# ## Prerequisites
+# ## 学习目标
 #
-# This notebook reads Form 4 filings downloaded by:
+# 学完本笔记本，你将能够：
+#
+# - 阅读 Form 4 的 XML 文档，找出记录发行人、申报内部人和每笔交易的元素。
+# - 按每笔交易提取一行，包含代码、日期、股数、价格和方向，使每个字段始终对应其所属交易。
+# - 用原文件所含的交易核对提取行，并解释每一笔未保留交易的去向。
+# - 根据交易代码，区分主动买卖与占交易量大头的薪酬相关事件。
+# - 按内部人汇总有成交价的交易金额，明确排除缺少价格的记录。
+#
+# <a id="prerequisites"></a>
+#
+# ## 先修知识
+#
+# 本笔记本读取由以下程序下载的 Form 4 申报：
 # ```bash
 # uv run python data/equities/positioning/form4_download.py --ticker TSLA --count 20
 # ```
 #
-# ## Cross-References
+# <a id="cross-references"></a>
 #
-# - **Download Script**: `data/equities/positioning/form4_download.py`
-# - **Related**: [`02_sec_filing_explorer`](02_sec_filing_explorer.ipynb) (edgartools for interactive exploration)
+# ## 相关资料
+#
+# - **下载脚本**：`data/equities/positioning/form4_download.py`
+# - **相关示例**：[`02_sec_filing_explorer`](02_sec_filing_explorer.ipynb)（用 edgartools 交互式探索）
 
 # %%
+# 中文说明
+# SEC Form 4 内部人交易分析：解析并研究内部人提交的交易申报。
 """SEC Form 4: Insider Transaction Analysis - parse and analyze insider trading filings."""
 
 import xml.etree.ElementTree as ET
@@ -69,22 +70,22 @@ import polars as pl
 from plotly.subplots import make_subplots
 
 from utils import DATA_DIR
-from utils.style import (  # importing utils.style activates the ml4t Plotly template
+from utils.style import (  # 导入 utils.style 即可启用 ml4t 的 Plotly 模板
     COLORS,
     show_plotly_with_alt,
 )
 
 # %% tags=["parameters"]
-# One subdirectory per ticker, written by data/equities/positioning/form4_download.py.
+# 每个股票代码对应一个子目录，由 data/equities/positioning/form4_download.py 写入。
 FORM4_DIR = DATA_DIR / "equities" / "positioning" / "form4"
 
 # %% [markdown]
 # ---
-# ## Part 1: What is on disk
+# <a id="part-1-what-is-on-disk"></a>
 #
-# The download script writes one XML file per filing, under a directory named for the issuer's
-# ticker. Reading the file count and the file sizes first is worth the two lines: a Form 4 is a
-# small document, and a file of a few hundred bytes is an error page rather than a filing.
+# ## 第 1 部分：查看本地文件
+#
+# 下载脚本为每份申报写入一个 XML 文件，放在以发行人股票代码命名的目录下。值得先用两行代码看一下文件数和大小。Form 4 虽是小文件，但只有几百字节的文件通常是错误页面。
 
 # %%
 if not FORM4_DIR.exists() or not any(FORM4_DIR.iterdir()):
@@ -99,11 +100,12 @@ downloaded = sorted(f for t in tickers for f in (FORM4_DIR / t).rglob("*.xml"))
 for ticker in tickers:
     files = list((FORM4_DIR / ticker).rglob("*.xml"))
     if not files:
-        # The downloader creates the directory before it fetches, so an empty one means the
-        # fetch found nothing or failed. Say so rather than reading a size off an empty list.
+        # 下载器会先创建目录，再发送请求。如果目录为空，说明没有查到申报，或下载失败。此时应明确报告，避免从空列表中读取文件大小。
+        # 显示文字：`{ticker.upper()}`：未下载到申报文件
         print(f"{ticker.upper()}: no filings downloaded")
         continue
     sizes = sorted(f.stat().st_size / 1024 for f in files)
+    # 显示文字：`{ticker.upper()}`：共 `{len(files)}` 份申报，每份 `{sizes[0]:.1f}` 至 `{sizes[-1]:.1f}` KB
     print(f"{ticker.upper()}: {len(files)} filings, {sizes[0]:.1f}-{sizes[-1]:.1f} KB each")
 
 if not downloaded:
@@ -114,35 +116,35 @@ if not downloaded:
 
 # %% [markdown]
 # ---
-# ## Part 2: Reading the XML
+# <a id="part-2-reading-the-xml"></a>
 #
-# Each filing holds a `<nonDerivativeTable>` for common stock and a `<derivativeTable>` for
-# options and other derivatives, and each table holds one transaction block per trade. Those
-# blocks are the reason to use an XML parser rather than a regular expression over the document
-# text: a regex has no notion of where one block ends, so it will pair the transaction code
-# from one trade with the price from the next, and read straight across the boundary from
-# common stock into options. Walking the tree keeps every field anchored to its own trade.
+# ## 第 2 部分：读取 XML
 #
-# ### The elements this notebook reads
+# 每份申报分别用 `<nonDerivativeTable>` 记录普通股，用 `<derivativeTable>` 记录期权及其他衍生品，每张表为每笔交易保留一个独立的交易块。这正是应使用 XML 解析器的原因：在文档文本上运行正则表达式无法识别块边界，既可能把前一笔交易的代码配到后一笔的价格上，也可能从普通股记录一路匹配到期权记录。沿 XML 树逐块遍历才能让每个字段都归属正确的交易。
 #
-# | Element | Description |
+# <a id="the-elements-this-notebook-reads"></a>
+#
+# ### 本笔记本读取的元素
+#
+# | 元素 | 含义 |
 # |---------|-------------|
-# | `<issuerName>` | The company whose stock was traded |
-# | `<reportingOwner>` | One block per insider filing the report |
-# | `<rptOwnerName>` | The insider's name |
-# | `<officerTitle>` | The insider's position, where they hold one |
-# | `<nonDerivativeTransaction>` | One common-stock trade |
-# | `<transactionCode>` | What kind of trade it was |
-# | `<transactionShares>` | Number of shares |
-# | `<transactionPricePerShare>` | Price per share, absent on some transaction types |
-# | `<transactionAcquiredDisposedCode>` | A for acquired, D for disposed |
+# | `<issuerName>` | 被交易股票的发行公司 |
+# | `<reportingOwner>` | 每位共同申报的内部人各占一个块 |
+# | `<rptOwnerName>` | 内部人姓名 |
+# | `<officerTitle>` | 内部人担任的职务，如有 |
+# | `<nonDerivativeTransaction>` | 一笔普通股交易 |
+# | `<transactionCode>` | 交易类型 |
+# | `<transactionShares>` | 股数 |
+# | `<transactionPricePerShare>` | 每股价格，部分交易类型缺失 |
+# | `<transactionAcquiredDisposedCode>` | A 表示取得，D 表示处置 |
 #
-# Derivative transactions are read separately below only to be counted, so that the rows this
-# notebook keeps can be reconciled against everything the files contain.
+# 下文会单独读取衍生品交易，仅用来计数，以便把保留的行与原文件的所有交易逐笔核对。
 
 
 # %%
 def find_text(element: ET.Element, path: str) -> str | None:
+    # 中文说明
+    # 取 `element` 下 `path` 对应的文本并去除首尾空白。若元素缺失或内容为空则返回 None。
     """Return the stripped text at `path` below `element`, or None if absent or empty."""
     found = element.find(path)
     if found is None or found.text is None:
@@ -151,22 +153,19 @@ def find_text(element: ET.Element, path: str) -> str | None:
 
 
 # %% [markdown]
-# ### One filing, one function
+# <a id="one-filing-one-function"></a>
 #
-# A Form 4 may be filed jointly by more than one insider, in which case the document carries
-# several `<reportingOwner>` blocks and reports the trades on behalf of all of them. Reading the first
-# name found anywhere in the document would attach a joint filing's trades to whichever owner
-# happened to be listed first, so the owners are collected as a list and their count is carried
-# on every row.
+# ### 用一个函数解析一份申报
 #
-# Two categories of trade are deliberately not returned: derivative transactions, which are a
-# different instrument, and any block missing the code, the date or the share count, without
-# which the row cannot be interpreted. Both are counted rather than dropped in silence, so that
-# the reconciliation in Part 3 can account for them.
+# 多名内部人可以联名提交 Form 4。此时文档含有多个 `<reportingOwner>` 块，并代表所有申报人报告交易。若只取文档里找到的第一个姓名，便会把共同申报的交易全部挂在排在首位的人名下。因此要收集完整的申报人列表，并在每个交易行记录申报人数。
+#
+# 函数有意排除两类交易：属于不同工具的衍生品交易，以及缺失代码、日期或股数、因而无法解读的交易块。两类排除项均单独计数，以便在第 3 部分核对。
 
 
 # %%
 def parse_form4(file_path: Path) -> dict:
+    # 中文说明
+    # 对一份申报返回表头信息、普通股交易以及排除项。
     """Return the header, the common-stock trades, and what was left out, for one filing."""
     root = ET.parse(file_path).getroot()
 
@@ -196,9 +195,7 @@ def parse_form4(file_path: Path) -> dict:
                     "code": code,
                     "timestamp": datetime.strptime(traded_on, "%Y-%m-%d").date(),
                     "shares": float(shares),
-                    # A grant, a gift and a disposition to the issuer are all filed without a
-                    # price. None keeps them out of every dollar total by construction; a
-                    # zero would multiply into one silently.
+                    # 股份授予、赠与和向发行人处置证券，申报时均可能不附价格。使用 None 可以在汇总金额时明确排除这些记录；若填零，金额计算会将它们悄然纳入。
                     "price": float(price) if price else None,
                     "direction": direction,
                 }
@@ -215,40 +212,41 @@ def parse_form4(file_path: Path) -> dict:
 
 
 # %% [markdown]
-# Running it on one filing before the whole set is the cheap way to see whether the element
-# paths are right: a wrong path returns `None` rather than raising, so a parser that reads
-# nothing looks exactly like a parser that read an empty filing.
+# 先在一份申报上试跑，是检查元素路径是否正确的低成本方法。路径写错时返回 `None` 而不会抛出异常，因此什么都读不到的解析器，很容易被误认为只是读到了一份空申报。
 
 # %%
 sample = parse_form4(downloaded[0])
 print(f"Issuer: {sample['header']['issuer']}")
+# 显示文字：申报人：`{sample['header']['owner']}`（`{sample['header']['n_owners']}`）
 print(f"Reporting owners: {sample['header']['owner']} ({sample['header']['n_owners']})")
 print(f"Title: {sample['header']['title']}")
+# 显示文字：普通股交易：`{len(sample['trades'])}`
 print(f"Common-stock trades: {len(sample['trades'])}")
+# 显示文字：同份申报中的衍生品交易：`{sample['n_derivative']}`
 print(f"Derivative transactions in the same filing: {sample['n_derivative']}")
 if sample["trades"]:
+    # 显示文字：首笔交易：`{sample['trades'][0]}`
     print(f"First trade: {sample['trades'][0]}")
 
 # %% [markdown]
-# ### What the transaction codes mean
+# <a id="what-the-transaction-codes-mean"></a>
 #
-# The code is the field that decides whether a row carries information. An open-market purchase
-# or sale is a decision the insider made with their own money. A grant, an option exercise, a
-# share withholding to cover tax, or a gift is compensation machinery running on a schedule
-# fixed months earlier, and it says nothing about what the insider thinks the stock is worth.
+# ### 各交易代码的含义
 #
-# | Code | Description |
+# 交易代码决定一行记录是否有分析价值。公开市场买卖反映内部人用自有资金作出的决定。股份授予、行权、代扣股份缴税或赠与，往往按数月前已定的安排执行，无法据此推断内部人对股票价值的判断。
+#
+# | 代码 | 含义 |
 # |------|-------------|
-# | P | Open market purchase |
-# | S | Open market sale |
-# | A | Grant or award |
-# | M | Exercise of a derivative security |
-# | X | Exercise of an in-the-money option |
-# | G | Gift |
-# | D | Disposition to the issuer |
-# | F | Shares withheld to pay tax |
-# | C | Conversion of a derivative security |
-# | I | Discretionary transaction |
+# | P | 在公开市场买入 |
+# | S | 在公开市场卖出 |
+# | A | 授予或奖励 |
+# | M | 行使衍生证券权利 |
+# | X | 行使价内期权 |
+# | G | 赠与 |
+# | D | 向发行人处置证券 |
+# | F | 扣留股份以缴税 |
+# | C | 转换衍生证券 |
+# | I | 酌情交易 |
 
 # %%
 CODE_MAP = {
@@ -263,16 +261,16 @@ CODE_MAP = {
     "X": "Option exercise",
     "G": "Gift",
 }
-# Only these two are decisions to buy or sell at a market price.
+# 只有这两种代码表示按市场价格自主买卖。
 DECISION_CODES = ["P", "S"]
 
 # %% [markdown]
 # ---
-# ## Part 3: Every filing, and an account of every trade
+# <a id="part-3-every-filing-and-an-account-of-every-trade"></a>
 #
-# Parsing the whole set produces one row per common-stock trade. What matters more than the row
-# count is that the row count can be explained: a parser that quietly drops a tenth of its
-# input produces a panel that looks complete and is not.
+# ## 第 3 部分：解析全部申报并核对每笔交易
+#
+# 解析整批文件后，每笔普通股交易对应一行。比总行数更重要的是能解释这个数字的来由。如果解析器无声地漏掉十分之一的输入，结果看似完整，实际上已经缺行。
 
 # %%
 rows, per_file = [], []
@@ -290,9 +288,7 @@ for file_path in downloaded:
         }
     )
 
-# Every column is declared. Polars infers a dtype from the first rows it sees, so a run whose
-# opening filings are all gifts would type `price` as null and then fail on the first priced
-# trade - a failure that depends on which filings were downloaded, not on the data being bad.
+# 明确声明每一列的类型。Polars 会根据最先读到的几行推断数据类型。如果开头几份申报全是赠与，它会把 `price` 推断为 null，随后遇到首笔有价格的交易就会报错。这种错误取决于下载了哪些文件，并非数据本身损坏。
 TRADE_SCHEMA = {
     "code": pl.Utf8,
     "timestamp": pl.Date,
@@ -309,17 +305,17 @@ df = pl.DataFrame(rows, schema=TRADE_SCHEMA).with_columns(
     pl.col("code").replace_strict(CODE_MAP, default="Unknown").alias("transaction_type")
 )
 accounting = pl.DataFrame(per_file)
+# 显示文字：已解析申报数：`{len(per_file)}`
 print(f"Filings parsed: {len(per_file)}")
+# 显示文字：已提取普通股交易数：`{len(df)}`
 print(f"Common-stock trades extracted: {len(df)}")
 
 # %% [markdown]
-# ### Reconciling against the raw files
+# <a id="reconciling-against-the-raw-files"></a>
 #
-# The check that a parser is complete cannot come from the parser. Counting the opening tags in
-# the file text uses no part of the code above: it does not know the element paths, the schema
-# or which blocks were skipped, so agreement between the two counts is evidence rather than
-# self-confirmation. Every trade in the files then falls into exactly one of three buckets:
-# extracted, excluded as a derivative, or excluded as incomplete.
+# ### 与原始文件核对
+#
+# 检验解析器完整性时，应独立于解析器进行。直接统计文件文本中的起始标签，不调用上文代码，不依赖元素路径、数据结构或跳过了哪些块。因此两边计数一致才构成独立证据。原文件中的每笔交易都应恰好归入三类之一：已提取、因属于衍生品而排除，或因字段不全而排除。
 
 # %%
 raw_text = [f.read_text(errors="replace") for f in downloaded]
@@ -330,37 +326,42 @@ extracted = len(df)
 excluded_derivative = int(accounting["n_derivative"].sum())
 excluded_incomplete = int(accounting["n_incomplete"].sum())
 
+# 显示文字：原始 XML 中的交易块：`{raw_common + raw_derivative}`
 print(f"Transaction blocks in the raw XML: {raw_common + raw_derivative}")
+# 显示文字：其中普通股：`{raw_common}`
 print(f"  common stock: {raw_common}")
 print(f"  derivative:   {raw_derivative}")
+# 显示文字：已提取行数：`{extracted}`
 print(f"Rows extracted: {extracted}")
+# 显示文字：因属于衍生品而排除：`{excluded_derivative}`
 print(f"Excluded as derivative: {excluded_derivative}")
+# 显示文字：因字段不全而排除：`{excluded_incomplete}`
 print(f"Excluded as incomplete: {excluded_incomplete}")
 assert extracted + excluded_incomplete == raw_common, "common-stock blocks are unaccounted for"
 assert excluded_derivative == raw_derivative, "derivative blocks are unaccounted for"
 
 # %% [markdown]
-# ### The panel
+# <a id="the-panel"></a>
 #
-# Before anything is computed from it, the panel is worth looking at directly: which issuer it
-# covers, which insiders appear, over what dates, and whether any filing reported more than one
-# owner.
+# ### 交易面板
+#
+# 计算指标前，先直接查看面板：覆盖哪些发行人、涉及哪些内部人、交易日期范围如何，以及是否有多人共同申报的文件。
 
 # %%
 print(f"Issuers: {df['issuer'].unique().to_list()}")
 print(f"Insiders: {df['owner'].n_unique()}")
+# 显示文字：交易日期：从 `{df['timestamp'].min()}` 至 `{df['timestamp'].max()}`
 print(f"Trade dates: {df['timestamp'].min()} to {df['timestamp'].max()}")
+# 显示文字：有多名共同申报人的文件数：`{int((accounting['n_owners'] > 1).sum())}`
 print(f"Filings with more than one reporting owner: {int((accounting['n_owners'] > 1).sum())}")
 df.head(10)
 
 # %% [markdown]
-# ### Frequency against volume
+# <a id="frequency-against-volume"></a>
 #
-# Counting trades and summing shares answer different questions, and the two panels below
-# disagree because most insider volume is not a trading decision. Sorting both by share volume
-# and reading across is the point: the code that moves the most stock is not the code that
-# appears most often, and a feature built on either count alone inherits whichever mistake it
-# made.
+# ### 交易频次与交易股数
+#
+# 数笔数和加总股数回答的是两个问题。下面两幅图给出的排序并不一致，因为多数内部人股份变动并非主动交易决定。两图都按股数排序，请逐行横向比较：涉及股数最多的代码并非出现最频繁的代码。若只依赖其中一个计数构造特征，就会把相应的误判带进特征。
 
 # %%
 summary = (
@@ -372,8 +373,7 @@ summary
 
 # %%
 types = summary["transaction_type"].to_list()
-# The largest-volume category is drawn in amber, the rest in slate, so the two panels can be
-# read against each other by position and by colour.
+# 涉及股数最多的类别以琥珀色突出，其余为石板灰。两图可以按位置和颜色对照。
 bar_colors = [COLORS["amber"] if i == 0 else COLORS["slate"] for i in range(len(types))]
 
 fig = make_subplots(
@@ -394,13 +394,16 @@ fig.add_trace(
     col=2,
 )
 fig.update_yaxes(autorange="reversed")
+# 显示文字：交易笔数
 fig.update_xaxes(title_text="Trades", row=1, col=1)
 fig.update_xaxes(title_text="Shares", row=1, col=2)
+# 显示文字：出现最频繁的交易代码与涉及股数最多的代码并不相同
 fig.update_layout(
     title="The most frequent transaction code is not the one that moves the most stock",
     showlegend=False,
     height=340,
 )
+# 显示文字：两幅水平柱状图共用按交易股数排序的类别轴。左图统计交易笔数，右图统计股数。右图排名第一的类别在左图靠后。
 show_plotly_with_alt(
     fig,
     "Two horizontal bar panels sharing a category axis of transaction types, ordered by share volume. The left panel counts trades and the right counts shares, and the type leading the right panel is far down the left one.",
@@ -408,13 +411,11 @@ show_plotly_with_alt(
 
 # %% [markdown]
 # ---
-# ## Part 4: Who traded, and for how much
+# <a id="part-4-who-traded-and-for-how-much"></a>
 #
-# Restricting to the two decision codes and aggregating by insider gives the dollar-weighted
-# picture. A dollar total needs a price, and Form 4 does not always file one: a gift carries
-# none, and a disposition to the issuer may have its price filed separately. Multiplying shares
-# by a missing price is the mistake this cell exists to avoid, so unpriced rows are counted in
-# their own columns instead of entering the total.
+# ## 第 4 部分：谁进行了交易，金额是多少？
+#
+# 只保留表示主动决策的两种代码，按内部人汇总，即可观察按美元金额衡量的交易分布。金额计算需要价格，但 Form 4 并不总会给出。赠与没有价格，向发行人处置证券的价格也可能另行披露。这里要避免的错误就是用股数乘以缺失价格，所以无价格的交易另列计数，不纳入金额汇总。
 
 # %%
 priced = pl.col("price").is_not_null()
@@ -437,11 +438,7 @@ by_insider = (
 by_insider
 
 # %% [markdown]
-# Drawn as one bar per insider and direction, the distribution shows what a per-insider
-# aggregate is for. Insider selling is spread across many people and many small trades, because
-# it is how equity compensation is turned into cash; buying, when it happens at all, tends to
-# be concentrated in one person and one decision. A feature that nets the two without weighting
-# by value will read this as balanced.
+# 按内部人和买卖方向各绘一根柱，就能看出为何要分人汇总。内部人常通过多笔小额卖出来兑现股权薪酬，卖出分散在多人之间；买入较少，一旦发生，往往集中于一个人的一次决定。若只将两个方向的笔数相抵而不考虑金额，就可能误判为买卖均衡。
 
 # %%
 labels = [f"{o} ({t})" for o, t in zip(by_insider["owner"], by_insider["transaction_type"])]
@@ -458,12 +455,15 @@ fig = go.Figure(
     )
 )
 fig.update_yaxes(autorange="reversed")
+# 显示文字：内部人买入集中在少数人，而卖出分散在多名申报人之间
+# 显示文字：已披露价格的公开市场交易金额（百万美元）
 fig.update_layout(
     title="Insider buying concentrates where selling is spread across many reporters",
     xaxis_title="Value of priced open-market trades (USD millions)",
     height=360,
     margin=dict(l=210),
 )
+# 显示文字：水平柱状图按内部人和买卖方向绘出有价格的公开市场交易金额。琥珀色为买入，石板灰为卖出。一根买入柱比全部卖出柱的合计还长。
 show_plotly_with_alt(
     fig,
     "Horizontal bar chart of the value of priced open-market trades for each insider and direction, with purchases in amber and sales in slate. A single purchase bar is longer than all the sale bars together.",
@@ -471,25 +471,13 @@ show_plotly_with_alt(
 
 # %% [markdown]
 # ---
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. A Form 4 is XML with a small, stable schema, and the transaction block is the unit that
-#    keeps a trade's code, date, share count and price together. Parse it with an XML parser:
-#    a regular expression over the document text has no block boundaries and will interleave
-#    fields across trades and across the common-stock and derivative tables.
-# 2. A parser is finished when its output can be reconciled against the input. Count the
-#    transaction blocks in the raw files by a route that does not use the parser, then account
-#    for every block as extracted or excluded for a stated reason. A silent `continue` inside a
-#    parse loop is how a panel loses rows without anyone noticing.
-# 3. The transaction code decides whether a row means anything. Open-market purchases and sales
-#    are decisions; grants, exercises, tax withholding and gifts are compensation, and they
-#    dominate the share volume. Any feature built on this panel gates on the code first.
-# 4. Missing prices are a normal state of this form, not a data error, and they must be kept
-#    out of dollar totals explicitly. Substituting zero produces a total that looks complete
-#    and understates itself by however many rows were unpriced.
-# 5. A Form 4 may be filed jointly, and the reporting owners are a list rather than a name.
-#    Reading the first one found attaches the trades to the wrong insider whenever the document
-#    carries more than one.
-# 6. For interactive single-company work, [`02_sec_filing_explorer`](02_sec_filing_explorer.ipynb)
-#    reaches the same data through a library; the raw path here is what scales to many issuers
-#    and what lets the reconciliation above be written at all.
+# ## 要点回顾
+#
+# 1. Form 4 使用规模较小、结构稳定的 XML 模式。交易块将同一笔交易的代码、日期、股数和价格放在一起，应使用 XML 解析器读取。在整篇文本上用正则匹配没有块边界，容易混用不同交易的字段，甚至将普通股表与衍生品表串在一起。
+# 2. 能将输出与输入独立核对，才算完成解析器。用另一套不调用解析器的方法统计原文件中的交易块，逐块解释哪些已经提取、哪些因何排除。在解析循环中悄然执行 `continue`，面板缺行就可能无人察觉。
+# 3. 交易代码决定一行记录是否值得解读。公开市场买卖是主动决策，股份授予、行权、代扣税款及赠与则多属薪酬相关事件，却占了股数的大头。基于本面板构造任何特征时，都要先按代码筛选。
+# 4. 缺价是这类申报的常见情况，应明确将其排除在金额合计之外。以零填补，合计看似完整，实际会低估所有无价格交易对应的金额。
+# 5. Form 4 可以联名提交，故申报人是一个列表。若只取首个姓名，多人申报时就会把交易错归到个别内部人名下。
+# 6. 若要交互式探索单家公司，可通过 [`02_sec_filing_explorer`](02_sec_filing_explorer.ipynb) 的库读取相同数据。这里从原始文件入手，既便于扩展到多家发行人，又能进行前述独立核对。

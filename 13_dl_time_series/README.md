@@ -146,24 +146,24 @@ uv run pytest tests/test_chapter_notebooks.py -v -k "13_dl_time_series"
 
 **基础**
 
-- [自相关函数与偏自相关函数的解读](https://ml4trading.io/primer/acf-and-pacf-interpretation/)
-- [平稳性与单位根](https://ml4trading.io/primer/stationarity-and-unit-roots/)
-- [信息系数](https://ml4trading.io/primer/the-information-coefficient/)
-- [训练神经网络](https://ml4trading.io/primer/training-neural-networks/)
-- [时间序列的前向滚动验证](https://ml4trading.io/primer/walk-forward-validation-for-time-series/)
+- [自相关函数与偏自相关函数的解读（ACF and PACF Interpretation）](https://ml4trading.io/primer/acf-and-pacf-interpretation/)
+- [平稳性与单位根（Stationarity and Unit Roots）](https://ml4trading.io/primer/stationarity-and-unit-roots/)
+- [信息系数（The Information Coefficient）](https://ml4trading.io/primer/the-information-coefficient/)
+- [训练神经网络（Training Neural Networks）](https://ml4trading.io/primer/training-neural-networks/)
+- [时间序列的前向滚动验证（Walk-Forward Validation for Time Series）](https://ml4trading.io/primer/walk-forward-validation-for-time-series/)
 
 **进阶**
 
-- [时间依赖条件下的贝叶斯超参数优化](https://ml4trading.io/primer/bayesian-hyperparameter-optimization-under-temporal-dependence/)
-- [傅里叶变换基础](https://ml4trading.io/primer/fourier-transform-foundations/)
-- [损失函数、误差指标及其掩盖的信息](https://ml4trading.io/primer/loss-functions-error-metrics-and-what-they-hide/)
-- [从卡尔曼模型直觉到 Mamba 的状态空间模型](https://ml4trading.io/primer/state-space-models-from-kalman-intuition-to-mamba/)
-- [深度时间序列模型的不确定性估计与校准](https://ml4trading.io/primer/uncertainty-estimation-and-calibration-for-deep-time-series-models/)
+- [时间依赖条件下的贝叶斯超参数优化（Bayesian Hyperparameter Optimization Under Temporal Dependence）](https://ml4trading.io/primer/bayesian-hyperparameter-optimization-under-temporal-dependence/)
+- [傅里叶变换基础（Fourier Transform Foundations）](https://ml4trading.io/primer/fourier-transform-foundations/)
+- [损失函数、误差指标及其掩盖的信息（Loss Functions, Error Metrics, and What They Hide）](https://ml4trading.io/primer/loss-functions-error-metrics-and-what-they-hide/)
+- [从卡尔曼模型直觉到 Mamba 的状态空间模型（State Space Models from Kalman Intuition to Mamba）](https://ml4trading.io/primer/state-space-models-from-kalman-intuition-to-mamba/)
+- [深度时间序列模型的不确定性估计与校准（Uncertainty Estimation and Calibration for Deep Time-Series Models）](https://ml4trading.io/primer/uncertainty-estimation-and-calibration-for-deep-time-series-models/)
 
 **高级**
 
-- [金融中的保形预测：覆盖率、可交换性与漂移](https://ml4trading.io/primer/conformal-prediction-in-finance-coverage-exchangeability-and-drift/)
-- [将不确定性用作特征](https://ml4trading.io/primer/uncertainty-as-a-feature/)
+- [金融中的保形预测：覆盖率、可交换性与漂移（Conformal Prediction in Finance: Coverage, Exchangeability, and Drift）](https://ml4trading.io/primer/conformal-prediction-in-finance-coverage-exchangeability-and-drift/)
+- [将不确定性用作特征（Uncertainty as a Feature）](https://ml4trading.io/primer/uncertainty-as-a-feature/)
 
 <!-- primers end -->
 

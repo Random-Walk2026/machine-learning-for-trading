@@ -90,27 +90,27 @@ uv run pytest tests/test_chapter_notebooks.py -v -k "11_ml_pipeline"
 
 **基础**
 
-- [假设检验与 p 值](https://ml4trading.io/primer/hypothesis-testing-and-p-values/)
-- [偏差与方差的权衡](https://ml4trading.io/primer/the-bias-variance-tradeoff/)
-- [时间序列的前向滚动验证](https://ml4trading.io/primer/walk-forward-validation-for-time-series/)
+- [假设检验与 p 值（Hypothesis Testing and P-Values）](https://ml4trading.io/primer/hypothesis-testing-and-p-values/)
+- [偏差与方差的权衡（The Bias-Variance Tradeoff）](https://ml4trading.io/primer/the-bias-variance-tradeoff/)
+- [时间序列的前向滚动验证（Walk-Forward Validation for Time Series）](https://ml4trading.io/primer/walk-forward-validation-for-time-series/)
 
 **进阶**
 
-- [时间依赖条件下的贝叶斯超参数优化](https://ml4trading.io/primer/bayesian-hyperparameter-optimization-under-temporal-dependence/)
-- [将经典统计检验表述为线性模型](https://ml4trading.io/primer/classical-statistical-tests-as-linear-models/)
-- [估计误差与马科维茨诅咒](https://ml4trading.io/primer/estimation-error-and-the-markowitz-curse/)
-- [标签重叠：为何有效样本比你以为的更少](https://ml4trading.io/primer/label-overlap-why-your-sample-is-smaller-than-you-think/)
-- [损失函数、误差指标及其掩盖的信息](https://ml4trading.io/primer/loss-functions-error-metrics-and-what-they-hide/)
-- [正当评分规则](https://ml4trading.io/primer/proper-scoring-rules/)
-- [金融事件预测的正当评分规则](https://ml4trading.io/primer/proper-scoring-rules-for-financial-event-forecasts/)
-- [正则化的几何意义：岭回归、LASSO 与弹性网如何发挥作用](https://ml4trading.io/primer/regularization-geometry-how-ridge-lasso-and-elastic-net-actually-work/)
-- [调参中的选择偏差：为什么最佳验证分数会误导你](https://ml4trading.io/primer/selection-bias-in-model-tuning-why-your-best-validation-score-lies/)
-- [深度时间序列模型的不确定性估计与校准](https://ml4trading.io/primer/uncertainty-estimation-and-calibration-for-deep-time-series-models/)
+- [时间依赖条件下的贝叶斯超参数优化（Bayesian Hyperparameter Optimization Under Temporal Dependence）](https://ml4trading.io/primer/bayesian-hyperparameter-optimization-under-temporal-dependence/)
+- [将经典统计检验表述为线性模型（Classical Statistical Tests as Linear Models）](https://ml4trading.io/primer/classical-statistical-tests-as-linear-models/)
+- [估计误差与马科维茨诅咒（Estimation Error and the Markowitz Curse）](https://ml4trading.io/primer/estimation-error-and-the-markowitz-curse/)
+- [标签重叠：为何有效样本比你以为的更少（Label Overlap: Why Your Sample Is Smaller Than You Think）](https://ml4trading.io/primer/label-overlap-why-your-sample-is-smaller-than-you-think/)
+- [损失函数、误差指标及其掩盖的信息（Loss Functions, Error Metrics, and What They Hide）](https://ml4trading.io/primer/loss-functions-error-metrics-and-what-they-hide/)
+- [正当评分规则（Proper Scoring Rules）](https://ml4trading.io/primer/proper-scoring-rules/)
+- [金融事件预测的正当评分规则（Proper Scoring Rules for Financial Event Forecasts）](https://ml4trading.io/primer/proper-scoring-rules-for-financial-event-forecasts/)
+- [正则化的几何意义：岭回归、LASSO 与弹性网如何发挥作用（Regularization Geometry: How Ridge, LASSO, and Elastic Net Actually Work）](https://ml4trading.io/primer/regularization-geometry-how-ridge-lasso-and-elastic-net-actually-work/)
+- [调参中的选择偏差：为什么最佳验证分数会误导你（Selection Bias in Model Tuning: Why Your Best Validation Score Lies）](https://ml4trading.io/primer/selection-bias-in-model-tuning-why-your-best-validation-score-lies/)
+- [深度时间序列模型的不确定性估计与校准（Uncertainty Estimation and Calibration for Deep Time-Series Models）](https://ml4trading.io/primer/uncertainty-estimation-and-calibration-for-deep-time-series-models/)
 
 **高级**
 
-- [金融中的保形预测：覆盖率、可交换性与漂移](https://ml4trading.io/primer/conformal-prediction-in-finance-coverage-exchangeability-and-drift/)
-- [将不确定性用作特征](https://ml4trading.io/primer/uncertainty-as-a-feature/)
+- [金融中的保形预测：覆盖率、可交换性与漂移（Conformal Prediction in Finance: Coverage, Exchangeability, and Drift）](https://ml4trading.io/primer/conformal-prediction-in-finance-coverage-exchangeability-and-drift/)
+- [将不确定性用作特征（Uncertainty as a Feature）](https://ml4trading.io/primer/uncertainty-as-a-feature/)
 
 <!-- primers end -->
 

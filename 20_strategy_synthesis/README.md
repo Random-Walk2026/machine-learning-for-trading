@@ -81,25 +81,25 @@ uv run pytest tests/test_chapter_notebooks.py -v -k "20_strategy_synthesis"
 
 **基础**
 
-- [多重检验与研究者的陷阱](https://ml4trading.io/primer/multiple-testing-and-the-researchers-trap/)
-- [夏普比率：定义、年化与估计噪声](https://ml4trading.io/primer/sharpe-ratio-definition-annualization-and-estimation-noise/)
-- [信息系数](https://ml4trading.io/primer/the-information-coefficient/)
+- [多重检验与研究者的陷阱（Multiple Testing and the Researcher’s Trap）](https://ml4trading.io/primer/multiple-testing-and-the-researchers-trap/)
+- [夏普比率：定义、年化与估计噪声（Sharpe Ratio: Definition, Annualization, and Estimation Noise）](https://ml4trading.io/primer/sharpe-ratio-definition-annualization-and-estimation-noise/)
+- [信息系数（The Information Coefficient）](https://ml4trading.io/primer/the-information-coefficient/)
 
 **进阶**
 
-- [从信息系数到信息比率](https://ml4trading.io/primer/from-information-coefficient-to-information-ratio/)
-- [留出集上的表现衰减与失效模式诊断](https://ml4trading.io/primer/holdout-decay-and-failure-mode-diagnosis/)
-- [执行缺口与交易成本分析](https://ml4trading.io/primer/implementation-shortfall-and-transaction-cost-analysis/)
-- [与交易工具相适配的成本模型](https://ml4trading.io/primer/instrument-appropriate-transaction-cost-models/)
-- [损失函数、误差指标及其掩盖的信息](https://ml4trading.io/primer/loss-functions-error-metrics-and-what-they-hide/)
-- [因子研究中的多重检验：搜索对发现结果的影响](https://ml4trading.io/primer/multiple-testing-in-factor-research-the-search-tax-on-discovery/)
-- [组合构建：从预测走向持仓](https://ml4trading.io/primer/portfolio-construction-as-the-translation-layer/)
-- [解读信息系数：稳定性、ICIR 与期限衰减](https://ml4trading.io/primer/reading-the-information-coefficient-stability-icir-and-horizon-decay/)
-- [策略集合的 White 真实性检验与 SPA 自助法推断](https://ml4trading.io/primer/whites-reality-check-and-spa-bootstrap-inference-for-strategy-families/)
+- [从信息系数到信息比率（From Information Coefficient to Information Ratio）](https://ml4trading.io/primer/from-information-coefficient-to-information-ratio/)
+- [留出集上的表现衰减与失效模式诊断（Holdout Decay and Failure-Mode Diagnosis）](https://ml4trading.io/primer/holdout-decay-and-failure-mode-diagnosis/)
+- [执行缺口与交易成本分析（Implementation Shortfall and Transaction Cost Analysis）](https://ml4trading.io/primer/implementation-shortfall-and-transaction-cost-analysis/)
+- [与交易工具相适配的成本模型（Instrument-Appropriate Transaction Cost Models）](https://ml4trading.io/primer/instrument-appropriate-transaction-cost-models/)
+- [损失函数、误差指标及其掩盖的信息（Loss Functions, Error Metrics, and What They Hide）](https://ml4trading.io/primer/loss-functions-error-metrics-and-what-they-hide/)
+- [因子研究中的多重检验：搜索对发现结果的影响（Multiple Testing in Factor Research: The Search Tax on Discovery）](https://ml4trading.io/primer/multiple-testing-in-factor-research-the-search-tax-on-discovery/)
+- [组合构建：从预测走向持仓（Portfolio Construction as the Translation Layer）](https://ml4trading.io/primer/portfolio-construction-as-the-translation-layer/)
+- [解读信息系数：稳定性、ICIR 与期限衰减（Reading the Information Coefficient: Stability, ICIR, and Horizon Decay）](https://ml4trading.io/primer/reading-the-information-coefficient-stability-icir-and-horizon-decay/)
+- [策略集合的 White 真实性检验与 SPA 自助法推断（White's Reality Check and SPA Bootstrap Inference for Strategy Families）](https://ml4trading.io/primer/whites-reality-check-and-spa-bootstrap-inference-for-strategy-families/)
 
 **高级**
 
-- [平方根市场冲击与基于参与率的成本模型](https://ml4trading.io/primer/square-root-market-impact-and-participation-based-cost-models/)
+- [平方根市场冲击与基于参与率的成本模型（Square-Root Market Impact and Participation-Based Cost Models）](https://ml4trading.io/primer/square-root-market-impact-and-participation-based-cost-models/)
 
 <!-- primers end -->
 

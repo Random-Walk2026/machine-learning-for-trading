@@ -29,7 +29,7 @@
 
 ### 21.2 将金融市场表述为马尔可夫决策过程
 
-用状态、动作、奖励、转移和折现描述交易问题。定义马尔可夫决策过程（MDP）实际上是在选择市场假设、约束与经济目标。部分可观测性尤其重要，它解释了特征化状态、循环模型及智能体掌握的私有信息为何在金融应用中如此关键。
+用状态、动作、奖励、转移和折现描述交易问题。定义马尔可夫决策过程（MDP）不只是写下形式，它实际上是在选择市场假设、约束与经济目标。部分可观测性尤其重要，它解释了特征化状态、循环模型及智能体掌握的私有信息为何在金融应用中如此关键。
 
 - `rl_environments`（强化学习环境）
 - `rl_calibration`（强化学习环境校准）
@@ -110,19 +110,19 @@ uv run pytest tests/test_chapter_notebooks.py -v -k "21_rl_execution_hedging"
 
 **基础**
 
-- [马尔可夫链与马尔可夫性](https://ml4trading.io/primer/markov-chains-and-the-markov-property/)
+- [马尔可夫链与马尔可夫性（Markov Chains and the Markov Property）](https://ml4trading.io/primer/markov-chains-and-the-markov-property/)
 
 **进阶**
 
-- [马尔可夫决策过程与贝尔曼方程](https://ml4trading.io/primer/mdps-and-bellman-equations/)
-- [马尔可夫决策过程与部分可观测性](https://ml4trading.io/primer/markov-decision-processes-and-partial-observability/)
-- [奖励塑形与期望效用理论](https://ml4trading.io/primer/reward-shaping-and-expected-utility-theory/)
-- [时序差分学习与贝尔曼方程](https://ml4trading.io/primer/temporal-difference-learning-and-bellman-equations/)
+- [马尔可夫决策过程与贝尔曼方程（MDPs and Bellman Equations）](https://ml4trading.io/primer/mdps-and-bellman-equations/)
+- [马尔可夫决策过程与部分可观测性（Markov Decision Processes and Partial Observability）](https://ml4trading.io/primer/markov-decision-processes-and-partial-observability/)
+- [奖励塑形与期望效用理论（Reward Shaping and Expected Utility Theory）](https://ml4trading.io/primer/reward-shaping-and-expected-utility-theory/)
+- [时序差分学习与贝尔曼方程（Temporal-Difference Learning and Bellman Equations）](https://ml4trading.io/primer/temporal-difference-learning-and-bellman-equations/)
 
 **高级**
 
-- [分布式价值建模与考虑尾部风险的动作选择](https://ml4trading.io/primer/distributional-rl-and-tail-aware-action-selection/)
-- [策略梯度定理与行动者–评论者架构](https://ml4trading.io/primer/policy-gradient-theorem-and-actor-critic-architectures/)
+- [分布强化学习与考虑尾部风险的动作选择（Distributional RL and Tail-Aware Action Selection）](https://ml4trading.io/primer/distributional-rl-and-tail-aware-action-selection/)
+- [策略梯度定理与行动者–评论者架构（Policy Gradient Theorem and Actor-Critic Architectures）](https://ml4trading.io/primer/policy-gradient-theorem-and-actor-critic-architectures/)
 
 <!-- primers end -->
 

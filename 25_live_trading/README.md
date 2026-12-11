@@ -159,8 +159,8 @@ MPLBACKEND=Agg PLOTLY_RENDERER=json uv run python 25_live_trading/01_unified_fra
 
 **进阶**
 
-- [交易系统中的现任–挑战者模型评估与影子模式](https://ml4trading.io/primer/champion-challenger-evaluation-and-shadow-mode-in-trading-systems/)
-- [训练与服务偏差、按历史时点关联与特征库](https://ml4trading.io/primer/training-serving-skew-point-in-time-joins-and-feature-stores/)
+- [交易系统中的现任–挑战者模型评估与影子模式（Champion-Challenger Evaluation and Shadow Mode in Trading Systems）](https://ml4trading.io/primer/champion-challenger-evaluation-and-shadow-mode-in-trading-systems/)
+- [训练与服务偏差、按历史时点关联与特征库（Training-Serving Skew, Point-in-Time Joins, and Feature Stores）](https://ml4trading.io/primer/training-serving-skew-point-in-time-joins-and-feature-stores/)
 
 <!-- primers end -->
 

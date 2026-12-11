@@ -40,7 +40,7 @@
 
 ### 10.3 序列模型
 
-在静态嵌入与 Transformer 之间，RNN 和 LSTM 构成了重要的过渡。本节解释它们解决了什么、留下了什么问题，以及研究者为何转向其他架构。当长距离依赖、顺序计算和扩大模型规模成为瓶颈时，Transformer 式的注意力就从一项值得探索的技术发展为实践中的常用方案。
+在静态嵌入与 Transformer 之间，RNN 和 LSTM 构成了重要的过渡。本节解释它们解决了什么、有哪些问题未能解决，以及研究者为何转向其他架构。当长距离依赖、顺序计算和扩大模型规模成为瓶颈时，Transformer 式的注意力就从一项值得探索的技术发展为实践中的常用方案。
 
 <a id="104-transformers"></a>
 
@@ -60,7 +60,7 @@
 
 - [`07_news_return_signals`](07_news_return_signals.ipynb) — 将 FNSPID 新闻文本转换为带日期的因子：计算情绪，根据 Bhargava 等人（2023）的方法衡量叙事意外程度，再通过聚合规则为每个因子确定可用于决策的时间戳。
 - [`08_text_feature_evaluation`](08_text_feature_evaluation.ipynb) — 读取 Notebook 07 的输出，通过日度信息系数、多空收益序列及覆盖情况，检验信号能否预测收益。这和检验信号的构建过程是否合理是两个问题。
-- [`09_filing_text_signals`](09_filing_text_signals.ipynb) — 用信息密集的申报文本取代新闻标题。利用 SEC 10-Q 管理层讨论与分析（MD&A）面板，对标普 500 公司申报材料的 MD&A 逐句评分，以提交日期为时间锚点。在 GPU 上约需七分钟。
+- [`09_filing_text_signals`](09_filing_text_signals.ipynb) — 用信息密集的申报文本取代新闻标题。利用 SEC 10-Q 管理层讨论与分析（MD&A）面板，对标普 500 公司 10-Q 申报材料的 MD&A 逐句评分，以提交日期为时间锚点。在 GPU 上约需七分钟。
 
 <a id="running-the-notebooks"></a>
 
@@ -114,14 +114,14 @@ docker compose --profile py312 run --rm py312 \
 
 **基础**
 
-- [训练神经网络](https://ml4trading.io/primer/training-neural-networks/)
+- [训练神经网络（Training Neural Networks）](https://ml4trading.io/primer/training-neural-networks/)
 
 **进阶**
 
-- [文本信号的覆盖度评估与事件时间对齐](https://ml4trading.io/primer/coverage-aware-evaluation-and-event-time-alignment-for-text-signals/)
-- [金融 NLP 中的领域适配与任务微调](https://ml4trading.io/primer/domain-adaptation-vs-task-fine-tuning-in-financial-nlp/)
-- [自注意力与上下文嵌入](https://ml4trading.io/primer/self-attention-and-contextual-embeddings/)
-- [长上下文编码器何时值得使用](https://ml4trading.io/primer/when-long-context-encoders-earn-their-keep/)
+- [文本信号的覆盖度评估与事件时间对齐（Coverage-Aware Evaluation and Event-Time Alignment for Text Signals）](https://ml4trading.io/primer/coverage-aware-evaluation-and-event-time-alignment-for-text-signals/)
+- [金融 NLP 中的领域适配与任务微调（Domain Adaptation vs. Task Fine-Tuning in Financial NLP）](https://ml4trading.io/primer/domain-adaptation-vs-task-fine-tuning-in-financial-nlp/)
+- [自注意力与上下文嵌入（Self-Attention and Contextual Embeddings）](https://ml4trading.io/primer/self-attention-and-contextual-embeddings/)
+- [长上下文编码器何时值得使用（When Long-Context Encoders Earn Their Keep）](https://ml4trading.io/primer/when-long-context-encoders-earn-their-keep/)
 
 <!-- primers end -->
 

@@ -127,20 +127,20 @@ MPLBACKEND=Agg PLOTLY_RENDERER=json uv run python 15_causal_estimation/<notebook
 
 **基础**
 
-- [因果关系、混杂以及好信号为何也会误导](https://ml4trading.io/primer/causality-confounding-and-why-good-signals-can-be-misleading/)
+- [因果关系、混杂以及好信号为何也会误导（Causality, Confounding, and Why Good Signals Can Be Misleading）](https://ml4trading.io/primer/causality-confounding-and-why-good-signals-can-be-misleading/)
 
 **进阶**
 
-- [因果 DAG 中的后门调整与控制变量选择](https://ml4trading.io/primer/backdoor-adjustment-and-control-selection-in-causal-dags/)
-- [金融市场中的干扰、溢出和对稳定单元处理值假设（SUTVA）的违反](https://ml4trading.io/primer/interference-spillovers-and-sutva-violations-in-financial-markets/)
-- [潜在结果与鲁宾因果模型](https://ml4trading.io/primer/potential-outcomes-and-the-rubin-causal-model/)
-- [BSTS 反事实真正学到了什么](https://ml4trading.io/primer/what-the-bsts-counterfactual-actually-learns/)
+- [因果 DAG 中的后门调整与控制变量选择（Backdoor Adjustment and Control Selection in Causal DAGs）](https://ml4trading.io/primer/backdoor-adjustment-and-control-selection-in-causal-dags/)
+- [金融市场中的干扰、溢出和对稳定单元处理值假设（SUTVA）的违反（Interference, Spillovers, and SUTVA Violations in Financial Markets）](https://ml4trading.io/primer/interference-spillovers-and-sutva-violations-in-financial-markets/)
+- [潜在结果与鲁宾因果模型（Potential Outcomes and the Rubin Causal Model）](https://ml4trading.io/primer/potential-outcomes-and-the-rubin-causal-model/)
+- [BSTS 反事实真正学到了什么（What the BSTS Counterfactual Actually Learns）](https://ml4trading.io/primer/what-the-bsts-counterfactual-actually-learns/)
 
 **高级**
 
-- [时间序列的贝叶斯推断与马尔可夫链蒙特卡洛](https://ml4trading.io/primer/bayesian-inference-and-mcmc-for-time-series/)
-- [观测性金融研究中的敏感性分析、安慰剂与负对照](https://ml4trading.io/primer/sensitivity-analysis-placebos-and-negative-controls-in-observational-finance/)
-- [正交化为何有效：双重机器学习背后的机制](https://ml4trading.io/primer/why-orthogonalization-works-the-mechanism-behind-double-machine-learning/)
+- [时间序列的贝叶斯推断与马尔可夫链蒙特卡洛（Bayesian Inference and MCMC for Time Series）](https://ml4trading.io/primer/bayesian-inference-and-mcmc-for-time-series/)
+- [观测性金融研究中的敏感性分析、安慰剂与负对照（Sensitivity Analysis, Placebos, and Negative Controls in Observational Finance）](https://ml4trading.io/primer/sensitivity-analysis-placebos-and-negative-controls-in-observational-finance/)
+- [正交化为何有效：双重机器学习背后的机制（Why Orthogonalization Works: The Mechanism Behind Double Machine Learning）](https://ml4trading.io/primer/why-orthogonalization-works-the-mechanism-behind-double-machine-learning/)
 
 <!-- primers end -->
 

@@ -133,29 +133,29 @@ MPLBACKEND=Agg PLOTLY_RENDERER=json uv run python 16_strategy_simulation/<notebo
 
 **基础**
 
-- [假设检验与 p 值](https://ml4trading.io/primer/hypothesis-testing-and-p-values/)
-- [多重检验与研究者的陷阱](https://ml4trading.io/primer/multiple-testing-and-the-researchers-trap/)
-- [夏普比率：定义、年化与估计噪声](https://ml4trading.io/primer/sharpe-ratio-definition-annualization-and-estimation-noise/)
-- [信息系数](https://ml4trading.io/primer/the-information-coefficient/)
-- [交易成本：买卖价差、滑点与市场冲击](https://ml4trading.io/primer/trading-costs-spread-slippage-and-market-impact/)
+- [假设检验与 p 值（Hypothesis Testing and P-Values）](https://ml4trading.io/primer/hypothesis-testing-and-p-values/)
+- [多重检验与研究者的陷阱（Multiple Testing and the Researcher’s Trap）](https://ml4trading.io/primer/multiple-testing-and-the-researchers-trap/)
+- [夏普比率：定义、年化与估计噪声（Sharpe Ratio: Definition, Annualization, and Estimation Noise）](https://ml4trading.io/primer/sharpe-ratio-definition-annualization-and-estimation-noise/)
+- [信息系数（The Information Coefficient）](https://ml4trading.io/primer/the-information-coefficient/)
+- [交易成本：买卖价差、滑点与市场冲击（Trading Costs: Spread, Slippage, and Market Impact）](https://ml4trading.io/primer/trading-costs-spread-slippage-and-market-impact/)
 
 **进阶**
 
-- [用于相关数据的区块自助法与置换检验](https://ml4trading.io/primer/block-bootstrap-and-permutation-testing-for-dependent-data/)
-- [从信息系数到信息比率](https://ml4trading.io/primer/from-information-coefficient-to-information-ratio/)
-- [留出集上的表现衰减与失效模式诊断](https://ml4trading.io/primer/holdout-decay-and-failure-mode-diagnosis/)
-- [标签重叠：为何有效样本比你以为的更少](https://ml4trading.io/primer/label-overlap-why-your-sample-is-smaller-than-you-think/)
-- [因子研究中的多重检验：搜索对发现结果的影响](https://ml4trading.io/primer/multiple-testing-in-factor-research-the-search-tax-on-discovery/)
-- [复现争论后的多重检验、研究复现与因子动物园](https://ml4trading.io/primer/multiple-testing-replication-and-the-factor-zoo-after-the-replication-wars/)
-- [调参中的选择偏差：为什么最佳验证分数会误导你](https://ml4trading.io/primer/selection-bias-in-model-tuning-why-your-best-validation-score-lies/)
-- [用换手率检验收益能否抵御成本](https://ml4trading.io/primer/turnover-as-a-cost-survival-diagnostic/)
-- [策略集合的 White 真实性检验与 SPA 自助法推断](https://ml4trading.io/primer/whites-reality-check-and-spa-bootstrap-inference-for-strategy-families/)
-- [相同权重为何可能代表不同策略](https://ml4trading.io/primer/why-identical-weights-can-mean-different-strategies/)
+- [用于相关数据的区块自助法与置换检验（Block Bootstrap and Permutation Testing for Dependent Data）](https://ml4trading.io/primer/block-bootstrap-and-permutation-testing-for-dependent-data/)
+- [从信息系数到信息比率（From Information Coefficient to Information Ratio）](https://ml4trading.io/primer/from-information-coefficient-to-information-ratio/)
+- [留出集上的表现衰减与失效模式诊断（Holdout Decay and Failure-Mode Diagnosis）](https://ml4trading.io/primer/holdout-decay-and-failure-mode-diagnosis/)
+- [标签重叠：为何有效样本比你以为的更少（Label Overlap: Why Your Sample Is Smaller Than You Think）](https://ml4trading.io/primer/label-overlap-why-your-sample-is-smaller-than-you-think/)
+- [因子研究中的多重检验：搜索对发现结果的影响（Multiple Testing in Factor Research: The Search Tax on Discovery）](https://ml4trading.io/primer/multiple-testing-in-factor-research-the-search-tax-on-discovery/)
+- [复现争论后的多重检验、研究复现与因子动物园（Multiple Testing, Replication, and the Factor Zoo After the Replication Wars）](https://ml4trading.io/primer/multiple-testing-replication-and-the-factor-zoo-after-the-replication-wars/)
+- [调参中的选择偏差：为什么最佳验证分数会误导你（Selection Bias in Model Tuning: Why Your Best Validation Score Lies）](https://ml4trading.io/primer/selection-bias-in-model-tuning-why-your-best-validation-score-lies/)
+- [用换手率检验收益能否抵御成本（Turnover as a Cost-Survival Diagnostic）](https://ml4trading.io/primer/turnover-as-a-cost-survival-diagnostic/)
+- [策略集合的 White 真实性检验与 SPA 自助法推断（White's Reality Check and SPA Bootstrap Inference for Strategy Families）](https://ml4trading.io/primer/whites-reality-check-and-spa-bootstrap-inference-for-strategy-families/)
+- [相同权重为何可能代表不同策略（Why Identical Weights Can Mean Different Strategies）](https://ml4trading.io/primer/why-identical-weights-can-mean-different-strategies/)
 
 **高级**
 
-- [折减夏普比率与考虑搜索过程的回测推断](https://ml4trading.io/primer/deflated-sharpe-ratio-and-search-aware-backtest-inference/)
-- [自相关与非正态收益下的夏普比率](https://ml4trading.io/primer/sharpe-ratio-under-autocorrelation-and-non-normal-returns/)
+- [折减夏普比率与考虑搜索过程的回测推断（Deflated Sharpe Ratio and Search-Aware Backtest Inference）](https://ml4trading.io/primer/deflated-sharpe-ratio-and-search-aware-backtest-inference/)
+- [自相关与非正态收益下的夏普比率（Sharpe Ratio Under Autocorrelation and Non-Normal Returns）](https://ml4trading.io/primer/sharpe-ratio-under-autocorrelation-and-non-normal-returns/)
 
 <!-- primers end -->
 

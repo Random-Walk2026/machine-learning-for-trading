@@ -118,19 +118,19 @@ uv run pytest tests/test_chapter_notebooks.py -v -k "18_transaction_costs"
 
 **基础**
 
-- [交易成本：买卖价差、滑点与市场冲击](https://ml4trading.io/primer/trading-costs-spread-slippage-and-market-impact/)
+- [交易成本：买卖价差、滑点与市场冲击（Trading Costs: Spread, Slippage, and Market Impact）](https://ml4trading.io/primer/trading-costs-spread-slippage-and-market-impact/)
 
 **进阶**
 
-- [执行缺口与交易成本分析](https://ml4trading.io/primer/implementation-shortfall-and-transaction-cost-analysis/)
-- [与交易工具相适配的成本模型](https://ml4trading.io/primer/instrument-appropriate-transaction-cost-models/)
-- [用换手率检验收益能否抵御成本](https://ml4trading.io/primer/turnover-as-a-cost-survival-diagnostic/)
+- [执行缺口与交易成本分析（Implementation Shortfall and Transaction Cost Analysis）](https://ml4trading.io/primer/implementation-shortfall-and-transaction-cost-analysis/)
+- [与交易工具相适配的成本模型（Instrument-Appropriate Transaction Cost Models）](https://ml4trading.io/primer/instrument-appropriate-transaction-cost-models/)
+- [用换手率检验收益能否抵御成本（Turnover as a Cost-Survival Diagnostic）](https://ml4trading.io/primer/turnover-as-a-cost-survival-diagnostic/)
 
 **高级**
 
-- [Almgren–Chriss 最优执行](https://ml4trading.io/primer/almgren-chriss-optimal-execution/)
-- [缺乏弹性的市场与资金流驱动的价格](https://ml4trading.io/primer/inelastic-markets-and-flow-driven-prices/)
-- [平方根市场冲击与基于参与率的成本模型](https://ml4trading.io/primer/square-root-market-impact-and-participation-based-cost-models/)
+- [Almgren–Chriss 最优执行（Almgren-Chriss Optimal Execution）](https://ml4trading.io/primer/almgren-chriss-optimal-execution/)
+- [缺乏弹性的市场与资金流驱动的价格（Inelastic Markets and Flow-Driven Prices）](https://ml4trading.io/primer/inelastic-markets-and-flow-driven-prices/)
+- [平方根市场冲击与基于参与率的成本模型（Square-Root Market Impact and Participation-Based Cost Models）](https://ml4trading.io/primer/square-root-market-impact-and-participation-based-cost-models/)
 
 <!-- primers end -->
 

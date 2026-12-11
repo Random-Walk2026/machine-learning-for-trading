@@ -1,3 +1,5 @@
+# 中文说明
+# 将案例研究中各折的输入转换为 ml4t-models 所需格式的适配器。
 """Adapters from case-study fold inputs to ml4t-models."""
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ from case_studies.utils.latent_factors.common import TaskType, summarize_predict
 
 
 def preferred_latent_device() -> str:
+    # 中文说明
+    # 返回当前可用于潜在因子模型拟合的最快 Torch 设备。
     """Return the fastest available Torch device for latent-factor fitting."""
     return "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -45,6 +49,8 @@ def configure_latent_torch_runtime(
     num_threads: int,
     deterministic_algorithms: bool,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 解析并显式配置一套供潜在因子模型使用的 Torch 运行环境。
     """Resolve and configure one explicit latent-factor Torch runtime."""
     normalized = device.lower()
     if normalized == "gpu":
@@ -447,6 +453,8 @@ def predict_latent_fold_from_artifact(
     output_mode: str = "beta_network",
     device: str = "cpu",
 ) -> dict[int, np.ndarray]:
+    # 中文说明
+    # 利用持久化保存的拟合状态重建一折数据的预测。
     """Reconstruct one fold's predictions from persisted fitted state."""
     model_path = artifact_dir / "model.ml4t"
     if not model_path.is_file():
@@ -712,6 +720,14 @@ def fit_convergence(
     *,
     require_finite_sharpe: bool = False,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 判定通过梯度下降训练的潜在因子模型是否收敛。
+    #
+    # IPCA 根据自身交替最小二乘法的收敛容差报告 ``converged`` 状态。若同一组拟合中有任何一折未收敛，``cv.py`` 中的 ``_require_fit_convergence`` 就会拒绝整组结果。CAE、SAE 和 SDF 过去不写入此类标志，即便拟合始终没有得到可识别的结果也会登记：预测进入候选总体，``require_complete`` 通过，笔记本的 IC 表也照常打印。
+    #
+    # 这三个模型没有一个供它们逼近的收敛容差，而是用完设定的训练轮数即停止。训练时间短的 SAE 经常在最后一步得到比前一步更高的损失。因此，能够核实的是拟合最后的目标函数值是否有限；对于 SDF，最后的夏普比率也必须有限。脚本将 ``objective_delta`` 记录为诊断值，但不会据此决定是否放行，因为最后一步变动幅度大反映的是训练计划，并不表示拟合失败。
+    #
+    # 末次目标函数值取**最后一条含有** ``train_loss`` **的记录**，即使该值不是有限数也应照取。若仿照 :func:`_latest_sdf_sharpe` 寻找夏普比率的方式向前回溯，直至遇到有限值，就会返回拟合发散前的值，反而把已经发散的拟合判为收敛。遇到不含 ``train_loss`` 的记录应跳过并继续查找。CAE 会在各检查点的记录后追加一条 ``validation_best`` 汇总记录，因此它的目标函数值从来不在最后一条记录上。
     """A convergence determination for a latent-factor fit trained by gradient descent.
 
     IPCA reports ``converged`` from its own alternating-least-squares tolerance, and
@@ -762,6 +778,8 @@ def _terminal_metric(
     history: Sequence[dict[str, float | str]],
     key: str,
 ) -> float | None:
+    # 中文说明
+    # 取最后一条带有 ``key`` 字段的记录中该字段的值，无论是否为有限值。
     """The value of ``key`` on the last entry that carries one, finite or not."""
     for entry in reversed(history):
         value = entry.get(key)

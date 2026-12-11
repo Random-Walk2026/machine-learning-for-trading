@@ -1,3 +1,12 @@
+# 中文说明
+# 不影响运行结果的代码修改必须能够提交，但不能夹带对输出的修改。
+#
+# `sync-prose`、`sync-alt`、`sync-paths` 和 `sync-imports` 都能按固定规则识别各自处理的修改。
+# 有些不影响结果的修改无法用这种方式识别，例如从一个由本次运行参数就已决定真假的判断条件中
+# 删去一个合取项，或逐层传入一个不参与生成任何已存标识的参数。如果案例研究已经冻结了样本总体，
+# 重新运行就不只是代价高昂，而是根本不被允许。`sync-inert` 为此提供了一个出口，
+# 这些测试明确了保证它可靠的约束：输出必须与所记录的那次运行的输出完全一致，源码必须确有改动，
+# 必须写明为何该改动不影响结果，还必须保留 `executed_at`。
 """An inert code edit must be able to land, and must not be able to carry an output with it.
 
 `sync-prose`, `sync-alt`, `sync-paths` and `sync-imports` each recognise their edit
@@ -116,14 +125,14 @@ def test_an_inert_code_edit_lands_with_its_outputs_and_its_original_run_time(rep
     assert sum(len(c.get("outputs", [])) for c in after["cells"]) == n_outputs
     stamp = after["metadata"][provenance.STAMP_KEY]
     assert stamp["source_py_blob"] == provenance.git_blob(py)
-    # The run happened then, by that executor, and produced those outputs. Only the
-    # source moved, so those three are the part of the record that must not be rewritten.
+    # 那次运行发生在所记录的时间，由所记录的执行器完成，并产生了所记录的输出。
+    # 只有源码发生了变化，因此记录中的这三项都不能改写。
     assert stamp["executed_at"] == "2026-08-01T00:00:00+00:00"
     assert stamp["executor"] == "ml4t-gpu"
     assert stamp["outputs_digest"] == provenance.outputs_digest(after)
     assert stamp["inert_edit"]["reason"] == REASON
     assert stamp["inert_edit"]["previous_source_py_blob"] != stamp["source_py_blob"]
-    # And the edit really is in the notebook, not only in the .py.
+    # 还要确认这项修改确实已写入笔记本，而不只存在于 .py 文件中。
     code = "".join("".join(c["source"]) for c in after["cells"] if c["cell_type"] == "code")
     assert "not WORKSPACE" not in code
 

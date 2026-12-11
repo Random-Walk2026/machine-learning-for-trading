@@ -61,13 +61,9 @@ def model_request_catalog(
     config_prefix: str | tuple[str, ...] | None = None,
 ) -> pl.DataFrame:
     # 中文说明
-    # 以 Polars 目录表的形式返回所有已声明的标签与配置组合。
+    # 以 Polars 目录表的形式返回已声明的标签与配置组合。
     #
-    # 如果 ``config_prefix`` 没有匹配任何配置，就会抛出异常。过去只用
-    # ``startswith`` 匹配前缀，因此当某个前缀与所有已声明的配置都不匹配时，得到的集合会悄然缩小，
-    # 却不会报错。只有结果集合*完全*为空时，才会检测到问题。
-    # 因此，如果某个前缀只在部分标签下匹配到配置，就只会拟合匹配到的子集，
-    # 而不会给出任何提示。`load_model_configs` 对 `config_names` 也采用了这一检查尺度。
+    # 对于 ``config_prefix`` 中的每个前缀，如果在所选标签范围内找不到任何匹配的配置，就会抛出异常。旧实现只用 ``startswith`` 筛选配置，只有结果集*完全*为空时才会报错。如果指定了多个前缀，只要其中一个有匹配项，另一个前缀没有匹配项也不会触发错误。如果同一前缀只在部分标签下有匹配项，旧实现也只会拟合匹配到的子集，不会给出提示。现在与 `load_model_configs` 检查 `config_names` 时一样，会逐项检查传入的筛选条件是否有匹配项。
     """Return the declared label/config population as a Polars catalog.
 
     A ``config_prefix`` that matches nothing raises. It used to be applied with a bare

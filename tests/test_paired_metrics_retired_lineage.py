@@ -1,3 +1,5 @@
+# 中文说明
+# 退役按成员逐一判定，并按训练运行和检查点关联到其他数据划分中的对应成员。
 """Retirement crosses the split by training run and checkpoint, member-wise."""
 
 from __future__ import annotations
@@ -11,6 +13,8 @@ from case_studies.utils import paired_metrics
 
 
 def _registry(tmp_path: Path, rows: list[tuple[str, str, str, str, int]]) -> Path:
+    # 中文说明
+    # ``rows`` 中每一行的格式为 (prediction_hash, training_hash, split, checkpoint_kind, value)。
     """``rows`` are (prediction_hash, training_hash, split, checkpoint_kind, value)."""
     case_dir = tmp_path / "probe"
     (case_dir / "run_log").mkdir(parents=True)
@@ -41,6 +45,8 @@ def _install(monkeypatch, case_dir: Path, recorded: set[str]) -> None:
 
 
 def test_a_retired_validation_prediction_retires_its_holdout_sibling(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 两者的预测哈希值不同，但来自同一次训练运行的同一个检查点，因此能够关联起来。
     """The two carry different prediction hashes; the training run and checkpoint connect them."""
     case_dir = _registry(
         tmp_path,
@@ -57,6 +63,8 @@ def test_a_retired_validation_prediction_retires_its_holdout_sibling(monkeypatch
 
 
 def test_a_live_sibling_checkpoint_does_not_rescue_the_retired_one(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 按成员逐一处理：移走一次训练运行中的某个检查点，只会使该检查点退役，其他检查点不受影响。
     """Member-wise: moving one checkpoint of a run retires that checkpoint and no other."""
     case_dir = _registry(
         tmp_path,

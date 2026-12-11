@@ -65,11 +65,9 @@ CUT = 1500
 
 def _settlements(n: int = 2000, seed: int = 5) -> np.ndarray:
     # 中文说明
-    # 结算收益率起初波动平缓，随后在截断点之后第 500 根 K 线处发生连环强平。
+    # 结算收益率起初波动平缓，随后在截断点之后的 500 根 K 线中发生连环强平（代码将冲击设在 `tail[250]`）。
     #
-    # 连环强平正是重点：它改变了 `np.var(resids)` 和 `max(resids ** 2)`，
-    # 也就是 `variance_bounds` 中的两个全样本统计量，
-    # 因而也改变了强平之前每一行所受的下限约束。
+    # 这次连环强平是测试的关键。它改变了 `variance_bounds` 使用的两个全样本统计量：`np.var(resids)` 用于设定方差下限，`max(resids ** 2)` 用于设定方差上限。因此，连强平之前各行的方差边界也会受到这次冲击的影响。
     """Quiet settlements, then a liquidation cascade 500 bars past the cut.
 
     The cascade is the point: it is what moves `np.var(resids)` and `max(resids ** 2)`, the two

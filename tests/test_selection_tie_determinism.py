@@ -1,3 +1,14 @@
+# 中文说明
+# 当两个候选项并列时，两条排序路径必须用相同的规则决定先后。
+#
+# 在这批数据中，夏普比率完全相同源于数据的构造方式，并非巧合。同一模型的两次回测如果只在不影响收益率的配置字段上有差异，就会记录完全相同的收益率序列，夏普比率也逐比特相同。例如，叠加策略从未触发，重跑时复现了原有输入，或对本已等权的 top-k 信号再次等权配置。2026-09-07 对九个生产注册库的统计显示，253 个组中有 17 个出现并列第一，其中 12 个组最终报告哪个哈希值，取决于如何打破平局。
+#
+# 两条独立路径都从这些数据中选出第 1 名，此前都没有规定如何处理并列：
+#
+# * `BacktestExplorer.best` 只按 `bm.sharpe DESC` 排序，因此 SQLite 会返回扫描时最先遇到的并列行；
+# * `uncertainty._cohort_bundle` 使用 `np.nanargmax`，它返回第一个最大值的位置。这里的“第一个”取决于调用方构建映射时的顺序，也就是 SQLite 列出该组记录时的行顺序。
+#
+# 这两种顺序都取决于具体的数据库文件，而非其中的结果。因此，即使注册库内容相同，重建前后也会给出不同答案；两个读取者即使读到相同的记录，也会因插入历史不同而得出不同结论。并列时按回测哈希值决定先后，因为它是唯一属于结果本身的键。
 """Two selections that tie must be broken the same way, by both of the paths that rank.
 
 Exact Sharpe ties are produced by construction in this data rather than by coincidence.
@@ -35,8 +46,7 @@ import pytest
 from case_studies.utils.backtest_explorer import BacktestExplorer
 from case_studies.utils.uncertainty import compute_cohort_metrics
 
-# Two series that differ, and two that are identical to the last bit. The identical pair is
-# the tie; the third series is there so the cohort has a leader to be wrong about.
+# 这里有两种不同的序列，其中一种使用两次，两份逐比特相同。相同的两份形成平局；加入第三条序列，是为了让组内有领先者可选，也就有可能选错。
 _PERIODS = 60
 _RNG = np.random.default_rng(0)
 _STRONG = list(_RNG.normal(0.004, 0.01, _PERIODS))
@@ -54,6 +64,10 @@ def _frame(values: list[float]) -> pl.DataFrame:
 
 
 def test_the_cohort_leader_does_not_depend_on_the_order_the_mapping_was_built_in() -> None:
+    # 中文说明
+    # 同样的记录按两种顺序插入，必须选出同一个领先者。
+    #
+    # `aaa...` 和 `zzz...` 包含同一条序列，因此两者完全并列，数据本身无法区分先后。此前决定先后的是 `np.nanargmax`：它按映射自身的顺序返回第一个最大值的位置，而映射顺序又取决于 SQLite 返回该组记录的顺序。因此，重建注册库会改变答案，持有相同结果的两个读取者也会得到不同答案。
     """The same rows, inserted two ways, must name the same leader.
 
     `aaa...` and `zzz...` carry the same series, so they tie exactly and nothing about the
@@ -89,6 +103,10 @@ def test_the_cohort_leader_does_not_depend_on_the_order_the_mapping_was_built_in
 
 
 def test_the_explorer_returns_tied_rows_in_hash_order(tmp_path: Path) -> None:
+    # 中文说明
+    # 仅指定 `ORDER BY bm.sharpe DESC` 会让 SQLite 自行选择并列项，而它按存储顺序选择。
+    #
+    # 这里先插入哈希值较大的记录，因此按存储顺序扫描时会先遇到它，未指定第二个排序键的查询便会将它作为第 1 名返回。注册库中没有任何信息表明它应该胜出，只是它先被写入。
     """`ORDER BY bm.sharpe DESC` alone leaves SQLite to choose, and it chooses by storage.
 
     The higher hash is inserted first here, so a scan in storage order reaches it first and
@@ -156,6 +174,12 @@ def test_the_explorer_returns_tied_rows_in_hash_order(tmp_path: Path) -> None:
 def test_the_tie_break_takes_the_lowest_hash_among_the_maxima(
     scores: list[float], names: list[str], expected: str
 ) -> None:
+    # 中文说明
+    # 先选最高分，再按哈希值决定先后，NaN 永远不会进入并列集合。
+    #
+    # 值得说明的是第三个用例：`a` 按字典序排在最前，但其分数为 NaN，因此它不是最大值，也不能凭字母顺序胜出。NaN 与任何值比较都不相等，包括它自身，所以它不会进入并列集合。
+    #
+    # 在测试内部导入辅助函数，而不在模块作用域导入。这样，在缺少该函数的构建版本中，上面两个用例会因实际行为不符而失败，不会导致整个文件在测试收集阶段就失败。
     """Highest score first, hash second, and NaN never enters the tied set.
 
     The third case is the one worth stating: `a` sorts lowest and is NaN, so it is not a

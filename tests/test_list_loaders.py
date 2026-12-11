@@ -1,3 +1,12 @@
+# 中文说明
+# list_etfs / list_crypto_perps / list_fx_pairs 的单元测试。
+#
+# 与 test_futures_loader.py 的做法相同，每个加载器都在导入时绑定 ML4T_DATA_PATH，
+# 因此测试通过猴子补丁替换模块中的符号，而不是修改环境变量。
+#
+# 这些辅助函数从各数据集的 Parquet 文件中列出全部交易代码，
+# 是营销 / 数据盘点 / 第 2 章探索性数据分析笔记本查询
+# “本地有哪些交易标的？”的标准方式。
 """Unit tests for list_etfs / list_crypto_perps / list_fx_pairs.
 
 Parallel to test_futures_loader.py — each loader binds ML4T_DATA_PATH at
@@ -22,6 +31,8 @@ from data.fx import loader as fx_loader
 
 
 def _write_symbol_parquet(path: Path, symbols: list[str]) -> None:
+    # 中文说明
+    # 最简 Parquet 文件，仅含一个 ``symbol`` 列和一个占位数值列。
     """Minimal parquet with a ``symbol`` column plus a dummy value column."""
     path.parent.mkdir(parents=True, exist_ok=True)
     pl.DataFrame({"symbol": symbols, "close": [1.0] * len(symbols)}).write_parquet(path)
@@ -41,7 +52,7 @@ def etfs_isolated(tmp_path, monkeypatch):
 def test_list_etfs_returns_sorted_unique_symbols(etfs_isolated) -> None:
     _write_symbol_parquet(
         etfs_isolated / "etfs" / "market" / "etf_universe.parquet",
-        # deliberately unsorted with a duplicate
+        # 刻意不排序，并保留一个重复项
         ["SPY", "QQQ", "AGG", "SPY", "IWM"],
     )
     assert etfs_loader.list_etfs() == ["AGG", "IWM", "QQQ", "SPY"]
@@ -114,11 +125,14 @@ def test_list_fx_pairs_rejects_unknown_frequency(fx_isolated) -> None:
 
 
 # -----------------------------------------------------------------------------
-# Re-export from data/__init__.py
+# 从 data/__init__.py 重新导出
 # -----------------------------------------------------------------------------
 
 
 def test_list_helpers_are_exported_from_data_package() -> None:
+    # 中文说明
+    # 三个 list_*() 辅助函数都必须能通过 ``from data import ...`` 导入，
+    # 这样营销或数据盘点的调用方就无需了解子模块的布局。
     """All three list_*() helpers must be importable at ``from data import ...``
     so marketing/inventory consumers don't need to know submodule layout.
     """

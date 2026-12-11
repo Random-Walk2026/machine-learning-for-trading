@@ -1,3 +1,15 @@
+# 中文说明
+# SAE 之所以能按小批量拟合，是因为运行器指定了批量大小，而不是因为库指定了它。
+#
+# ``SAEConfig.batch_size`` 默认为 ``None``，训练循环会将其解释为用一个批次
+# 容纳整个训练窗口。对于日频股票面板，这意味着一次梯度更新就要处理约二十五万行，
+# 足以耗尽一张 24 GB 显卡的显存，因此 SAE 根本无法以生产环境的宽度运行。
+# 这从来不是出于对梯度估计的考虑：``run_cae_fold`` 一直都传入
+# ``batch_size``，而与它对应的 ``run_sae_fold`` 是两者中唯一
+# 没有传入批量大小的运行器。
+#
+# 这些测试检查实际传到模型的值，而不只检查调用时有没有写关键字参数，
+# 因为从调用处看，参数被接收后又被丢弃，与正常传递并无区别。
 """The SAE fits in minibatches because a runner declares the size, not because a library does.
 
 ``SAEConfig.batch_size`` defaults to ``None``, and the training loop reads that as a single
@@ -23,6 +35,8 @@ from case_studies.utils.latent_factors.library_bridge import SAEConfig
 
 
 def test_the_runner_declares_a_batch_size_rather_than_inheriting_none() -> None:
+    # 中文说明
+    # 两个运行器都接受这一参数，而且都不会把取值交给库决定。
     """Both members of the pair take the parameter, and neither leaves it to the library."""
     sae_default = inspect.signature(sae.run_sae_fold).parameters["batch_size"].default
     assert isinstance(sae_default, int) and sae_default > 0
@@ -32,12 +46,14 @@ def test_the_runner_declares_a_batch_size_rather_than_inheriting_none() -> None:
     cae_default = inspect.signature(cae.run_cae_fold).parameters["batch_size"].default
     assert sae_default == cae_default, "the pair should agree unless a case study overrides"
 
-    # The library's own default is the thing being overridden; if it ever stops being None
-    # this test should be reconsidered rather than silently kept.
+    # 这里覆盖的是库自身的默认值。如果该默认值有一天不再是 None，
+    # 就应重新审视这项测试，而不是默默沿用它。
     assert SAEConfig.batch_size is None or SAEConfig().batch_size is None
 
 
 def test_the_declared_batch_size_reaches_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 中文说明
+    # 从调用处看，参数被接收却从未继续传递，与正常传递并无区别。
     """A parameter accepted and never forwarded looks the same from the call site."""
     from case_studies.utils.latent_factors import library_bridge
 
@@ -58,9 +74,9 @@ def test_the_declared_batch_size_reaches_the_model(monkeypatch: pytest.MonkeyPat
     chars = rng.normal(size=(4, 6, 3)).astype(np.float32)
     rets = rng.normal(size=(4, 6)).astype(np.float32)
 
-    # Through `run_sae_fold`, the runner the adapter calls - not through the bridge directly.
-    # The regression this file exists for is the runner failing to forward the value, one hop
-    # above the bridge, so a test that starts at the bridge cannot see it.
+    # 通过适配器调用的运行器 `run_sae_fold` 进入，而不直接调用桥接层。
+    # 本文件要防范的回归问题发生在桥接层的上一层，即运行器没有继续传递这个值，
+    # 因此从桥接层开始的测试无法发现它。
     sae.run_sae_fold(chars, rets, chars, rets, 5, batch_size=4096)
 
     assert seen["batch_size"] == 4096

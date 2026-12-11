@@ -1,3 +1,22 @@
+# 中文说明
+# 所有共享逻辑回归预设都不得将求解器固定为 `liblinear`，因为这些标签有多个类别。
+#
+# 四个案例使用 `logistic_l1_*` 预设进行拟合，其方向标签有三个
+# 取值 (-1, 0, 1)，而非两个。在 scikit-learn 1.8 中，对多分类使用 `liblinear` 会直接
+# 报错，而 #740 已将本仓库支持的最低版本提高到 1.7，因此再过一个版本，
+# 这项弃用就会导致四个案例全部无法运行。
+#
+# 第二个原因是速度，实际耗时的也正是这一点。`liblinear` 使用单线程坐标下降法，
+# 在这组数据上的耗时大致按 N^1.4 增长。在
+# nasdaq100_microstructure 的 `fwd_dir_15m` 面板上实测，使用 L1 惩罚且 C=100 时，400k 行耗时 144.4 s，
+# 1.2M 行耗时 716.9 s，而 `saga` 在 `tol=1e-2` 时分别耗时 11.0 s 和 44.8 s。据此推算，
+# 在完整的 16.9M 行数据上，两者每种配置分别约需八小时和二十分钟。
+# `06_linear` 实际运行了 7h23m 才被强制终止，当时尚未完成的
+# 恰好就是这两种配置。
+#
+# 本测试明确排除 `OneVsRestClassifier(liblinear)` 这一修复方案。它能消除弃用警告，
+# 并完全保留原来的目标函数，因为 liblinear 的多分类本来就采用一对其余策略，
+# 所以八小时的耗时也保留了下来。
 """No shared logistic preset may pin `liblinear`, because these labels are multiclass.
 
 Four case studies fit the `logistic_l1_*` presets, and their direction labels take three
@@ -26,20 +45,20 @@ import pytest
 import yaml
 
 PRESETS = Path(__file__).resolve().parents[1] / "case_studies" / "config" / "logistic"
-# The tolerance is split by where the penalty binds, and both halves are measured.
+# 根据惩罚项何时开始起约束作用，将容差分为两档，两档都经过实测。
 #
-# Weakly penalised (C >= 1): saga needs a LOOSER tolerance than coordinate descent to
-# converge at all. At 1e-4 and 1e-3 it hits the iteration cap at every size tried; at 1e-2 it
-# converges in 22 to 29 iterations, the count liblinear needs at 1e-4.
+# 弱惩罚 (C >= 1)：saga 只有采用比坐标下降法更宽松的容差才能收敛。
+# 容差为 1e-4 和 1e-3 时，它在试过的每种数据规模下都达到迭代上限。容差为 1e-2 时，
+# 它经过 22 至 29 次迭代即可收敛，与 liblinear 在 1e-4 下所需的迭代次数相当。
 #
-# Strongly penalised (C <= 0.1): 1e-2 converges but leaves coefficients stranded NEAR zero
-# rather than AT zero, and `coef_ != 0` counts those as live. At C=0.01 that is 24 exact
-# zeros against 52 below 1e-8, where liblinear has 40 of each. At 1e-3 the two counts agree
-# and saga is more sparse than liblinear at every C measured. Sparsity is the entire point of
-# the small-C end of this sweep, so it gets the tighter tolerance.
+# 强惩罚 (C <= 0.1)：容差为 1e-2 时能够收敛，但一些系数会停在零附近，
+# 没有精确归零，而 `coef_ != 0` 会将它们计为非零系数。在 C=0.01 时，恰好为零的系数有 24 个，
+# 绝对值小于 1e-8 的有 52 个，而 liblinear 的两项计数均为 40。在容差为 1e-3 时，两项计数一致，
+# 且在每个实测的 C 值下，saga 的解都比 liblinear 更稀疏。这次参数扫描之所以考察较小的 C 值，
+# 就是为了展示稀疏性，因此在这一端采用更严格的容差。
 LOOSE_TOL = 0.01
 TIGHT_TOL = 0.001
-# Where the penalty starts binding hard enough for the stranding to matter.
+# 在这个 C 值处，惩罚的约束开始强到足以让系数停在零附近的问题产生影响。
 TIGHT_TOL_MAX_C = 0.1
 
 
@@ -52,6 +71,8 @@ def _presets() -> list[Path]:
 
 
 def test_the_l1_presets_are_present() -> None:
+    # 中文说明
+    # 如果文件通配模式没有匹配到任何文件，针对匹配结果的检查会直接通过，实际什么也没检查。
     """A guard over an empty glob passes without checking anything."""
     assert len(_presets()) >= 6, f"expected the six shared L1 presets, found {_presets()}"
 
@@ -72,6 +93,8 @@ def test_no_l1_preset_pins_liblinear(preset: Path) -> None:
 
 @pytest.mark.parametrize("preset", _presets(), ids=lambda p: p.stem)
 def test_each_l1_preset_sets_the_tolerance_saga_needs(preset: Path) -> None:
+    # 中文说明
+    # 若保留默认容差 1e-4，saga 在试过的任何迭代上限内都无法收敛。
     """Left at the 1e-4 default, saga does not converge within any iteration cap tried."""
     params = yaml.safe_load(preset.read_text())["params"]
     expected = TIGHT_TOL if _c_of(preset) <= TIGHT_TOL_MAX_C else LOOSE_TOL

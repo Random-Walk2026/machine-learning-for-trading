@@ -92,8 +92,7 @@ ALL_LABELS = _declared_sweep_labels()
 FRONT_CONTRACT_POSITION = 0
 ROLL_POLICY = "volume_rolled_multiplicative_back_adjustment"
 EXPIRY_POLICY = "continuous_front_contract_rolls_before_delivery"
-# 两个收益期对应的结果协议中取值不同的字段，
-# 也是最终跨收益期比较所涉及的维度。
+# 列出两个收益期限之间取值不同的结果协议字段，并说明最终比较所跨越的维度，即收益期限。
 HORIZON_DEPENDENT_PROTOCOL_FIELDS = ("cv", "feature_artifacts", "label_artifact")
 # 这里的每个名称都必须由某个笔记本实际注册。`official_prediction_catalog`
 # 通过 `OfficialPopulation.one` 逐个解析名称，遇到不存在的名称就会抛出异常。
@@ -373,7 +372,7 @@ def run_official_model_catalog(
 
 def resolved_model_plan(resolved_requests: Iterable[ResolvedModelRequest]) -> pl.DataFrame:
     # 中文说明
-    # 显示每个请求将使用的数据、交叉验证折、检查点以及符合条件的实体和数据行。
+    # 展示每个请求将使用的数据、交叉验证折和检查点，以及符合条件的品种数和数据行数。
     """Show the data, folds, checkpoints, and eligibility each request will use."""
     rows = []
     for request in resolved_requests:
@@ -851,21 +850,13 @@ def preview_prediction_candidates(
     limit: int,
 ) -> pl.DataFrame:
     # 中文说明
-    # 选取要回测的预览验证集预测，按标签分别限制数量。
+    # 选取预览运行中用于回测的验证集预测，按标签分别限制行数。
     #
-    # 数量上限作用于各个标签，而非整张表。如果先按标签排序，再对全表只取一次开头若干行，
-    # 就会先用掉排在首位的标签所占的名额，导致后续标签拿到的行数
-    # 少于各自的配额。如果第一个标签就用完全部名额，
-    # 后续标签甚至一行也拿不到。
+    # 行数上限分别作用于每个标签。如果对按标签排好序的整张表只取一次前若干行，排在最前面的标签就会优先占用总名额，导致后续标签得到的行数少于各自的配额。如果第一个标签就用完总名额，后续标签甚至一行也得不到。
     #
-    # 下游只能发现后一种情况：如果某个标签一行也没有，下面的判空检查就会报错；
-    # 如果行数仅仅*低于*配额，检查就不会报错，这种情况也就无从察觉。
-    # 两种情况都会在没有提示的情况下缩小扫描范围，而扫描约定正是为了防止这种情况，
-    # 因此应在每个分组内应用上限，而非事后补救。
+    # 下游只能发现后一种情况。某个标签的行数降至零时，下面的判空检查会报错。如果行数只是*低于*配额，检查就会放行，行数不足也就无从察觉。两种情况都会悄然缩小扫描范围，而扫描约定正是为了防止这种情况，因此要在各组内分别应用上限，避免事后补救。
     #
-    # 将这段逻辑放在这里而非直接写入 `13_backtest`，可以让笔记本与测试调用同一段代码。
-    # 如果测试自行重写表达式，验证的就只是 Polars 的语义，
-    # 即使笔记本出现回归，测试仍会通过。
+    # 将这段逻辑放在这里，可以让 `13_backtest` 及其测试调用同一段代码。如果测试自行重写表达式，它检验的就只是 Polars 的语义，即使笔记本出现回归，测试仍会通过。
     """The preview validation predictions to backtest, capped per label.
 
     The cap is per label and not over the whole frame. A single head across a label-sorted
@@ -1293,26 +1284,16 @@ def rank_by_validation_sharpe(
     # 中文说明
     # 按验证集夏普比率对回测结果排序，比率相同时按标识排序。
     #
-    # `CandidateSet._ranked_validation_hashes` 采用同一规则，因此预览排名与正式排名的唯一区别
-    # 在于纳入了哪些记录。如果成员没有夏普比率，就会被拒绝参与排名，
-    # 否则空值会在没有提示的情况下被排到一端。
+    # `CandidateSet._ranked_validation_hashes` 使用同一规则，因此预览排名和正式排名的区别仅在于各自能看到哪些记录。遇到缺少夏普比率的成员时，排名会报错，以免空值被悄然排到序列的一端。
     #
-    # 破产成员是个例外。过去，夏普比率为空只有一种含义：这次运行没有测算该指标，
-    # 因此直接拒绝就是正确处理方式。现在空值有两种含义，因为一条回测路径的净值一旦归零，复利计算就会停止，
-    # 并有意将 `sharpe`、`sortino`、`calmar`、`omega`、`stability` 和 `tail_ratio` 记为空值。
-    # 相关问题要防止的正是给破产路径评定名次。`ruin` 列可以区分这两种情况，
-    # 因此这里会读取该列，而不只检查夏普比率：
+    # 破产成员是个例外。过去，夏普比率为空只表示该次运行没有测算这一指标，因此直接报错即可。现在空值有两种含义。一条回测路径的净值一旦归零，复利计算就会停止，`sharpe`、`sortino`、`calmar`、`omega`、`stability` 和 `tail_ratio` 都会被有意记为空值。相关问题要防止的正是给破产路径评定名次。`ruin` 列可以区分这两种情况，因此这里还会读取该列。
     #
-    # * ``ruin = 1.0`` 表示破产。该成员排在最后，不领先于任何成员，也绝不会入选。
-    #   整个集合仍可参与排名，因为即使一次扫描产生了一个破产成员和十一个未破产成员，
-    #   仍然可以对这十一个成员作出有效排名。
-    # * 夏普比率为空且没有破产标记，表示未测算。和以往一样，拒绝参与排名。
+    # * ``ruin = 1.0`` 表示破产。该成员排在最后，不领先于任何成员，也绝不会入选。整个集合仍可参与排名，因为即使一次扫描产生了一个破产成员和十一个未破产成员，仍然可以对这十一个成员作出有效排名。
+    # * 夏普比率为空且没有破产标记，表示该指标未经测算。与以往一样，此时拒绝为该集合排名。
     #
-    # 遇到同样情况时，`strategy_analysis.rank_returns_on_common_support` 也会将成员排在最后而非删除，
-    # 因此读者对照两处时，看到的是同一条规则。
+    # 遇到破产成员时，`strategy_analysis.rank_returns_on_common_support` 也会保留该成员并将其排在末尾，因此读者在两处看到的是同一条规则。
     #
-    # 在引入破产停止机制之前写入的注册表中，根本没有 `ruin` 列，但这并不表示没有破产成员。
-    # 对于这样的注册表，检查会退回到当时唯一的规则，即检查夏普比率是否为空。
+    # 引入破产停止机制之前写入的注册表没有 `ruin` 列，但缺少这一列并不表示没有破产成员。遇到这样的注册表，检查会退回到当时唯一的规则，即检查夏普比率是否为空。
     """Order backtest results by validation Sharpe, ties broken by identity.
 
     The same rule `CandidateSet._ranked_validation_hashes` applies, so a preview ranking and a

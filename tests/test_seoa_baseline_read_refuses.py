@@ -1,3 +1,13 @@
+# 中文说明
+# 在指定成员集合范围内读取基线时，如果结果为空，必须说明问题所在，不能因除以零而报错。
+#
+# `sp500_equity_option_analytics/14_backtest` 根据注册库中各成员集合发布的预测集限定基线读取范围。读取结果为空时，接下来使用它的是以下表达式：
+#
+#     100 * all_baselines.filter(pl.col("sharpe") > 0).height / len(all_baselines)
+#
+# 因此运行以 `ZeroDivisionError: division by zero` 失败，看起来像是分析代码有缺陷。实际原因是，这些集合已生效，共有 30 个已注册成员，但没有一个成员有信号回测。夹具只生成到阶段 08，而模型笔记本在阶段 06 和 07 声明的成员集合没有经过任何回测。
+#
+# 这里从笔记本中直接提取并执行拒绝继续运行的代码，而不另写一份相同逻辑。因此，如果笔记本不再包含这段代码，测试就无法通过。
 """An empty population-scoped baseline read must say what is wrong, not divide by zero.
 
 `sp500_equity_option_analytics/14_backtest` scopes its baseline read by the prediction
@@ -33,6 +43,8 @@ GUARD_TEST = "CURRENT_MEMBERS is not None and all_baselines.is_empty()"
 
 
 def _lift_guard(source: str) -> str:
+    # 中文说明
+    # 根据判断条件定位笔记本自身用于拒绝继续运行的代码块，返回其源码。
     """The notebook's own refusal block, as source, found by what it tests."""
     tree = ast.parse(source)
     for node in tree.body:
@@ -45,6 +57,8 @@ def _lift_guard(source: str) -> str:
 
 
 class _Explorer:
+    # 中文说明
+    # 只提供拒绝逻辑用到的信息：注册库中的信号回测记录数。
     """Only what the refusal uses: the count of signal rows in the registry."""
 
     def __init__(self, signal_rows: int) -> None:
@@ -71,6 +85,8 @@ def _run_guard(*, members, baselines_height: int, signal_rows: int, populations)
 
 
 def test_the_notebook_carries_the_guard():
+    # 中文说明
+    # 修复前的笔记本没有这样的代码块，因此该测试会失败。
     """Fails on the pre-fix notebook, where no such block exists."""
     assert GUARD_TEST in _lift_guard(NOTEBOOK.read_text())
 
@@ -84,7 +100,7 @@ def test_a_population_whose_members_have_no_backtest_is_refused():
             populations=["seoa-gbm-validation-v1", "seoa-linear-validation-v1"],
         )
     message = str(excinfo.value)
-    # What the next reader needs: the scope, its size, and that the registry is not empty.
+    # 下一位读到这条消息的人需要知道读取范围、成员数量，以及注册库并非空库。
     assert "30" in message, message
     assert "52" in message, message
     assert "seoa-gbm-validation-v1" in message, message
@@ -92,6 +108,8 @@ def test_a_population_whose_members_have_no_backtest_is_refused():
 
 
 def test_the_refusal_does_not_degrade_to_a_pass():
+    # 中文说明
+    # 限定范围后若读取结果为空，必须中止笔记本，不能将其作为结果汇总。
     """An empty scoped read must stop the notebook, not be summarised as a result."""
     with pytest.raises(RuntimeError):
         _run_guard(
@@ -103,6 +121,8 @@ def test_the_refusal_does_not_degrade_to_a_pass():
 
 
 def test_a_populated_read_is_not_refused():
+    # 中文说明
+    # 前提是，只有读取结果为空才会触发保护检查，成员集合本身的存在不会触发它。
     """The premise: the guard fires on emptiness, not on the population existing."""
     _run_guard(
         members=frozenset({"m0"}),
@@ -113,5 +133,7 @@ def test_a_populated_read_is_not_refused():
 
 
 def test_an_unscoped_read_is_not_refused():
+    # 中文说明
+    # 没有成员集合就不做筛选，这是测试夹具或全新克隆的仓库可能具有的状态，并非故障。
     """No populations means no filter, which is a fixture or a clean clone, not a fault."""
     _run_guard(members=None, baselines_height=0, signal_rows=52, populations=[])

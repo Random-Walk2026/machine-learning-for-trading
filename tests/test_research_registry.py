@@ -548,6 +548,10 @@ def test_candidate_sets_are_immutable_and_validate_protocols(tmp_path: Path) -> 
 
 
 def test_a_changed_candidate_set_supersedes_the_one_it_replaces(tmp_path: Path) -> None:
+    # 中文说明
+    # 重跑若改变成员，必须指明取代对象，并保证名称仍可解析。
+    #
+    # 上游一有修正就会重跑冻结候选集合的阶段，准入成员也随之变化。若未记录谱系，同名下会有两个有效标识，所有读取者解析时都会报错。
     """A re-run that changes membership must say what it replaces, and the name must resolve.
 
     The stage that freezes a candidate set is re-run whenever anything upstream of it is
@@ -603,6 +607,8 @@ def test_a_changed_candidate_set_supersedes_the_one_it_replaces(tmp_path: Path) 
 
 
 def _two_validation_predictions(study: Study):
+    # 中文说明
+    # 来自同一训练运行、可以比较的两组验证预测。
     """Two comparable validation predictions from one training run."""
     training = study.results.register_training(_training_spec())
     frame = _predictions()
@@ -627,6 +633,10 @@ def _two_validation_predictions(study: Study):
 
 
 def test_a_set_requested_under_a_second_name_is_bound_to_that_name(tmp_path: Path) -> None:
+    # 中文说明
+    # 并集的情形：成员已用一个名称标记，并集还需要自己的名称。
+    #
+    # `cme_futures` 先冻结 `signal`，再将 `signal` 和 `allocation` 的并集冻结为 `pre-overlay`。若配置阶段未为某个标签登记新成员，并集就等于 `signal`。成员决定标识，因而只写一行；但两个名称都必须可以解析，调用者须能用 `pre-overlay` 读回请求的集合。
     """The case a union produces: a set whose members already have a name needs its own.
 
     `cme_futures` freezes `signal`, then freezes `pre-overlay` as the union of `signal` and
@@ -644,10 +654,7 @@ def test_a_set_requested_under_a_second_name_is_bound_to_that_name(tmp_path: Pat
     assert pre_overlay.hash == signal.hash
     assert pre_overlay.name == "pre-overlay"
 
-    # Resolution answers with the binding that was asked for. `open` reads by hash and has no
-    # way to know which of a set's names was meant, so returning its answer unaltered handed
-    # the caller a `pre-overlay` set named `signal` - which is the disagreement between object
-    # and registry this whole change exists to remove, moved one method along.
+    # 解析结果应使用请求中的名称绑定。`open` 按哈希读取，无法知道调用者指的是哪个名字。若原样返回它的结果，请求 `pre-overlay` 却会得到名为 `signal` 的集合，只是把要修复的对象与登记库不一致问题往后挪了一个方法。
     resolved = CandidateSet.one(study, name="pre-overlay")
     assert resolved.hash == signal.hash
     assert resolved.name == "pre-overlay"
@@ -655,6 +662,10 @@ def test_a_set_requested_under_a_second_name_is_bound_to_that_name(tmp_path: Pat
 
 
 def test_a_second_name_supersedes_nothing_and_retires_no_other_name(tmp_path: Path) -> None:
+    # 中文说明
+    # 为同一集合绑定一个新名称，不会为其他名称生成新的一代。
+    #
+    # 给已有集合命名没有改变原有比较，因此不需 `supersedes`，也不能被读取为取代旧集合。否则冻结 `pre-overlay` 会使 `signal` 失效，所有读取 `signal` 的调用都会报错。
     """Binding a name is not a generation of any other name.
 
     Naming an existing set is not a change to the comparison it already names, so it needs no
@@ -668,11 +679,11 @@ def test_a_second_name_supersedes_nothing_and_retires_no_other_name(tmp_path: Pa
     CandidateSet.create(study, "pre-overlay", [first])
     assert CandidateSet.one(study, name="signal").hash == signal.hash
 
-    # Lineage is per name: replacing `signal` leaves the set `pre-overlay` names in force.
+    # 谱系以名称为单位：替换 `signal` 后，`pre-overlay` 指向的集合仍然有效。
     replacement = CandidateSet.create(study, "signal", [first, second], supersedes=signal.hash)
     live = CandidateSet.one(study, name="signal")
     assert live.hash == replacement.hash
-    # The lineage the resolved binding reports is that name's, not the identity row's.
+    # 解析后的绑定应报告该名称自己的谱系。
     assert live.supersedes == signal.hash
     still = CandidateSet.one(study, name="pre-overlay")
     assert still.hash == signal.hash
@@ -680,6 +691,10 @@ def test_a_second_name_supersedes_nothing_and_retires_no_other_name(tmp_path: Pa
 
 
 def test_a_changed_set_under_a_bound_second_name_still_has_to_supersede(tmp_path: Path) -> None:
+    # 中文说明
+    # 增加绑定表也必须继续执行这一拒绝规则。
+    #
+    # 某名称已绑定有效集合时，换一批成员不能悄悄占用该名称，即使当前集合最初按另一名称写入。
     """The refusal the binding table must not weaken.
 
     A name that resolves to a live set is a name a changed set cannot take silently, whether or
@@ -716,14 +731,17 @@ def test_re_creating_a_bound_name_is_the_re_run_and_writes_nothing(tmp_path: Pat
         ).fetchone()[0]
     assert bindings == 2
 
-    # Two generations, one live. The ambiguity message counts heads rather than rows, so a
-    # retired generation is not reported as a second live identity.
+    # 两代中只一代有效。歧义消息应统计当前链端，不能将退役的一代算作第二个有效标识。
     assert CandidateSet.one(study, name="pool").hash == replacement.hash
 
 
 def test_a_registry_written_before_the_binding_table_still_resolves_its_names(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 模拟读者克隆的旧登记库，其唯一名称绑定保存在 `candidate_sets.name`。
+    #
+    # 有绑定表时从绑定表解析。较早版本没有此表，这里删表就复现旧格式：每个标识行只有一个名称，存在旧列中。
     """The reader's clone: `candidate_sets.name` is the only binding such a registry has.
 
     Resolution reads the binding table where there is one. A registry written by an earlier
@@ -740,8 +758,7 @@ def test_a_registry_written_before_the_binding_table_still_resolves_its_names(
 
     assert CandidateSet.one(study, name="pool").hash == original.hash
 
-    # Opening it for writing restores the binding from the identity row, so the name resolves
-    # by the same path as one written today.
+    # 以可写方式打开会根据标识行恢复绑定，此后名称走与新登记库相同的路径解析。
     with closing(_open_registry(study.root)) as db:
         assert db.execute(
             "SELECT set_hash FROM candidate_set_names WHERE name = 'pool'"
@@ -749,6 +766,8 @@ def test_a_registry_written_before_the_binding_table_still_resolves_its_names(
 
 
 def _metrics_registry(tmp_path: Path, task_types: list) -> Path:
+    # 中文说明
+    # 构造登记库，使其中 `prediction_metrics` 行带有给定的 `task_type` 值。
     """A registry whose `prediction_metrics` rows carry the given `task_type` values."""
     _open_registry(tmp_path).close()
     db_path = tmp_path / "run_log" / "registry.db"
@@ -765,6 +784,8 @@ def _metrics_registry(tmp_path: Path, task_types: list) -> Path:
 def test_a_registry_holding_legacy_numeric_task_types_is_rewritten_on_open(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 验证迁移真正要完成的转换，过去没有测试覆盖。
     """The conversion the migration exists for, which no test covered."""
     db_path = _metrics_registry(tmp_path, [1.0, 0.0, "classification"])
 
@@ -778,6 +799,12 @@ def test_a_registry_holding_legacy_numeric_task_types_is_rewritten_on_open(
 
 
 def test_opening_a_migrated_registry_does_not_wait_for_the_write_lock(tmp_path: Path) -> None:
+    # 中文说明
+    # 检验无需转换的直通路径；首次打开之后每次打开都走这里。
+    #
+    # 所有接触登记库的路径都会调用 `_open_registry`，而 `UPDATE` 无论是否匹配记录都会申请写锁。当 `busy_timeout` 为 60s 时，遇到其他写入者，每打开一次就可能白等一分钟；自上次转换完所有旧行后其实已无内容要改。九次这样的等待就会耗尽笔记本整个单元格的预算。
+    #
+    # 在持锁条件下计时，因为计数看不出这个问题：即使申请过锁，未匹配任何行的 `UPDATE` 仍让 `total_changes` 等于零。
     """The pass-through, which is the one every open after the first takes.
 
     `_open_registry` is on every path that touches a registry, and an `UPDATE` asks for the
@@ -799,7 +826,7 @@ def test_opening_a_migrated_registry_does_not_wait_for_the_write_lock(tmp_path: 
         db.close()
         holder.rollback()
 
-    # A request for the lock would block on `busy_timeout`, which `_open_registry` sets to 60s.
+    # 申请写锁将按 `busy_timeout` 阻塞，`_open_registry` 将它设为 60s。
     assert elapsed < 5.0, f"opening a migrated registry waited {elapsed:.1f}s for a write lock"
 
 
@@ -846,6 +873,8 @@ def test_partial_and_preview_results_are_rejected_from_canonical_sets(tmp_path: 
 
 
 def test_fitted_states_come_back_in_fold_order_not_filename_order(tmp_path: Path) -> None:
+    # 中文说明
+    # 字典序会把 fold_10 排在 fold_2 前面，而某案例声明了 16 个划分。
     """A lexicographic sort puts fold_10 before fold_2, and one case study declares 16 splits."""
     import joblib
 
@@ -875,6 +904,8 @@ def test_fitted_states_come_back_in_fold_order_not_filename_order(tmp_path: Path
 
 
 def test_fold_metrics_come_back_in_fold_order_with_the_values_registered(tmp_path: Path) -> None:
+    # 中文说明
+    # `ic_mean` 是这些行的等权均值。若笔记本讨论方向多久改变一次、横截面缩窄多少等分布特征，实际依据的是各行。只有完整且按折顺序返回，读者才可核查；字典序会将第 10 折排在第 2 折之前，悄悄改变正文所描述的顺序。
     """`ic_mean` is the equal-weight mean of these rows, so a notebook arguing from their spread -
     how often the sign changes, how far the cross-section narrows - is reading them rather than the
     average. That argument is only checkable if the rows come back complete and in fold order: a
@@ -916,6 +947,8 @@ def test_fold_metrics_come_back_in_fold_order_with_the_values_registered(tmp_pat
 
 
 def test_a_prediction_set_with_no_registered_folds_returns_an_empty_frame(tmp_path: Path) -> None:
+    # 中文说明
+    # 读取不存在逐折结果的运行时不应报错。旧行完全没有逐折指标，若要求调用方必须事先检查，调用方可能根本不去调用。
     """Reading the folds of a result that has none must not raise. A legacy row carries no fold
     metrics at all, and a caller that has to guard the call before making it will not make it."""
     study = _study(tmp_path)
@@ -944,6 +977,8 @@ def test_a_prediction_set_with_no_registered_folds_returns_an_empty_frame(tmp_pa
 def test_the_refusal_names_the_partial_member_and_the_sense_it_is_partial_in(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # `partial results cannot enter a candidate set` 过去没有指明这两者中的任一项。
     """`partial results cannot enter a candidate set` used to name neither."""
     study = _study(tmp_path)
     training = study.results.register_training(_training_spec())
@@ -967,6 +1002,10 @@ def test_the_refusal_names_the_partial_member_and_the_sense_it_is_partial_in(
 
 
 def test_the_catalog_column_is_necessary_and_not_sufficient(tmp_path: Path) -> None:
+    # 中文说明
+    # 登记库列可以显示完整，但磁盘产物检查可能给出相反答案。
+    #
+    # 正是这种差异导致同一批行在笔记本的一个单元格通过检查，在另一个单元格却无法冻结。该列只读登记库，删除产物不会改变它所检查的任何登记行。
     """The registry column can say complete where the on-disk check says otherwise.
 
     This is the disagreement that made a notebook's own guard pass at one cell and the

@@ -1,3 +1,30 @@
+# 中文说明
+# 衡量回测表现的不确定性，包括分块自助法、HAC 标准误、PSR/DSR 与配对比较。
+#
+# 使用保存在 ``run_log/backtest/{hash}/daily_returns.parquet`` 的策略样本外日收益序列。序列层面的置信区间用平稳分块自助法计算。夏普标准误采用 López de Prado（2025）的闭式表达式，修正自相关、偏度和峰度；平均收益的标准误采用 Newey-West HAC。对 K 个变体的选择偏差，使用库函数 :func:`deflated_sharpe_ratio`；挑战者相对基准的不确定性则对日收益差做配对平稳分块自助抽样。
+#
+# 所有自助抽样共用一个随机种子，使相同调用可复现。默认 ``n_boot=2000``，扫描时可按需调低。
+#
+# 块长选择规则
+# -------------------
+# ``resolve_block_length(case_study, label, returns)`` 按下列规则选取块长：
+#
+# 1. 若有 ``setup.yaml.labels.{label}.rebalance_step``，采用该正式配置值。
+# 2. 否则使用 :func:`ml4t.diagnostic.evaluation.stats._optimal_block_size`。
+# 3. 最低取值受标签的远期收益期限约束（``ret_5d`` → ≥5；``ret_to_expiry`` → 因期限不固定，将下限保留为 1）。
+#
+# 基准登记表
+# -----------------
+# :data:`STAGE_BASELINE` 为每个回测阶段声明自然的比较基准，供第 20 章的配对自助法综合分析使用：
+#
+# - ``signal`` → 等权基准（每个案例分别登记）。
+# - ``allocation`` → 相同（标签，模型族）的 ``signal`` 阶段领先者。
+# - ``risk_overlay`` → ``allocation`` 领先者（已配置仓位，尚未叠加风控）。
+# - ``cost_sensitivity`` → ``risk_overlay`` 领先者（已配置且已叠加风控，尚未施加交易摩擦）。
+#
+# 每个阶段都与上一阶段的领先者比较，所以链条遵循实际回测顺序：先配置仓位，再施加风险控制，最后衡量现实成本会从胜者的表现中扣掉多少。若某案例未运行某阶段，就跳过它，向前寻找最近的有结果阶段作基准。
+#
+# 各案例信号阶段的基准保存在 :data:`SIGNAL_BASELINE_BY_CASE_STUDY`。若登记表中使用的等权基准不是默认名称，应填充该映射。
 """Backtest performance uncertainty: block bootstrap, HAC SE, PSR/DSR, paired comparisons.
 
 Operates on the daily out-of-sample strategy return series persisted at
@@ -57,6 +84,8 @@ import polars as pl
 
 
 class EntireRegistry:
+    # 中文说明
+    # 读取所有已登记行的总体范围，包含已退役的批次。
     """The population scope that reads every registered row, retired generations included."""
 
     __slots__ = ()
@@ -66,6 +95,8 @@ class EntireRegistry:
 
 
 class NoCarrier:
+    # 中文说明
+    # 进入后续分析的策略范围：对候选按原始夏普重排，不直接点名某个候选。
     """The carrier scope that re-ranks the candidates on raw Sharpe instead of naming one."""
 
     __slots__ = ()
@@ -105,6 +136,12 @@ or :data:`NO_CARRIER`."""
 
 
 def periods_per_year_from_setup(case_study: str) -> int:
+    # 中文说明
+    # 从案例的 setup.yaml 解析每年期数。
+    #
+    # 从 ``case_studies/{case_study}/config/setup.yaml`` 读取 ``evaluation.periods_per_year``。这是回测器实际写出的 **daily_returns** 网格的年化约定（类似纽交所每周 5 天 → 252；加密资产每周 7 天 → 365；确为月频的 us_firm → 12）。不能用交易频率或再平衡频率代替。
+    #
+    # 案例没有 setup.yaml 时抛出 FileNotFoundError，没有声明 `evaluation.periods_per_year` 时抛出 KeyError。两者都是应由调用方在上游修复的编程错误，不应静默吞掉。
     """Resolve periods-per-year from the case study's setup.yaml.
 
     Reads ``evaluation.periods_per_year`` from
@@ -155,6 +192,10 @@ def annualize_per_period_sharpe_fields(
     periods_per_year: float,
     fields: Iterable[str] = PER_PERIOD_SHARPE_FIELDS,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 复制 ``row``，其中每期夏普字段乘以 ``sqrt(periods_per_year)``。
+    #
+    # 用于和年化夏普放在一起展示。未提供的字段及 ``None`` 值原样通过；p 值与其余字段也不变。
     """Copy of ``row`` with its per-period Sharpe fields multiplied by ``sqrt(periods_per_year)``.
 
     For display beside an annualized Sharpe. Missing fields and ``None`` values pass through;
@@ -169,7 +210,7 @@ def annualize_per_period_sharpe_fields(
 
 
 # ---------------------------------------------------------------------------
-# Block-length resolver
+# 确定块长
 # ---------------------------------------------------------------------------
 
 
@@ -177,6 +218,8 @@ _LABEL_HORIZON_RE = re.compile(r"(\d+)\s*d\b")
 
 
 def _label_horizon_floor(label: str | None) -> int:
+    # 中文说明
+    # 尽可能从标签名推断其预测期限（天）；未知时用 1。
     """Best-effort horizon (days) implied by a label name; 1 if unknown."""
     if not label:
         return 1
@@ -193,6 +236,8 @@ def resolve_block_length(
     *,
     explicit: int | None = None,
 ) -> int:
+    # 中文说明
+    # 决定块长：先取 rebalance_step，再回退到最优估计，最后以标签期限为下限。
     """Resolve block length: rebalance_step → optimal → floor at label horizon."""
     if explicit is not None and explicit > 0:
         return int(explicit)
@@ -223,12 +268,11 @@ def resolve_block_length(
 
 
 # ---------------------------------------------------------------------------
-# Baseline registry (Ch20 paired-bootstrap synthesis)
+# 基准登记表（第 20 章配对自助法综合分析）
 # ---------------------------------------------------------------------------
 
 
-#: Stage order of the backtest sequence. Each stage's benchmark is the leader of
-#: the nearest preceding stage that has rows.
+# : 回测流程各阶段的顺序。每个阶段的基准是此前最近一个有结果阶段的领先者。
 STAGE_SEQUENCE: tuple[str, ...] = (
     "signal",
     "allocation",
@@ -237,8 +281,7 @@ STAGE_SEQUENCE: tuple[str, ...] = (
 )
 
 
-#: The block of a strategy spec each stage introduces. ``cost_sensitivity`` has no entry
-#: because it is terminal - nothing is ever built on top of a cost sweep.
+# : 每个阶段在策略规格中引入的区块。``cost_sensitivity`` 是终点，其上不再构建其他结果，因此没有对应条目。
 STAGE_CARRIER_BLOCK: dict[str, str] = {
     "signal": "signal",
     "allocation": "allocation",
@@ -247,6 +290,8 @@ STAGE_CARRIER_BLOCK: dict[str, str] = {
 
 
 def carried_blocks(stage: str) -> tuple[str, ...]:
+    # 中文说明
+    # 位于 ``stage`` 阶段的回测已经继承或引入的全部策略区块。
     """Every strategy block a backtest at ``stage`` has inherited or introduced."""
     if stage not in STAGE_SEQUENCE:
         return ()
@@ -255,6 +300,12 @@ def carried_blocks(stage: str) -> tuple[str, ...]:
 
 
 def descends_from(challenger: dict, baseline: dict, baseline_stage: str) -> bool:
+    # 中文说明
+    # ``challenger`` 是在 ``baseline`` 之上构建的策略吗？
+    #
+    # `champion_lineage` 在每个阶段独立选取最优回测，因此返回的记录可能是同源分支，不一定是父子关系。例如两项策略都从同一资产配置结果衍生，一个叠加风险控制，另一个扫描成本。直接比较它们，会将两项不同策略之间的全部差异归给碰巧排列在链条后面的那个阶段。
+    #
+    # 确认继承关系时，挑战者必须与基准已有的*整个前缀*一致，不只看基准所在阶段新加的那个区块。共用预测哈希只能保证预测相同，不能保证其他内容相同。信号阶段可改变信号方法和 ``top_k``，因此资产配置阶段的领先者可能恰在本应控制不变之处与信号阶段领先者不同。如果只检查一个区块，仍会错误通过。
     """Is ``challenger`` a strategy built on top of ``baseline``?
 
     `champion_lineage` takes the best backtest at each stage independently, so its
@@ -295,7 +346,7 @@ SIGNAL_BASELINE_BY_CASE_STUDY: dict[str, str] = {
 
 
 # ---------------------------------------------------------------------------
-# Series-level uncertainty
+# 单一收益序列的不确定性
 # ---------------------------------------------------------------------------
 
 
@@ -310,29 +361,22 @@ class _Stats:
 
 
 def _sample_stats(returns: np.ndarray, periods_per_year: int) -> _Stats:
+    # 中文说明
+    # 为一条收益序列计算点估计统计量。
     """Point-estimate statistics on a return series."""
     if len(returns) < 2:
         return _Stats(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     mu = float(np.mean(returns))
     sd = float(np.std(returns, ddof=1))
     sharpe = (mu / sd * np.sqrt(periods_per_year)) if sd > 0 else 0.0
-    # Downside deviation averages the squared shortfall over EVERY period, not over the
-    # periods that fell. Dividing by the count of negative returns instead inflates the
-    # ratio by sqrt(n / n_negative), and since `backtest_metrics.sortino` is written by
-    # the engine's standard definition, that made the point estimate and the interval
-    # around it two different estimators: on us_firm_characteristics' validation rank-1,
-    # 99 periods with 20 negative, a stored 13.876 against a bootstrap CI of
-    # [4.22, 9.65] - the point outside its own interval, and a forest plot that could
-    # not be drawn.
+    # 下行偏差应将短缺平方在**所有**时期上取平均，而不只在下跌期平均。若分母改为负收益次数，相应比率会多出 sqrt(n / n_negative) 的因子。由于引擎按标准定义写入 `backtest_metrics.sortino`，这一错误使点估计与其置信区间实际上成了两个不同的估计量。以 us_firm_characteristics 验证第一名为例，99 期中有 20 期为负，已存点估计为 13.876，自助区间却为 [4.22, 9.65]。点竟落在自己的区间外，森林图也无法绘制。
     shortfall = np.minimum(returns, 0.0)
     dsd = float(np.sqrt(np.mean(shortfall**2)))
     sortino = (mu / dsd * np.sqrt(periods_per_year)) if dsd > 0 else 0.0
     cum = np.cumprod(1.0 + returns)
     total_return = float(cum[-1] - 1.0)
     n_years = len(returns) / periods_per_year
-    # Guard the negative-cumulative-return case: if the strategy lost more
-    # than 100 % (cumulative growth ≤ 0), the geometric mean would be
-    # complex. Report `ann_return = -1` (total wipeout) instead.
+    # 防范累计收益跌至总亏损的情形。如果策略损失超过 100%（累计增长因子 ≤ 0），几何平均可能产生复数；改报 `ann_return = -1`（资金全部损失）。
     base = 1.0 + total_return
     if n_years <= 0:
         ann_return = 0.0
@@ -342,7 +386,7 @@ def _sample_stats(returns: np.ndarray, periods_per_year: int) -> _Stats:
         ann_return = float(base ** (1.0 / n_years) - 1.0)
     vol = sd * np.sqrt(periods_per_year)
     running_max = np.maximum.accumulate(cum)
-    # Avoid div-by-zero / negative running_max (post-bankruptcy paths).
+    # 避免除以零或除以负的 running_max（破产后路径）。
     safe_max = np.where(running_max > 0, running_max, np.nan)
     dd = (cum - running_max) / safe_max
     max_dd_raw = float(np.nanmin(dd)) if np.any(np.isfinite(dd)) else 0.0
@@ -352,6 +396,8 @@ def _sample_stats(returns: np.ndarray, periods_per_year: int) -> _Stats:
 
 
 def _newey_west_mean_se(returns: np.ndarray, lag: int) -> float:
+    # 中文说明
+    # 样本均值的 Newey-West HAC 标准误。
     """Newey-West HAC standard error of the sample mean."""
     n = len(returns)
     if n < 3:
@@ -368,6 +414,8 @@ def _newey_west_mean_se(returns: np.ndarray, lag: int) -> float:
 
 
 def _sharpe_se_lo(returns: np.ndarray, periods_per_year: int) -> float:
+    # 中文说明
+    # LdP-2025 夏普标准误，含自相关、偏度及峰度修正。
     """LdP-2025 Sharpe SE with autocorrelation, skewness, kurtosis."""
     from ml4t.diagnostic.evaluation.stats import compute_sharpe_variance
 
@@ -379,13 +427,13 @@ def _sharpe_se_lo(returns: np.ndarray, periods_per_year: int) -> float:
     scale_floor = np.finfo(float).eps * max(1.0, abs(mu))
     if sd <= scale_floor:
         return float("nan")
-    sr = mu / sd  # native frequency
+    sr = mu / sd  # 使用序列原始频率
     centered = returns - mu
     m2 = float(np.mean(centered**2))
     if m2 <= scale_floor**2:
         return float("nan")
     skew = float(np.mean(centered**3) / m2**1.5)
-    kurt = float(np.mean(centered**4) / m2**2)  # Pearson convention (normal=3)
+    kurt = float(np.mean(centered**4) / m2**2)  # 采用 Pearson 峰度约定（正态分布为 3）
     previous = returns[:-1]
     following = returns[1:]
     if float(np.std(previous)) == 0.0 or float(np.std(following)) == 0.0:
@@ -416,6 +464,8 @@ def _stationary_bootstrap_metrics(
     n_boot: int,
     seed: int,
 ) -> dict[str, np.ndarray]:
+    # 中文说明
+    # 执行平稳自助抽样，返回重采样指标数组。
     """Run a stationary bootstrap and return arrays of resampled metrics."""
     from ml4t.diagnostic.evaluation.stats import _stationary_bootstrap_indices
 
@@ -468,6 +518,21 @@ def compute_backtest_uncertainty(
     n_boot: int = 2000,
     seed: int = 0,
 ) -> dict[str, float]:
+    # 中文说明
+    # 计算一个回测的序列层面不确定性。
+    #
+    # 返回可直接插入或更新到 ``backtest_metrics`` 的扁平字典：
+    #
+    # - ``sharpe_se_lo``：Lo / LdP-2025 闭式标准误。
+    # - ``sharpe_ci95_lo`` / ``_hi``：分块自助法的百分位数置信区间。
+    # - ``sortino_ci95_lo`` / ``_hi``。
+    # - ``ann_return_hac_se``：平均收益的 Newey-West HAC 标准误（已年化）。
+    # - ``ann_return_ci95_lo`` / ``_hi``。
+    # - ``max_dd_ci95_lo`` / ``_hi``。
+    # - ``calmar_ci95_lo`` / ``_hi``。
+    # - ``psr_pvalue``：在 PSR 下取 1 − P(真实 SR > 0)。
+    # - ``bootstrap_block_length``。
+    # - ``bootstrap_n``。
     """Compute series-level uncertainty for one backtest.
 
     Returns a flat dict suitable for upsert into ``backtest_metrics``:
@@ -499,14 +564,14 @@ def compute_backtest_uncertainty(
     point = _sample_stats(arr, periods_per_year)
     sharpe_se = _sharpe_se_lo(arr, periods_per_year)
 
-    # NW lag: at least the bootstrap block (≈ rebalance step)
+    # Newey-West 滞后阶数至少与自助法块长相同（约等于再平衡步长）
     nw_lag = max(block - 1, int(np.floor(4 * (len(arr) / 100) ** (2 / 9))))
     mean_se_native = _newey_west_mean_se(arr, lag=nw_lag)
     ann_return_hac_se = (
         mean_se_native * periods_per_year if np.isfinite(mean_se_native) else float("nan")
     )
 
-    # PSR
+    # 概率夏普比率（PSR）
     psr_pvalue = float("nan")
     try:
         from ml4t.diagnostic.evaluation.stats import deflated_sharpe_ratio
@@ -542,7 +607,7 @@ def compute_backtest_uncertainty(
 
 
 # ---------------------------------------------------------------------------
-# Paired uncertainty: challenger vs baseline
+# 配对比较的不确定性：挑战者与基准
 # ---------------------------------------------------------------------------
 
 
@@ -552,6 +617,20 @@ def joint_returns(
     *,
     challenger_overlays_baseline: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
+    # 中文说明
+    # 预处理一对收益序列，使其满足配对自助法的前提。
+    #
+    # :func:`compute_paired_uncertainty` 要求两个数组长度相同，并且两侧位置 ``i`` 对应同一个交易日。若不满足，它会拒绝比较，不会对错位数据重采样。分别预处理两侧不能保证对齐，因为 ``_coerce_returns`` 会逐条序列剔除非有限值与开头连续的零收益，两条序列若初始不活跃的天数不同，便会错位。即便之前已按时间戳连接也救不了，因为单侧裁剪发生在连接之后。
+    #
+    # 因此在两条序列上共同作两个决定：只保留两侧都有限的日期，再从配对比较有明确含义的地方起算。
+    #
+    # 起点取决于配对对象，因此调用方必须说明情形。挑战者开头一段收益平坦，可能有两种含义，单看数字无法分辨：
+    #
+    # ``challenger_overlays_baseline=False``（默认，也是策略对基准的情形）：两条序列各自独立，从自身首次交易日开始生效。策略在首个信号前有预热期，等权基准却从第一个连接日期就已投资；这些行对策略仍是样本前数据，不能算作策略表现。样本从**双方**都已开始交易时起算。下面实现将其解读为两侧收益同时非零的第一天，具体差别及保留此做法的理由见旁注。
+    #
+    # ``challenger_overlays_baseline=True``（风险叠加情形）：挑战者在基准之上运行，因此两者从同一交易日生效。挑战者选择空仓或维持零收益，恰是比较要捕捉的最大效果。如果从双方都发生交易时才起算，就会删去这些行，恰好沿着待检验的风控方向将差值拉向零。此处从**任一方**发生交易时起算。
+    #
+    # 没有任何日期满足条件时，返回两个空数组。
     """Coerce a paired return series to the precondition of a paired bootstrap.
 
     :func:`compute_paired_uncertainty` requires two arrays of the same length whose position
@@ -596,8 +675,7 @@ def joint_returns(
     if c.size == 0:
         return c, b
     if challenger_overlays_baseline:
-        # Either side having traded starts the sample, so the first index where anything is
-        # non-zero: the earlier of the two firsts, or nothing if neither ever traded.
+        # 任一方开始交易则样本开始：取任一侧首次出现非零收益的位置，即两个起点较早者；两侧始终没有交易时则不取任何观测。
         first_c = np.flatnonzero(c != 0.0)
         first_b = np.flatnonzero(b != 0.0)
         starts = [int(x[0]) for x in (first_c, first_b) if x.size]
@@ -605,14 +683,7 @@ def joint_returns(
             return c[:0], b[:0]
         start = min(starts)
     else:
-        # The first session on which both are simultaneously non-zero, which is the rule the
-        # per-case-study producer and `20_strategy_synthesis/01_aggregate_synthesis.py` have
-        # both applied since they were split apart. It is not quite the rule the paragraph
-        # above states: the later starter's own first session is skipped when the other side
-        # happens to post an exactly zero return on it, and those observations are live on
-        # both series. Correcting that moves every default pair in the registry and obliges a
-        # re-execution of the Chapter 20 synthesis, so it is left as it stands here rather
-        # than changed underneath a comparison this function was only asked to make paired.
+        # 取两侧同时非零的首日。按案例生成结果的程序与 `20_strategy_synthesis/01_aggregate_synthesis.py` 从拆分为两个实现以来一直都这样处理。这与上文的规则不完全相同：较晚入场一方的首日若另一侧碰巧收益恰为零，就会被跳过，尽管两条序列当天都已生效。若纠正这一细节，就会改变登记表的所有默认配对结果，并要求重跑第 20 章综合分析。本次只要求确保成对处理，因此暂沿用原做法，不在已有比较中悄然改变取样规则。
         both = np.flatnonzero((c != 0.0) & (b != 0.0))
         if not both.size:
             return c[:0], b[:0]
@@ -632,6 +703,12 @@ def compute_paired_uncertainty(
     seed: int = 0,
     challenger_overlays_baseline: bool = False,
 ) -> dict[str, float]:
+    # 中文说明
+    # 对日度收益差进行配对平稳自助抽样。
+    #
+    # 两条输入序列必须等长并按日期对齐，两侧位置 ``i`` 必须是同一交易日。若不满足，返回空映射并拒绝比较，不截短到相同长度。然后由 :func:`joint_returns` 同时决定两条序列要剔除哪些行，调用方无需预先做这项处理。``challenger_overlays_baseline`` 原样传入，用于说明是哪一种配对；选值前应先读该函数。默认值适合策略对基准，但不适合风险叠加规则对其基础策略。
+    #
+    # 返回可插入或更新至 ``backtest_paired_metrics`` 的扁平字典；若有效日期不足四个，返回空映射。
     """Paired stationary bootstrap on daily-return differences.
 
     The two series must arrive the same length and aligned by date, so that position ``i``
@@ -649,15 +726,10 @@ def compute_paired_uncertainty(
 
     c_raw = _as_return_array(challenger)
     b_raw = _as_return_array(baseline)
-    # Caller's contract: the two series arrive pre-aligned by timestamp, so position i is
-    # the same session on both sides. Nothing here can recover that if they do not, because
-    # truncating to the shorter one would compare different sessions. Refuse instead.
+    # 调用约定：传入前两条序列已按时间戳对齐，位置 i 必须代表同一交易日。若未对齐，此处无法恢复；将两侧截到较短长度会导致跨日期误比，因此拒绝。
     if c_raw.size != b_raw.size:
         return {}
-    # The coercion is taken once over both series rather than per side. `_coerce_returns`
-    # trims each series' own leading run of zeros, which is exactly what a risk overlay
-    # produces - it sits out sessions its carrier trades - and the two arrays then part
-    # company, so the size check above refused every overlay in `17_risk_management`.
+    # 一次处理这对序列，不再各自预处理。`_coerce_returns` 会剥去各序列前段连续零收益，而这恰是风险叠加规则可能产生的表现：基础策略交易的日子，叠加策略选择空仓。两数组若因此错位，上面的长度检查就会拒绝 `17_risk_management` 的每项叠加比较。
     c, b = joint_returns(c_raw, b_raw, challenger_overlays_baseline=challenger_overlays_baseline)
     if c.size < 4:
         return {}
@@ -671,8 +743,7 @@ def compute_paired_uncertainty(
     ret_diff = point_c.ann_return - point_b.ann_return
     max_dd_diff = point_c.max_drawdown - point_b.max_drawdown
 
-    # Information ratio on the diff series; require sd above a real-world floor
-    # (1bp/day) — degenerate near-constant differences are not informative
+    # 在差值序列上计算信息比率，要求标准差超过有现实意义的下限（每天 1 个基点）。趋近常数的退化差值无法提供有意义的信息。
     sd_diff = float(np.std(diff, ddof=1))
     info_ratio = (
         float(np.mean(diff) / sd_diff * np.sqrt(periods_per_year))
@@ -680,7 +751,7 @@ def compute_paired_uncertainty(
         else float("nan")
     )
 
-    # Paired bootstrap: same indices applied to both series
+    # 配对自助抽样：对两条序列使用相同的抽样索引
     rng = np.random.default_rng(seed)
     sharpe_diffs = np.empty(n_boot)
     ret_diffs = np.empty(n_boot)
@@ -706,7 +777,7 @@ def compute_paired_uncertainty(
     mdd_lo, mdd_hi = _percentile_ci(max_dd_diffs)
     ir_lo, ir_hi = _percentile_ci(irs)
 
-    # Two-sided bootstrap p-value for sharpe_diff != 0 (centered around the bootstrap mean)
+    # 用自助法检验 sharpe_diff != 0 的双侧 p 值（以自助样本均值为中心）
     centered = sharpe_diffs - np.mean(sharpe_diffs)
     p_value = float(np.mean(np.abs(centered) >= abs(sharpe_diff)))
 
@@ -741,6 +812,22 @@ def compute_independent_diff_uncertainty(
     n_boot: int = 2000,
     seed: int = 0,
 ) -> dict[str, float]:
+    # 中文说明
+    # 为时间戳完全不重叠的两条收益序列计算差值置信区间。
+    #
+    # 当挑战者与基准来自不重叠窗口时使用，例如同一运行链的留出期与验证期。每侧分别在自己的窗口内做自助抽样，再用两侧抽样结果构造差值分布。
+    #
+    # 这里独立的是两次*重采样*动作，因为两个窗口没有共同观测，就没有可重采样的差值序列，也就无从配对。这不等于两侧夏普本身独立。同一策略、共同市场因子，以及跨越边界的波动状态，都可使两侧夏普相关，不论窗口是否相接；下面的计算也不需要假定夏普相互独立。
+    #
+    # 区间覆盖什么，漏掉什么
+    # ----------------------------------------------
+    # 在单一窗口内重采样，意味着以该窗口已实现收益为条件，因此每一侧的分散程度反映的是*给定*这些收益的抽样噪声。这里区间的校准目标是两个窗口各自总体夏普之间的差异。窗口相关性不会打乱这一目标：在高斯模拟中，每侧 n=126 个观测，进行 400 次重复，每次 400 次抽样，给两个窗口加入共同来源的均值移动；无论两侧位移的相关性从 +1 经 0 到 -1 如何变化，名义 95% 区间的实际覆盖率均为 0.945 至 0.948。
+    #
+    # 它没有针对验证到留出衰减常被用来回答的另一问题校准：假如策略只有一个共同优势，观察到的差距是噪声吗？若市场状态对两个窗口影响不同，会拉开各自的夏普；只在各自窗口内部重采样，看不到这种差别。同一模拟中，针对这个目标，若两窗口位移完全一致（没有遗漏项），覆盖率是 0.945；若两侧位移独立则为 0.873；若位移相反则降至 0.850。三种情况下平均区间宽度都是 7.82，因为重采样无法针对看不见的变化主动扩大区间。
+    #
+    # 所以偏差方向是覆盖不足，不会是覆盖过度。声称“忽略正协方差使区间偏保守”也不对，因为同一条件化过程同时从两侧各自的边际变化中排除了这一项。没有覆盖的是市场状态中两个窗口不共享的部分。仅换一种重采样方案无法修补；要估计这一项，必须建立市场状态如何跨越窗口边界的模型。这限制的是区间的解释，不是算术有缺陷。若该区间无法确定表现是否衰减，它为稳定性提供的证据弱于在同一窗口内所得的同类区间。
+    #
+    # 返回的字典结构与 :func:`compute_paired_uncertainty` 相同，可供登记表调用者互换使用。因为窗口不重叠，没有可计算比率的逐期*差值序列*，``info_ratio`` 各列取 NaN。各侧块长分别根据 ``(case_study, label)`` 解析。
     """Difference CI for two return series that share no timestamps.
 
     Use when challenger and baseline come from non-overlapping windows (e.g.
@@ -795,10 +882,7 @@ def compute_independent_diff_uncertainty(
     if c.size < 4 or b.size < 4:
         return {}
 
-    # Resolve block length per side: disjoint windows can have different
-    # autocorrelation structure (different volatility regimes / sample
-    # sizes), so a block tuned to one side would under- or over-state
-    # bootstrap variance on the other.
+    # 两侧分别确定块长：不重叠窗口可有不同的自相关结构（波动状态或样本量不同），为一侧调出的块长用于另一侧时，可能低估或高估自助估计的方差。
     block_c = resolve_block_length(case_study, label, c, explicit=block_length)
     block_b = resolve_block_length(case_study, label, b, explicit=block_length)
 
@@ -855,10 +939,7 @@ def compute_independent_diff_uncertainty(
         "info_ratio_ci95_hi": float("nan"),
         "prob_challenger_wins": wins / float(n_boot),
         "p_value": p_value,
-        # Schema column is single-valued; report the larger block so the
-        # value is conservative w.r.t. autocorrelation. n_c / n_b expose
-        # the actual per-side post-coerce sample sizes for callers that
-        # need an accurate "n_overlap"-equivalent on the disjoint path.
+        # 模式中的块长字段只能保存单值，因此报告较大块长，以便对自相关采取偏保守的处理。n_c / n_b 给出两侧经过预处理后的实际样本量，供需要类似“n_overlap”精确计数的调用方在非重叠路径上使用。
         "bootstrap_block_length": float(max(block_c, block_b)),
         "bootstrap_block_length_c": float(block_c),
         "bootstrap_block_length_b": float(block_b),
@@ -869,7 +950,7 @@ def compute_independent_diff_uncertainty(
 
 
 # ---------------------------------------------------------------------------
-# Selection adjustment across K variants (DSR + reality check + PBO + MinTRL)
+# 对 K 种变体进行选择修正（DSR、现实检验、PBO 与 MinTRL）
 # ---------------------------------------------------------------------------
 
 
@@ -878,6 +959,19 @@ def compute_selection_adjustment(
     *,
     periods_per_year: int = 252,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 对 K 项候选策略进行选择偏差修正，**仅用原始 K**。
+    #
+    # .. deprecated::
+    #     使用原始试验次数返回 ``dsr / dsr_pvalue / expected_max_sharpe / min_trl_periods``，不按 Marchenko-Pastur 或有效秩修正相关性。因此变体相关时会高估试验次数。建议改用 :func:`compute_cohort_metrics`，它与 RAS 一起报告原始、MP 和 ER 三种 DSR，并将结果写入 ``cohort_metrics`` 表。使用方应读取 ``cohort_metrics``（例如通过 :func:`case_studies.utils.notebook_render.selection_adjusted_leader_table` 或 :meth:`BacktestExplorer.deflated_sharpe`），无需通过此辅助函数重新计算。
+    #
+    # 综合以下指标：
+    #
+    # - 从 K 项中选出的领先者的 **DSR**（对夏普的选择偏差折减）。
+    # - 原假设下的**预期最大夏普**。
+    # - **MinTRL**：领先者达到 α=0.05 显著水平所需的期数。
+    # - **White 现实检验**：相对最佳基准的自助法 p 值。
+    # - **PBO**：跨折的回测过拟合概率。调用者须通过 ``returns_by_variant`` 传入各变体逐折收益，以 ``"{variant}__fold{i}"`` 为键；如无折级键则跳过。
     """Selection-bias adjustment across K candidate strategies — **raw-K only**.
 
     .. deprecated::
@@ -907,7 +1001,7 @@ def compute_selection_adjustment(
         deflated_sharpe_ratio,
     )
 
-    # Series prep
+    # 准备收益序列
     arrays = {}
     for name, ret in returns_by_variant.items():
         a = _coerce_returns(ret)
@@ -927,7 +1021,7 @@ def compute_selection_adjustment(
         "k_variants": float(len(arr_list)),
     }
 
-    # DSR
+    # 折减夏普比率（DSR）
     try:
         dsr = deflated_sharpe_ratio(arr_list, periods_per_year=periods_per_year)
         out["dsr"] = float(dsr.deflated_sharpe)
@@ -938,7 +1032,7 @@ def compute_selection_adjustment(
     except Exception:
         pass
 
-    # MinTRL standalone (for the leader, against SR=0 benchmark)
+    # 单独计算 MinTRL（对领先者，基准 SR=0）
     try:
         leader_arr = arrays[leader]
         mtrl = compute_min_trl(
@@ -960,6 +1054,10 @@ def compute_reality_check(
     n_bootstrap: int = 2000,
     seed: int = 0,
 ) -> dict[str, Any]:
+    # 中文说明
+    # White 现实检验：K 个挑战者中是否有任何一个跑赢基准？
+    #
+    # 返回 ``{p_value, test_statistic, best_strategy, k_strategies}``。
     """White's reality check: do any of K challengers beat the benchmark?
 
     Returns ``{p_value, test_statistic, best_strategy, k_strategies}``.
@@ -995,11 +1093,19 @@ def compute_reality_check(
 
 
 # ---------------------------------------------------------------------------
-# Internal helpers
+# 内部辅助函数
 # ---------------------------------------------------------------------------
 
 
 def _leader_index(scores: np.ndarray, names: Sequence[str]) -> int:
+    # 中文说明
+    # 返回最高得分的位置；若并列，在并列者中选哈希最小者的位置。
+    #
+    # ``argmax`` 返回**第一个**最大值，而“第一个”取决于调用方映射的构建顺序。对登记表中的组别名单，这就是 SQLite 行顺序，属于特定数据库文件的存储性质，而非策略结果本身的性质。登记内容相同但插入先后不同的两个读者，会得到不同的领先者；重建数据库之前和之后也可能出现同样差异。
+    #
+    # 这里的精确并列不是罕见巧合，而是数据构造本身可以造成的。如果同一模型的两项回测只在不影响收益的规格项上有别，例如一个从未触发的风险规则，或完整重现输入的一次重跑，就会记下逐位相同的收益与夏普。2026-09-07 对九个生产登记表实测：253 个组别中有 17 个第一名并列，其中 12 个需要靠并列决胜规则决定报告哪个哈希。
+    #
+    # 用哈希打破并列，因为它是唯一取决于结果而非存储方式的键，可保证相同登记内容在任意环境均给出同一答案。NaN 不会与任何值比较为相等，因此 NaN 得分不能进入并列集合。
     """The index of the highest score, and of the lowest hash among those that tie it.
 
     ``argmax`` returns the FIRST maximum, and "first" here is the order the caller's
@@ -1025,6 +1131,10 @@ def _leader_index(scores: np.ndarray, names: Sequence[str]) -> int:
 
 
 def _as_return_array(x: np.ndarray | pl.Series | pl.DataFrame) -> np.ndarray:
+    # 中文说明
+    # 将收益序列转为浮点数组，不丢弃行。
+    #
+    # 单独于 :func:`_coerce_returns` 提供此方法，因为配对比较必须在两侧序列上同时决定删除哪些行，见 :func:`joint_returns`。
     """The return series as a float array, with no row dropped.
 
     Separate from :func:`_coerce_returns` because a paired comparison has to decide which
@@ -1047,9 +1157,7 @@ def _as_return_array(x: np.ndarray | pl.Series | pl.DataFrame) -> np.ndarray:
 def _coerce_returns(x: np.ndarray | pl.Series | pl.DataFrame) -> np.ndarray:
     arr = _as_return_array(x)
     arr = arr[np.isfinite(arr)]
-    # Engine-mode parquets often carry leading zero rows from bars before the
-    # first signal. Including them dilates uncertainty by underestimating
-    # variance and overstating effective sample size.
+    # 引擎模式的 parquet 常保留首个信号之前行情柱带来的前导零行。将其混入会低估方差、高估有效样本量，从而扭曲不确定性的估计。
     if arr.size > 0:
         nonzero = np.flatnonzero(arr != 0.0)
         if nonzero.size > 0:
@@ -1068,6 +1176,8 @@ def _to_float(v: Any) -> float:
 
 
 def load_daily_returns(case_study: str, backtest_hash: str) -> np.ndarray | None:
+    # 中文说明
+    # 按回测哈希读取已保存的日收益，若缺失则返回 None。
     """Load persisted daily returns for a backtest hash; None if missing."""
     from utils.paths import get_case_study_dir
 
@@ -1085,6 +1195,12 @@ def load_daily_returns(case_study: str, backtest_hash: str) -> np.ndarray | None
 
 
 def _normalized_timestamp(dtype) -> pl.Expr:
+    # 中文说明
+    # 返回将日收益表的 ``timestamp`` 转为不带时区的 ``Datetime("us")`` 的表达式。
+    #
+    # 不同阶段、不同案例的日收益 parquet 对该列采用的类型不一致：月度再平衡汇总使用 ``Date``，某些引擎使用 ``Datetime[ms]``，另一些使用 ``Datetime[us]``。Polars 拒绝跨这些类型连接或比较，因此并排处理两个数据框之前必须统一类型。
+    #
+    # 该转换此前只写在 :func:`_align_variants_on_timestamp` 内，调用者自行连接两个数据框时会得到原始类型并触发比较错误。统一定义转换，并在加载每张表时执行，才能让所有调用者得到相同的保障。
     """Return an expression casting a daily-returns ``timestamp`` to ``Datetime("us")``, tz-naive.
 
     Daily-returns parquets across stages and case studies write this column with inconsistent
@@ -1108,6 +1224,12 @@ def _normalized_timestamp(dtype) -> pl.Expr:
 
 
 def load_daily_returns_with_timestamp(case_study: str, backtest_hash: str) -> pl.DataFrame | None:
+    # 中文说明
+    # 将已保存的日收益加载为含 (timestamp, ret) 的数据框。
+    #
+    # 计算组别选择统计、将 ``correlation_method`` 传给 :func:`ml4t.diagnostic.evaluation.stats.deflated_sharpe_ratio` 时，需要各变体在相同 N 个日期上的 N×K 矩阵。此函数保留时间戳，便于调用者先进行内连接再堆叠。
+    #
+    # 若 parquet 缺失，返回 ``None``。与 :func:`load_daily_returns` 不同，这里不删除前导零行，只有完成跨变体对齐后才删除，否则各变体会落在不同的日期窗口上。
     """Load persisted daily returns as a (timestamp, ret) frame.
 
     Cohort selection statistics that pass ``correlation_method`` to
@@ -1144,6 +1266,10 @@ def load_daily_returns_with_timestamp(case_study: str, backtest_hash: str) -> pl
 
 
 def stored_cohort_members(members_json: str | None) -> list[str] | None:
+    # 中文说明
+    # 已保存的 ``cohort_metrics`` 行所声称的修正计算涵盖的成员。
+    #
+    # 如果该行写于保存成员名单之前，返回 ``None``。这与组别本身为空不同：前者根本无法验证，后者则可直接验证。2026-09-07 的各登记表中，每条 ``cohort_metrics`` 行都处于前一种状态，五份登记表共 109 行。
     """The members a stored ``cohort_metrics`` row says its correction covers.
 
     ``None`` for a row written before the members were persisted, which is a different
@@ -1160,6 +1286,12 @@ def stored_cohort_members(members_json: str | None) -> list[str] | None:
 def cohort_membership_diff(
     stored: Iterable[str], in_hand: Iterable[str]
 ) -> tuple[list[str], list[str]]:
+    # 中文说明
+    # 比较已存行覆盖的成员与手头组别，返回 ``(missing, extra)``。
+    #
+    # ``missing`` 是存储行已覆盖、但读者组装的组别中缺少的成员；``extra`` 是读者组装时有、已存修正却未涵盖的成员。两张清单都为空，表示已存修正确实针对这一整个组别。
+    #
+    # 摘要值比较做不到这一步。两个同样大小的组别只要互换一名成员，摘要就不同而 ``k_variants`` 仍相同。比较摘要只能证实存在差异，不能揭示差异在哪里；调换成员与变更选择规则，看起来都是摘要值变了。
     """``(missing, extra)`` between the members a stored row covers and a cohort in hand.
 
     ``missing`` is stored and absent from the cohort the reader assembled; ``extra`` is
@@ -1179,6 +1311,12 @@ def cohort_membership_diff(
 def _align_variants_on_timestamp(
     returns_by_hash: dict[str, pl.DataFrame],
 ) -> tuple[np.ndarray, list[str]] | None:
+    # 中文说明
+    # 按时间戳对各哈希的收益表做内连接，返回（T×K 矩阵，哈希列表）。
+    #
+    # 删除对齐后有效观测过少的变体。若剩余变体不足 2 个或时间戳不足 4 个，返回 ``None``。
+    #
+    # 先对每张表使用 :func:`_normalized_timestamp` 统一类型，再连接；否则 Polars 无法对这些 parquet 中不同类型的时间戳做内连接。
     """Inner-join per-hash return frames on timestamp; return (T×K matrix, hashes).
 
     Variants with too-few observations after alignment are dropped. Returns
@@ -1193,8 +1331,7 @@ def _align_variants_on_timestamp(
             continue
         if "timestamp" not in frame.columns or "ret" not in frame.columns:
             continue
-        # Still normalized here as well as in the loader: `returns_by_hash` may hold frames a
-        # caller assembled itself. One helper, so the two cannot drift apart.
+        # 加载器已统一类型，这里仍重复调用同一个辅助函数，因为 `returns_by_hash` 中可能包含调用者自己构造的数据框。共用一个实现可避免两处规则产生偏差。
         ts_expr = _normalized_timestamp(frame.schema["timestamp"])
         frames[name] = frame.select(
             ts_expr.alias("timestamp"),
@@ -1219,6 +1356,16 @@ def _align_variants_on_timestamp(
 def _distinct_trials(
     matrix: np.ndarray, names: list[str], *, keep: int
 ) -> tuple[np.ndarray, list[str]]:
+    # 中文说明
+    # 将结果序列相同的列归并，每组只算一次试验。
+    #
+    # 若正则化网格延伸到惩罚几乎不起约束作用的范围，就会提交多个配置却得到同一个结果。在 ``nasdaq100_microstructure``/``fwd_dir_15m`` 上，C=10 与 C=100 的 L1 逻辑回归，其对数损失精确到小数点后六位都相同，稀疏度也逐个系数吻合（198 个中 195 个非零）。liblinear 和 saga 两个求解器各自都得到同样结论：当 C >= 10，惩罚已几乎不起约束，再弱化十倍也没有改变拟合模型。但每个配置仍占据一行训练记录、一个预测集和一项回测。
+    #
+    # 多重检验修正关心的是，选择流程有多少次机会凭运气碰到高夏普。某配置若只复现另一个配置的收益序列，便没有增加机会。若仍计入，会夸大 K，从而高估一组无技能策略碰巧达到的预期最大夏普，低估折减后的夏普。
+    #
+    # 相等要求逐位完全相同，无需容差。收敛到同一模型的两个配置会给出完全相同的预测及收益。2026-09-07 对所有登记表作只读检查，15152 项登记回测中有 375 项完全复现了同一 ``(stage, label)`` 内的另一项结果；最大重复组有六项，在 sp500_equity_option_analytics 和 us_firm_characteristics 上从 ``ols`` 到 ``ridge_a10.0``。先舍入到十二位小数再比较，仍恰好找到 375 项，所以增加容差只会放宽规则，不会发现其他重复。若两条序列仅在零值的符号位不同，仍保留为两条；这样可能多算了一次并不独立的试验。
+    #
+    # ``keep`` 指定组内必须留下的代表列，即组别领先者，以确保所有修正统计量都对应调用者实际报告的行。返回归并后的矩阵及列名，组别按首次出现的顺序排列。
     """Collapse columns carrying the same result series into one trial each.
 
     A regularisation grid that runs past the point where the penalty stops binding
@@ -1256,6 +1403,10 @@ def _distinct_trials(
 
 
 def cohort_member_digest(hashes: Iterable[str]) -> str:
+    # 中文说明
+    # 按成员而非成员数量识别一个组别。
+    #
+    # 与顺序无关，因此摘要不依赖调用者碰巧采用的组装顺序；重复项合并，一个哈希只区分是否属于该组别。
     """Identify a cohort by its members rather than by how many it has.
 
     Order-independent, so the digest does not depend on how the caller happened to
@@ -1274,6 +1425,34 @@ def compute_cohort_metrics(
     rademacher_n_simulations: int = 2000,
     rademacher_seed: int = 0,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 为一组变体计算全套组别选择偏差指标。
+    #
+    # 返回与 ``cohort_metrics`` 表模式一致的扁平字典，省去由调用者添加的标识列 ``cohort_type / stage / label / family``。若对齐失败或保留下来的变体过少，返回空字典。
+    #
+    # 输出的 ``leader_hash`` 是 ``returns_by_hash`` 字典的一个键，约定要求这些键**就是**下游各处用作自然标识的 ``backtest_runs.backtest_hash`` 字符串。``cohort_metrics`` 表有 ``leader_hash REFERENCES backtest_runs(backtest_hash) NOT NULL`` 外键，所以若传入的键不是哈希，例如自拟变体名或模型族标签，插入时会违反外键约束。调用者用 ``load_daily_returns_with_timestamp(case_study, hash)`` 构造字典，并以回测哈希为键，不要改用模型族或方法名。
+    #
+    # 以下各估计器依据组别产生的*不同结果*，而非提交的配置数。正则化惩罚失去约束后，网格可以提交多个配置却只生成一条序列，每项配置照样占用训练行、预测集与回测记录。但修正所关心的是有多少次凭运气取得高夏普的机会，重复结果不会带来新的机会。``k_variants`` 记录这个数量，因为笔记本在折减夏普旁打印的 K 应当就是实际用于折减的 K。``k_variants_submitted`` 记录配置数，``member_digest`` 仍覆盖所有已对齐成员。见 :func:`_distinct_trials`。
+    #
+    # 估计方法
+    # ----------
+    # - 通过 :func:`ml4t.diagnostic.evaluation.stats.deflated_sharpe_ratio` 计算基于原始 K 的 DSR，不做相关性修正。
+    # - 基于 MP-K 的 DSR（``correlation_method="marchenko_pastur"``）。
+    # - 基于 ER-K 的 DSR（``correlation_method="effective_rank"``）。
+    # - Rademacher 调整夏普（RAS），给出领先者夏普的下界。
+    # - 相对 ``baseline_returns`` 的 White 现实检验（可选）。
+    # - 以 ``fold_returns_by_hash`` 计算回测过拟合概率（CSCV，可选）：各折夏普矩阵遍历全部 C(S, S/2) 种样本内/样本外半折划分，再由库函数 :func:`compute_pbo` 对样本内和样本外平均夏普矩阵进行计算。
+    #
+    # 参数
+    # ----------
+    # returns_by_hash
+    #     映射 ``backtest_hash → pl.DataFrame[timestamp, ret]``，使用 :func:`load_daily_returns_with_timestamp`。字典键必须是已登记的 ``backtest_runs.backtest_hash`` 值，见上方接口约定。
+    # periods_per_year
+    #     年化因子，使用 :func:`periods_per_year_from_setup`。
+    # baseline_returns
+    #     若提供，将用作现实检验基准。可用与各变体相同布局的数据框，也可用已对齐到各变体共同日期交集的 NumPy 收益数组。
+    # fold_returns_by_hash
+    #     映射 ``backtest_hash → per-fold Sharpe ratios (1D)``。所有变体的折数必须相同；未提供则跳过。
     """Compute the full cohort selection-bias bundle for a set of variants.
 
     Returns a flat dict matching the ``cohort_metrics`` table schema (minus
@@ -1355,51 +1534,32 @@ def compute_cohort_metrics(
     leader_hash = names[leader_idx]
     leader_arr = matrix[:, leader_idx]
 
-    # Every selection adjustment below runs on the distinct results rather than on the
-    # submitted configurations: a grid that saturates hands in several configurations
-    # and produces one series, and the correction is for how many chances the selection
-    # had. `k_variants` and `member_digest` still describe the cohort's membership, which
-    # is what a reader matches a stored correction against.
+    # 以下每项选择修正都基于不同结果数，而非提交的配置数：达到饱和的网格会提交多个配置却只得到一条序列，修正针对的是真正尝试过多少次。`k_variants` 和 `member_digest` 仍描述组别的成员资格，读者据此核实已保存的修正覆盖了哪些成员。
     trial_matrix, trial_names = _distinct_trials(matrix, names, keep=leader_idx)
     k_trials = trial_matrix.shape[1]
     if k_trials < 2:
-        # The same rule as the `k_variants < 2` guard above, applied to what the cohort
-        # actually tried. A cohort whose configurations all produced one series ran no
-        # selection, so there is nothing to correct for and no correction to report. Left
-        # unguarded it writes a half-row: `dsr_raw` computed at K=1, which is the
-        # undeflated Sharpe, beside NULL MP and ER columns whose estimators refuse a
-        # single strategy - and a reader takes the first for a corrected figure.
+        # 将上方 `k_variants < 2` 的检查应用于组别真正尝试过的结果数。如果所有配置只产生同一条序列，就没有发生选择，也没有需要计算或报告的修正。缺少检查会留下半行结果：在 K=1 时得到的 `dsr_raw` 其实是未经折减的夏普，旁边的 MP 和 ER 两列却为空，因为它们的估计器拒绝单独一项策略。读者容易把第一项误当作已修正的数值。
         return {}
     trial_leader_idx = trial_names.index(leader_hash)
     trial_sharpes = _sharpe_per_column(trial_matrix, periods_per_year)
 
     out: dict[str, Any] = {
         "leader_hash": leader_hash,
-        # The trials every adjustment below faced, which is what a K printed beside a
-        # deflated Sharpe has to be. Equal to the membership unless the cohort holds
-        # configurations that produced the same series; see `_distinct_trials`.
+        # 以下各项修正实际面对的试验数，这也是折减夏普旁应显示的 K。只有当多个配置产生相同序列时，它才会小于成员数；见 `_distinct_trials`。
         "k_variants": int(k_trials),
-        # The configurations the cohort holds. Larger than `k_variants` exactly when a
-        # grid saturated, and the two together are what says by how much.
+        # 组别包含的配置数。只有网格发生饱和时才会大于 `k_variants`，两者一起报告就能说明重复程度有多大。
         "k_variants_submitted": int(k_variants),
-        # `names` is the cohort the correction below is actually computed over, after
-        # alignment has dropped whatever could not be aligned. The digest identifies it
-        # cheaply and the members are the fact a reader checks against: the digest is
-        # one-way, so on its own it turns verification into a replay of every selection
-        # rule that was in force when the row was written. Both come from `names` here so
-        # they cannot describe different cohorts.
+        # `names` 指下文实际用于计算修正的组别，已排除对齐失败的成员。摘要可以低成本地识别它，但读者实际核查的是成员名单。摘要是单向的，若只有摘要，验证就得重跑最初写入时采用的每条选择规则。这里两项都来自 `names`，避免描述不同的组别。
         "member_digest": cohort_member_digest(names),
         "members_json": json.dumps(sorted(names)),
         "periods_per_year": float(periods_per_year),
         "leader_sharpe": float(sharpes[leader_idx]),
     }
 
-    # Per-estimator failures are caught narrowly and surfaced via warnings
-    # so a regression in the library API or a degenerate input shape shows
-    # up as a one-line emission rather than a silent NULL in the registry.
+    # 分别精确捕获各估计器的失败，并通过警告报告。这样库接口变化或输入退化会显式产生一行诊断，不会只在登记表留下无说明的 NULL。
     _ESTIMATOR_ERRORS = (ValueError, TypeError, np.linalg.LinAlgError, ZeroDivisionError)
 
-    # Leader Sortino + MinTRL
+    # 领先者的索提诺比率与 MinTRL
     try:
         out["leader_sortino"] = float(_sortino(leader_arr, periods_per_year))
     except _ESTIMATOR_ERRORS as exc:
@@ -1412,7 +1572,7 @@ def compute_cohort_metrics(
         warnings.warn(f"leader_min_trl failed for {leader_hash}: {exc}", stacklevel=2)
         out["leader_min_trl"] = None
 
-    # Effective trials — MP and ER
+    # MP 和 ER 法估计的有效试验次数
     try:
         et_mp = effective_number_of_trials(trial_matrix, method="marchenko_pastur")
         out["n_trials_effective_mp"] = float(et_mp.k_eff)
@@ -1426,7 +1586,7 @@ def compute_cohort_metrics(
         warnings.warn(f"n_trials_effective_er failed for {leader_hash}: {exc}", stacklevel=2)
         out["n_trials_effective_er"] = None
 
-    # DSR — raw, MP, ER (three calls; library handles K correctly per method)
+    # 分别调用三次计算原始、MP 和 ER 的 DSR；库会按各方法正确处理 K
     arr_list = [trial_matrix[:, i] for i in range(k_trials)]
     methods: tuple[
         tuple[str, Literal["marchenko_pastur", "effective_rank"] | None],
@@ -1457,14 +1617,10 @@ def compute_cohort_metrics(
             out[f"expected_max_sharpe_{suffix}"] = None
             out[f"min_trl_periods_{suffix}"] = None
 
-    # RAS - Rademacher Adjusted Sharpe lower bound on leader Sharpe. The bound (Paleologo
-    # 2024, Procedure 8.2) holds for the per-period Sharpe ratio of returns scaled to unit
-    # variance, with the complexity measured on those same scaled returns; its penalties
-    # are per-period quantities. The leader's bound is annualized only after subtracting
-    # them, as 16_strategy_simulation/13_ras_protocol does.
+    # RAS，即 Rademacher 调整后领先者夏普的下界。该界（Paleologo 2024，步骤 8.2）适用于将收益缩放至单位方差后得到的每期夏普；复杂度也必须在同一缩放后的收益上测量，惩罚项以每期为单位。先减去这些每期惩罚，再年化领先者的下界，做法与 16_strategy_simulation/13_ras_protocol 相同。
     try:
         sigma = trial_matrix.std(axis=0, ddof=1)
-        # A flat trial contributes a zero series: Sharpe 0, and nothing to the supremum.
+        # 平坦试验贡献全零序列：夏普为 0，对上确界无贡献。
         standardized = np.divide(
             trial_matrix,
             sigma,
@@ -1491,8 +1647,7 @@ def compute_cohort_metrics(
         out["ras_leader"] = float(
             ras_result.adjusted_values[trial_leader_idx] * np.sqrt(periods_per_year)
         )
-        # RASResult reports adjusted values, not a p-value, so there is no
-        # p-value to surface for the RAS adjustment.
+        # RASResult 报告的是修正值，没有 p 值可供展示。
         out["ras_pvalue"] = None
     except _ESTIMATOR_ERRORS as exc:
         warnings.warn(f"ras_sharpe_adjustment failed for {leader_hash}: {exc}", stacklevel=2)
@@ -1501,8 +1656,7 @@ def compute_cohort_metrics(
         out["ras_leader"] = None
         out["ras_pvalue"] = None
 
-    # Reality Check vs baseline (optional). compute_reality_check is
-    # defined above in the same module — no self-import needed.
+    # 相对基准执行现实检验（可选）。compute_reality_check 已在同一模块上方定义，无需从本模块再次导入。
     out["reality_check_pvalue"] = None
     out["reality_check_statistic"] = None
     out["reality_check_k"] = None
@@ -1519,12 +1673,7 @@ def compute_cohort_metrics(
         except _ESTIMATOR_ERRORS as exc:
             warnings.warn(f"reality_check failed for {leader_hash}: {exc}", stacklevel=2)
 
-    # PBO — CSCV on per-fold Sharpe matrix (optional). The library's
-    # compute_pbo expects a pair of (n_combinations, K) IS/OOS Sharpe
-    # matrices; with only an OOS-fold matrix in hand we synthesize the
-    # CSCV partition here: for each balanced split of folds into IS/OOS
-    # halves, the IS row is the mean Sharpe over the IS folds and the
-    # OOS row is the mean over the complement.
+    # PBO：对各折夏普矩阵执行 CSCV（可选）。库的 compute_pbo 需要一对形状为 (n_combinations, K) 的样本内/样本外夏普矩阵。当手上只有样本外各折矩阵时，在这里构造 CSCV 划分：每次把全部折均分为样本内和样本外两半，样本内行取所分配各折的平均夏普，样本外行则对补集各折取平均。
     out["pbo"] = None
     out["pbo_n_combinations"] = None
     out["pbo_median_oos_rank"] = None
@@ -1538,7 +1687,7 @@ def compute_cohort_metrics(
             if len(fold_names) >= 2:
                 fold_sharpes = np.array(
                     [fold_returns_by_hash[n] for n in fold_names], dtype=np.float64
-                ).T  # (n_folds, K)
+                ).T  # 形状为 (n_folds, K)
                 n_folds = fold_sharpes.shape[0]
                 if fold_sharpes.ndim == 2 and n_folds >= 2:
                     is_perf, oos_perf = _cscv_split_pairs(fold_sharpes)
@@ -1558,6 +1707,17 @@ def compute_cohort_metrics(
 def _cscv_split_pairs(
     fold_sharpes: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
+    # 中文说明
+    # 从形状为 (n_folds, K) 的输入构建 CSCV 的样本内（IS）与样本外（OOS）夏普矩阵。
+    #
+    # 枚举全部 ``C(n_folds, n_folds // 2)`` 种样本内折选法，以各自补集作配对。每次划分，样本内行取样本内各折的平均夏普，样本外行取补集均值。返回两个形状均为 ``(n_combinations, K)`` 的数组，可传给 :func:`ml4t.diagnostic.evaluation.stats.compute_pbo`。
+    #
+    # 划分大小：
+    #
+    # - 当 ``n_folds`` 为偶数，IS 与 OOS 各含 ``n_folds // 2`` 折，构成标准的 CSCV 对半划分。
+    # - 当 ``n_folds`` 为奇数，IS 含 ``n_folds // 2`` 折，OOS 含 ``n_folds - n_folds // 2`` 折（多一折），并非严格对称。PBO 仍表示样本内最优变体在样本外不及中位数的过拟合概率；不过 OOS 对更多折取了平均，抽样方差低于 IS。要求严格均衡的调用方可先删去一折再调用。
+    #
+    # 若为 ``n_folds=1``，返回空数组，因为 PBO 无定义。
     """Build (IS, OOS) Sharpe matrices for CSCV from an (n_folds, K) input.
 
     Enumerates every ``C(n_folds, n_folds // 2)`` IS-side choice and pairs
@@ -1596,6 +1756,8 @@ def _cscv_split_pairs(
 
 
 def _sharpe_per_column(matrix: np.ndarray, periods_per_year: float) -> np.ndarray:
+    # 中文说明
+    # 对形状为 (n_periods, k_variants) 的矩阵逐列计算年化夏普。
     """Annualized Sharpe per column of an (n_periods, k_variants) matrix."""
     mu = matrix.mean(axis=0)
     sigma = matrix.std(axis=0, ddof=1)
@@ -1604,6 +1766,10 @@ def _sharpe_per_column(matrix: np.ndarray, periods_per_year: float) -> np.ndarra
 
 
 def _sortino(arr: np.ndarray, periods_per_year: float) -> float:
+    # 中文说明
+    # 为组别领先者计算与 `_sample_stats` 报告口径相同的索提诺比率。
+    #
+    # 本文件以前有三种下行偏差：对所有时期计算短缺幅度；只用负收益计算均方根；只用负收益计算围绕其自身均值的标准差。只有第一种与引擎写入 `backtest_metrics.sortino` 的索提诺定义相同，因此若用另外两种方式计算 `leader_sortino`，就无法与旁边一起展示的指标比较。
     """The same Sortino ratio `_sample_stats` reports, for a cohort leader.
 
     This file held three downside deviations: the shortfall over all periods, the root

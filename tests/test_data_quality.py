@@ -121,7 +121,7 @@ def test_apply_max_symbols_breaks_a_tie_on_the_entity_name() -> None:
 def test_apply_max_symbols_preserves_all_rows_per_symbol() -> None:
     df = _make_prices(["A", "B", "C", "D"], n_rows=5)
     out = apply_max_symbols(df, 2)
-    # 每个入选标度都应保留其全部数据行（函数按标的代码集合筛选）
+    # 每个入选标的代码对应的全部数据行都应保留（函数按标的代码集合筛选）。
     per_symbol = out.group_by("symbol").len()
     assert per_symbol["len"].to_list() == [5, 5]
 

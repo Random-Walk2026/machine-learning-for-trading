@@ -1,3 +1,13 @@
+# 中文说明
+# 留出期的锚点决不能根据它自身的留出期成绩选择。
+#
+# 本文件原有的不变量保持如初，变的是执行机制。以往由研究锁指定封存的基准运行及由其生成的运行，留出期候选出现歧义时便读取该锁。PR #685 删除了这层机制，
+# - 现在完全依靠选择规则，本测试固定维持不变量的两个条件：
+#
+# * 调用方指定验证期基准运行，其检查点也随之确定；
+# * 若未指定基准运行，且仍有多个候选，解析器必须拒绝。
+#
+# 无论按夏普比率、行顺序，还是按 `backtest_hash` 升序在剩余候选中选一项，都在依据留出期产生的信息作选择，违反保留留出期的目的。
 """The holdout anchor is never chosen by its own holdout result.
 
 The invariant is the file's original one and it is unchanged. What changed is the mechanism
@@ -24,16 +34,20 @@ import pytest
 
 from case_studies.utils import paired_metrics
 
-#: A training spec whose own CV declares the holdout fold - what a refit for the holdout looks
-#: like, and what `training_run_fitted_for_the_holdout` reads.
+# : 自身交叉验证声明了留出折的训练规格，是针对留出期重新拟合的形态，也是 `training_run_fitted_for_the_holdout` 读取的内容。
 HOLDOUT_REFIT_SPEC = json.dumps({"computation": {"cv": {"split": "holdout"}}})
 
-#: A model fitted on the validation folds. It can publish predictions over the holdout window,
-#: and it is not a holdout result whatever it scores.
+# : 在验证折上拟合的模型可以发布覆盖留出窗口的预测，但无论得分多少，它都不构成留出期重拟合结果。
 VALIDATION_FITTED_SPEC = json.dumps({"computation": {"cv": {"split": "validation"}}})
 
 
 def _registry(tmp_path: Path, rows) -> Path:
+    # 中文说明
+    # ``rows`` 各行的结构为 (prediction_hash, training_hash, config_name, backtest_hash, sharpe)。
+    #
+    # 第 6 个可选元素是训练规格，第 7 个是检查点值。默认值为在第 50 检查点的留出重拟合；在加入需要改变这两项的测试之前，文件中所有行都采用这一形式。
+    #
+    # 不存在 `research_locks` 和 `holdout_evaluations` 两张表。#685 已从模式中删除二者，若夹具仍创建它们，检验的就是当前代码不会产生的登记库结构。
     """``rows`` are (prediction_hash, training_hash, config_name, backtest_hash, sharpe).
 
     Optionally a 6th element, the training spec, and a 7th, the checkpoint value. They default
@@ -124,6 +138,8 @@ def test_no_candidates_is_not_an_error(monkeypatch, tmp_path) -> None:
 
 
 def test_several_trained_models_refuse_rather_than_rank(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 没有字段记录各次重训源于哪项验证期基准运行，因此较高的夏普比率不能作证据，否则已被取代的基准运行所产生的留出结果也可能获选。
     """Nothing records which validation carrier each retrain came from, so the higher
     Sharpe is not evidence - it is how a holdout from a retired carrier would win."""
     case_dir = _registry(
@@ -140,6 +156,8 @@ def test_several_trained_models_refuse_rather_than_rank(monkeypatch, tmp_path) -
 
 
 def test_several_checkpoints_of_one_model_refuse(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 一个已训练模型会按各声明检查点登记预测集，且各组共用策略规格。锁删除前，这种情况逃过了只数不同训练哈希的多模型检查，因为这里只有一个哈希；程序接着按 `ORDER BY b.backtest_hash` 取 `rows[0]`。其中 `b1` 为 9.9、`b2` 为 0.1，结果就返回了留出期自身得分更高的检查点。
     """One trained model registers one prediction set per declared checkpoint, and they share
     a strategy spec. Before the lock was deleted this case fell through the multi-model
     refusal - which counted DISTINCT training hashes, and here there is one - and landed on
@@ -160,6 +178,10 @@ def test_several_checkpoints_of_one_model_refuse(monkeypatch, tmp_path) -> None:
 
 
 def test_sibling_backtests_on_one_prediction_refuse(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 同一预测集可能对应多次回测，例如用不同的策略规格重放，或实验性配置器共用相同留出预测。只锁定预测集会让剩余选择由 `backtest_hash` 升序决定。
+    #
+    # 有意让兄弟运行名为 `b0` 且具有较高夏普比率：若没有拒绝规则，排序将返回 `b0`，可能让测试错误通过，即便解析器依赖了留出结果。调换名称会掩盖这种问题。
     """One prediction set can carry several backtests - a replay under a different strategy
     spec, an experimental allocator sharing the holdout prediction. Pinning the prediction
     alone leaves the choice to `backtest_hash` ascending.
@@ -182,6 +204,10 @@ def test_sibling_backtests_on_one_prediction_refuse(monkeypatch, tmp_path) -> No
 
 
 def test_the_named_carrier_pins_the_checkpoint_over_a_higher_score(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 下面替代原先研究锁所做的工作，也说明拒绝歧义后仍有明确的处理方式。
+    #
+    # 调用方知道哪次验证运行被选中，指定其预测集便能同时固定配置与检查点。因此根据基准运行解析留出结果，本例取 0.1 的 `p2`/`b2`，不会选 9.9 的 `b1`。
     """The replacement for what the lock used to do, and the reason refusing is not a dead end.
 
     The caller knows which validation run was selected. Naming its prediction set pins the
@@ -201,6 +227,10 @@ def test_the_named_carrier_pins_the_checkpoint_over_a_higher_score(monkeypatch, 
 
 
 def test_a_validation_fitted_run_is_not_a_holdout_however_it_scores(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 先按资格筛选，再判断是否因歧义而拒绝。
+    #
+    # `t2` 在验证折上拟合，在留出窗口发布了 9.9 的结果。计数前已将它剔除，所以唯一真正的重拟合可正常解析，不会因为一条从未合资格的记录而报歧义。
     """The eligibility filter, which the refusal sits behind rather than replaces.
 
     `t2` is fitted on the validation folds and publishes over the holdout window at 9.9. It is
@@ -220,6 +250,10 @@ def test_a_validation_fitted_run_is_not_a_holdout_however_it_scores(monkeypatch,
 
 
 def test_a_retired_prediction_is_not_a_candidate(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 退役信息由调用方传入，按各行实际携带的预测哈希过滤。
+    #
+    # `retired_hashes` 是参数，函数内部不会调用 `_retired_prediction_hashes`。若测试只替换这个辅助函数，就替换了本路径从不执行的部分。将唯一候选退役后应返回 `None`，因为空集不存在歧义。
     """Retirement is passed in, not looked up, and it filters on the prediction hash the row
     actually carries.
 
@@ -236,6 +270,10 @@ def test_a_retired_prediction_is_not_a_candidate(monkeypatch, tmp_path) -> None:
 
 
 def test_the_pinned_carrier_branch_refuses_ambiguity_too(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 指定基准运行通常只剩一个候选，但并非必然。
+    #
+    # 一个预测集可有多项回测，即使配置、检查点和策略都相同，它们仍会一同通过基准筛选。过去指定基准时按 `backtest_hash` 顺序返回首行，而不指定时却拒绝完全相同的歧义，导致登记库是否有歧义取决于调用哪个解析器。此处按哈希排序会返回夏普比率较高的 `b0`。
     """Naming the carrier is normally one candidate, and it is not guaranteed to be.
 
     One prediction set can carry several backtests, and they survive the carrier filter
@@ -258,6 +296,8 @@ def test_the_pinned_carrier_branch_refuses_ambiguity_too(monkeypatch, tmp_path) 
 
 
 def test_the_pinned_carrier_still_resolves_when_it_is_unambiguous(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 上面的拒绝不能影响普通情形：一个基准仅有一次留出重放时须可解析，不能取另一检查点得分较高的兄弟运行；在未指定基准时，这种候选并存则必须拒绝。
     """The refusal above must not fire on the ordinary case, which is the one that matters:
     a carrier with one holdout replay resolves, and it is not the higher-scoring sibling
     checkpoint that the unpinned branch would have to refuse over."""
@@ -275,6 +315,12 @@ def test_the_pinned_carrier_still_resolves_when_it_is_unambiguous(monkeypatch, t
 
 
 def test_a_named_carrier_with_no_holdout_does_not_borrow_a_siblings(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 明确指定的基准是硬性约束。
+    #
+    # 这里只有 `p2`／检查点 60 有留出运行。查询 `p1` 的结果应为 None。以前基准没有合资格行时会退回不限定查询，登记库仅余一个候选，便会返回 `b2`。读者随后会在验证期实际入选检查点的名称下，看到检查点 60 的留出成绩。
+    #
+    # 同一登记库查询 `p2` 仍可解析，说明上述 None 来自拒绝拿其他运行替代。
     """The pin is a pin, not a preference.
 
     Only `p2`/checkpoint 60 has a holdout here. Asking for `p1`'s must answer None: the
@@ -303,6 +349,8 @@ def test_a_named_carrier_with_no_holdout_does_not_borrow_a_siblings(monkeypatch,
 
 
 def test_a_carrier_the_registry_does_not_have_resolves_to_nothing(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 指定未登记的预测集，即查询一个不存在的基准。若回退到无约束查询，就可能拿别的案例的留出结果作答。
     """Naming an unregistered prediction set is a question about a carrier that is not
     there. Falling through would answer it with some other case's holdout."""
     case_dir = _registry(tmp_path, [("p1", "t1", "cfg_a", "b1", 0.4)])
@@ -313,13 +361,9 @@ def test_a_carrier_the_registry_does_not_have_resolves_to_nothing(monkeypatch, t
 
 
 # ---------------------------------------------------------------------------
-# The Chapter 20 caller.
+# 第 20 章的调用方。
 #
-# The resolver is single-sourced - ch20's `_holdout_lineage_for` is a delegate - so the twelve
-# tests above cover the RULE for both producers. What they do not reach is the WIRING, and the
-# wiring is where this went wrong twice: once passing a spec from one candidate alongside a
-# prediction hash from another, and once letting a missing carrier fall through to an unpinned
-# query. Both were in the copy, not the original. These run the real Chapter 20 function.
+# 解析规则只有一处来源，第 20 章的 `_holdout_lineage_for` 仅委托执行，前面十二项测试因而覆盖两边的规则。这里要测的是接线：过去复制出来的实现有两次错误，一次把一个候选的规格与另一个的预测哈希一起传入，一次在基准缺失时走未限定查询。以下调用第 20 章真实的函数。
 # ---------------------------------------------------------------------------
 
 CH20_SOURCE = (
@@ -328,6 +372,10 @@ CH20_SOURCE = (
 
 
 def _ch20(name: str, namespace: dict):
+    # 中文说明
+    # 不导入整本笔记本，将第 20 章的一个函数加载到 ``namespace``。
+    #
+    # 模块在导入时会汇总九个登记库，故不能在单元测试中直接导入。若在此重新实现函数，只会检验测试中的副本，这正是要避免的问题。
     """Lift one Chapter 20 function into ``namespace`` without importing the notebook.
 
     The module executes a synthesis over nine registries at import, so it cannot be imported
@@ -348,6 +396,8 @@ def _ch20(name: str, namespace: dict):
 
 
 def _ch20_namespace(tmp_path: Path, carrier, calls: list) -> dict:
+    # 中文说明
+    # 为一个登记库已填充的案例构造供 `query_holdout_rows` 使用的命名空间。
     """A namespace for `query_holdout_rows` over one case study with a populated registry."""
     case_dir = tmp_path / "probe"
     (case_dir / "run_log").mkdir(parents=True)
@@ -392,6 +442,10 @@ def _ch20_namespace(tmp_path: Path, carrier, calls: list) -> dict:
 
 
 def test_chapter_20_publishes_no_holdout_row_where_nothing_selected_one(tmp_path, capsys):
+    # 中文说明
+    # 缺乏验证期基准时，应返回零行。
+    #
+    # 基准本身就是选择。若此处回退到未限定查询，会发布登记库中碰巧存在的一个合资格留出结果，相当于用留出期自身作选择。夹具中确有可用的留出结果，故发生回退时会返回一行，使测试失败。
     """No validation carrier is an answer, and the answer is no row.
 
     The carrier IS the selection. Falling through to an unpinned query here would publish the
@@ -409,6 +463,10 @@ def test_chapter_20_publishes_no_holdout_row_where_nothing_selected_one(tmp_path
 
 
 def test_chapter_20_pins_the_carriers_own_prediction_hash(tmp_path):
+    # 中文说明
+    # 规格和预测哈希必须取自同一基准。
+    #
+    # 将一个候选的规格配上另一个的哈希，会搜寻一个两者都不匹配的留出结果。在开始严格执行基准约束前，回退逻辑一度掩盖了这个实际错误。
     """The spec and the prediction hash come from the SAME carrier.
 
     Passing one candidate's spec alongside another's hash asks for a holdout matching neither.
@@ -428,6 +486,10 @@ def test_chapter_20_pins_the_carriers_own_prediction_hash(tmp_path):
 
 
 def test_chapter_20_reports_a_refusal_rather_than_dropping_the_case_study(tmp_path, capsys):
+    # 中文说明
+    # 应逐案例拒绝，并打印原因。
+    #
+    # 若留出表悄悄缺少某案例，读者可能误以为尚未运行，而不知是存在歧义有待解决。
     """A refusal is per case study and it is printed.
 
     A case study silently missing from the holdout table looks like unrun work, which is how a
@@ -448,21 +510,17 @@ def test_chapter_20_reports_a_refusal_rather_than_dropping_the_case_study(tmp_pa
 
 
 # ---------------------------------------------------------------------------------------
-# A configuration's NAME is not its identity.
+# 配置名称并非其唯一标识。
 #
-# Family, config_name, label and checkpoint are what the resolver can filter on in SQL, and
-# they are reused across generations: refit a case study after its features change and the new
-# runs carry the same four values as the old ones. Measured on the registries as they stand,
-# fx_pairs has 144 configuration groups spanning more than one feature-artifact generation and
-# etfs has 10. So on those case studies the coarse filter alone can leave a holdout fitted on
-# features the study no longer publishes as the sole match, and report it as the carrier's.
+# SQL 能按模型族、config_name、标签和检查点筛选，但不同代会复用这四个值，特征更改后重拟合也一样。现有登记库实测，fx_pairs 有 144 个配置组横跨多个特征产物版本，etfs 有 10 个。因此只按四项粗筛，可能让使用已退役特征拟合的留出运行成为唯一“匹配”，却被当成本基准的结果报告。
 #
-# `is_refit_of` closes it by requiring the specifications to agree on everything a refit is not
-# allowed to change.
+# `is_refit_of` 通过核对重拟合时不允许变化的全部规格字段来消除这个漏洞。
 # ---------------------------------------------------------------------------------------
 
 
 def _spec(model_based: str, *, split: str = "holdout", max_depth: int = 6) -> str:
+    # 中文说明
+    # 含有用于判断两次运行是否属于相同拟合的各项字段的训练规格。
     """A training spec with the fields that decide whether two runs are the same fit."""
     return json.dumps(
         {
@@ -473,7 +531,7 @@ def _spec(model_based: str, *, split: str = "holdout", max_depth: int = 6) -> st
                 "model": {
                     "class": "lightgbm.Booster",
                     "max_depth": max_depth,
-                    # Keyed by fold number, which a refit renumbers - so it must be ignored.
+                    # 以折号为键，而重拟合会重新编号，故不应比较这个键。
                     "effective_params_by_fold": {"1": {"seed": 42}},
                 },
             }
@@ -491,6 +549,10 @@ def _macro_spec(
     series: tuple[str, ...] = ("DGS10", "VIXCLS"),
     fold_digest: str = "sha256:" + "cccc" * 16,
 ) -> str:
+    # 中文说明
+    # 带宏观背景的规格，仅 `latent_factors/sdf` 有此结构。
+    #
+    # 此处检验六个字段中的两个。`resolved_fold_digest` 由 `_resolved_macro_digest` 按折集合计算，因此正确的重拟合也会改变它。`series` 则是宏观配置，若重拟合改变这一项，就属于不同规格。
     """A spec carrying a macro context, which only `latent_factors/sdf` does.
 
     Two of its six fields are what this exercises. `resolved_fold_digest` is computed over the
@@ -517,6 +579,8 @@ def _macro_spec(
 
 
 def test_a_refit_differs_from_its_validation_run_only_in_the_fold_geometry() -> None:
+    # 中文说明
+    # 确认正确的重拟合可以通过，防止一概拒绝的实现也满足测试。
     """The positive case, or the check would be satisfied by rejecting everything."""
     from case_studies.utils.strategy_analysis import is_refit_of
 
@@ -524,6 +588,8 @@ def test_a_refit_differs_from_its_validation_run_only_in_the_fold_geometry() -> 
 
 
 def test_a_holdout_on_a_superseded_feature_generation_is_not_a_refit() -> None:
+    # 中文说明
+    # 本测试要捕获的缺陷：相同的四列，底层特征却不同。
     """The defect this exists for: same four columns, different features underneath."""
     from case_studies.utils.strategy_analysis import is_refit_of
 
@@ -531,6 +597,8 @@ def test_a_holdout_on_a_superseded_feature_generation_is_not_a_refit() -> None:
 
 
 def test_differing_hyperparameters_are_not_a_refit_either() -> None:
+    # 中文说明
+    # 除产物外，也要检查模型。模型已改变，就不能称作原运行的重拟合。
     """Not only the artifacts. A holdout that changes the model is not a refit of what ran."""
     from case_studies.utils.strategy_analysis import is_refit_of
 
@@ -538,6 +606,8 @@ def test_differing_hyperparameters_are_not_a_refit_either() -> None:
 
 
 def test_a_run_with_no_specification_is_not_a_refit() -> None:
+    # 中文说明
+    # 若无法证明属于同一谱系，留出评估不应自行假定。
     """It cannot be shown to be one, and the holdout lineage is not a place to assume."""
     from case_studies.utils.strategy_analysis import is_refit_of
 
@@ -548,6 +618,10 @@ def test_a_run_with_no_specification_is_not_a_refit() -> None:
 def test_the_pinned_carrier_rejects_a_stale_generation_sharing_its_name(
     monkeypatch, tmp_path
 ) -> None:
+    # 中文说明
+    # 通过读者实际依赖的解析器进行端到端测试。
+    #
+    # 两个留出回测的模型族、config_name、标签和检查点相同，均通过 SQL 初筛。其中一个在当前发布的特征产物上拟合，另一个在退役版本上拟合。指定基准后必须只返回前者，后者连歧义计数都不能进入。
     """End to end through the resolver, which is where it would reach a reader.
 
     Two holdout backtests, same family, config_name, label and checkpoint - so both survive the
@@ -563,7 +637,7 @@ def test_the_pinned_carrier_rejects_a_stale_generation_sharing_its_name(
         ],
     )
     _install(monkeypatch, case_dir)
-    # The carrier is p1's own configuration, recorded as the validation fit it was selected as.
+    # 基准就是 p1 自身的配置，记录为它入选时的验证拟合。
     monkeypatch.setattr(
         paired_metrics,
         "is_refit_of",
@@ -576,28 +650,22 @@ def test_the_pinned_carrier_rejects_a_stale_generation_sharing_its_name(
 
     assert resolved is not None, "the carrier's own holdout must still resolve"
     assert resolved["backtest_hash"] == "b1"
-    # 9.9 is the higher Sharpe. Nothing may reach it, and it must not raise as ambiguity
-    # either - it is not a candidate at all.
+    # 9.9 是较高的夏普比率，但该项根本不合资格，既不能返回，也不能让查询因歧义报错。
     assert resolved["backtest_hash"] != "b2"
 
 
 # ---------------------------------------------------------------------------------------
-# The macro context, where two of the three fold-derived fields were exempt and one was not.
+# 宏观背景中三个由折推导的字段，原先只豁免了其中两个。
 #
-# `_resolved_macro_digest` hashes the macro values each fold saw, walking `case.splits`. A
-# holdout refit fits a different fold set by definition, so the digest differs whenever the
-# refit is correct - and comparing it made `is_refit_of` unsatisfiable for every
-# `latent_factors/sdf` holdout. cme_futures' `723a305604bb` was the first to reach the check
-# and was rejected on that field alone, with its feature artifacts, feature names and label
-# artifact identical to the validation run's.
+# `_resolved_macro_digest` 遍历 `case.splits`，对各折实际看到的宏观值计算哈希。留出重拟合本来就采用不同的折集合，因此正确拟合也会得到不同摘要。比较该摘要会让所有 `latent_factors/sdf` 留出结果均无法满足 `is_refit_of`。cme_futures 的 `723a305604bb` 首先触发此检查，尽管其特征产物、特征名称及标签产物与验证运行完全相同，也仅因这个字段被拒绝。
 #
-# Both directions are asserted here. A one-sided test passes just as well against an exemption
-# written one level too wide, as `macro_context` rather than the subfield, which would stop
-# checking the macro configuration entirely and say nothing about it.
+# 两个方向都要断言。如果豁免错误地扩大到整个 `macro_context`，而非特定子字段，单侧测试也会通过，却不再核查整个宏观配置。
 # ---------------------------------------------------------------------------------------
 
 
 def test_a_refit_may_move_the_resolved_fold_digest() -> None:
+    # 中文说明
+    # 留出期推导逻辑必须重新计算的字段。
     """The field the holdout deriver is required to recompute."""
     from case_studies.utils.strategy_analysis import is_refit_of
 
@@ -608,6 +676,10 @@ def test_a_refit_may_move_the_resolved_fold_digest() -> None:
 
 
 def test_a_refit_may_not_move_the_macro_series() -> None:
+    # 中文说明
+    # 反面检验确保只豁免特定子字段。
+    #
+    # 与上面的测试相同，但检查范围向外多一层字段。若豁免扩大至整个 `macro_context`，此处就会报错，避免误将用另一宏观面板拟合的留出结果归于当前基准。
     """The negative half, and what keeps the exemption at the subfield.
 
     Same shape as the test above and one field further out. If the exemption is ever widened
@@ -623,6 +695,10 @@ def test_a_refit_may_not_move_the_macro_series() -> None:
 
 
 def test_every_declared_fold_derived_field_is_exempt() -> None:
+    # 中文说明
+    # 字段声明与豁免规则应共享同一来源，避免再度偏离。
+    #
+    # 原缺陷源于两份清单：`FOLD_DERIVED_FIELDS` 声明留出重拟合须重算三个字段，比较却只跳过两个。测试直接遍历声明本身，若日后加入第四项，当天便会自动覆盖；若比较又改回手工维护名单，本测试会先失败，不用等某次留出运行先触及问题。
     """The declaration and the exemption are one thing, so they cannot drift apart again.
 
     The defect was two lists: `FOLD_DERIVED_FIELDS` named three fields a holdout refit must

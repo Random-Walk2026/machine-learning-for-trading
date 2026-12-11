@@ -1,3 +1,5 @@
+# 中文说明
+# 对按日期组织的横截面数据进行工具变量主成分分析（IPCA）。
 """Instrumented PCA on dated cross-sections."""
 
 from __future__ import annotations
@@ -10,9 +12,7 @@ from ml4t.models.configs import IPCAConfig
 
 from case_studies.utils.latent_factors.library_bridge import run_ipca_fold_with_library
 
-# Bumped when a change to this module would change a fitted IPCA result. It enters
-# every ipca training identity through `adapter._source_identity`, which declares behaviour
-# rather than hashing these bytes - see that function for why.
+# 若修改本模块会改变拟合出的 IPCA 结果，就递增此版本号。`adapter._source_identity` 将它纳入每次 ipca 训练的标识。该函数显式声明行为版本，其说明解释了为何不直接对源文件的字节计算哈希。
 
 
 def run_ipca_fold(
@@ -28,6 +28,8 @@ def run_ipca_fold(
     gamma_ridge: float = 1e-6,
     artifact_dir: Path | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
+    # 中文说明
+    # 在各日期观测资产不尽相同的非平衡横截面上拟合 IPCA，再用训练期估计的因子溢价进行预测。
     """Fit IPCA on unbalanced dated cross-sections and forecast with train premiums."""
     return run_ipca_fold_with_library(
         chars_train,

@@ -61,6 +61,18 @@ def combine_existing(output_path: Path, new_df: pl.DataFrame) -> pl.DataFrame:
 def missing_symbols(
     df: pl.DataFrame, symbols: list[str], failed: list[str], *, updating: bool
 ) -> list[str]:
+    # 中文说明
+    # 判断请求的交易品种中，哪些在本次运行后仍缺少数据。
+    #
+    # 常规运行时，应根据合并后的数据集判断，不能只看本次请求中
+    # 下载失败的品种。combine_existing() 会将重试取得的数据与上次运行
+    # 已写入的数据合并，因此，即使某个已有数据的品种在重试时下载失败，
+    # 它仍在数据集中。若按本次请求的失败情况报告结果，就会把一次
+    # 实际已完成的下载判为失败。
+    #
+    # 使用 --update 时，判断逻辑正好相反。按设计，各品种在磁盘上都已有数据，
+    # 所以仅凭品种存在，无法判断其数据的时间范围是否已延长。此时，本次请求中
+    # 下载失败的品种，恰好就是未能取得更新数据的品种。
     """Which requested symbols this run did not deliver.
 
     On a plain run the answer comes from the merged dataset, not from the symbols
@@ -81,6 +93,8 @@ def missing_symbols(
 
 
 def _empty_response_note(output_path: Path, force: bool) -> str:
+    # 中文说明
+    # 说明未取得任何数据时接下来如何处理。
     """What happens next when nothing arrived."""
     if force:
         return "--force replaces rather than merges, so there is nothing to fall back to."
@@ -96,6 +110,19 @@ def get_update_start(
     symbols: list[str] | None = None,
     configured_start: str | None = None,
 ) -> str | None:
+    # 中文说明
+    # 确定增量更新必须从何时开始，才能避免任何交易品种漏掉数据。
+    #
+    # 取各品种最后一个时间戳中*最早*的那个，而非整个数据集的最大时间戳。
+    # 恰好在先前某次更新只完成了一部分时，两者才会不同。更新成功的品种
+    # 已达到整个数据集的最大时间戳；若从那里开始，就会跳过更新失败的品种
+    # 留下的缺口，此后也无法补齐，但程序仍会报告运行成功。
+    # 从较早的时间开始，代价是会重复获取已经更新到最新的品种的数据行，
+    # combine_existing() 会按 (symbol, timestamp) 去重。
+    #
+    # 如果文件中完全没有某个品种，就说明它缺少全部历史数据，而不只是近期有缺口。
+    # 因此，必须将时间窗口的起点重新设为 *configured_start*，否则只能取得该品种
+    # 在窗口末段的数据，而程序随后会因该品种已有数据而判定下载成功。
     """Where an incremental update has to start so no symbol is left short.
 
     The *earliest* per-symbol last timestamp, not the dataset-wide maximum. Those
@@ -143,8 +170,9 @@ def download_perps(
     start_date: str,
     end_date: str,
 ) -> tuple[pl.DataFrame, list[str]]:
-    # Use parallel download if available (3-10x faster)
+    # 支持并行下载时优先使用（速度为顺序下载的 3-10x）
     if hasattr(provider, "fetch_ohlcv_multi_parallel"):
+        # 显示文字：正在并行获取 `{len(symbols)}` 个交易品种的数据...
         print(f"  Fetching {len(symbols)} symbols in parallel...", flush=True)
         df = provider.fetch_ohlcv_multi_parallel(
             symbols=symbols,
@@ -157,10 +185,11 @@ def download_perps(
             return pl.DataFrame(), symbols
         fetched = set(df["symbol"].unique().to_list())
         failed = [s for s in symbols if s not in fetched]
+        # 显示文字：成功（`{len(df):,}` 行，已获取 `{len(fetched)}` 个交易品种，另有 `{len(failed)}` 个品种下载失败）
         print(f"  OK ({len(df):,} rows, {len(fetched)} symbols, {len(failed)} failed)")
         return df, failed
 
-    # Fallback: sequential download
+    # 不支持并行下载时改用顺序下载
     frames: list[pl.DataFrame] = []
     failed: list[str] = []
     for symbol in symbols:
@@ -173,8 +202,10 @@ def download_perps(
                 continue
             df = df.with_columns(pl.lit(symbol).alias("symbol"))
             frames.append(df)
+            # 显示文字：成功（`{len(df):,}` 行）
             print(f"OK ({len(df):,} rows)")
         except Exception as exc:
+            # 显示文字：错误（`{exc}`）
             print(f"ERROR ({exc})")
             failed.append(symbol)
 
@@ -188,7 +219,7 @@ def download_premium(
     end_date: str,
     interval: str,
 ) -> tuple[pl.DataFrame, list[str]]:
-    # Use parallel multi-symbol download (3-10x faster)
+    # 并行下载多个交易品种的数据（速度为顺序下载的 3-10x）
     print(f"  Fetching {len(symbols)} symbols in parallel...", flush=True)
     df = provider.fetch_premium_index_multi_parallel(
         symbols=symbols,
@@ -262,7 +293,9 @@ def main() -> None:
     print(f"Config: {args.config}")
     print(f"Output: {storage_path}")
     print(f"Symbols: {len(symbols)}")
+    # 显示文字：溢价指数时间范围：`{premium_start}` 至 `{premium_end}`
     print(f"Premium window: {premium_start} to {premium_end}")
+    # 显示文字：永续合约时间范围：`{perps_start}` 至 `{perps_end}`
     print(f"Perps window: {perps_start} to {perps_end}")
 
     if args.dry_run:
@@ -281,8 +314,8 @@ def main() -> None:
     storage_path.mkdir(parents=True, exist_ok=True)
     dictionary_path = write_dictionary(storage_path, symbol_groups)
     summary: dict[str, object] = {"dictionary_file": str(dictionary_path)}
-    # What is absent from the merged dataset, which is what the exit status is
-    # about. Not the same as the failed lists below, which are per-request.
+    # 记录合并后的数据集中缺少的交易品种，退出状态据此确定。
+    # 下方的失败列表则按请求记录下载失败的品种，两者含义不同。
     perps_missing: list[str] = []
     premium_missing: list[str] = []
     perps_failed: list[str] = []
@@ -295,6 +328,7 @@ def main() -> None:
         if args.update and not args.force:
             incremental_start = get_update_start(perps_output, perps_end, 1, symbols, perps_start)
             if incremental_start is None:
+                # 显示文字：永续合约 OHLCV 数据已是最新。
                 print("\nPerpetual OHLCV already up to date.")
                 perps_df = (
                     pl.read_parquet(perps_output) if perps_output.exists() else pl.DataFrame()
@@ -302,25 +336,28 @@ def main() -> None:
                 perps_failed = []
             else:
                 start_date = incremental_start
+                # 显示文字：正在追加自 `{start_date}` 起的永续合约 OHLCV 数据...
                 print(f"\nAppending perpetual OHLCV from {start_date}...")
                 new_df, perps_failed = download_perps(provider, symbols, start_date, perps_end)
                 perps_df = (
                     combine_existing(perps_output, new_df)
                     if not new_df.is_empty()
                     else pl.read_parquet(perps_output)
-                )  # the update branch only runs with an existing file
+                )  # 仅在文件已存在时才执行此更新分支
         else:
+            # 显示文字：正在下载永续合约 OHLCV 数据...
             print("\nDownloading perpetual OHLCV...")
             new_df, perps_failed = download_perps(provider, symbols, start_date, perps_end)
             if new_df.is_empty():
-                # Not necessarily a failure: a fully rate-limited retry against a
-                # complete dataset arrives here. Fall through to the merged-dataset
-                # check rather than exiting, so the status reflects what is on disk
-                # and --allow-partial still applies. The provider returns a frame
-                # with no columns at all, so it can be neither combined nor sorted.
-                # --force means replace, not merge, so there is nothing to fall
-                # back to: a forced refresh that returned nothing has failed, and
-                # keeping the old rows would report stale data as the result.
+                # 这不一定表示失败：即使已有数据集完整，只要重试时所有请求都受到限流，
+                # 也会进入此分支。此处不退出，而是继续检查合并后的数据集，
+                # 使退出状态反映磁盘上的实际数据，
+                # 同时让 --allow-partial 仍然生效。数据提供方返回的数据帧
+                # 没有任何列，因此既无法合并，也无法排序。
+                # --force 表示替换而非合并，因此不能回退到已有数据：
+                # 强制刷新未返回任何数据，就表示刷新失败；若保留旧数据行，
+                # 就会把过时的数据当作本次刷新的结果报告。
+                # 显示文字：未返回任何永续合约 OHLCV 数据行。`{_empty_response_note(perps_output, args.force)}`
                 print(
                     f"No perpetual OHLCV rows returned. {_empty_response_note(perps_output, args.force)}"
                 )
@@ -363,6 +400,7 @@ def main() -> None:
                 premium_output, premium_end, 8, symbols, premium_start
             )
             if incremental_start is None:
+                # 显示文字：溢价指数数据已是最新。
                 print("\nPremium index already up to date.")
                 premium_df = (
                     pl.read_parquet(premium_output) if premium_output.exists() else pl.DataFrame()
@@ -370,6 +408,7 @@ def main() -> None:
                 premium_failed = []
             else:
                 start_date = incremental_start
+                # 显示文字：正在追加自 `{start_date}` 起的溢价指数数据...
                 print(f"\nAppending premium index from {start_date}...")
                 new_df, premium_failed = download_premium(
                     provider, symbols, start_date, premium_end, premium_interval
@@ -380,11 +419,13 @@ def main() -> None:
                     else pl.read_parquet(premium_output)
                 )
         else:
+            # 显示文字：正在下载溢价指数数据...
             print("\nDownloading premium index...")
             new_df, premium_failed = download_premium(
                 provider, symbols, start_date, premium_end, premium_interval
             )
             if new_df.is_empty():
+                # 显示文字：未返回任何溢价指数数据行。`{_empty_response_note(premium_output, args.force)}`
                 print(
                     f"No premium index rows returned. {_empty_response_note(premium_output, args.force)}"
                 )
@@ -422,26 +463,30 @@ def main() -> None:
 
     print_download_summary(summary)
 
-    # Exit non-zero when a requested symbol is absent from what is now on disk.
-    # Binance rate-limits this download — roughly 700 calls over 10-15 minutes —
-    # so coming back short is the expected failure, and exiting 0 makes it
-    # indistinguishable from a complete download to download_all.py, to CI, and to
-    # a reader who checks the status rather than reading the summary.
+    # 如果磁盘上的数据仍缺少任一请求的交易品种，则以非零状态码退出。
+    # 这次下载在 10-15 分钟内约发出 700 次调用，Binance 会限制请求频率，
+    # 因此可以预期的失败情形就是下载不全。此时若以状态码 0 退出，
+    # download_all.py、CI 以及只检查退出状态而不阅读摘要的读者
+    # 都无法区分本次下载与完整下载。
     if perps_missing or premium_missing:
         for label, missing in (
             ("perpetual OHLCV", perps_missing),
             ("premium index", premium_missing),
         ):
             if missing:
+                # 显示文字：有 `{len(missing)}` 个交易品种缺少 `{label}` 数据：`{', '.join(sorted(missing))}`
                 print(f"\n{len(missing)} {label} symbol(s) missing: {', '.join(sorted(missing))}")
-        # Re-running fetches every configured symbol again and merges the result
-        # into what is already on disk, so a symbol that failed once can arrive on
-        # the second run. It is a retry, not a resume; --update is the incremental
-        # path, and it extends the window rather than filling gaps in it.
+        # 重新运行会再次获取配置中所有交易品种的数据，并将结果合并到磁盘上的
+        # 已有数据中，因此，第一次下载失败的品种可能在第二次运行时下载成功。
+        # 这是重试，而非断点续传。--update 才用于增量更新，
+        # 它会延长时间窗口，不会填补窗口内的缺口。
         if args.allow_partial:
+            # 显示文字：已接受部分下载结果（--allow-partial）。重新运行可重试其余交易品种。
             print("\nPartial download accepted (--allow-partial). Re-run to try the rest.")
         else:
+            # 显示文字：下载未完成。可重新运行以重试缺失的交易品种，
             print("\nPartial download. Re-run to try the missing symbols again,")
+            # 显示文字：或传入 --allow-partial 以接受已下载的数据。
             print("or pass --allow-partial to accept what arrived.")
             sys.exit(1)
 

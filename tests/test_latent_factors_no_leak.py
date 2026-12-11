@@ -1,3 +1,5 @@
+# 中文说明
+# 潜在因子预测行为约定的回归测试。
 """Regression tests for the latent factor forecasting contracts."""
 
 from __future__ import annotations
@@ -175,6 +177,8 @@ def test_macro_panel_applies_allowlist_and_availability_lag(
 
 
 def test_pca_entity_eligibility_is_learned_from_train_only() -> None:
+    # 中文说明
+    # 哪些实体进入 PCA 面板，不得由验证集的数据覆盖情况决定。
     """Validation coverage must not decide which entities enter the PCA panel."""
     from case_studies.utils.latent_factors.cv import _prepare_fold_inputs
 
@@ -585,8 +589,8 @@ def test_sdf_expected_spec_includes_library_output_defaults() -> None:
         "n_epochs_unc": 256,
         "n_epochs_moment": 64,
         "n_epochs_cond": 1024,
-        # Conditional-relative, as every preset in the corpus now is. The published
-        # labels below are global and unchanged by the renumbering.
+        # 检查点轮次从条件训练阶段的起点算起，现有的所有预设都采用这种编号方式。下方已发布的
+        # 标签使用全局编号，不受此次重新编号的影响。
         "checkpoint_epochs": [256, 512, 768, 1024],
         "beta_n_epochs": 256,
         "beta_checkpoint_epochs": [256],
@@ -755,9 +759,9 @@ def test_legacy_fresh_and_cached_outputs_share_physical_checkpoint_surface(
     def fake_cae(chars_train, returns_train, chars_val, returns_val, **_kwargs):
         del chars_train, returns_train, returns_val
         physical = chars_val[..., 0]
-        # `converged` because the real CAE runner records one: `_require_fit_convergence`
-        # refuses a cohort whose extras carry no determination, and a double that omits it
-        # is not standing in for the runner.
+        # 这里返回 `converged`，因为实际的 CAE 运行程序会记录是否收敛。`_require_fit_convergence`
+        # 会拒绝附加信息中缺少收敛判定的整组结果，省略该判定的测试替身
+        # 无法替代实际运行程序。
         return (
             {0: physical - 1.0, 5: physical},
             {"checkpoint_epochs": [0, 5], "converged": True},
@@ -848,9 +852,9 @@ def test_filesystem_cache_requires_each_checkpoint_for_each_fold(
         del chars_train, returns_train, returns_val
         fit_calls += 1
         physical = chars_val[..., 0]
-        # `converged` because the real CAE runner records one: `_require_fit_convergence`
-        # refuses a cohort whose extras carry no determination, and a double that omits it
-        # is not standing in for the runner.
+        # 这里返回 `converged`，因为实际的 CAE 运行程序会记录是否收敛。`_require_fit_convergence`
+        # 会拒绝附加信息中缺少收敛判定的整组结果，省略该判定的测试替身
+        # 无法替代实际运行程序。
         return (
             {0: physical - 1.0, 5: physical},
             {"checkpoint_epochs": [0, 5], "converged": True},
@@ -897,6 +901,14 @@ def test_filesystem_cache_requires_each_checkpoint_for_each_fold(
 
 @pytest.mark.gpu
 def test_cae_predictions_independent_of_validation_returns() -> None:
+    # 中文说明
+    # 端到端回归测试要求对验证集收益率施加扰动后，预测结果必须保持不变。
+    #
+    # 这里恢复了两次拟合后逐字节比较预测结果的检查。上面的测试只检查数据传递，
+    # 无法保证两次预测逐字节一致。这项检查可防止今后修改
+    # `_run_checkpointed_latent_pipeline`（或
+    # `model.fit(..., validation_batch=val_batch)` 下游的任何环节）时，
+    # 意外让验证集收益率影响拟合出的模型。
     """End-to-end regression: perturbing validation returns must not change predictions.
 
     Restores the byte-identical fit-twice check that the wiring-only test above
@@ -1217,6 +1229,12 @@ def test_ipca_solver_controls_change_training_identity() -> None:
 
 
 def test_n_factors_changes_training_identity_even_when_the_preset_declares_one() -> None:
+    # 中文说明
+    # K 会传给运行程序，因此也必须写入注册的训练规格。
+    #
+    # 每个潜在因子预设都声明了 ``n_factors: 5``，因此此前在这里使用 ``setdefault`` 时，
+    # 即使实际按 K=2 拟合，规格中记录的仍是 5。两者的标签相同，输入相同，
+    # training_hash 也相同，因此 K=2 的请求会加载或覆盖 K=5 的那组结果。
     """K reaches the runner, so it has to reach the registered spec too.
 
     Every latent-factor preset declares ``n_factors: 5``, so a ``setdefault`` here
@@ -1231,7 +1249,7 @@ def test_n_factors_changes_training_identity_even_when_the_preset_declares_one()
         "family": "latent_factors",
         "label": "fwd_ret_21d",
         "n_folds": 8,
-        "params": {"n_factors": 5},  # what case_studies/config/ipca/ipca.yaml ships
+        "params": {"n_factors": 5},  # case_studies/config/ipca/ipca.yaml 随附的预设值
         "seed": 42,
     }
     identity = {
@@ -1257,6 +1275,11 @@ def test_n_factors_changes_training_identity_even_when_the_preset_declares_one()
 
 
 def test_caller_n_factors_wins_over_the_preset_at_the_runner() -> None:
+    # 中文说明
+    # 同一约定的另一半是拟合时实际使用的因子数。
+    #
+    # 此前，凡是预设中声明了因子数，笔记本参数 N_FACTORS 就不起作用，
+    # 而所有已配置的潜在因子笔记本都属于这种情况。
     """The other half of the same contract: what the fit actually runs at.
 
     Without this the N_FACTORS notebook parameter was a no-op wherever a preset
@@ -1572,7 +1595,7 @@ def test_latent_cv_replaces_placeholder_with_fold_temporal_features(
             "timestamp": [date for date in dates for _ in symbols],
             "symbol": symbols * len(dates),
             "base_feature": [0.0, 1.0, 2.0] * len(dates),
-            # load_modeling_dataset joins fold 0 as a schema placeholder.
+            # load_modeling_dataset 将第 0 折的数据连接进来，用作表结构的占位符。
             "temporal_feature": [1.0, 2.0, 3.0] * len(dates),
             "fwd_ret": [0.01, 0.02, 0.03] * len(dates),
         }

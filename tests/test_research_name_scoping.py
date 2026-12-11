@@ -1,3 +1,7 @@
+# 中文说明
+# 隔离缩减运行时，需要隔离整个处理链。
+#
+# `POPULATION_NAME` 只为运行发布的集合分配了自己的名称，没有为它读取的上游集合分配独立名称。于是 14/15/16 按正式名称解析上游，却用隔离名称发布。若工作区已有正式集合，就会对全部基线进行配置，随后以“已缩减”的名称冻结该结果；新工作区则会报错。因此只有已有数据时才可能发生结果污染。
 """Isolating a narrowed run has to isolate the whole chain, not just what it writes.
 
 `POPULATION_NAME` gave a run its own name for the population it publishes. Nothing gave
@@ -36,6 +40,8 @@ CANONICAL = [
 
 @pytest.mark.parametrize(("case_study", "suffix", "expected"), CANONICAL)
 def test_an_unscoped_name_is_the_published_name(case_study, suffix, expected) -> None:
+    # 中文说明
+    # 各名称下的集合不可变，所以这些字符串不能随意改变。改用辅助函数后必须逐字复现，连分隔符变化都会使原名称下所有已发布集合失去可追溯入口。
     """A population is immutable per name, so these strings are not free to move. Routing
     them through a helper must reproduce them exactly; a changed separator would orphan
     every population already published under the old one."""
@@ -44,6 +50,8 @@ def test_an_unscoped_name_is_the_published_name(case_study, suffix, expected) ->
 
 
 def test_a_scope_isolates_every_name_it_touches() -> None:
+    # 中文说明
+    # 原缺陷是同伴名称已隔离但某一名称仍为正式名称，故测试要求应用作用域后无正式名称残留。
     """The defect was a name that stayed canonical while its sibling was isolated, so the
     property under test is that no canonical name survives scoping."""
     scope = "fx_pairs:preflight-baselines"
@@ -64,6 +72,12 @@ def _is_research_name(expr: ast.expr) -> bool:
 
 
 def test_every_population_name_in_the_fx_phase_two_chain_is_scoped() -> None:
+    # 中文说明
+    # 只有跨笔记本检查才能观察读写两端名称是否一致，因此读取笔记本本身。
+    #
+    # 只测试辅助函数无法发现某一端未调用它。旧代码中，`14_portfolio_management` 直接解析 `f"{CASE_STUDY_ID}:equal-weight-baselines"`，而 `13_backtest` 发布的是已限定作用域的名称，正会使本检查失败。
+    #
+    # 用 `ast` 读取。旧正则要求调用的左括号与 `name=` 之间没有 `)`，导致 `OfficialPopulation.one(open_study(...), name=...)` 完全匹配不到，违规列表为空，恰在要捕捉的代码上通过。因此除了违规数量，还要断言实际发现的调用数，以区分没有匹配与没有违规。
     """The reader/writer agreement is only observable across notebooks, so this reads them.
 
     A unit test of the helper cannot see the defect: both sides called a correct function,
@@ -84,11 +98,7 @@ def test_every_population_name_in_the_fx_phase_two_chain_is_scoped() -> None:
     checked = 0
     for stem in ("13_backtest", "14_portfolio_management", "15_risk_management", "16_costs"):
         tree = ast.parse((NOTEBOOKS / f"{stem}.py").read_text(encoding="utf-8"))
-        # A name may be bound to a local first. That is not a way around the rule - the binding
-        # still has to come from `research_name` - and it is how a notebook passes one name to
-        # both `create` and `population_supersedes` without writing the call twice, which is
-        # where two copies of a name would drift apart. Only a binding whose right-hand side is
-        # a `research_name(` call counts, so an f-string assigned to a variable still fails.
+        # 名称可先绑定到局部变量，但来源仍必须是 `research_name`。这样笔记本只需计算一次名称，再将它同时传给 `create` 和 `population_supersedes`。只承认赋值右侧为 `research_name(` 调用，所以把 f 字符串赋给变量仍会失败。
         from_research_name = {
             target.id
             for node in ast.walk(tree)

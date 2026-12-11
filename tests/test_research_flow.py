@@ -256,6 +256,10 @@ def test_preview_prediction_to_backtest_flow_stays_isolated(tmp_path: Path) -> N
 def test_rolling_allocator_holdout_preserves_warmup_and_loads_canonical_prices(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 留出期回测自行解析正式价格，并延续配置器所需的预热。
+    #
+    # 留出期是在较晚窗口执行相同策略。调用者很容易无意中破坏两个条件：价格应来自留出划分的正式加载器；滚动配置器应得到与验证期相同的预热。
     """A holdout backtest resolves its own canonical prices and keeps the allocator's warmup.
 
     The holdout is the same strategy on a later window, so the two properties that have to
@@ -308,19 +312,21 @@ def test_rolling_allocator_holdout_preserves_warmup_and_loads_canonical_prices(
     holdout_backtest = study.strategy(prediction=holdout_prediction, **request).run()
     assert holdout_backtest.complete
 
-    # Prices are the holdout loader's, never the caller's: a reader-supplied frame is how a
-    # holdout silently gets evaluated over the wrong window.
+    # 价格必须取自留出期加载器。采用读者传入的数据框，会让留出评估在错误窗口内悄然进行。
     with pytest.raises(ValueError, match="canonical holdout prices"):
         study.strategy(prediction=holdout_prediction, **request).run(prices=holdout_prices)
 
-    # One load, from the run that was allowed to proceed: the reader-supplied call refuses
-    # before it reaches the loader. The value is the allocator's vol_window, carried across.
+    # 只有获准继续的那次运行加载一次；接受读者数据框的调用在到达加载器前已被拒绝。这里的值是原样延续的配置器 vol_window。
     assert warmups == [2]
 
 
 def test_conformal_holdout_requires_widths_calibrated_on_validation_residuals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 保形留出期策略不得用自身残差校准头寸。
+    #
+    # 若产物不存在，``load_conformal_widths`` 会根据所查询的预测集自动生成。因此未写过的留出期产物可能悄悄自校准。运行必须拒绝继续，直至 ``compute_holdout_conformal_widths`` 写出依据验证残差取得的宽度，并标记为 ``fold_id = -1``。
     """A conformal holdout refuses to size itself on its own residuals.
 
     ``load_conformal_widths`` auto-generates from the prediction set it is asked about when the
@@ -395,9 +401,7 @@ def test_conformal_holdout_requires_widths_calibrated_on_validation_residuals(
     with pytest.raises(ValueError, match="no widths artifact"):
         study.strategy(prediction=holdout_prediction, **request).run()
 
-    # The declared embargo for etfs/fwd_ret_21d, not the writer's permissive default. A
-    # 21-session label needs 21 sessions of embargo before the trailing calibration residuals
-    # stop overlapping the holdout window, and the writer takes whatever it is handed.
+    # 使用 etfs/fwd_ret_21d 声明的隔离期，而非写入器宽松的默认值。21 个交易日的标签需要 21 个交易日隔离，才能避免验证末段用于校准的残差与留出窗口重叠；写入器本身只接受传入的值。
     declared_embargo = conformal.HOLDOUT_CONFORMAL_EMBARGO_STEPS["etfs/fwd_ret_21d"]
     assert declared_embargo == 21
     conformal.compute_holdout_conformal_widths(
@@ -419,17 +423,11 @@ def test_conformal_holdout_requires_widths_calibrated_on_validation_residuals(
         / "conformal_widths.parquet"
     )
     assert widths.get_column("fold_id").unique().to_list() == [-1]
-    # Per symbol, the validation observations of that symbol that survive the embargo: 23 dates
-    # less the 21 embargoed leaves 2, and the count is per-symbol rather than pooled (which
-    # would be 4 across the two symbols).
+    # 每只证券都只用通过隔离期要求的自身验证观测：23 个日期扣去隔离的 21 个，剩下 2 个。按证券计算，若将两只证券混合则会得到 4。
     assert widths.get_column("calibration_n").unique().to_list() == [2]
     assert holdout_backtest.complete
 
-    # `fold_id = -1` alone is not enough. `load_conformal_widths` REGENERATES an artifact that
-    # carries no row at the current calibration version, and it regenerates through
-    # `compute_conformal_widths`, which self-calibrates on the prediction set it is handed. So
-    # widths stamped for the holdout under a superseded version would pass a fold check and then
-    # be silently replaced, mid-run, by holdout-calibrated ones. Restaging exactly that state:
+    # 仅有 `fold_id = -1` 不够。如果产物没有当前校准版本的记录，`load_conformal_widths` 会通过 `compute_conformal_widths` 重新生成，并按传入的预测集自行校准。于是采用过时版本写入留出期的宽度能通过折标记检查，却在运行中悄悄换成用留出期自己校准的宽度。下面精确构造这种状态。
     widths_path = (
         study.root
         / "run_log"
@@ -441,48 +439,37 @@ def test_conformal_holdout_requires_widths_calibrated_on_validation_residuals(
     with pytest.raises(ValueError, match="calibration version"):
         study.strategy(prediction=holdout_prediction, **request).run()
 
-    # Neither marker says WHICH validation prediction calibrated these, and that is the question
-    # that decides whether the interval sizing this holdout belongs to the model being evaluated.
-    # The writer stamps its `val_prediction_hash` and `embargo_steps` arguments, so the artifact
-    # can answer it.
+    # 这两种标记都没有说明宽度由哪一组验证预测校准，而这决定留出期定仓区间是否属于正在评估的模型。写入器将其 `val_prediction_hash` 和 `embargo_steps` 参数写入标记，使产物能回答这个问题。
     assert widths.get_column("calibration_source").unique().to_list() == [
         validation_prediction.hash
     ]
     assert widths.get_column("calibration_embargo_steps").unique().to_list() == [declared_embargo]
 
-    # A single-valued embargo is not the same as the right one. The writer accepts zero, and
-    # zero keeps the trailing validation residuals whose 21-session horizon already reaches into
-    # the holdout window - a leak that passes every other marker the guard checks.
+    # 隔离期只有一个值，不代表这个值正确。写入器接受零，而零会保留末端那些 21 日收益区间已进入留出期的验证残差。这种泄漏能通过其余所有标记检查。
     widths.with_columns(calibration_embargo_steps=pl.lit(0, dtype=pl.Int64)).write_parquet(
         widths_path
     )
     with pytest.raises(ValueError, match="declares 21"):
         study.strategy(prediction=holdout_prediction, **request).run()
 
-    # The shortest path to self-calibration: hand the holdout its own hash as the calibration
-    # source. It is the same configuration by construction, so the configuration check below
-    # cannot separate them; only the split can.
+    # 实现自校准的最短路径，是把留出期自身哈希作为校准来源传给它。按构造两者配置相同，因此下面的配置检查无法区分，必须检查所属划分。
     widths.with_columns(calibration_source=pl.lit(holdout_prediction.hash)).write_parquet(
         widths_path
     )
     with pytest.raises(ValueError, match="not validation"):
         study.strategy(prediction=holdout_prediction, **request).run()
 
-    # An artifact written before the stamp existed cannot be checked, and passing it would be
-    # the finding this guard closes.
+    # 在来源标记推出之前写入的产物无法核验；允许其通过，正会重新引入这里修复的问题。
     widths.drop("calibration_source").write_parquet(widths_path)
     with pytest.raises(ValueError, match="no 'calibration_source' column"):
         study.strategy(prediction=holdout_prediction, **request).run()
 
-    # A source this registry does not hold is not a benign gap: the widths came from a
-    # prediction set the study cannot account for.
+    # 登记库中找不到校准来源，并非无关紧要的资料缺口：这表示研究对象无法追溯用于生成宽度的预测集。
     widths.with_columns(calibration_source=pl.lit("f" * 12)).write_parquet(widths_path)
     with pytest.raises(ValueError, match="no such prediction"):
         study.strategy(prediction=holdout_prediction, **request).run()
 
-    # The finding itself: widths calibrated on a DIFFERENT model pass every marker the guard
-    # could previously check - `fold_id = -1` and a current calibration version are both true of
-    # them. Only the stamped source separates them from the right ones.
+    # 原问题：用另一个模型校准的宽度竟可通过此前能检查的所有标记，它同样满足 `fold_id = -1` 和当前校准版本。只有写入的来源才能区别。
     other_training = study.results.register_training(
         _training_spec(model={"class": "Lasso", "params": {"alpha": 0.5}})
     )
@@ -498,12 +485,16 @@ def test_conformal_holdout_requires_widths_calibrated_on_validation_residuals(
     with pytest.raises(ValueError, match="different configuration"):
         study.strategy(prediction=holdout_prediction, **request).run()
 
-    # And the artifact the writer produced still runs, so the guard admits what it should.
+    # 写入器按约定产生的产物仍应正常运行，证明保护规则不会拒绝正确结果。
     widths.write_parquet(widths_path)
     assert study.strategy(prediction=holdout_prediction, **request).run().complete
 
 
 def test_read_only_study_agrees_with_activation(tmp_path: Path) -> None:
+    # 中文说明
+    # 只读解析器应指出可写预览实际输出的目录。
+    #
+    # `read_only_study` 自行推导预览的存放位置，因为 `storage_root` 不允许只读研究对象请求预览路径，而 `Study.at` 从不激活。这样分析笔记本无需硬编码 `.preview`，就能指出缩减运行的登记库，但两套逻辑可能失去同步：若 `activate` 改变预览根目录，报告笔记本可能读正式登记库却声称是冒烟测试。此错误不会导致运行失败，因此在这里断言。
     """The read-only resolver names the directory a writing preview actually writes to.
 
     `read_only_study` recomputes the preview placement rather than asking a Study object,
@@ -525,12 +516,7 @@ def test_read_only_study_agrees_with_activation(tmp_path: Path) -> None:
     assert reading.root == written
     assert reading.read_only
 
-    # The failure this guards is not that `study` reads the wrong root - it reads the right one
-    # either way - but that every helper taking a case-study NAME resolves through
-    # ML4T_OUTPUT_DIR and reads a different registry than the study in the same notebook.
-    # nasdaq100_microstructure's 13_model_analysis did exactly that on 2026-09-09: a smoke
-    # workspace with 126 scored prediction sets, and `load_all_metrics` answering 0 from the
-    # canonical registry.
+    # 这里防止的是这样一种错误：`study` 本身读对根目录，但接收案例名称的辅助函数通过 ML4T_OUTPUT_DIR 解析到另一登记库。nasdaq100_microstructure 的 13_model_analysis 在 2026-09-09 就出现过这种情况：冒烟测试工作区有 126 组已评分预测，但 `load_all_metrics` 从正式登记库返回 0。
     assert get_case_study_dir("etfs") == written
 
     canonical = read_only_study("etfs", release_root=release)

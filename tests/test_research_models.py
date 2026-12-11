@@ -152,6 +152,8 @@ def _tabm_study(tmp_path, monkeypatch):
 
 
 def _counted_loads(monkeypatch) -> list[tuple]:
+    # 中文说明
+    # 记录线性模型解析器发出的每个 `load_modeling_dataset`。
     """Record every `load_modeling_dataset` the linear resolver issues."""
     loads: list[tuple] = []
     original = linear.load_modeling_dataset
@@ -167,6 +169,12 @@ def _counted_loads(monkeypatch) -> list[tuple]:
 def test_resolving_a_configuration_grid_reads_the_panel_and_builds_the_folds_once(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 逐个解析配置时，应复用与配置无关的工作。
+    #
+    # 加载面板与准备某一折只依赖数据和划分，与估计器无关，因此同一标签的配置网格不论大小，都只应加载一次数据、准备一次各折。计数请求不能回答这个问题；这里让网格扩大三倍，直接数数据集加载次数和实际构建的折数。
+    #
+    # 若调用方将预先解析好的请求传给 `run_models`，则采用逐请求分支，不走族级批量运行器。这个约定使选择路径只改变何时构建折，不会成倍增加构建次数。
     """Resolving per configuration must not repeat the work that does not depend on one.
 
     Loading the panel and preparing a fold depend on the data and the split, not on the
@@ -197,16 +205,21 @@ def test_resolving_a_configuration_grid_reads_the_panel_and_builds_the_folds_onc
     resolved, three_loads, three_built = resolve(("ridge_a", "ridge_b", "ridge_c"))
 
     assert one_load == three_loads == 1
-    # Two declared folds, built once for the grid rather than once per configuration.
+    # 两个已声明的折为整个网格各构建一次。
     assert one_built == three_built == 2
 
-    # Not merely the same values: the same arrays. Every configuration of one label sees one
-    # prepared fold set, so resolving up front does not hold a copy per configuration either.
+    # 同一标签的全部配置读取同一组已准备好的数组，不只是数值相同；因此提前解析也不为每个配置保存一份副本。
     first, second, third = (request._context.folds for request in resolved)
     assert first[0] is second[0] is third[0]
 
 
 def test_resolving_and_planning_agree_on_every_training_identity(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # `run_models` 的两条路径必须产生同一模型。
+    #
+    # `plan_models` 根据占位折计算标识，逐请求路径则使用已准备的折。当二者使用不同的折准备实现时，标准化设计矩阵竟出现 1e-11 的差异，继而改变所有根据数据推导的 alpha，使同一配置因执行路径不同而获得两个训练哈希。
+    #
+    # 只有数据依赖的惩罚才能检出这个问题。固定的 `alpha` 由 `_fixed_effective_params` 直接从配置读取，不看折数据，因此不论数组有何差异，两条路径上的标识都可能一致。
     """The two paths through `run_models` must not produce different models.
 
     `plan_models` computes identities from placeholder folds and the per-request path computes
@@ -220,11 +233,7 @@ def test_resolving_and_planning_agree_on_every_training_identity(tmp_path, monke
     """
     study = _linear_study(tmp_path, monkeypatch)
     names = ("ridge_f1", "ridge_f2", "ridge_f3")
-    # `alpha_frac` rather than a fixed `alpha`, and that is the whole point. A fixed penalty
-    # takes `_fixed_effective_params`, which resolves from the configuration alone and never
-    # reads a fold - so an identity comparison over fixed penalties cannot see the divergence
-    # this test is about. A fraction is resolved from the prepared design matrix, which is
-    # exactly where the two paths compute from different arrays.
+    # 特意使用 `alpha_frac`。固定的 `alpha` 通过 `_fixed_effective_params` 仅从配置解析，无法用其标识比较发现差异；而比例需以已准备的设计矩阵解析，恰好触及两条路径所用数组不一致之处。
     monkeypatch.setattr(
         linear,
         "_load_preset",
@@ -242,7 +251,7 @@ def test_resolving_and_planning_agree_on_every_training_identity(tmp_path, monke
             study.model(family="linear", label="fwd_ret_1d", config_name=name) for name in names
         ]
 
-    # The penalty has to actually be data-derived, or the comparison below is vacuous.
+    # 必须核实惩罚确实依赖数据，否则下列比较即使通过也没有意义。
     assert linear._fixed_effective_params(linear._load_preset(names[0]), {}, (0, 1)) is None, (
         "a fixed penalty resolves without reading a fold and cannot show the divergence"
     )
@@ -967,6 +976,10 @@ def test_linear_runner_persists_complete_reusable_result(tmp_path, monkeypatch) 
 def test_thread_limit_does_not_leak_into_families_that_already_record_threads(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 此更改前后，gbm、tabular_dl 和 deep_learning 应逐字节一致。
+    #
+    # 它们原本就记录线程状态：gbm 在 _GBM_REQUEST_FIELDS 中携带 num_threads，tabular_dl 与 deep_learning 都有数值计算区块。重复加入线程字段只会改变训练标识。虽共用固定线程数的辅助函数，`numerics.thread_limit` 只应用于线性与因果模型。
     """gbm, tabular_dl and deep_learning must be byte-identical before and after this change.
 
     They already record thread state - gbm carries num_threads in _GBM_REQUEST_FIELDS,
@@ -994,11 +1007,7 @@ def test_thread_limit_does_not_leak_into_families_that_already_record_threads(
     tabm_study, *_ = _tabm_study(tmp_path / "tabm", monkeypatch)
     tabm_spec = (
         # device="cpu" for the same reason the gbm resolve above and the latent_factors
-        # resolve below carry it, and this one did not: tabm_runtime_spec resolves the
-        # torch device while building the spec, so the default config raises "CUDA was
-        # requested but is unavailable" on any machine without a GPU. The assertion is
-        # about the spec and says nothing about where the fit would run. It went
-        # unnoticed because this file ran in no CI job - the workstation has a 3090.
+        # 下面进行解析的其他调用都带这个设置，这个此前没有。tabm_runtime_spec 构造规格时解析 torch 设备，因此无 GPU 的机器使用默认配置会报“CUDA was requested but is unavailable”。断言只检查规格，不涉及拟合设备。由于没有持续集成任务运行此文件，而工作站配有 3090，问题此前未被发现。
         tabm_study.model(
             family="tabular_dl",
             label="fwd_ret_1d",
@@ -1012,8 +1021,7 @@ def test_thread_limit_does_not_leak_into_families_that_already_record_threads(
         "thread_limit leaked into tabular_dl, which already carries a numerics block"
     )
 
-    # deep_learning builds its own numerics block at utils/deep_learning.py, so it is the third
-    # family this scope protects and equally likely to be caught by a future widening.
+    # deep_learning 在 utils/deep_learning.py 自行构建数值计算区块，是此范围保护的第三个模型族，同样可能受未来扩大改动范围的影响。
     from tests.test_deep_learning_adapter import _resolve_nlinear_request
 
     _, _, sequence_resolved = _resolve_nlinear_request(tmp_path / "sequence", monkeypatch)
@@ -1023,8 +1031,7 @@ def test_thread_limit_does_not_leak_into_families_that_already_record_threads(
     )
     assert sequence_spec["computation"]["numerics"]["num_threads"]
 
-    # latent_factors records num_threads too (utils/latent_factors/adapter.py), so it is the
-    # fourth family this scope protects and equally exposed to a future widening.
+    # latent_factors 也会记录 num_threads（utils/latent_factors/adapter.py），是受此范围保护的第四个模型族。
     latent_study = _latent_study(tmp_path / "latent", monkeypatch)
     latent_spec = (
         latent_study.model(
@@ -1042,6 +1049,10 @@ def test_thread_limit_does_not_leak_into_families_that_already_record_threads(
 
 
 def test_linear_pins_the_thread_pool_and_records_it_in_identity(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 线性拟合的确定性还取决于线程池。
+    #
+    # 坐标下降与 BLAS 内核按线程顺序归约，所以即使 training_hash 和 prediction_hash 一致，系数也可能不同。真实加密资产数据实测：在相同 training_hash 下，lasso_f0.08 不限线程（池为 16/24）时预测摘要为 37352b2ff14a4b6a，限制线程后为 c81ca6b5302e1dc2。记录该限制，才使标识覆盖实际计算。
     """A linear fit is a deterministic function of the thread pool, not of the data alone.
 
     Coordinate descent and the BLAS kernels reduce in thread order, so two runs can agree on
@@ -1064,8 +1075,7 @@ def test_linear_pins_the_thread_pool_and_records_it_in_identity(tmp_path, monkey
     other["computation"]["numerics"]["thread_limit"] = linear.LINEAR_THREAD_LIMIT + 1
     assert linear.training_hash_from_spec(other) != linear.training_hash_from_spec(resolved.spec)
 
-    # Observed from inside the limited block rather than by trusting the source: the runner
-    # calls _fold_predictions immediately after model.fit, within the same context manager.
+    # 从限制生效的代码块内部观测。运行器在同一上下文管理器中于 model.fit 后立即调用 _fold_predictions。
     observed: list[int] = []
     original_predictions = linear._fold_predictions
 
@@ -1087,6 +1097,10 @@ def test_linear_pins_the_thread_pool_and_records_it_in_identity(tmp_path, monkey
 
 
 def _observe_fold_preparation(monkeypatch) -> list[int]:
+    # 中文说明
+    # 按实际构建顺序记录构建了哪些折。
+    #
+    # 折准备在配置间共享，也会跨运行缓存，因此要观察一次运行实际做了多少工作，应在真正构建折的位置计数。
     """Record which folds are actually built, in the order they are built.
 
     Preparation is shared across configurations and cached between runs, so the seam that says
@@ -1107,6 +1121,10 @@ def _observe_fold_preparation(monkeypatch) -> list[int]:
 
 
 def _observe_fold_sets(monkeypatch) -> list[tuple[int, float]]:
+    # 中文说明
+    # 记录每个实际构建的折和当时使用的抽样比例。
+    #
+    # 使用不同子抽样的两个配置基于不同的训练行，因而需要不同的折集合；这里可以观察到这种区分。
     """Record every fold built, paired with the sampling fraction it was built under.
 
     Two configurations that subsample differently are not fitted on the same rows, so they need
@@ -1116,14 +1134,10 @@ def _observe_fold_sets(monkeypatch) -> list[tuple[int, float]]:
 
     folds_module.clear_memo()
     built: list[tuple[int, float]] = []
-    # `iter_raw_folds`, not `prepare_raw_folds`: preparation streams, and the list-collecting
-    # wrapper is what nothing on the execution path calls. Observing the wrapper recorded an
-    # empty list and asserted against it, which is a test that cannot fail.
+    # 应监测 `iter_raw_folds`。准备过程采用流式路径，没有执行方调用用于收集列表的 `prepare_raw_folds`。若监测后者，只会记录空列表，产生永远不会失败的断言。
     original = folds_module.iter_raw_folds
 
-    # `iter_raw_folds`, not `prepare_raw_folds`: the batch paths stream folds so that only one is
-    # alive at a time, and `prepare_raw_folds` is now the list() wrapper no consumer calls.
-    # Observing the wrapper recorded nothing while the run underneath prepared every fold.
+    # 应监测 `iter_raw_folds` 而非 `prepare_raw_folds`。批量路径逐折流式处理，同一时间只保留一折；`prepare_raw_folds` 目前只是无人调用的 list() 包装器。监测该包装器会在底层实际准备了所有折的情况下什么都记录不到。
     def observed(mds, splits, *, train_sample_frac=1.0, **kwargs):
         for fold in original(mds, splits, train_sample_frac=train_sample_frac, **kwargs):
             built.append((int(fold.fold), float(train_sample_frac)))
@@ -1134,6 +1148,10 @@ def _observe_fold_sets(monkeypatch) -> list[tuple[int, float]]:
 
 
 def test_a_fold_set_too_large_to_hold_is_released_as_it_is_consumed(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 保留所有折在 etfs 占 0.9 GB，在 nasdaq100_microstructure 占 44 GB。
+    #
+    # 超过缓存预算后不保留折集合，因此运行时只承担一折内存；以折为外层的批量循环正是为保证这一上限而设计。
     """Holding every fold is worth 0.9 GB on etfs and 44 GB on nasdaq100_microstructure.
 
     Above the budget nothing is retained, so a panel run costs one fold at a time rather than the
@@ -1190,8 +1208,7 @@ def test_linear_batch_is_fold_major_and_matches_individual_execution(tmp_path, m
     )
     gc.collect()
 
-    # Each fold is built once for the whole batch. It used to be built once per configuration
-    # per pass, which is what made resolving 28 etfs configurations cost 313 seconds.
+    # 全批次中每折只构建一次。过去每轮每个配置都重建，这让解析 etfs 的 28 个配置耗时 313 秒。
     assert batch_prepared_folds == [0, 1]
     assert batch.runs[0].training.hash == individual.training.hash
     batch_predictions = batch.runs[0].predictions[0].load()
@@ -1247,8 +1264,7 @@ def test_linear_batch_resolves_fold_dependent_parameters_before_fitting(
         ],
     )
 
-    # Lasso's alpha is a fraction of each fold's own degeneracy threshold, so it cannot be known
-    # until that fold exists. Both folds are built once and both configurations read them.
+    # Lasso 的 alpha 是每折自身退化阈值的一个比例，只有该折建好才能得知。两个折都各建一次，由两个配置共同读取。
     assert prepared_folds == [0, 1]
     assert all(run.predictions[0].complete for run in batch.runs)
     lasso_params = batch.runs[1].training.spec()["computation"]["model"]["effective_params_by_fold"]
@@ -1310,8 +1326,7 @@ def test_linear_model_plan_reuses_one_materialization_and_one_execution_fold_pas
         tuple(prediction.hash for run in execution.runs for prediction in run.predictions)
         == plan.expected_prediction_hashes
     )
-    # Planning materialised both folds; execution built none, which is what "one
-    # materialization and one execution fold pass" now costs.
+    # 规划已物化两折，执行阶段没有重建任何折；这就是如今“一次物化、一次执行遍历”实际付出的代价。
     assert all(run.diagnostics["base_fold_preparations"] == 0 for run in execution.runs)
     assert population.require_complete() == plan.expected_prediction_hashes
 
@@ -1356,8 +1371,7 @@ def test_linear_batch_separates_incompatible_sampling_and_is_order_invariant(
     forward_load_count = load_count
     preparation.clear()
     load_count = 0
-    # The second study has the same inputs, so it would otherwise be served the held fold sets -
-    # correct, but it would measure nothing about the order the second run prepares them in.
+    # 第二个研究对象输入相同，通常会复用保留的折集合。虽然结果正确，那样却测不出第二次运行准备折的顺序。
     from case_studies.utils import folds as _folds_module
 
     _folds_module.clear_memo()
@@ -1440,7 +1454,7 @@ def test_linear_batch_failure_preserves_and_reuses_completed_candidate_folds(
     assert recovered_by_alpha[3.0].diagnostics["cache_hit"] is True
     assert recovered_by_alpha[2.0].diagnostics["reused_folds"] == [0]
     assert recovered_by_alpha[2.0].diagnostics["fitted_folds"] == [1]
-    # The interrupted run built these folds; recovery refits one of them without rebuilding it.
+    # 被中断的运行已构建这些折，恢复时只重新拟合其中一折，不需重建。
     assert {run.diagnostics["base_fold_preparations"] for run in recovered.runs} == {0}
     assert study.predictions.table().filter(pl.col("complete")).height == 3
     assert population.require_complete() == plan.expected_prediction_hashes
@@ -1547,10 +1561,7 @@ def test_linear_runner_replays_valid_models_after_registration_interrupt(
     assert recovered.predictions[0].complete
     assert recovered.predictions[0].coverage()["n_expected"] == 12
     assert attempted_predictions is not None
-    # The replay writes exactly what the interrupted attempt computed. Compared without the
-    # `label` column, which the publication path stamps onto every frame and the runner's own
-    # frame therefore does not carry; it is asserted separately
-    # rather than dropped from the comparison silently.
+    # 重放写出的结果与被中断时已计算的结果一致。比较时单独核验 `label` 列，因为发布路径会给每个数据框加上这一列，而运行器自己的数据框没有。
     republished = recovered.predictions[0].load()
     assert republished.get_column("label").unique().to_list() == ["fwd_ret_1d"]
     assert republished.drop("label").equals(attempted_predictions)
@@ -1568,6 +1579,10 @@ def test_linear_runner_replays_valid_models_after_registration_interrupt(
 
 
 def _recorded_runtime(study, training_hash: str) -> tuple[float, dict]:
+    # 中文说明
+    # 登记库中记录的训练运行开销。
+    #
+    # 测量值存于记录行。对同一标识再次登记时，运行的 ``runtime.json`` 必须逐字节一致，无法容纳每次变化的测量值。
     """What the registry says a training run cost.
 
     The measurement lives on the row rather than in the run's ``runtime.json``, which is compared
@@ -1585,6 +1600,10 @@ def _recorded_runtime(study, training_hash: str) -> tuple[float, dict]:
 
 
 def test_linear_records_what_a_run_cost_against_its_registry_row(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 若一次运行没有记录自己的开销，就无法据此调度下次运行。
+    #
+    # 旧路径生成的每一行在 ``elapsed_s`` 处均为 NULL，数值却放在没人查询的 ``runtime.json`` 中。
     """A run that does not record its own cost cannot be used to schedule the next one.
 
     Every row the current path produced carried a NULL ``elapsed_s`` while the value sat in the
@@ -1602,6 +1621,8 @@ def test_linear_records_what_a_run_cost_against_its_registry_row(tmp_path, monke
 
 
 def test_a_failed_runtime_update_leaves_the_row_as_it_was(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 开销在运行后写入，即使写入失败也不能丢失原行。
     """The measurement is written after the run, so a failure there must not lose the row."""
     from case_studies.utils.registry import registration
 
@@ -1609,10 +1630,7 @@ def test_a_failed_runtime_update_leaves_the_row_as_it_was(tmp_path, monkeypatch)
     run = study.model(family="linear", label="fwd_ret_1d", config_name="ridge").run()
     before = _recorded_runtime(study, run.training.hash)
 
-    # The failure has to land after the UPDATE. Patching canonical_json, as this used to, raises
-    # while the argument tuple is still being built, so the row survived because nothing was ever
-    # written and the run this describes never happened. Failing the commit is the real case: the
-    # statement ran against the row, and its effect must not survive.
+    # 必须让错误发生在 UPDATE 之后。过去替换 canonical_json，会在构造参数元组时就抛错；因为从未发生写入，原行当然仍存在，根本没覆盖这里的情形。真正要模拟的是提交失败：语句已作用于记录，但其效果不能保留。
     class FailsToCommit:
         def __init__(self, real):
             self._real = real
@@ -1836,9 +1854,7 @@ def test_gbm_runner_persists_every_declared_checkpoint(tmp_path, monkeypatch) ->
 
 
 def test_gbm_batch_is_fold_major_and_matches_individual_execution(tmp_path, monkeypatch) -> None:
-    # A fold set above the memo budget is not held, and that is the case this guards: on
-    # us_equities_panel one set is 90 GB, so the batch path must release each fold as it takes the
-    # next. Below the budget the set is deliberately held and shared, which no large panel reaches.
+    # 超过缓存预算时不保留折集合，这正是本检查所针对的情形。us_equities_panel 的一份集合为 90 GB，故批量路径必须在取得下一折时释放上一折。预算以内有意缓存并共享，大面板不会落入这一情形。
     monkeypatch.setenv("ML4T_FOLD_MEMO_BUDGET_BYTES", "1")
     from case_studies.utils import folds as fold_utils
 
@@ -1910,6 +1926,8 @@ def test_gbm_batch_is_fold_major_and_matches_individual_execution(tmp_path, monk
 
 
 def _frames_held_by(candidate: Any) -> list[pl.DataFrame]:
+    # 中文说明
+    # 返回候选仍直接引用或通过其列表引用的每个预测数据框。
     """Every prediction frame the candidate still references, directly or in one of its lists."""
     held = []
     for value in vars(candidate).values():
@@ -1923,6 +1941,10 @@ def _frames_held_by(candidate: Any) -> list[pl.DataFrame]:
 def test_gbm_batch_releases_each_fold_shard_before_the_next_configuration(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 拟合完一折后，预测已落盘，不应继续驻留内存。
+    #
+    # 以折为外层时，兼容组中每个配置都在同一预处理折上拟合。若候选保留预测数据框，它们会一直存活到最后一折、所有候选一起结束。Nasdaq 的十五配置组在两折中累积 52 GB 已写入 Parquet 的数据框，最终 earlyoom 在峰值 62.4 GB 时终止笔记本。分片是持久副本，内存数据框应释放。
     """A fitted fold's predictions are on disk, so nothing holds them in memory.
 
     Fold-major execution fits every configuration in a compatibility group against one prepared
@@ -1979,6 +2001,8 @@ def test_gbm_batch_releases_each_fold_shard_before_the_next_configuration(
 def test_linear_batch_releases_each_fold_shard_before_the_next_configuration(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 线性运行器的批量路径具有相同结构，因此采用相同约定。
     """The same contract in the linear runner, whose batch path has the same shape."""
     study = _linear_study(tmp_path / "batch", monkeypatch)
     shard_frames: list[weakref.ReferenceType[pl.DataFrame]] = []
@@ -2247,8 +2271,7 @@ def test_gbm_batch_rejects_a_modified_booster(tmp_path, monkeypatch) -> None:
 
     assert recovered.runs[0].diagnostics["reused_folds"] == [1]
     assert recovered.runs[0].diagnostics["fitted_folds"] == [0]
-    # Gradient boosting still prepares its own folds; it moves onto the shared preparation
-    # before its rebuild starts, and this count drops to zero then.
+    # 梯度提升仍会准备自己的折。开始重建前将迁移至共享准备路径，届时这个计数会降至零。
     assert recovered.runs[0].diagnostics["base_fold_preparations"] == 1
     assert recovered.runs[1].diagnostics["cache_hit"] is True
 
@@ -3094,6 +3117,12 @@ def test_model_and_causal_adapters_have_one_extension_seam() -> None:
 
 
 def test_published_logistic_presets_resolve_to_the_model_their_name_claims() -> None:
+    # 中文说明
+    # 模型族中的每个预设名称都必须准确描述实际产生的模型。
+    #
+    # `logistic_none` 原本只声明 max_iter 和 solver，结果继承 scikit-learn 默认的 penalty="l2"、C=1.0，拟合系数与 `logistic_l2_C1.0` 完全相同。发布菜单号称存在无惩罚基线，实际却从未实现，四个案例中的六份训练菜单都引用它。
+    #
+    # 若仅检查 `logistic_none`，其他预设的命名仍不受约束。六个 `logistic_l2_*` 预设也从构造器默认值取得 l2。检查碰撞只能发现恰好与同族成员重复的拼写错误，例如在 `logistic_l2_C10.0` 中填 `C: 5.0` 仍会通过。从文件名推导预期参数，才能核实名称本身所作的声明。
     """A preset name must describe the model it produces, for every preset in the family.
 
     `logistic_none` declared only max_iter and solver, so it inherited scikit-learn's defaults
@@ -3152,6 +3181,8 @@ def test_published_logistic_presets_resolve_to_the_model_their_name_claims() -> 
 
 
 def test_peak_rss_is_read_in_the_unit_the_platform_reports(monkeypatch) -> None:
+    # 中文说明
+    # Linux 以千字节、macOS 以字节报告 ru_maxrss，相同读数不能按同一单位解读。
     """Linux reports ru_maxrss in kilobytes and macOS in bytes; the same reading is not both."""
     from case_studies.utils import runtime
 
@@ -3164,6 +3195,8 @@ def test_peak_rss_is_read_in_the_unit_the_platform_reports(monkeypatch) -> None:
 
 
 def _trained_tabm_request(study, monkeypatch, calls: list[str]):
+    # 中文说明
+    # 拟合一个 tabm 请求，返回该请求及其运行结果。
     """Fit one tabm request and hand back the request plus its run."""
 
     def counted_train(*, model, X_val, val_dates, state_callback=None, **kwargs):
@@ -3184,6 +3217,8 @@ def _trained_tabm_request(study, monkeypatch, calls: list[str]):
 
 
 def _cached_run_verdicts(monkeypatch) -> list[bool]:
+    # 中文说明
+    # 记录 `_cached_research_run` 对各个待查请求所作的决定。
     """Record what `_cached_research_run` decides on each request it is asked about."""
     verdicts: list[bool] = []
     original = tabular_dl._cached_research_run
@@ -3198,6 +3233,10 @@ def _cached_run_verdicts(monkeypatch) -> list[bool]:
 
 
 def test_a_cached_tabm_run_survives_the_loss_of_its_epoch_dump(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 读者版本没有随附 all_predictions.parquet；缺少该文件不应触发重拟合。
+    #
+    # 没有消费者读取该文件。`_cached_research_run` 只使用 best_epoch_predictions.parquet 与 result.json，先前要求转储文件仅仅为了检查它是否可读。
     """The reader bundles ship without all_predictions.parquet, so its absence must not refit.
 
     Nothing reads that file: `_cached_research_run` uses only best_epoch_predictions.parquet
@@ -3224,6 +3263,10 @@ def test_a_cached_tabm_run_survives_the_loss_of_its_epoch_dump(tmp_path, monkeyp
 
 
 def test_a_cached_tabm_run_is_rejected_without_its_learning_curves(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 阴性对照：复用路径真正读取的文件仍然是必需的。
+    #
+    # 缺少它时必须拒绝缓存。折级拟合状态仍可能使完整拟合得以跳过，因此这里检查缓存判定。
     """The negative control: a file the reuse path reads is still required.
 
     Without it the cache must be refused. Fold-level fitted state may still spare the
@@ -3239,7 +3282,6 @@ def test_a_cached_tabm_run_is_rejected_without_its_learning_curves(tmp_path, mon
     verdicts = _cached_run_verdicts(monkeypatch)
     request.run()
 
-    # The run re-executes and rewrites the diagnostics, so the post-execution
-    # verification asks again and gets a yes. The first verdict is the one under test.
+    # 运行会重新执行并写出诊断，所以执行后再次检查时会返回可用。这里测试的是首次判定。
     assert verdicts[0] is False, "losing a file the reuse path reads must refuse the cache"
     assert verdicts[1:] == [True], "the re-executed run must verify afterwards"

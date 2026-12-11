@@ -1,3 +1,10 @@
+# 中文说明
+# 按标签设置决策频率：如果案例中的标签涵盖不同预测期限，就按各标签自己的时间表交易。
+#
+# 单一的 ``decision.cadence`` 强制一个案例中的所有标签使用同一套再平衡时间表，因此
+# 在按月再平衡的案例中，依据 5 天期预测建立的仓位会持有 21 个交易日，标签衡量的期限与
+# 回测实际交易的期限不一致。``decision.cadence_by_label`` 可按标签覆盖默认频率。
+# 未单独设置的标签仍沿用原频率，因此每份已登记的回测规格都保持原样。
 """Per-label decision cadence: a case study whose labels span horizons trades each on its own grid.
 
 A single ``decision.cadence`` forced every label of a case study onto one rebalance schedule, so a
@@ -58,6 +65,8 @@ class TestCadenceFor:
         assert cfg.cadence_for("fwd_ret_21d") == "monthly_month_end"
 
     def test_unlabelled_caller_gets_the_default_not_an_override(self):
+        # 中文说明
+        # 针对标签设置的覆盖值绝不能影响未指定标签的调用。
         """An override must never leak into a call that did not name a label."""
         cfg = _config(cadence_by_label={"fwd_ret_5d": "weekly_friday_close"})
         assert cfg.cadence_for() == "monthly_month_end"
@@ -79,6 +88,12 @@ class TestBiweeklySchedule:
         assert biweekly <= weekly
 
     def test_biweekly_phase_does_not_depend_on_the_window_loaded(self):
+        # 中文说明
+        # 两个调用方加载不同的时间窗口时，必须在重叠区间内得到相同的再平衡日期。
+        #
+        # 如果按日期在解析结果列表中的位置判断奇偶，两套时间表就会交错：晚一周开始的
+        # 数据切分恰好会在另一切分跳过的那些周再平衡。这样一来，同一策略会因为
+        # 读取的历史数据长短不同而登记两套不同的时间表。
         """Two callers loading different windows must land on the same calendar dates.
 
         Parity taken on position in the resolved list would interleave the two: a split starting
@@ -91,6 +106,17 @@ class TestBiweeklySchedule:
         assert late.to_list() == overlap
 
     def test_gaps_stay_fourteen_days_across_a_52_week_year_boundary(self):
+        # 中文说明
+        # 按 ISO 周历，2020 年有 53 周，2021 年和 2022 年各有 52 周。
+        #
+        # 形如 ``iso_year * 53 + iso_week`` 的计数器，在每个 52 周的年份
+        # 结束时都会一次递增二，打乱奇偶交替，使跨年间隔变成 7 天或 21 天。从固定的星期一算起
+        # 统计经过的周数，就不会出现这种情况。
+        #
+        # 窗口跨过两个年界：从有 53 周的 2020 年进入 2021 年，又从有 52 周的 2021 年进入
+        # 2022 年。这是因为缺陷出现在有 52 周的年份的年末，而此测试早期版本的窗口
+        # 在到达该年界之前就结束了。测试还断言间隔必须恰好为 14 天，而不只检查一个范围：
+        # 如果上限为 21 天，缺陷造成的 21 天间隔也在范围内，测试就无法检出它。
         """2020 is a 53-week ISO year; 2021 and 2022 are 52-week ones.
 
         A counter of the form ``iso_year * 53 + iso_week`` jumps by two at every 52-week
@@ -111,6 +137,8 @@ class TestBiweeklySchedule:
         assert any(d.year == 2022 and d.month == 1 for d in dates), dates[:5]
 
     def test_every_gap_is_two_calendar_weeks_apart_in_monday_terms(self):
+        # 中文说明
+        # 不变量：相邻两次再平衡恰好相隔 2 个 ISO 周。
         """The invariant: consecutive rebalances sit exactly 2 ISO weeks apart."""
         from datetime import timedelta
 
@@ -121,6 +149,12 @@ class TestBiweeklySchedule:
         assert deltas == {14}, sorted(deltas)
 
     def test_gaps_are_about_fourteen_days(self):
+        # 中文说明
+        # 按各周的星期一计算，两次再平衡相隔两周，但在周内的具体交易日可能变化。
+        #
+        # 再平衡安排在当周最后一个可用交易日，因此，当假期使交易周缩短、最后一个交易日
+        # 落在星期四时，到下一次再平衡所在的星期五相隔 13 天，而非 14 天。严格不变的
+        # 是上面按星期一计算的间隔，这里则限定实际交易日历下的间隔可以偏离多少。
         """Two weeks apart in Mondays, but the sessions inside them move.
 
         The rebalance is the last available session of its week, so a holiday-shortened week
@@ -135,6 +169,8 @@ class TestBiweeklySchedule:
 
 class TestBuildSpecRefusesAnUnlabelledCall:
     def test_declaring_overrides_makes_label_required(self):
+        # 中文说明
+        # 如果不作提示就使用默认频率，登记的回测规格就会采用错误的再平衡时间表。
         """Silently using the default cadence would register a spec on the wrong grid."""
         from case_studies.utils.backtest_presets import build_backtest_spec
 
@@ -150,6 +186,12 @@ class TestBuildSpecRefusesAnUnlabelledCall:
             )
 
     def test_no_cadence_override_means_the_case_study_default(self):
+        # 中文说明
+        # 未按标签声明频率时，解析得到的仍是案例的默认频率。
+        #
+        # 这里传入标签，是因为只要案例声明了 `labels.rebalance_step`，就必须传入标签，
+        # etfs 就声明了这一项。传入标签与该案例是否覆盖频率无关。
+        # 这里的断言检查的是频率。
         """Declaring no per-label cadence still resolves to the case-study cadence.
 
         The label is passed because `labels.rebalance_step` makes it mandatory for every
@@ -179,6 +221,8 @@ class TestBuildSpecRefusesAnUnlabelledCall:
 
 class TestTwoLabelsTradeDifferentGrids:
     def test_the_cadence_reaches_the_spec_and_separates_the_two(self):
+        # 中文说明
+        # 这一功能的目的：同一信号配上两个标签，得到两套时间表和两个不同的回测标识。
         """The point of the feature: same signal, two labels, two schedules, two identities."""
         from case_studies.utils.backtest_presets import build_backtest_spec
 
@@ -204,6 +248,14 @@ class TestTwoLabelsTradeDifferentGrids:
 
 
 class TestEffectiveScheduleAfterThinning:
+    # 中文说明
+    # cadence 与 rebalance_step 结合使用，两者共同决定持仓期。
+    #
+    # 之所以设置 rebalance_step，是因为过去所有标签都共用同一套决策时间表：预测期为 10 个交易日的
+    # 标签若按周决策，就必须每隔一次才执行一次，否则持仓期会重叠。
+    # 现在每个标签都有自己的时间表，步长要按该标签的时间表计算，即 ceil(horizon / cadence)。
+    # 保留原有步长会让已经降低频率的时间表再降一次频。本测试就是为了发现这一问题，
+    # 使用的是实际的 setup.yaml，而非测试夹具。
     """cadence and rebalance_step compose; the pair is what decides the holding period.
 
     rebalance_step exists because the cadence used to be one grid for every label: a 10-session
@@ -227,7 +279,7 @@ class TestEffectiveScheduleAfterThinning:
             step = get_rebalance_step("sp500_equity_option_analytics", label)
             traded = schedule.to_list()[::step]
             gaps = [(b - a).days for a, b in zip(traded, traded[1:], strict=False)]
-            # 10 sessions is about 14 calendar days; a doubled step would put this near 28.
+            # 10 个交易日约为 14 个日历日，步长翻倍会使间隔接近 28 个日历日。
             assert max(gaps) <= 18, (label, step, sorted(set(gaps)))
             assert horizon_sessions <= max(gaps) <= 18
 

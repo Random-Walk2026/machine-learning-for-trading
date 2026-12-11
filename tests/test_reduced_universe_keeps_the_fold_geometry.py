@@ -1,3 +1,22 @@
+# 中文说明
+# 缩减标的范围不能改变交叉验证各折的时间边界。
+#
+# ``load_modeling_dataset`` 根据标签数据框确定前向滚动验证各窗口的时间边界，
+# ``generate_cv_splits`` 则从传入的数据框中读取去重后的时间戳。自从 #780 将
+# ``max_symbols`` 的筛选下推到扫描阶段，传入的就是缩减后的数据框。预览运行本应是
+# 标准运行的一个子集，结果两者使用的交易日历却不同。
+#
+# 下游各环节都没有随之调整。``canonical_window`` 始终读取完整的标签 parquet 文件，
+# 因此 ``load_backtest_prices_for`` 按标准窗口截取价格，而预览运行的预测却包含
+# 窗口之外的交易日。``Strategy._decision_weights`` 因此拒绝该决策产物，
+# 报错称“决策产物包含回测价格网格之外的键”。2026-09-06 在
+# cme_futures 上实测，使用全部 30 个品种时，第 0 折的验证窗口为
+# 2019-01-03..2020-01-02，仅用五个品种预览时则为 2018-12-31..2019-12-30。由于两个窗口相差的那两个交易日，`cs-cme_futures`
+# 在 `13_backtest` 阶段失败。
+#
+# 这里特意让被剔除的实体覆盖一些保留实体都没有的日期，从而使两条时间线不同。
+# ``top_entities`` 保留行数最多的实体，因此历史记录较短的那个实体会被剔除，
+# 而日历末段的日期恰好只出现在它的记录里。
 """A universe reduction must not move where the folds fall.
 
 ``load_modeling_dataset`` derives the walk-forward geometry from the label frame, and
@@ -55,11 +74,11 @@ def _seed(tmp_path: Path) -> None:
     tail_days = pl.date_range(date(2021, 7, 1), date(2021, 12, 31), interval="1d", eager=True)
 
     rows: dict[str, list] = {"timestamp": [], "symbol": []}
-    # Four long-history entities, kept by the reduction, stopping mid-2021.
+    # 缩减时保留四个历史记录较长的实体，它们的记录均截至 2021 年年中。
     for symbol in ("AAA", "BBB", "CCC", "DDD"):
         rows["timestamp"].extend(long_days.to_list())
         rows["symbol"].extend([symbol] * len(long_days))
-    # One short-history entity, dropped by the reduction, owning the last six months.
+    # 缩减时剔除一个历史记录较短的实体，只有它覆盖最后六个月。
     rows["timestamp"].extend(tail_days.to_list())
     rows["symbol"].extend(["ZZZ"] * len(tail_days))
 
@@ -99,6 +118,8 @@ def _windows(splits: list[dict]) -> list[tuple]:
 
 
 def test_the_dropped_entity_really_does_shorten_the_timeline(seeded_case_study: Path) -> None:
+    # 中文说明
+    # 没有这项检查，即使测试数据在缩减前后毫无变化，下面的测试也可能通过。
     """Without this the test below could pass on a fixture where the reduction changes nothing."""
     from utils.modeling import load_modeling_dataset
 
@@ -123,6 +144,8 @@ def test_a_reduced_load_keeps_the_full_universe_fold_geometry(seeded_case_study:
 def test_a_reduced_load_agrees_with_the_window_the_backtest_prices_on(
     seeded_case_study: Path,
 ) -> None:
+    # 中文说明
+    # canonical_window 读取完整的标签 parquet 文件，预览运行的窗口必须落在相同的日期上。
     """canonical_window reads the label parquet whole; a preview has to land on the same dates."""
     from case_studies.utils.cv_window import canonical_window
     from utils.modeling import load_modeling_dataset

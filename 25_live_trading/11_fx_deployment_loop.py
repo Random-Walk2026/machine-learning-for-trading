@@ -202,7 +202,7 @@ print("\nConnecting to IB paper session ...")
 
 
 # %% [markdown]
-# 连接检查会拒绝不可达的服务以及任何非 IB 模拟账户。连接调用设有截止时间：网关可能接受套接字连接，却一直不回应头寸与订单的同步请求，使笔记本持续等待，既无报错也无设置说明。`12_ib_basket_rebalance_demo` 同样为连接设置时间上限。
+# 如果服务不可达，或会话中的受管账户并非全部为 IB 模拟账户，连接检查就会拒绝该连接。连接调用设有超时限制，因为网关可能接受套接字连接，却始终不响应持仓和订单的同步请求。若不设时限，笔记本就会一直等待，既不报错，也不显示排查清单。`12_ib_basket_rebalance_demo` 也以同样的方式设置连接超时。
 
 
 # %%
@@ -326,7 +326,7 @@ print(f"Loaded daily prices: {prices.shape}")
 #
 # ### 特征结构
 #
-# 部署循环的八项特征由每日 OHLCV 计算，窗口按交易日计。训练面板（步骤 2）和实时报价横截面（步骤 4）都使用同一套特征。
+# 部署循环使用的八项特征由日度 OHLCV 数据计算得出。窗口长度以交易日为单位。训练面板（步骤 2）和实时特征横截面（步骤 4）都使用这套特征。
 
 
 # %%
@@ -634,7 +634,7 @@ print(
 )
 
 n_pairs = live_prices["symbol"].n_unique()
-# 显示文字：实时取得的 K 线：`{n_pairs}` 个货币对，共 `{live_prices.shape}` 根
+# 显示文字：实时 K 线数据形状：`{live_prices.shape}`，覆盖 `{n_pairs}` 个货币对
 print(f"Live bars: {live_prices.shape} across {n_pairs} pairs")
 
 # %% [markdown]

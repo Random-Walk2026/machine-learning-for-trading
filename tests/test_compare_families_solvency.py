@@ -21,7 +21,7 @@ import sqlite3
 
 from case_studies.utils.backtest_explorer import BacktestExplorer
 
-# (prediction_hash, 模型家族, 夏普比率, max_drawdown)
+# 各字段按此顺序构成元组：(prediction_hash, family, sharpe, max_drawdown)，分别表示预测哈希、模型家族、夏普比率和最大回撤。
 ROWS = [
     ("solvent_a", "gbm", 1.0, -0.2),
     ("solvent_b", "gbm", 0.5, -0.3),

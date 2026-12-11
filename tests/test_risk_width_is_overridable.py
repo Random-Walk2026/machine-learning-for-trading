@@ -1,3 +1,26 @@
+# 中文说明
+# 每个风险叠加层笔记本都必须采用启动器传入的宽度。
+#
+# 本测试与 `test_allocation_width_is_overridable.py` 对应，检查的是后一个阶段。此前缺少这项测试，
+# 因此它所检查的实现差异在阶段 06 重建后仍然存在。每个案例研究都声明了
+# `backtest.sweep.top_n_predictions.risk_overlay: 1`，所以发布版本的设计是每个标签选一个
+# 父配置，各笔记本选取的数量也都一致。但这个数量的来源并不一致。四个笔记本
+# 通过 `TOP_N_COMBOS` 读取声明值。`cme_futures`、`crypto_perps_funding` 和
+# `fx_pairs` 则把同一个 1 写死在选择逻辑中，分别使用 `rank_by_validation_sharpe(...)[0]`、
+# `CandidateSet.one(...).best_validation_sharpe()`、`min(eligible, key=...)`。
+# `us_equities_panel` 虽读取了声明值，却没有绑定参数。用更大的宽度启动时，
+# 这四个笔记本的退出码均为 0，登记的仍是按声明宽度生成的那些行，只打印了一行提示
+# `Passed unknown parameter: TOP_N_COMBOS`。这一情况于 2026-09-20 测得。此前的周末扫描中，
+# 风险阶段各任务报告的宽度为 999，实际运行宽度却是 1。
+#
+# 本测试出于相同的原因沿用配置阶段测试的三项断言，并额外加入一项，专门检查
+# 本阶段出现的故障：笔记本读取了声明的宽度，但传入的覆盖值
+# 没有作用到这条语句。
+#
+# `sp500_options` 可获豁免，是否符合条件可以直接判定，无需按名单放行：它
+# 既未声明头寸级风控措施，也未声明投资组合级风控措施，因此其风险管理笔记本
+# 不登记任何结果，也就没有需要由宽度决定大小的网格。一旦这个条件不再成立，
+# `test_the_exemption_is_earned` 就会失败。这项阴性对照确保豁免始终有据可依。
 """Every risk-overlay notebook has to honour a width the launcher passes.
 
 The sibling of `test_allocation_width_is_overridable.py`, one stage later, and its absence is
@@ -69,6 +92,8 @@ def _parameter_cell_spans(source: str) -> list[tuple[int, int]]:
 
 
 def _depends_on_the_override(tree: ast.Module, call: ast.Call) -> bool:
+    # 中文说明
+    # `TOP_N_COMBOS` 是否作用于读取声明宽度的语句。
     """Whether `TOP_N_COMBOS` reaches the statement that reads the declared width."""
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
@@ -92,6 +117,8 @@ def _depends_on_the_override(tree: ast.Module, call: ast.Call) -> bool:
 
 
 def test_every_case_study_has_a_risk_notebook_to_check() -> None:
+    # 中文说明
+    # 以下检查都针对 glob 匹配到的文件，因此匹配结果为空时，所有检查都会直接通过。
     """The glob is the subject of everything below, so an empty one would pass it all."""
     found = {path.parent.name for path in CASE_STUDIES.glob("*/*_risk_management.py")}
     expected = {path.name for path in CASE_STUDIES.iterdir() if (path / "config").is_dir()}
@@ -99,6 +126,8 @@ def test_every_case_study_has_a_risk_notebook_to_check() -> None:
 
 
 def test_the_exemption_is_earned() -> None:
+    # 中文说明
+    # 只有在 `sp500_options` 完全没有声明风控措施时，上述检查才会跳过它。
     """`sp500_options` is skipped above only while it declares no risk controls at all."""
     exempt = {
         path.parent.name
@@ -116,6 +145,8 @@ def test_the_exemption_is_earned() -> None:
 
 
 def test_every_case_study_declares_one_parent_per_label() -> None:
+    # 中文说明
+    # 这是发布版本采用的宽度，正因如此，笔记本中写死的 `1` 无法从结果中察觉。
     """The shipped width, which is what makes a literal `1` in a notebook invisible."""
     declared = {
         path.parent.name: get_top_n_predictions(path.parent.name, "risk_overlay")
@@ -139,6 +170,8 @@ def test_the_parameters_cell_binds_the_width(notebook: Path) -> None:
 
 @pytest.mark.parametrize("notebook", _risk_notebooks(), ids=lambda p: f"{p.parent.name}/{p.stem}")
 def test_papermill_can_see_the_width(notebook: Path) -> None:
+    # 中文说明
+    # 这样，`Passed unknown parameter` 就只提示真正未知的参数，不会对实际已生效的参数名误报。
     """So `Passed unknown parameter` stays a true signal, not one fired on a honoured name."""
     assert notebook.with_suffix(".ipynb").exists(), f"{notebook} has no paired notebook"
     visible = _papermill_visible(notebook)

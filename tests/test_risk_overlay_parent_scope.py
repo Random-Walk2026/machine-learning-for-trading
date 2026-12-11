@@ -1,3 +1,10 @@
+# 中文说明
+# 风险叠加层只属于一个配置方案，并不属于使用同一预测的所有配置方案。
+#
+# `etfs/16_risk_management` 对排名靠前的配置*组合*进行参数扫描，再读回风险叠加层。
+# 对于配置方法和 `top_k` 的每一种搭配，同一预测各出现一次。如果读取时
+# 只按预测哈希值限定范围，未入选本次扫描的组合上的风险叠加层也会被读入，
+# 并与入选组合上的风险叠加层一起参与排名。
 """A risk overlay belongs to one allocation, not to every allocation of its prediction.
 
 `etfs/16_risk_management` sweeps the top allocation *combinations* - a prediction appears once per
@@ -50,7 +57,7 @@ def _registry(case_dir):
         db.execute("INSERT INTO training_runs VALUES ('t','gbm','cfg','fwd_ret_21d')")
         db.execute("INSERT INTO prediction_sets VALUES ('p','t','validation')")
         rows = [
-            # (hash, spec, stage, sharpe)
+            # (哈希值, 配置规格, 阶段, 夏普比率)
             ("alloc_advanced", _spec("mean_variance", 20, None), "allocation", 1.0),
             ("alloc_other", _spec("equal_weight", 50, None), "allocation", 1.0),
             ("ovl_advanced", _spec("mean_variance", 20, "advanced_rule"), "risk_overlay", 1.2),
@@ -80,6 +87,8 @@ def test_scoping_on_the_allocation_parent_keeps_only_its_own_overlays(tmp_path) 
 
 
 def test_a_parent_matched_on_two_of_three_fields_is_not_a_match(tmp_path) -> None:
+    # 中文说明
+    # 即使预测和配置方法相同，`top_k` 不同也属于不同的组合。
     """Same prediction and allocator, different `top_k`: a different combination."""
     explorer = _registry(tmp_path / "case")
 

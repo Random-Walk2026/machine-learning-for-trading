@@ -1,8 +1,8 @@
 <a id="chapter-25-live-trading-systems"></a>
 
-# 第 25 章　实盘交易系统（Chapter 25: Live Trading Systems）
+# 第 25 章　实盘交易系统
 
-从回测盈利过渡到实盘执行，是许多算法交易项目失败的环节。即使策略有优势，生产与研究环境之间细微的差异也会逐步侵蚀收益。本章用统一框架在回测、模拟交易和实盘中运行同一份策略代码，演示如何消除这种实现分歧。
+大多数算法交易项目都在从盈利回测转向实盘执行的环节失败。失败的原因不在于策略缺乏优势，而在于生产系统与研究环境之间的细微差异侵蚀了收益。本章演示如何使用统一框架，在回测、模拟交易和实盘模式下运行完全相同的策略代码，从而消除这种差异。
 
 <a id="learning-objectives"></a>
 
@@ -131,10 +131,10 @@ MPLBACKEND=Agg PLOTLY_RENDERER=json uv run python 25_live_trading/01_unified_fra
 | Notebook | 原因 | 运行方式 |
 |----------|--------|------|
 | `03_ib_paper_trading_demo` | 需要 IB Gateway 已启动，且处于美股常规交易时段（纽约时间周一至周五 09:30 至 16:00）。 | 在交易时段运行，并确保可通过端口 7497 连接 TWS。 |
-| `12_ib_basket_rebalance_demo` | 需要 IB Gateway 已启动，并能与干净的状态文件对账（两次演练之间删除 `~/.ml4t/live_state/basket_demo_*.json`）。 | 与 Notebook 03 相同；重新运行前还需重置状态文件。 |
-| `11_fx_deployment_loop` | 需要 IB Gateway 已启动。外汇每周交易 5 天、每天 24 小时（24/5），故不受上述常规时段限制。 | 按正常流程重新运行。 |
-| `04_alpaca_paper_trading_demo` | 无界面 Papermill 模式（`ML4T_HEADLESS_PAPERMILL=1`）会自动切换成 `LIVE_FEED=0` 并运行模拟流程。Alpaca WebSocket 循环与 `nest_asyncio` 不兼容，生产计时器无法取消内部流式任务。要试用真实 WebSocket 行情，请在 Jupyter 中交互运行。 | 显式设置环境变量：`ML4T_HEADLESS_PAPERMILL=1 papermill 04_alpaca_paper_trading_demo.ipynb out.ipynb`。 |
-| `05_alpaca_crypto_live_demo` | 无界面 Papermill 下，`LIVE_FEED` 的自动切换方式与上例一致。 | 同上。 |
+| `12_ib_basket_rebalance_demo` | 需要 IB Gateway 已启动，且状态文件与经纪商状态的对账结果无差异（两次演练之间删除 `~/.ml4t/live_state/basket_demo_*.json`）。 | 与 Notebook 03 相同，重新运行前还需重置状态文件。 |
+| `11_fx_deployment_loop` | 需要 IB Gateway 已启动。外汇每周交易 5 天、每天 24 小时（24/5），因此不受美股常规交易时段限制。 | 按正常流程重新运行。 |
+| `04_alpaca_paper_trading_demo` | 在无界面 Papermill 模式下（`ML4T_HEADLESS_PAPERMILL=1`），Notebook 会自动切换到 `LIVE_FEED=0` 并运行模拟流程，因为 Alpaca 的 WebSocket 循环与 `nest_asyncio` 不兼容，生产模式的计时器无法取消内部流式任务。要使用真实的 WebSocket 行情源，请在 Jupyter 中交互运行。 | 显式设置环境变量：`ML4T_HEADLESS_PAPERMILL=1 papermill 04_alpaca_paper_trading_demo.ipynb out.ipynb`。 |
+| `05_alpaca_crypto_live_demo` | 在无界面 Papermill 模式下，`LIVE_FEED` 的自动切换方式与 Notebook 04 相同。 | 同上。 |
 
 <a id="dependencies"></a>
 

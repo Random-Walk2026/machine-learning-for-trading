@@ -79,7 +79,7 @@ MAX_SYMBOLS = 0
 #
 # 以下四项设置由本笔记本确定，各有其用途：
 #
-# - **最小横截面规模：10 份永续合约。** 秩相关系数根据同一时点有报价的合约计算。合约池共有十九份合约，仅用其中少数几份计算的秩相关主要反映噪声。因此，若某次结算时可用的交易对不足十个，就跳过该次评分，以免计入不可靠的得分。第 2 节将展示这种情况出现的频率。
+# - **最小横截面规模：10 份永续合约。** 秩相关系数根据同一时点有报价的合约计算。合约池共有十九份合约，仅用其中少数几份计算的秩相关主要反映噪声。因此，若某个结算时点同时具备该特征值和未来收益率的合约不足十份，就跳过该时点的评分，以免计入不可靠的得分。第 2 节将展示这种情况出现的频率。
 # - **最少得分数：20 个结算时点。** 一个特征必须积累足够长的得分序列供计算均值，才能在台账中获得一条记录。
 # - **HAC 带宽：一个资金费结算日。** 第 4 节在使用该设置时说明。
 # - **平均得分的探索阈值。** 下方将它与其他已确定的设置一并打印，第 8 节在使用时说明。
@@ -671,7 +671,7 @@ for candidate in eval_summary.filter(pl.col("fdr_sig"))["feature"].to_list():
 print(f"profiles built for {len(shape_features)} features with distinct score series")
 for feature in shape_features:
     used, available = quantile_profiles[feature]["settlements"]
-    # 显示文字：`{feature}`：有 `{used:,}` 个结算时点（共 `{available:,}` 个）可分为 `{N_QUANTILES}` 组
+    # 显示文字：`{feature}`：在 `{available:,}` 个结算时点中，有 `{used:,}` 个时点的合约按该特征分成了 `{N_QUANTILES}` 组
     print(f"  {feature}: {used:,} of {available:,} settlements split {N_QUANTILES} ways")
 if too_coarse:
     # 显示文字：以下特征在所有结算时点的不同取值都太少，无法分组：`{', '.join(too_coarse)}`

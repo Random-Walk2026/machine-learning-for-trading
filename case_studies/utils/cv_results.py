@@ -1,3 +1,5 @@
+# 中文说明
+# 按统一的选择规则汇总缓存的交叉验证结果和本次训练得到的交叉验证结果。
 """Assemble cached and freshly trained CV results under one selection contract."""
 
 from __future__ import annotations
@@ -41,6 +43,14 @@ def assemble_cv_result(
     training_log: pl.DataFrame | Iterable[dict[str, Any]] | None = None,
     require_full_coverage: bool = True,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 构建统一格式的交叉验证返回值，并仅从可比的检查点中择优。
+    #
+    # ``ic_n_days`` 用于判断检查点是否可比。该指标可用时，
+    # 仅从覆盖决策日期数最多的检查点中选出最佳检查点。
+    # 这样可以避免缺少部分横截面数据的检查点仅凭在较容易的子集上的表现
+    # 胜出。对于没有 ``ic_n_days`` 的旧版注册表，
+    # 仍沿用按原始 IC 值选择检查点的规则。
     """Build the common CV return value and select only comparable checkpoints.
 
     ``ic_n_days`` is the comparability gate. When it is available, the winner is
@@ -116,9 +126,9 @@ def assemble_cv_result(
             )
 
     if eligible.is_empty():
-        # Report the scored-day counts: ic_n_days == 0 for every checkpoint means no
-        # decision date reached the cross-sectional IC min_obs threshold, which is a
-        # universe-too-small problem rather than a training failure.
+        # 报告各检查点算出 IC 的天数。如果每个检查点都满足 ic_n_days == 0，
+        # 说明所有决策日的观测数都未达到计算横截面 IC 所需的 min_obs 阈值，
+        # 原因是投资标的范围太小，而非训练失败。
         scored = curve_df.select("config", "epoch", "ic_mean", "ic_n_days").to_dicts()
         raise ValueError(
             "No finite, full-coverage checkpoint is available for selection. "
@@ -205,6 +215,8 @@ def rebuild_cv_result_from_registry(
     require_full_coverage: bool = True,
     training_specs: Mapping[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 按训练流程约定的格式重建结果，无需训练或写入数据。
     """Rebuild the training-path result contract without training or writes."""
     curves: list[dict[str, Any]] = []
     prediction_frames: list[pl.DataFrame] = []
@@ -294,6 +306,8 @@ def combine_cv_results(
     entity_col: str,
     require_full_coverage: bool = True,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 将互不重叠的缓存结果和本次训练结果合并，按统一标准排名。
     """Combine disjoint cached and fresh results into one comparable leaderboard."""
     metadata: dict[str, dict[str, Any]] = {}
     for result in results:

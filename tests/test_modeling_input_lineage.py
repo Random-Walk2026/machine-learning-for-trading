@@ -1,3 +1,7 @@
+# 中文说明
+# 测试决定能否复用训练哈希值的输入数据血缘信息。
+#
+# ``07_gbm`` 将这份血缘信息传给 ``build_training_spec``。因此，如果输入产物发生变化而指纹不变，变更后的特征集就能复用旧的训练哈希值，并在原位置覆盖对应的预测产物。此前，这两个环节都没有断言加以检验。
 """Tests for the input lineage that gates training-hash reuse.
 
 ``07_gbm`` passes this payload to ``build_training_spec``, so a fingerprint that
@@ -89,6 +93,8 @@ def test_a_changed_reduction_or_buffer_moves_the_fingerprint(
 def test_the_same_window_fingerprints_the_same_whether_or_not_it_is_tz_aware(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 仅当调用方提供的窗口边界带有时区信息时，对 Timestamp 调用 str() 才会显示 "+00:00"，因此过去以带时区和不带时区两种方式读取同一窗口会得到不同的指纹。
     """str() on a Timestamp renders "+00:00" only when the caller's boundaries are
     tz-aware, so the same window read two ways used to fingerprint differently."""
     artifacts = _artifacts(tmp_path)
@@ -99,6 +105,8 @@ def test_the_same_window_fingerprints_the_same_whether_or_not_it_is_tz_aware(
 
 
 def test_the_cached_lineage_is_dropped_when_a_holdout_fold_is_appended(tmp_path: Path) -> None:
+    # 中文说明
+    # ``input_lineage`` 会缓存计算结果，而新的折会直接追加到原有的 ``splits`` 中。因此，如果调用方在追加前就读取了血缘信息，持久化的规格所描述的折集合就已不复存在。
     """``input_lineage`` memoizes and ``splits`` is appended to in place, so a
     caller that read it before the append would persist a spec describing a fold
     set that no longer exists."""
@@ -128,6 +136,6 @@ def test_the_cached_lineage_is_dropped_when_a_holdout_fold_is_appended(tmp_path:
             "val_end": pd.Timestamp("2021-12-31"),
         }
     )
-    dataset._input_lineage = None  # what append_holdout_fold_if_needed does
+    dataset._input_lineage = None  # append_holdout_fold_if_needed 执行的操作
 
     assert dataset.input_lineage["fingerprint"] != before

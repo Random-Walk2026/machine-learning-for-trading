@@ -1,3 +1,9 @@
+# 中文说明
+# 初筛报告必须指出确实存在的问题，没有问题就不提示，也不发布任何内容。
+#
+# 如果报告要求拆分一个只针对单个缺陷的拉取请求，维护者就会逐渐忽略它。因此，下面每个用例都验证两个方向：遇到检查所针对的情况时要报告问题，遇到合规情况时则不报告。
+#
+# 最后一组测试检查的是权限，而非措辞。初筛只提供建议：它为维护者保存检查结果，不持有能发表评论、提交评审、添加标签或关闭拉取请求的令牌。早期版本曾通过 `workflow_run` 作业自行发布并编辑评论，因此这些断言要确保这项能力已被移除，而非仅仅闲置。
 """The triage report must name a real problem, stay silent otherwise, and publish nothing.
 
 A report that asks for a split on a one-defect pull request teaches a maintainer to
@@ -44,6 +50,8 @@ def test_two_chapters_in_one_pull_request_asks_for_a_split() -> None:
 
 
 def test_a_fix_plus_its_test_is_not_a_bundle() -> None:
+    # 中文说明
+    # `tests/` 和 `utils/` 是共享目录，因此一项修复及其测试属于同一个改动范围。
     """`tests/` and `utils/` are shared, so a fix and its test are one area."""
     with_shared = COMPLIANT_FILES + ["utils/modeling.py", ".github/workflows/test.yml"]
     assert "one-change-per-pr" not in ids(with_shared, COMPLIANT_BODY)
@@ -66,7 +74,7 @@ def test_an_ipynb_without_its_py_is_flagged_as_a_hand_edit() -> None:
     ]
     assert found and found[0]["level"] == "block"
     assert "13_regime_as_feature.ipynb" in found[0]["text"]
-    # The paired case must stay silent, or every notebook fix trips it.
+    # 成对提交文件时不得提示问题，否则每次修复笔记本都会触发这项检查。
     assert "ipynb-without-py" not in ids(COMPLIANT_FILES, COMPLIANT_BODY)
 
 
@@ -89,8 +97,7 @@ def test_the_report_states_every_finding_and_drafts_a_reply_for_a_person_to_send
     rendered = pr_triage.render(7, findings)
     assert "## Triage: PR #7" in rendered
     assert "Needs a change" in rendered or "Please fix" in rendered
-    # Each finding has to survive into the draft, or the analysis is lost between the
-    # report a maintainer reads and the reply they send.
+    # 每项检查结果都必须保留在回复草稿中，否则分析结果就会在维护者阅读报告后、发送回复前丢失。
     draft = rendered.split("### Suggested reply", 1)[1]
     for f in findings:
         assert f["text"] in draft
@@ -98,6 +105,8 @@ def test_the_report_states_every_finding_and_drafts_a_reply_for_a_person_to_send
 
 
 def test_the_report_does_not_claim_to_post_itself() -> None:
+    # 中文说明
+    # 报告是构建产物中的一个文件。任何声称报告还会自行发布的措辞都是错误的。
     """It is a file in a build artifact. Wording that promises otherwise is wrong."""
     rendered = pr_triage.render(7, pr_triage.find(["a_chapter/x.py"], ""))
     assert "<!-- pr-triage -->" not in rendered, "the comment-dedup marker has no job now"
@@ -105,7 +114,7 @@ def test_the_report_does_not_claim_to_post_itself() -> None:
         assert stale not in rendered
 
 
-# ---------------------------------------------------- the authority, not the wording
+# ---------------------------------------------------- 检查权限，而非措辞
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 TRIAGE = WORKFLOWS / "pr-triage.yml"
@@ -118,6 +127,8 @@ def _workflow(path: Path) -> dict:
 
 
 def test_triage_runs_with_no_write_permission_at_all() -> None:
+    # 中文说明
+    # 授予的权限就是上限。提示词和脚本都不能超出这一范围。
     """The grant is the limit. A prompt or a script cannot exceed it."""
     wf = _workflow(TRIAGE)
     assert wf["permissions"] == {"contents": "read"}
@@ -127,6 +138,10 @@ def test_triage_runs_with_no_write_permission_at_all() -> None:
 
 
 def test_no_workflow_publishes_the_triage_findings() -> None:
+    # 中文说明
+    # `workflow_run` 发布作业已被删除，而非仅仅停用。
+    #
+    # 停用的发布作业只需改一处就能恢复发布，而且只有删除它的那次提交说明了原因。需要拒绝的是这样一种工作流：它由当前工作流的完成事件触发，并拥有 pull-requests: write 权限。
     """The `workflow_run` publisher is deleted, not disabled.
 
     A disabled publisher is one edit from posting again, and the commit that removed
@@ -164,6 +179,10 @@ def test_the_triage_job_calls_no_publishing_api() -> None:
 
 
 def test_triage_skips_maintainers_and_runs_on_outside_contributions() -> None:
+    # 中文说明
+    # 这里对实际使用的 `if` 条件求值。按设计，这份报告用于我们自己的拉取请求时就会得出错误结果。
+    #
+    # 这里只实现了这项检查所用的那一种表达式形式，遇到其他形式一律抛出异常：如果将无法识别的条件当作假值，下面整张表的检查就会形同虚设。
     """The real `if`, evaluated. The report is wrong by construction on our own PRs.
 
     Only the one expression shape this gate uses is implemented, and anything else

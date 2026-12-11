@@ -106,7 +106,7 @@ def test_core_mode_adds_api_key_datasets(recorder, monkeypatch, tmp_path):
     names = _names(recorder)
     assert "macro.py" in names
     assert "fx_pairs.py" in names
-    # 但仍不下载仅在 --all-only 模式下获取的历史股票数据
+    # 但仍跳过历史股票数据，因为这些数据只在下载全部数据集时获取（原注释以 --all-only 表示这个条件）。
     assert "us_equities.py" not in names
 
 

@@ -1,3 +1,16 @@
+# 中文说明
+# 任何测试文件都不能重复定义同一个测试。
+#
+# 在同一作用域内，第二个 `def test_x` 会悄然覆盖第一个定义，导致
+# 先前的函数体永远不会执行，测试也不会报错。`us_equities_panel` 发布时，
+# `tests/test_research_models.py` 中一个能够通过的测试被重复定义了
+# （#601）。最终生效的那份定义用猴子补丁替换了一个已经不存在的属性，
+# 却没有做任何断言。pytest 和本仓库配置的静态检查工具都不会报告这个问题，
+# 从该文件收集到的测试数量也没有变化，
+# 因此需要为此单独设置检查。
+#
+# 检查范围限于测试集：在其他地方重复定义辅助函数属于代码风格问题，
+# 而重复定义测试就等于少了一个测试。
 """No test file defines the same test twice.
 
 A second `def test_x` in the same scope silently replaces the first, so the
@@ -21,6 +34,8 @@ TESTS = Path(__file__).resolve().parent
 
 
 def _duplicate_definitions(tree: ast.AST) -> list[tuple[str, str, int, int]]:
+    # 中文说明
+    # 对每个被重复定义的测试，返回（作用域、名称、首次定义的行号、覆盖该定义的行号）。
     """(scope, name, first line, shadowing line) for every redefined test."""
     found: list[tuple[str, str, int, int]] = []
     scopes: list[tuple[str, list[ast.stmt]]] = [("module", tree.body)]  # type: ignore[attr-defined]

@@ -1,4 +1,42 @@
 #!/usr/bin/env python3
+# 中文说明
+# 从 DataBento 下载逐笔委托（MBO）行情数据（API 备选方案）。
+#
+# 建议读者按同一目录下 MBO_DOWNLOAD.md 中的说明，
+# 在下载中心手动下载。此脚本作为备选方案，
+# 供已有 DATABENTO_API_KEY 且希望通过程序
+# 下载数据的用户使用。
+#
+# 来源：DataBento API（XNAS.ITCH 数据集）
+# 目标路径：$ML4T_DATA_PATH/equities/market/microstructure/market_by_order/{SYMBOL}/{DATE}.parquet
+#
+# MBO 数据提供 NASDAQ ITCH 行情源中的逐笔订单消息（新增、撤单、订单执行、改单、成交）。
+# 这是可获取的粒度最细的市场数据，
+# 用于重建订单簿和分析市场微观结构。
+#
+# 本书配套数据涵盖 NVDA 的 10 个交易日（2024-11-04 至
+# 2024-11-15）。这也是脚本的默认下载范围。
+#
+# 用法：
+#     # 每次下载前务必先估算费用
+#     uv run python data/equities/market/microstructure/mbo_download.py --estimate-only
+#
+#     # 下载默认数据（NVDA，截至 2024-11-15 的 10 个交易日）
+#     uv run python data/equities/market/microstructure/mbo_download.py
+#
+#     # 自行指定股票代码 / 日期
+#     uv run python data/equities/market/microstructure/mbo_download.py --symbols NVDA --dates 20241104 20241105
+#     uv run python data/equities/market/microstructure/mbo_download.py --symbols NVDA --start 2024-11-04 --end 2024-11-15
+#
+#     # 列出本地已有的数据
+#     uv run python data/equities/market/microstructure/mbo_download.py --status
+#
+# 费用：
+#     MBO 数据的费用约为每只股票每天 $0.45-0.50。
+#     默认下载 10 天、1 只股票的数据，费用约为 $5，
+#     远低于 Databento 为新账户提供的 $125 免费额度。
+#
+# 需要设置的环境变量：DATABENTO_API_KEY。
 """
 Download Market-By-Order (MBO) tick data from DataBento (API alternative).
 
@@ -54,12 +92,14 @@ from utils.downloading import (
     resolve_data_dir,
 )
 
-# Default configuration — only NVDA is used in Ch3 notebooks
+# 默认配置——第 3 章的笔记本只使用 NVDA
 DEFAULT_SYMBOLS = ["NVDA"]
-DEFAULT_DAYS = 10  # Number of trading days to download
+DEFAULT_DAYS = 10  # 要下载的交易日数
 
 
 def get_trading_dates(start_date: str, end_date: str) -> list[str]:
+    # 中文说明
+    # 生成从起始日期到结束日期的交易日列表（周一至周五）。
     """Generate list of trading dates (weekdays) between start and end."""
     start = datetime.strptime(start_date, "%Y-%m-%d")
     end = datetime.strptime(end_date, "%Y-%m-%d")
@@ -67,7 +107,7 @@ def get_trading_dates(start_date: str, end_date: str) -> list[str]:
     dates = []
     current = start
     while current <= end:
-        # Skip weekends
+        # 跳过周末
         if current.weekday() < 5:
             dates.append(current.strftime("%Y%m%d"))
         current += timedelta(days=1)
@@ -76,8 +116,10 @@ def get_trading_dates(start_date: str, end_date: str) -> list[str]:
 
 
 def estimate_cost(symbols: list[str], dates: list[str]) -> dict:
+    # 中文说明
+    # 估算下载费用。
     """Estimate download cost."""
-    # MBO data costs approximately $0.45-0.50 per symbol-day
+    # MBO 数据的费用约为每只股票每天 $0.45-0.50
     cost_per_symbol_day = 0.50
     total_symbol_days = len(symbols) * len(dates)
     estimated_cost = total_symbol_days * cost_per_symbol_day
@@ -99,6 +141,11 @@ def download_mbo_data(
     output_dir: Path,
     force: bool = False,
 ) -> dict:
+    # 中文说明
+    # 从 DataBento 下载 MBO 数据。
+    #
+    # 返回值：
+    #     包含下载结果的字典
     """Download MBO data from DataBento.
 
     Returns:
@@ -106,11 +153,12 @@ def download_mbo_data(
     """
     import databento as db
 
-    # Fix databento 0.72.0 symbology bug (entry["asset"] → entry["symbol"])
+    # 修复 databento 0.72.0 中的证券代码映射错误（entry["asset"] → entry["symbol"]）
     patch_databento_symbology()
 
     api_key = os.getenv("DATABENTO_API_KEY")
     if not api_key:
+        # 显示文字：错误：未设置环境变量 DATABENTO_API_KEY
         print("ERROR: DATABENTO_API_KEY environment variable not set")
         print("       Get API key at: https://databento.com")
         sys.exit(1)
@@ -134,6 +182,7 @@ def download_mbo_data(
             output_file = symbol_dir / f"{date}.parquet"
 
             if output_file.exists() and not force:
+                # 显示文字：跳过 `{symbol}`/`{date}`（文件已存在）
                 print(f"  Skipping {symbol}/{date} (exists)")
                 results["skipped"] += 1
                 continue
@@ -141,10 +190,10 @@ def download_mbo_data(
             try:
                 print(f"  Downloading {symbol}/{date}...", flush=True)
 
-                # Convert date format for API
+                # 将日期转换为 API 所需的格式
                 date_str = f"{date[:4]}-{date[4:6]}-{date[6:8]}"
 
-                # Request data
+                # 请求数据
                 data = client.timeseries.get_range(
                     dataset="XNAS.ITCH",
                     schema="mbo",
@@ -153,7 +202,7 @@ def download_mbo_data(
                     end=f"{date_str}T23:59:59",
                 )
 
-                # Save directly to parquet via databento
+                # 通过 databento 直接保存为 Parquet 文件
                 data.to_parquet(output_file)
 
                 import polars as pl
@@ -164,13 +213,16 @@ def download_mbo_data(
                     results["downloaded"] += 1
                     results["total_rows"] += n_records
                     results["files"].append(str(output_file))
+                    # 显示文字：已将 `{n_records:,}` 条记录保存到 `{output_file.name}`
                     print(f"    Saved {n_records:,} records to {output_file.name}")
                 else:
                     output_file.unlink(missing_ok=True)
+                    # 显示文字：`{symbol}`/`{date}` 无数据
                     print(f"    No data for {symbol}/{date}")
                     results["skipped"] += 1
 
             except Exception as e:
+                # 显示文字：错误：`{e}`
                 print(f"    ERROR: {e}")
                 results["failed"] += 1
                 results["errors"].append(f"{symbol}/{date}: {e}")
@@ -179,9 +231,13 @@ def download_mbo_data(
 
 
 def show_status(output_dir: Path) -> None:
+    # 中文说明
+    # 显示已有 MBO 数据的状态。
     """Show status of existing MBO data."""
     if not output_dir.exists():
+        # 显示文字：尚未下载 MBO 数据。
         print("No MBO data downloaded yet.")
+        # 显示文字：预期位置：`{output_dir}`
         print(f"Expected location: {output_dir}")
         return
 
@@ -192,6 +248,7 @@ def show_status(output_dir: Path) -> None:
         print("No MBO data downloaded yet.")
         return
 
+    # 显示文字：MBO 数据目录：`{output_dir}`
     print(f"MBO data directory: {output_dir}")
     print()
 
@@ -202,7 +259,7 @@ def show_status(output_dir: Path) -> None:
         if not files:
             continue
 
-        # Get total rows and date range
+        # 获取总行数和日期范围
         total_rows = 0
         dates = []
         for f in files:
@@ -217,6 +274,7 @@ def show_status(output_dir: Path) -> None:
             print(f"{symbol}:")
             print(f"  Files: {len(files)}")
             print(f"  Rows: {total_rows:,}")
+            # 显示文字：日期：`{min(dates)}` 至 `{max(dates)}`
             print(f"  Dates: {min(dates)} to {max(dates)}")
 
 
@@ -294,71 +352,76 @@ Cost:
 
     args = parser.parse_args()
 
-    # Load environment variables
+    # 加载环境变量
     load_dotenv()
 
-    # Resolve paths
+    # 解析路径
     data_dir = resolve_data_dir(args.data_path)
     output_dir = data_dir / "equities" / "market" / "microstructure" / "market_by_order"
 
-    # Handle --status
+    # 处理 --status 选项
     if args.status:
         print_section("MBO DATA STATUS")
         show_status(output_dir)
         return
 
-    # Determine dates
+    # 确定下载日期
     if args.dates:
         dates = args.dates
     elif args.start and args.end:
         dates = get_trading_dates(args.start, args.end)
     else:
-        # Default: last N trading days from a recent date
-        # Using November 2024 as default
+        # 默认取截至某个近期日期的最后 N 个交易日
+        # 默认使用 2024 年 11 月
         end = datetime(2024, 11, 15)
-        start = end - timedelta(days=args.days * 2)  # Account for weekends
+        start = end - timedelta(days=args.days * 2)  # 将周末计入回溯范围
         dates = get_trading_dates(start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d"))
-        dates = dates[-args.days :]  # Take last N days
+        dates = dates[-args.days :]  # 取最后 N 天
 
     symbols = args.symbols
 
     print_section("DATABENTO MBO DATA DOWNLOAD")
+    # 显示文字：数据目录：`{data_dir}`
     print(f"Data directory: {data_dir}")
     print(f"Output: {output_dir}")
     print(f"Symbols: {symbols}")
+    # 显示文字：日期：`{dates[0]}` 至 `{dates[-1]}`（`{len(dates)}` 天）
     print(f"Dates: {dates[0]} to {dates[-1]} ({len(dates)} days)")
     print()
 
-    # Cost estimate
+    # 费用估算
     estimate = estimate_cost(symbols, dates)
     estimated_cost = estimate["estimated_cost_usd"]
 
     print("Cost Estimate:")
     print(f"  Symbols: {estimate['num_symbols']}")
     print(f"  Days: {estimate['num_days']}")
+    # 显示文字：股票数 × 天数：`{estimate['total_symbol_days']}`
     print(f"  Total symbol-days: {estimate['total_symbol_days']}")
+    # 显示文字：预计费用：$`{estimated_cost:.2f}`
     print(f"  Estimated cost: ${estimated_cost:.2f}")
     print()
 
-    # If --estimate-only, show detailed notice and exit
+    # 若指定 --estimate-only，则显示详细提示并退出
     if args.estimate_only:
         databento_estimate_only_notice(estimated_cost)
         return
 
-    # Require explicit acknowledgment before paid download
+    # 付费下载前要求用户明确确认
     if not databento_acknowledge(estimated_cost, force=args.force):
         print("Download cancelled.")
         return
 
-    # Download
+    # 下载
     print_section("DOWNLOADING")
     results = download_mbo_data(symbols, dates, output_dir, force=args.force)
 
-    # Summary
+    # 下载结果汇总
     print_section("SUMMARY")
     print(f"Downloaded: {results['downloaded']}")
     print(f"Skipped: {results['skipped']}")
     print(f"Failed: {results['failed']}")
+    # 显示文字：总行数：`{results['total_rows']:,}`
     print(f"Total rows: {results['total_rows']:,}")
 
     if results["errors"]:
@@ -366,6 +429,7 @@ Cost:
         for error in results["errors"][:5]:
             print(f"  {error}")
 
+    # 显示文字：数据保存位置：`{output_dir}`
     print(f"\nData stored in: {output_dir}")
 
 

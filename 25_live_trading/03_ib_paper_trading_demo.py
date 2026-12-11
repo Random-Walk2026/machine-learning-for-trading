@@ -639,9 +639,7 @@ warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"nest_asy
 run_async(run_shadow_workflow())
 
 # %% [markdown]
-# 每次提交订单后都会打印影子投资组合，因此无需让资金承担风险，就能看到
-# 交易意图如何转化为实际持仓。生产环境中的缺陷最先在这条路径上显现，因为策略、
-# 券商适配器和风控机制都会在此处相互作用。
+# 两笔订单都提交后，程序会打印影子投资组合，让读者看到交易意图如何转化为虚拟持仓，整个过程无需动用真实资金。生产环境中的缺陷最先在这一过程中显现，因为策略、券商适配器和风控机制都在此时相互作用。
 
 # %% [markdown]
 # <a id="7-clean-shutdown"></a>

@@ -1,3 +1,5 @@
+# 中文说明
+# 用于生产级深度学习案例研究的全局预测辅助函数，基于 Darts 实现。
 """Darts-backed global forecasting helpers for production DL case studies."""
 
 from __future__ import annotations
@@ -58,6 +60,8 @@ def write_darts_checkpoint(
     architecture: str,
     metadata: dict[str, Any],
 ) -> Path:
+    # 中文说明
+    # 将 Darts 模型、Lightning 权重及其哈希摘要记录保存为不可变的检查点。
     """Persist an immutable Darts model, Lightning weights, and digest record."""
     path = Path(path)
     model_path, weights_path, sidecar_path = _darts_checkpoint_files(path)
@@ -104,6 +108,8 @@ def write_darts_checkpoint(
 
 
 def load_darts_checkpoint(path: Path, *, device: str = "cpu"):
+    # 中文说明
+    # 在已保存的模型文件和权重文件均通过哈希摘要校验后，加载 Darts 检查点。
     """Load a Darts checkpoint after both persisted files pass their digests."""
     model_path, weights_path, sidecar_path = _darts_checkpoint_files(Path(path))
     if not all(item.is_file() for item in (model_path, weights_path, sidecar_path)):
@@ -130,6 +136,11 @@ def load_darts_checkpoint(path: Path, *, device: str = "cpu"):
 
 
 def _darts_checkpoint_defect(path: Path, *, config_name: str, architecture: str) -> str | None:
+    # 中文说明
+    # 返回此 Darts 检查点无法用作已拟合状态的原因；若可用，则返回 None。
+    #
+    # 严格的检查点集合校验和下方的逐折报告都通过此函数判定单个检查点是否可用，
+    # 因此恢复运行时绝不会复用提升阶段会拒绝的折。
     """Why this one Darts checkpoint is not usable fitted state, or None when it is.
 
     The strict population check and the per-fold report below both decide a single
@@ -174,6 +185,8 @@ def validate_darts_checkpoint_population(
     checkpoints: list[int] | tuple[int, ...],
     architecture: str,
 ) -> tuple[Path, ...]:
+    # 中文说明
+    # 要求 Darts 已拟合状态的检查点集合与该次请求声明的集合完全一致。
     """Require the exact Darts fitted-state population declared by one request."""
     expected = tuple(
         darts_checkpoint_path(root, config_name, fold, checkpoint)
@@ -208,6 +221,12 @@ def complete_darts_checkpoint_folds(
     checkpoints: list[int] | tuple[int, ...],
     architecture: str,
 ) -> tuple[int, ...]:
+    # 中文说明
+    # 返回 `root` 下已具备全部声明的 Darts 检查点的已声明折。
+    #
+    # 此函数返回检查结果，因此即使目录树不完整，也会返回完整折的列表，而不会抛出异常。
+    # 只有某一折的所有已声明检查点都通过了与
+    # `validate_darts_checkpoint_population` 相同的检查（包括哈希摘要校验），该折才会列入结果。
     """Declared folds under `root` that already hold every declared Darts checkpoint.
 
     Reports rather than raises, so a partial tree is a fold list instead of an error.
@@ -228,6 +247,8 @@ def complete_darts_checkpoint_folds(
 
 
 def uses_darts_backend(configs: list[dict[str, Any]]) -> bool:
+    # 中文说明
+    # 当所有配置都使用 Darts 后端且所选架构均受支持时，返回 True。
     """Return True when all configs are Darts-backed supported architectures."""
     if not configs:
         return False
@@ -287,6 +308,17 @@ def _flush_darts_fold_preds(
     epoch: int,
     frame: pl.DataFrame,
 ) -> Path | None:
+    # 中文说明
+    # 将单个检查点的预测结果写入独立的分片文件，并返回该文件的路径。
+    #
+    # 以前，每当一折到达新的检查点，都会汇总该折迄今所有检查点的预测结果，重写该折的文件。
+    # 因此，工作量和写入字节数都随检查点数量呈平方增长。
+    # 到达该折的最后一个检查点时，还要拼接整折的预测结果，再次写入
+    # 那个每到一个检查点就已写过一次的文件。
+    #
+    # 返回路径是因为调用方会从分片文件读取预测结果，用于评分和汇总。
+    # 如果还保留数据框，就意味着在整个运行期间，内存中始终存有每种配置、每一折、每个检查点的
+    # 一份预测结果副本，而这些数据已经写入磁盘。
     """Write one checkpoint's predictions to its own shard and return its path.
 
     This used to take every checkpoint the fold had reached and rewrite one file per fold
@@ -306,6 +338,12 @@ def _flush_darts_fold_preds(
 
 
 def _darts_slice_frame(slices: Sequence[Path | pl.DataFrame]) -> pl.DataFrame:
+    # 中文说明
+    # 按给定顺序将一次运行的检查点切片合并为一个数据框。
+    #
+    # 每个切片都是保存相应检查点预测结果的分片文件。如果运行时没有可供写入的保存目录，
+    # 切片就是数据框本身。从磁盘读回分片后，评分循环每次只需在内存中保留一个检查点的预测结果，
+    # 无需同时保留本次运行所有检查点的预测结果。
     """One frame from a run's checkpoint slices, in the order given.
 
     A slice is the shard the checkpoint was written to, or the frame itself on a run with
@@ -385,6 +423,7 @@ class _DartsEpochProgressCallback(pl_lightning.callbacks.Callback):
 
         loss_str = f"{train_loss:.6f}" if train_loss is not None else "n/a"
         eta_min = eta_s / 60 if eta_s is not None else float("nan")
+        # 显示文字：训练轮次 `{epoch:3d}`/`{self.n_epochs}`: train_loss=`{loss_str}` 已用时间=`{elapsed_s / 60:.1f}`m 预计剩余时间=`{eta_min:.1f}`m
         print(
             f"      epoch {epoch:3d}/{self.n_epochs}: "
             f"train_loss={loss_str} "
@@ -394,19 +433,19 @@ class _DartsEpochProgressCallback(pl_lightning.callbacks.Callback):
         )
 
 
-# Lightning announces itself on every trainer it builds - the accelerator, the TPU count, the
-# visible CUDA devices, a logging-service advertisement, and the reason `fit` stopped. One fit is
-# five lines. A checkpointed Darts run builds one trainer per checkpoint increment, so eight folds
-# at a hundred epochs in five-epoch steps is a hundred and sixty of them, and they land in the
-# executed notebook as thousands of output entries around the results.
+# Lightning 每创建一个训练器，都会报告所用的加速器、TPU 数量和
+# 可见的 CUDA 设备，显示一条日志服务广告，并说明 `fit` 停止的原因。每次拟合
+# 就有五行输出。启用检查点的 Darts 运行每推进一个检查点就会创建一个训练器，因此，八折各训练
+# 一百轮、每五轮设一个检查点，就会创建一百六十个训练器。它们在运行后的笔记本中
+# 产生数千条输出，散落在结果前后。
 #
-# Measured before this was silenced: `case_studies/etfs/10_dl_tsmixer.ipynb` committed at 11.9 MB
-# and 441,860 lines, with 62,901 output entries in a single cell - a notebook that neither GitHub
-# nor JupyterLab will open, so the chapter had no readable artifact at all.
+# 在屏蔽这些消息之前，实测提交的 `case_studies/etfs/10_dl_tsmixer.ipynb` 大小为 11.9 MB，
+# 共 441,860 行，单个单元格就有 62,901 条输出。GitHub 和 JupyterLab 都无法打开这个笔记本，
+# 因此本章当时连一份可供阅读的运行结果都没有。
 #
-# These are `rank_zero_info` records rather than progress-bar or logger output, which is why
-# `enable_progress_bar` and `logger` below do not cover them. Raising the level is the whole fix:
-# nothing here is a warning, and a real Lightning warning still comes through.
+# 这些消息来自 `rank_zero_info` 记录，并非进度条或日志记录器的输出，因此下方的
+# `enable_progress_bar` 和 `logger` 设置都无法屏蔽它们。只需调高日志级别即可解决问题：
+# 这些消息都不属于警告，Lightning 真正的警告仍会显示。
 _LIGHTNING_ANNOUNCEMENT_LOGGERS = (
     "pytorch_lightning",
     "pytorch_lightning.utilities.rank_zero",
@@ -417,6 +456,8 @@ _LIGHTNING_ANNOUNCEMENT_LOGGERS = (
 
 
 def silence_lightning_announcements() -> None:
+    # 中文说明
+    # 屏蔽 Lightning 为每个训练器打印的提示信息，使其不出现在运行后的笔记本中。
     """Keep Lightning's per-trainer banners out of the executed notebook."""
     for name in _LIGHTNING_ANNOUNCEMENT_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
@@ -480,6 +521,8 @@ def darts_training_identity(
     max_train_sequences: int,
     train_sequence_stride: int = 0,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 返回定义一次 Darts 训练运行的运行时参数。
     """Return the runtime parameters that define a Darts training run."""
     input_chunk_length, output_chunk_length = _resolve_chunk_lengths(
         cfg, _parse_label_horizon(label_col)
@@ -502,13 +545,15 @@ def darts_training_identity(
         "lookback": cfg.get("params", {}).get("lookback", input_chunk_length),
         "max_train_sequences": max_train_sequences,
         "output_chunk_length": output_chunk_length,
-        # Written only when declared, because `computation` is hashed whole and no
-        # registered Darts run strides its windows.
+        # 仅在显式声明步长时才写入该字段，因为哈希值按整个 `computation` 计算，
+        # 而已注册的 Darts 运行均未为窗口设置采样步长。
         **({"train_sequence_stride": train_sequence_stride} if train_sequence_stride else {}),
     }
 
 
 def darts_base_target_identity(case_study: str) -> dict[str, str]:
+    # 中文说明
+    # 计算原始行情数据文件的哈希值，Darts 从该文件推导单期目标值。
     """Hash the raw market file from which Darts derives its one-period target."""
     from utils import ML4T_DATA_PATH
 
@@ -536,6 +581,8 @@ def darts_base_target_identity(case_study: str) -> dict[str, str]:
 def select_full_coverage_checkpoint(
     curve: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], float | None, list[int]]:
+    # 中文说明
+    # 仅在覆盖天数最多的检查点中，选择日度 IC 均值最高的检查点。
     """Select maximum daily IC only among maximum-coverage checkpoints."""
     if not curve:
         raise ValueError("Cannot select a checkpoint from an empty curve")
@@ -581,11 +628,11 @@ def _build_darts_model(
         params.setdefault("use_static_covariates", False)
     params["n_epochs"] = cfg.get("n_epochs", 100)
     params["batch_size"] = cfg.get("batch_size", 2048)
-    # The caller derived this from the fold's number (`folds.fold_seed`), so unlike the
-    # other five sites the fold index reaches a declared model hyperparameter rather than
-    # only the process-global RNG. It still reaches no stored spec: `params` is built at
-    # fit time and passed straight to the constructor, and this family records no
-    # effective params, so a renumbered run looks correct everywhere it is written down.
+    # 调用方通过 `folds.fold_seed` 从折编号推导出这个种子，因此与其他五处不同，
+    # 这里的折编号不仅影响进程全局随机数生成器，还影响模型显式声明的
+    # 一个超参数。不过，保存的规格中仍找不到这个种子：`params` 在拟合时才构建，
+    # 并直接传入构造函数，而这一系列模型不记录实际生效的参数，
+    # 所以即使重新编排了折编号，各处的运行记录看起来仍然正确。
     params["random_state"] = split_seed
     params["save_checkpoints"] = False
     params["force_reset"] = True
@@ -608,6 +655,16 @@ def _resolve_sampling(
     max_train_sequences: int,
     train_sequence_stride: int = 0,
 ) -> tuple[int, int | None]:
+    # 中文说明
+    # 返回本折抽取训练窗口时使用的 ``(stride, max_samples_per_ts)``。
+    #
+    # 若声明了 ``train_sequence_stride``，就直接将其用作步长，不据此推算窗口数量。
+    # 它指定的是相邻窗口的间距，因此窗口数量取决于该折实际能容纳多少个窗口，
+    # 长度不同的折会有不同的窗口数量。如果先推算窗口数量，
+    # 再由数量反推步长，各折就会因取整而得到不同的间距。
+    #
+    # 另一种方式是声明 ``max_train_sequences``。它先指定窗口数量，再据此确定间距；
+    # 需要重叠窗口的案例研究采用这种声明方式。
     """Return the ``(stride, max_samples_per_ts)`` this fold draws its training windows on.
 
     A declared ``train_sequence_stride`` is the stride, and no count is derived from it: the
@@ -826,6 +883,8 @@ def darts_validation_keys(
     temporal_keys: list[str] | None = None,
     temporal_feature_names: list[str] | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 准确返回所有符合 Darts 预测条件且标签值有限的验证样本的键。
     """Return exact finite validation keys eligible for Darts forecasting."""
     input_chunk_length, output_chunk_length = _resolve_chunk_lengths(
         config, _parse_label_horizon(label_col)
@@ -1005,6 +1064,8 @@ def _overlay_fold_temporal_features(
     temporal_keys: list[str] | None,
     temporal_feature_names: list[str] | None,
 ) -> pd.DataFrame:
+    # 中文说明
+    # 返回所请求折的数据，其中的时序特征已用该折的训练数据拟合。
     """Return the requested fold with its training-fitted temporal features."""
     if temporal_by_fold is None or not temporal_keys or not temporal_feature_names:
         return dataset_pd
@@ -1024,6 +1085,14 @@ def _overlay_fold_temporal_features(
 
 
 def darts_forecast_reduction(params: dict[str, Any]) -> str:
+    # 中文说明
+    # 对该配置的预测结果评分时使用的聚合方式。
+    #
+    # ``lagged_label`` 目标本身就是整个预测期的收益率，因此只取
+    # 最后一步的预测值。其余目标都是单期收益率，需要沿预测路径计算复合收益率。
+    # 拟合时和从已拟合状态重建预测时，都在此处确定聚合方式。此前两者分别确定聚合方式，
+    # 导致重建时在没有任何提示的情况下使用 ``expm1(path.sum())`` 评分，而拟合时
+    # 发布的却是 ``expm1(path[-1])``。
     """The reduction a config's forecasts are scored with.
 
     A ``lagged_label`` target is already the whole horizon's return, so its forecast is read at
@@ -1043,8 +1112,8 @@ def _predict_fold(
     entity_col: str,
     output_chunk_length: int,
     *,
-    # No default: the fit and the fitted-state reconstruction have to agree on this, and they
-    # drifted precisely because one of them could leave it out and take whatever the default was.
+    # 不设默认值：拟合和从已拟合状态重建预测时必须使用相同的聚合方式。此前两者出现偏差，
+    # 正是因为其中一方可以省略这个参数，直接采用默认值。
     forecast_reduction: str,
 ) -> pl.DataFrame:
     frames: list[pl.DataFrame] = []
@@ -1134,6 +1203,8 @@ def run_darts_cv(
     strict: bool = False,
     already_fitted_folds: Sequence[int] | None = None,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 运行基于 Darts 的全局预测模型，并生成标准的深度学习输出文件。
     """Run Darts-backed global forecasting models and emit standard DL artifacts."""
     if case_study is None:
         raise ValueError(
@@ -1146,12 +1217,12 @@ def run_darts_cv(
     from case_studies.utils.deep_learning import _register_dl_config, sequence_identity_params
 
     def _config_identity_params(cfg: dict[str, Any]) -> dict[str, Any] | None:
-        # The same function `run_dl_cv` computes its lookup hash with. These two used to
-        # be separate transcriptions of one rule, which held only while the rule did not
-        # change: `run_dl_cv` decides whether a Darts config is already complete, and
-        # `run_darts_cv` decides what it registers under. Any field in one and not the
-        # other means the lookup can never find the registration, so every invocation
-        # refits from scratch and writes to a hash nobody queries.
+        # 这里使用的函数与 `run_dl_cv` 计算查找用哈希值时使用的函数相同。此前两处
+        # 各自实现了同一条规则，只有规则不变时才能保持一致。
+        # `run_dl_cv` 判断某个 Darts 配置是否已经运行完毕，
+        # `run_darts_cv` 则决定以哪个哈希值注册。只要其中一处比另一处多用一个字段，
+        # 查找时就永远找不到注册记录，于是每次调用都会从头拟合，
+        # 并将结果写到一个从未用于查询的哈希值名下。
         return sequence_identity_params(
             cfg,
             identity_params=identity_params,
@@ -1176,9 +1247,9 @@ def run_darts_cv(
     config_results: list[dict[str, Any]] = []
     learning_rows: list[dict[str, Any]] = []
     training_log: list[dict[str, Any]] = []
-    # One entry per checkpoint of per fold of per config, and each is a path whenever
-    # there is a save directory to write shards to. `save_dir is None` is the in-memory
-    # run, which cannot register and has nowhere to put them.
+    # 每种配置的每一折都有多个检查点，每个检查点对应一个条目；只要有可供写入分片的
+    # 保存目录，条目就是文件路径。`save_dir is None` 表示在内存中运行，
+    # 这种运行无法注册，也没有目录可存放分片。
     run_slices: list[Path | pl.DataFrame] = []
     incr_dir = save_dir / "_incremental" if save_dir is not None else None
     log_dir = save_dir / "_incremental_logs" if save_dir is not None else None
@@ -1217,6 +1288,7 @@ def run_darts_cv(
         cfg_slices: dict[int, dict[int, Path | pl.DataFrame]] = {}
         expected_fold_ids: list[int] = []
 
+        # 显示文字：Darts 交叉验证: `{config_name}` (`{params['architecture']}`) `{len(splits)}` 折 × `{n_epochs}` 轮 | 输入长度=`{input_chunk_length}` 输出长度=`{output_chunk_length}`
         print(
             f"Darts CV: {config_name} ({params['architecture']}) "
             f"{len(splits)} folds × {n_epochs} epochs | "
@@ -1224,10 +1296,10 @@ def run_darts_cv(
         )
 
         for split in splits:
-            # The fold's number is an input to the fit, not a label on it. This site
-            # goes one step further than the other five: the value is also assigned to
-            # `params["random_state"]` in `_build_darts_model`, so the fold number lands
-            # in the model's own declared hyperparameters. See `folds.fold_seed`.
+            # 折编号参与拟合，并非仅用于标记拟合结果。与其他五处相比，
+            # 这里还多了一步：`_build_darts_model` 还会将推导出的种子赋给
+            # `params["random_state"]`，因此折编号也会影响
+            # 模型自身声明的超参数。参见 `folds.fold_seed`。
             split_seed = fold_seed(cfg_seed, split["fold"])
             seed_everything(split_seed)
             fold_dataset = (
@@ -1260,6 +1332,7 @@ def run_darts_cv(
                         f"Darts fold {split['fold']} has no trainable or predictable series "
                         "after gap filtering"
                     )
+                # 显示文字：第 `{split['fold']}` 折: 已跳过 (无缺口的序列不足)
                 print(f"  Fold {split['fold']}: skipped (insufficient gap-free series)")
                 continue
             expected_fold_ids.append(int(split["fold"]))
@@ -1292,6 +1365,7 @@ def run_darts_cv(
                     msg += f", max_samples_per_ts={max_samples_per_ts}"
                 print(msg)
             else:
+                # 显示文字：第 `{split['fold']}` 折: `{len(training_states)}` 条训练序列，`{len(prediction_states)}` 条验证序列
                 print(
                     f"  Fold {split['fold']}: {len(training_states)} training series, "
                     f"{len(prediction_states)} validation series"
@@ -1372,6 +1446,7 @@ def run_darts_cv(
                             f"Darts fold {split['fold']} checkpoint {epochs_trained} "
                             "produced no validation predictions"
                         )
+                    # 显示文字：检查点 `{epochs_trained:3d}`/`{n_epochs}`: 无验证集预测结果 (已用 `{elapsed:.1f}`s)
                     print(
                         f"        checkpoint {epochs_trained:3d}/{n_epochs}: "
                         f"no validation predictions ({elapsed:.1f}s elapsed)",
@@ -1414,6 +1489,7 @@ def run_darts_cv(
                         break
                 if log_dir is not None:
                     _flush_darts_fold_training_log(log_dir, config_name, split["fold"], epoch_rows)
+                # 显示文字：检查点 `{epochs_trained:3d}`/`{n_epochs}`: 本折 IC=`{ic:+.4f}` (已用 `{elapsed:.1f}`s)
                 print(
                     f"        checkpoint {epochs_trained:3d}/{n_epochs}: "
                     f"fold IC={ic:+.4f} ({elapsed:.1f}s elapsed)",
@@ -1433,6 +1509,7 @@ def run_darts_cv(
                 if log_dir is not None:
                     _flush_darts_fold_training_log(log_dir, config_name, split["fold"], epoch_rows)
                 training_log.extend(epoch_rows)
+                # 显示文字：未生成验证集预测结果 (`{elapsed:.1f}`s)
                 print(f"    no validation predictions generated ({elapsed:.1f}s)")
                 continue
 
@@ -1453,13 +1530,14 @@ def run_darts_cv(
             if log_dir is not None:
                 _flush_darts_fold_training_log(log_dir, config_name, split["fold"], epoch_rows)
             training_log.extend(epoch_rows)
+            # 显示文字：本折最佳训练轮次=`{fold_best_epoch}`, IC=`{fold_best_ic:+.4f}` (`{elapsed:.1f}`s)
             print(f"    fold best epoch={fold_best_epoch}, IC={fold_best_ic:+.4f} ({elapsed:.1f}s)")
 
         epoch_scores: list[tuple[int, float, float, int]] = []
         if cfg_slices:
-            # A fold that reached no checkpoint with predictions is not part of the
-            # population a checkpoint has to cover, which is why this narrows the list the
-            # fold loop appended to rather than using it.
+            # 如果某一折在所有检查点都没有生成预测结果，就不应将该折计入
+            # 检查点必须覆盖的折集合。因此，这里要筛选逐折循环中累积的列表，
+            # 而不能直接使用整个列表。
             expected_fold_ids = sorted(
                 {fold for by_fold in cfg_slices.values() for fold in by_fold}
             )
@@ -1535,6 +1613,7 @@ def run_darts_cv(
                 "started_at": started_at,
             }
         )
+        # 显示文字：`{config_name}`: 训练轮次=`{best_epoch}`, IC=`{best_ic:+.4f}` (标准差=`{best_ic_std:.4f}`, `{elapsed_total:.1f}`s)
         print(
             f"  {config_name}: epoch={best_epoch}, IC={best_ic:+.4f} "
             f"(std={best_ic_std:.4f}, {elapsed_total:.1f}s)"
@@ -1542,11 +1621,11 @@ def run_darts_cv(
         if checkpoint_root is not None:
             from case_studies.utils.deep_model_state import declared_epoch_checkpoints
 
-            # The tree holds the folds this run adopted as well as the ones it fitted, and
-            # `expected_fold_ids` is only the second set - it drives the per-checkpoint
-            # coverage comparison above, where a fold with no predictions from this run
-            # has no business being expected. Unioning the two there would skip every
-            # checkpoint and leave `assemble_cv_result` with no metrics at all.
+            # 目录树既包含本次运行复用的折，也包含本次运行拟合的折，而
+            # `expected_fold_ids` 只包含后者。上面用它逐个检查点比较覆盖范围，
+            # 本次运行未生成预测结果的折本就不应计入预期覆盖范围。
+            # 如果在比较时取两个集合的并集，就会跳过所有检查点，
+            # 导致 `assemble_cv_result` 拿不到任何指标。
             validate_darts_checkpoint_population(
                 checkpoint_root,
                 config_name=config_name,
@@ -1630,6 +1709,7 @@ def run_darts_cv(
                     predictions=epoch_slice,
                     metrics={"ic_mean": epoch_ics.get(epoch, float("nan"))},
                 )
+            # 显示文字：已注册 `{cfg_name}` (共 `{len(epochs)}` 个按训练轮次划分的切片)
             print(f"    registered {cfg_name} ({len(epochs)} per-epoch slices)")
 
     return result

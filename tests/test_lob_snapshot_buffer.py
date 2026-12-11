@@ -1,3 +1,13 @@
+# 中文说明
+# 限价订单簿（LOB）的快照缓冲区大小必须根据快照间隔确定。
+#
+# ``_numba_reconstruct_lob`` 以 nopython 模式运行，该模式不检查边界，因此当
+# 缓冲区容纳不下所有快照时，程序会越界写入堆内存，而不会抛出异常。
+# 缓冲区大小原先为 ``n_messages // 100 + 10000``，与快照间隔无关。
+# 缩短 ``SNAPSHOT_FREQ`` 指定的间隔，会增加快照数量，却不会扩大缓冲区。
+# 该参数由 ``02_itch_lob_reconstruction`` 声明。
+# 下面的用例会生成 20,000 个快照，而按旧公式只能容纳 10,400 个。修复前，
+# 解释器会报出 ``free(): invalid pointer`` 并异常终止。
 """The LOB snapshot buffer must be sized from the snapshot interval.
 
 ``_numba_reconstruct_lob`` runs in nopython mode, which does no bounds checking, so a
@@ -18,9 +28,9 @@ import numpy as np
 import polars as pl
 import pytest
 
-# Loaded by path rather than imported by name: chapter directories are number-prefixed
-# and are only on sys.path inside a notebook run, so `import limit_orderbook` resolves
-# for the notebooks beside it and for nothing under tests/.
+# 按路径加载而不按名称导入，因为各章的目录名以数字开头，
+# 且只有在运行笔记本时才会加入 sys.path。因此，`import limit_orderbook` 只在
+# 与模块同目录的笔记本中能解析，在 tests/ 下的任何测试中都无法解析。
 _MODULE_PATH = (
     Path(__file__).resolve().parent.parent / "03_market_microstructure" / "limit_orderbook.py"
 )
@@ -34,6 +44,12 @@ SPAN_SECONDS = 3_600
 
 
 def _adds() -> pl.DataFrame:
+    # 中文说明
+    # 一小时内每 90 ms 新增一笔订单，在两个价位上交替挂买单和卖单。
+    #
+    # 只用两个价位而非 40,000 个，使内核对每条消息扫描最优报价的复杂度保持为 O(1)。
+    # 订单始终不会被移除，因此订单簿的买卖两侧一直都有挂单，
+    # 每到一个间隔边界都会生成快照。
     """One add per 90 ms for an hour, alternating sides over two price levels.
 
     Two levels rather than 40,000 keeps the kernel's best-price scan O(1) per message;
@@ -73,6 +89,8 @@ def test_snapshot_count_follows_the_interval(freq: str, expected: int) -> None:
 
 
 def test_a_short_interval_exceeds_the_old_message_count_buffer() -> None:
+    # 中文说明
+    # 这里复现的回归问题是：快照数量超过了 ``n // 100 + 10000`` 能容纳的数量。
     """The regression itself: more snapshots than ``n // 100 + 10000`` would have held."""
     lob = _reconstruct("100ms")
     assert len(lob) > N_MESSAGES // 100 + 10_000
@@ -84,6 +102,8 @@ def test_snapshots_are_ordered_and_at_least_one_interval_apart() -> None:
 
 
 def test_an_unrecognised_frequency_is_refused() -> None:
+    # 中文说明
+    # 频率映射中没有 Polars 风格的 '1m'，若改用每秒一次的快照，时间轴标注就会失实。
     """A polars-style '1m' is not in the map, and one-second snapshots mislabel the axis."""
     with pytest.raises(ValueError, match="1m"):
         _reconstruct("1m")

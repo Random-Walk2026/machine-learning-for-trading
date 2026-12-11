@@ -112,7 +112,7 @@ print(f"Case study: {CASE_STUDY}; mode: registry read-only")
 # **晋级的配置来自当前生效的候选总体。** 每个总体均不可变，重新拟合会发布替代旧版本的快照；新旧两份仍可读取。读取路径没有过滤已被替换的总体：`case_studies/utils/registry/queries.py` 里连 `supersed` 都没有出现过。若不筛选，已停用的代次会与自己的新版本争夺同一个名额，在下面的流程中看似有许多策略，实则独立策略更少。这里把集合直接传入查询，因为它同时界定排序所依据的完整覆盖门槛，事后过滤查询输出无法达到同样效果。
 
 # %%
-# `Study.at` 是只读形式，只需传入一个根目录，无须激活。这些笔记本只读候选总体，各自的回测另循自己的路径写入登记表。其他入口最终都会调用 `activate()`，改写整个进程的 `ML4T_OUTPUT_DIR`。对标准层级使用 `open_study` 会转到 `Study.regenerate`，除非 `features`、`labels` 和 `run_log` 均为符号链接，否则该操作会拒绝执行。维护者工作树符合这个条件，干净克隆和 CI 环境均不符合。`CASE_DIR` 已是本笔记本解析出的目录，包括预览环境在内，直接查询它就能读取与本笔记本其他部分一致的登记表。
+# `Study.at` 是只读入口，只需一个根目录，无须激活。这些笔记本通过该入口只读取候选总体，各自的回测另有访问登记库的路径。其他入口最终都会调用 `activate()`，改写整个进程的 `ML4T_OUTPUT_DIR`。在标准层级调用 `open_study` 会转到 `Study.regenerate`，后者要求 `features`、`labels` 和 `run_log` 均为符号链接才会执行。维护者的工作树符合这个条件，干净克隆和 CI 运行均不符合。即使在预览环境中，`CASE_DIR` 也已经是本笔记本解析出的目录，因此用它直接查询，得到的就是本笔记本其余部分所读登记库中的信息。
 _study = Study.at(CASE_DIR, case_study=CASE_STUDY, entry_point="20_strategy_analysis")
 _members, _population_notes = prediction_members_in_force(_study)
 for _note in _population_notes:
@@ -410,7 +410,7 @@ with sqlite3.connect(REGISTRY_DB) as db:
         connection=db,
         execute_options={"parameters": risk_hashes},
     )
-# 读取结果为空时，连接键的类型也是 null，可能在下方行数检查报告实际缺项之前，连接就已抛出 SchemaError。
+# 读取结果为空时，返回的连接键为 null 类型，因此连接会抛出 SchemaError，下方的行数检查也就来不及报告实际缺少哪些记录。
 risk_metrics = risk_metrics.with_columns(pl.col("backtest_hash").cast(pl.String))
 risk_surface = pl.DataFrame(risk_plans).join(risk_metrics, on="backtest_hash", how="inner")
 # 这项检查只按原定方向执行：计划外的配置一律不能进入比较。反向要求每个已声明控制都有登记行，只有完整扫描才可能满足。`16_risk_management` 仅登记实际运行的控制，缩减运行的清单较短。因此声明的数量取决于配置，登记的数量取决于本次运行；本笔记本报告的是实际运行。
@@ -997,11 +997,11 @@ print(f"Holdout rows are matched to the selected configuration by {HOLDOUT_MATCH
 
 def is_this_carriers_holdout(row) -> bool:
     # 中文说明
-    # 取所选配置本身在留出期重新拟合、且对应选中检查点的结果。
+    # 取所选配置本身为留出评估重新拟合后，在所选检查点得到的结果。
     #
-    # 若可推导训练身份，哈希已经完成大部分检验：只要日期、种子、运行层级或所用特征产物不同（例如使用已退役的产物），就会得到不同哈希，无法匹配。若不可推导，就直接检查三个性质：估计器相同、目标相同且采用留出划分。这种方法较弱，因为无法锁定确切时间区间。
+    # 若能推导出训练标识，大部分匹配工作就由该标识完成。拟合所用的日期、随机种子或运行层级不同，或者使用了已停用的特征产物，都会产生不同的哈希值，因而无法匹配。若无法推导出训练标识，就直接核查三项：估计器是否相同、目标是否相同，以及是否采用留出划分。这种检查较弱，因为它无法锁定确切的时间区间。
     #
-    # 无论采用哪条路径，都必须使用筛选过程选中的检查点，并且回测规格必须描述同一组合，包括仅比较策略块时会漏掉的成本、成交时点与止损行为。
+    # 无论采用哪种检查，都必须使用筛选时选中的检查点，回测规格也必须描述同一投资组合。成本、成交时点和止损行为都须一致，仅比较策略块会允许这些设置发生变化。
     """The selected configuration itself, refitted for the holdout, at the selected checkpoint.
 
     The training identity does most of the work when it can be derived: a fit over different

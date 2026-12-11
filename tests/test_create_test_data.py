@@ -397,16 +397,11 @@ def test_13f_builder_rejects_a_source_missing_a_derived_feature(tmp_path: Path) 
 
 def _write_13f_source(holdings_dir: Path, drop_cik: str | None = None) -> pl.DataFrame:
     # 中文说明
-    # 写入一套由三个文件组成、彼此一致的 13F 源数据，并返回持仓数据。
+    # 写入一套由三个文件组成、内容相互一致的 13F 源数据，并返回持仓数据。
     #
-    # 生成程序要求的每家机构都申报了三个发行人在 2023 年之后两个季度的持仓：
-    # 用其中一个季度构建图，以前一个季度为基准衡量持股变化。
-    # 派生文件由生成程序本身生成，
-    # 因此源数据在构造时就保持一致。测试有意改动这套数据时，
-    # 检验的就是检查逻辑本身，而非测试数据。
+    # 生成程序要求纳入的每家机构都申报了 2023 年之后两个季度的持仓，列明该机构在每个季度持有的三家发行人的证券。用后一季度的持仓构建图，以前一季度的持仓为基准衡量持股变化。两个派生文件均由生成程序根据持仓数据生成，因此三个文件的内容天然一致。测试有意改动这套数据时，检验的是检查逻辑本身，而非测试数据是否正确。
     #
-    # ``drop_cik`` 会从全部三个文件中略去同一家机构。如果只依据持仓数据中
-    # 已有的 CIK 重建，就无法发现这种缺失。
+    # ``drop_cik`` 会从三个文件中同时略去同一家机构。如果重建时只依据持仓数据中已有的 CIK，就无法发现这家机构缺失。
     """Write a consistent three-artifact 13F source and return the holdings.
 
     Every institution the producer requests, filing two post-2023 quarters for

@@ -1,3 +1,5 @@
+# 中文说明
+# 供潜在因子模型运行程序共用的辅助函数。
 """Shared helpers for latent factor runners."""
 
 from __future__ import annotations
@@ -19,16 +21,14 @@ def resolve_checkpoint_epochs(
     checkpoint_epochs: Sequence[int] | None = None,
     include_final: bool = True,
 ) -> list[int]:
+    # 中文说明
+    # 确定一次训练所用的检查点网格。
     """Resolve the checkpoint grid for a training run."""
     if max_epoch < 1:
         raise ValueError(f"max_epoch must be positive; got {max_epoch}")
 
     if checkpoint_epochs is not None:
-        # Refuse an out-of-range entry rather than dropping it. Silently filtering is
-        # how a schedule written in global epochs (unconditional offset plus conditional
-        # epoch) survived being consumed as conditional-relative: the one entry that
-        # exposed the mismatch was removed here, so the canonical path's ValueError from
-        # the model config was the only detector, and the preview path never saw one.
+        # 遇到越界项就报错。过去，程序会悄然剔除越界项，把按全局训练轮次编写的计划（无条件阶段的偏移量加上条件阶段的轮次）误当成相对于条件阶段的轮次，也能继续运行。唯一暴露这种错配的条目恰好在这里被滤掉，结果只有标准执行路径上的模型配置会抛出 ValueError，预览路径始终发现不了问题。
         requested = [int(epoch) for epoch in checkpoint_epochs]
         out_of_range = [epoch for epoch in requested if not 1 <= epoch <= max_epoch]
         if out_of_range:
@@ -56,6 +56,8 @@ def summarize_predictions(
     *,
     task_type: TaskType,
 ) -> dict[str, float | int | None]:
+    # 中文说明
+    # 用适合当前任务的指标汇总验证集预测结果。
     """Summarize validation predictions with task-appropriate metrics."""
     valid = np.isfinite(y_true) & np.isfinite(y_score)
     if not valid.any():
@@ -89,6 +91,8 @@ def mean_cross_sectional_spearman(
     y_true: np.ndarray,
     y_score: np.ndarray,
 ) -> float | None:
+    # 中文说明
+    # 对各日期的横截面 Spearman 信息系数（IC）取平均。
     """Average cross-sectional Spearman IC across dates."""
     if y_true.shape != y_score.shape:
         raise ValueError("y_true and y_score must have the same shape")
@@ -131,6 +135,8 @@ def mean_cross_sectional_spearman(
 
 
 def average_ranks(values: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 计算平均秩，用稳定的方法处理并列值。
     """Average ranks with stable tie handling."""
     values = np.asarray(values, dtype=np.float64)
     order = np.argsort(values, kind="mergesort")

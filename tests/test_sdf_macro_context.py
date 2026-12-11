@@ -1,3 +1,5 @@
+# 中文说明
+# SDF 使用各时点当时可得的宏观数据作为条件变量的约定。
 """Contracts for point-in-time SDF macro conditioning."""
 
 from __future__ import annotations

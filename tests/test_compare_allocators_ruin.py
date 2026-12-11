@@ -19,7 +19,7 @@ import sqlite3
 
 from case_studies.utils.backtest_explorer import BacktestExplorer
 
-# (prediction_hash, 资产配置方法, 夏普比率, max_drawdown, 破产标记)
+# (prediction_hash, allocator（资产配置方法）, sharpe（夏普比率）, max_drawdown, ruin（破产标记）)
 ROWS = [
     ("mvo_a", "mean_variance", 1.0, -0.20, 0.0),
     ("mvo_b", "mean_variance", 0.5, -0.30, 0.0),

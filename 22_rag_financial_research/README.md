@@ -36,9 +36,9 @@
 
 ### 22.3 智能文档摄取
 
-RAG 质量从检索前就已开始决定，取决于如何解析、切分和标注申报材料等文档。固定长度切块可能割裂表格、表头和时间语境，也破坏引用的可追溯性。金融语料因而需要感知结构的解析、多模态内容处理及详实的元数据。语义单元一旦切错，丢失的信息很难靠后续嵌入或提示词找回。
+RAG 的质量在检索前就已受到文档摄取方式的影响，取决于如何解析、切分和标注申报文件及相关文档。固定大小的切块会割裂表格、标题和时间语境，并破坏引用的可追溯性。因此，处理金融语料必须采用结构感知解析、处理多模态内容并保留丰富的元数据。摄取不当会在不易察觉的情况下影响所有下游环节。一旦语义单元切分有误，嵌入和提示都无法恢复已经丢失的信息。
 
-- [`01_sec_filing_pipeline`](01_sec_filing_pipeline.ipynb) — - 比较两种将 SEC 申报文件接入下游 RAG 系统的实用方法。 - 补充按历史时点筛选及追溯引用所需的元数据。
+- [`01_sec_filing_pipeline`](01_sec_filing_pipeline.ipynb) — - 比较两种为下游 RAG 系统摄取 SEC 申报文件的实用方法。 - 添加按历史时点筛选和追溯引用所需的元数据。
 
 <a id="224-domain-specific-embeddings"></a>
 
@@ -77,11 +77,11 @@ RAG 质量从检索前就已开始决定，取决于如何解析、切分和标�
 
 ### 22.8 应用与技术路线选择
 
-通过 10-K 年报尽调助手和 ESG 分析对照，将整个架构落实到金融任务。在需要反复产生同类标签时适合微调；围绕持续变化的文档进行有证据支撑的推理时适合 RAG。这样便能把技术选择联系到组织真正要建立的 AI 工作流程。
+本节结合具体的金融应用说明这套架构，重点介绍 10-K 年报尽调助手，并比较两种 ESG 分析方法。本节也最清楚地界定了微调与 RAG 各自适用的任务。微调适合需要反复输出标签的任务，RAG 适合从不断更新的文档中检索证据并据此推理。这一区分将技术设计上的取舍与组织层面的决策联系起来，帮助团队明确自己究竟要构建怎样的 AI 工作流程。
 
-- [`05_10k_rag_assistant`](05_10k_rag_assistant.ipynb) — 演示用于分析 SEC 10-K 年报的生产级检索增强生成（RAG）系统。示例使用 data、documents、parquet_documents 数据。
-- [`06_esg_rag_vs_finetune`](06_esg_rag_vs_finetune.ipynb) — 用 finbert_pipeline 数据比较两种环境、社会与治理（ESG）分析方法。
-- [`07_institutional_holdings_graph`](07_institutional_holdings_graph.ipynb) — 从 13F 持仓数据构建机构与股票的二部图，推导共同持股相似度、机构动量和交易拥挤度信号，用于 alpha 研究。
+- [`05_10k_rag_assistant`](05_10k_rag_assistant.ipynb) — 演示用于分析 SEC 10-K 申报文件的生产级检索增强生成（RAG）系统。示例使用 data、documents、parquet_documents 数据。
+- [`06_esg_rag_vs_finetune`](06_esg_rag_vs_finetune.ipynb) — 使用 finbert_pipeline 数据比较两种环境、社会与治理（ESG）分析方法。
+- [`07_institutional_holdings_graph`](07_institutional_holdings_graph.ipynb) — 根据 13F 持仓数据构建以机构和股票为两类节点的二部图，并从中提取共同持股相似度、机构动量和持仓拥挤度信号，用于 alpha 研究。
 
 <a id="229-introducing-agentic-frameworks"></a>
 

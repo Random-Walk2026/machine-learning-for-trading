@@ -35,7 +35,7 @@ CLOSES = re.compile(
 AI_DISCLOSED = re.compile(
     r"\b(ai|llm|claude|copilot|chatgpt|gpt-|codex|cursor|gemini|agent)\b", re.IGNORECASE
 )
-# 笔记本的 .ipynb 文件由对应的 .py 生成。如果一次提交只改了 .ipynb，就没有经过 jupytext 的同步流程。这样一来，两个文件不再配对，来源标记也无法继续代表同目录下的源码。
+# 笔记本的 .ipynb 文件由配对的 .py 文件生成。如果一次提交只包含 .ipynb 的改动，就说明这次改动没有经过 jupytext 同步。两个配对文件的内容因此不同步，溯源标记也不再与同目录下的源文件相符。
 NOTEBOOK = re.compile(r"^(.+)\.ipynb$")
 
 

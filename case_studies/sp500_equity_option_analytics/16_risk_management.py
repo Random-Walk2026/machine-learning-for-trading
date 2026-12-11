@@ -150,7 +150,7 @@ print(f"Case study: {CASE_STUDY_ID}; label: {RISK_LABEL}; selected lineages: {TO
 # 依据验证夏普比率与最大预测覆盖范围，在等权基准和目前生效的其他分配器之间进行比较。已移除分配器的历史记录没有资格进入修正后的风险阶段。
 
 # %% [markdown]
-# **选择依据是策略行的排名，因此候选池的构成决定风险规则究竟叠加在哪套策略上。** 每个候选总体不可变，登记库保留其所有代次。若直接从 `backtest_runs` 建池，新旧成员会一同进入；读取路径没有过滤已被取代的记录（`case_studies/utils/registry/queries.py` 中甚至没有出现 `supersed`）。若某个已退役版本的排名高于替代它的新版本，风险比较便会施加于退役策略，报告的也会是案例已不再发布的策略。`prediction_hashes` 要传入查询本身，因为它还限定判定完整覆盖的参照范围。否则，某条退役记录在窗口内覆盖天数更长，就会把门槛抬到当前版本无法满足的程度。
+# **选择依据是策略行的排名，因此候选池的构成决定风险规则究竟叠加在哪套策略上。** 每个候选总体不可变，登记库保留其所有代次。若直接从 `backtest_runs` 建池，新旧成员会一同进入；读取路径没有过滤已被取代的记录（`case_studies/utils/registry/queries.py` 中甚至没有出现 `supersed`）。若某个已退役版本的排名高于替代它的新版本，风险比较便会施加于退役策略，报告的也会是案例已不再发布的策略。`prediction_hashes` 要传入查询本身，因为它还限定判定完整覆盖的参照范围。否则，如果某条退役记录在窗口内的观测计数更高，它就会把完整覆盖的门槛抬到取代它的现行版本无法达到的水平。
 
 # %%
 # `Study.at` 只需一个根目录，无须激活，适合只读访问。这些笔记本读候选总体，回测则经各自路径写入登记库。其他入口最终都会调用 `activate()`，改写整个进程的 `ML4T_OUTPUT_DIR`。在标准层级且未指定工作区时，`open_study` 会转到 `Study.regenerate`；除非 `features`、`labels` 和 `run_log` 都是符号链接，否则会拒绝执行。维护者的工作树符合，干净克隆和 CI 则不符合。指定工作区时会转到 `Study.open`，所以上方只要设置了 `WORKSPACE` 就打开工作区，不局限于预览。`CASE_DIR` 已是本笔记本解析出的正确目录（包括工作区），直接使用它能读到与后文一致的登记库。
@@ -734,7 +734,7 @@ frozen_pool = (
     )
 )
 if frozen_pool is not None:
-    # 显示文字：待冻结的候选集：`{frozen_pool.height}` 项合格验证回测，覆盖 `{candidate_stages}` 个阶段和 `{len(CANDIDATE_LABELS)}` 个标签
+    # 显示文字：待冻结的候选集：`{frozen_pool.height}` 项合格验证回测，涵盖的阶段为 `{candidate_stages}`，涉及 `{len(CANDIDATE_LABELS)}` 个标签
     print(
         f"Field to freeze: {frozen_pool.height} eligible validation backtests "
         f"across {candidate_stages} and {len(CANDIDATE_LABELS)} labels"

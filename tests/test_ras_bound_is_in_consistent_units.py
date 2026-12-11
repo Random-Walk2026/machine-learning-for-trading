@@ -1,3 +1,7 @@
+# 中文说明
+# 一组策略的 RAS 下界必须先以单期标准化单位计算，再进行年化。
+#
+# 计算 Paleologo 下界时，先将收益率缩放至单位方差，再从单期夏普比率中减去单期惩罚项。如果传入年化夏普比率，同时用原始收益率衡量复杂度，观测到的比率就会被放大到原来的 sqrt(每年期数) 倍，而数据窥探惩罚项会被缩小到原来的收益率波动率倍。这样存下的下界会让没有预测能力的策略通过检验。
 """The cohort RAS bound must be computed in per-period standardized units, then annualized.
 
 Paleologo's bound subtracts per-period penalties from a per-period Sharpe ratio of returns
@@ -32,6 +36,8 @@ def _cohort_ras(returns: np.ndarray) -> dict:
 
 
 def test_zero_skill_leader_gets_no_positive_bound():
+    # 中文说明
+    # 100 个策略的真实夏普比率均为零，选出的最优策略的下界不为正。
     """100 strategies with zero true Sharpe: the selected leader's lower bound is not positive."""
     positives = 0
     for seed in range(10):
@@ -41,6 +47,8 @@ def test_zero_skill_leader_gets_no_positive_bound():
 
 
 def test_stored_bound_is_the_annualized_per_period_bound():
+    # 中文说明
+    # 存储值等于按单期单位手算出的下界乘以 sqrt(P)。
     """The stored value equals the bound computed by hand in per-period units, times sqrt(P)."""
     rng = np.random.default_rng(3)
     returns = rng.normal(0.002, 0.01, (PERIODS, 5)) + rng.normal(0, 0.01, (PERIODS, 1))
@@ -56,6 +64,8 @@ def test_stored_bound_is_the_annualized_per_period_bound():
 
 
 def test_strong_leader_keeps_a_positive_bound():
+    # 中文说明
+    # 对照情形：单期夏普比率为 0.8，持续十年，所得下界为正。
     """Control: ten years of a per-period Sharpe ratio of 0.8 clears the bound."""
     rng = np.random.default_rng(1)
     returns = rng.normal(0.0, 0.01, (10 * PERIODS, 20))

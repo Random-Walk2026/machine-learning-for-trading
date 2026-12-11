@@ -78,8 +78,8 @@ from utils.style import (
 CASE_DIR = get_case_study_dir("us_equities_panel")
 FEATURES_DIR = CASE_DIR / "features"
 
-# 特征的期限以交易日计。这些参数定义特征而非策略，因此在这里声明；用于定义策略的设置则从其配置来源统一绑定。
-# from setup.yaml below.
+# 特征的回看期以交易日为单位。这些回看期定义的是特征，而非策略，因此在此声明。
+# 所有定义策略的配置项都在下文从 setup.yaml 读取并赋值。
 MOMENTUM_HORIZONS = [5, 10, 21, 42, 63, 126, 189, 252]
 VOLATILITY_HORIZONS = [21, 63, 126, 252]
 MA_HORIZONS = [10, 20, 50, 100, 200]
@@ -1034,9 +1034,8 @@ assert _unexplained_labels.height == 0, (
 # 显示文字：核对通过：两边都没有无法解释的行
 print("  reconciled: no unexplained rows on either side")
 
-# 索引核对是最后一个读取完整价格面板及由它构建的数据框的步骤，
-# from it. The IC loop below partitions the evaluation frame by date, so what is still
-# 此处仍被引用的数据框决定了笔记本高峰时须保留多少内存。
+# 索引核对是最后一个需要读取完整价格面板及其衍生数据框的步骤。
+# 下面的 IC 循环按日期对评估数据框分区，因此此处仍被引用的数据框在笔记本内存占用达到峰值时仍须驻留内存。
 del raw_df, _panel_ends, _feature_orphans, _label_orphans, _warmup
 
 # %% [markdown]

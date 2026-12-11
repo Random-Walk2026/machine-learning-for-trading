@@ -65,7 +65,7 @@
 - **强化学习**：最优执行、考虑库存的做市和深度对冲。
 - **合成金融数据**：介绍 TimeGAN、Tail-GAN、Sig-CWGAN 和基于扩散模型的生成器，用于历史数据不足时的验证。
 
-研究方法的严谨性贯穿全书。书中明确划出探索与验证之间的*证据边界*，始终采用向前滚动交叉验证，并正面处理会让许多回测悄然失去效力的多重检验与过拟合问题。介绍的工具包括折减夏普比率（Deflated Sharpe Ratio）、Rademacher Anti-Serum 和 White 现实检验（White’s Reality Check）；同时还用保形预测给出可信的不确定性估计。
+研究方法的严谨性贯穿全书。书中明确划出探索与验证之间的*证据边界*，始终采用向前滚动交叉验证，并正面处理会让大多数回测悄然失去效力的多重检验与过拟合问题。介绍的工具包括折减夏普比率（Deflated Sharpe Ratio）、Rademacher Anti-Serum 和 White 现实检验（White’s Reality Check）；同时还用保形预测给出可信的不确定性估计。
 
 数据层改用 **Polars**，通过表达式快速处理数据。每章均提供**可复现的 Docker 环境**，便于在不同机器上重现结果。PyTorch、LightGBM、Optuna 和 Plotly 则补全了建模与可视化工具。
 
@@ -106,7 +106,7 @@
 |---|---|---|
 | 自定进度 | [基础课程](https://maven.com/stefan-jansen/ml4t-foundations?utm_source=github&utm_medium=readme&utm_campaign=foundations_self_paced&utm_content=readme_offering_ml4t_foundations) | 自己搭建端到端的机器学习交易流程，收集证据，明确它能够支持哪些结论、还有哪些结论得不到支持。 |
 | 2026 年 12 月 12 日 | [AI 智能体时代的机器学习交易](https://maven.com/stefan-jansen/ml4t-ai-agents?promoCode=ML4T-WS-50&utm_source=github&utm_medium=readme&utm_campaign=trading_workshop_20261212&utm_content=readme_offering_ml4t_ai_agents) | 从一个 ETF 策略构想出发，完成贴近实际的交易模拟。 |
-| 2027 年 2 月 11 日至 4 月 29 日 | [从研究到生产](https://maven.com/stefan-jansen/research-to-production?utm_source=github&utm_medium=readme&utm_campaign=r2p_20270211&utm_content=readme_offering_research_to_production) | 从研究问题起步，形成计入成本且可监控的策略，并留下让他人能够核查结果的完整证据记录。 |
+| 2027 年 2 月 11 日至 4 月 29 日 | [从研究到生产](https://maven.com/stefan-jansen/research-to-production?utm_source=github&utm_medium=readme&utm_campaign=r2p_20270211&utm_content=readme_offering_research_to_production) | 从研究问题起步，形成已核算成本并纳入监控的策略，并留下让他人能够核查结果的完整证据记录。 |
 
 **免费直播**，所有报名者均会收到录像：[《机器学习交易》第三版：从数据到 AI 智能体](https://maven.com/p/71e502?utm_source=github&utm_medium=readme&utm_campaign=lesson_71e502&utm_content=readme_lesson_71e502)（12 月 23 日星期三，美国东部时间上午 11:00／UTC 16:00）· [利用 AI 智能体构建机器学习交易策略](https://maven.com/p/f4e7f5?utm_source=github&utm_medium=readme&utm_campaign=lesson_f4e7f5&utm_content=readme_lesson_f4e7f5)（1 月 21 日星期四，美国东部时间上午 11:00／UTC 16:00）。
 
@@ -210,7 +210,7 @@
 |---|---|
 | **[21. 用强化学习执行交易与对冲](21_rl_execution_hedging/)** | 把金融问题表述为马尔可夫决策过程（MDP），介绍 DQN、PPO、SAC、最优执行、管理库存的做市、用 PFHedge 进行深度对冲、以逆强化学习还原策略，以及模拟与实盘的差距。 |
 | **[22. 面向金融研究的检索增强生成](22_rag_financial_research/)** | 用 SEC 披露文件为生成内容提供依据。讲解数据导入、领域专用嵌入、混合检索与重排、带约束的提示、评估与失败诊断，以及向智能体工作流程过渡的方式。 |
-| **[23. 知识图谱](23_knowledge_graphs/)** | 图基础设施的投入在什么情况下划算？从 SEC 文件构图，用 Graph RAG 支持多跳推理，把图神经网络的嵌入与中心性作为机器学习特征，分析金融网络并防止时间信息泄漏。 |
+| **[23. 知识图谱](23_knowledge_graphs/)** | 图基础设施的投入在什么情况下划算？从 SEC 文件构图，用 Graph RAG 支持多跳推理，将图神经网络生成的嵌入向量与图的中心性指标作为机器学习特征，分析金融网络并防止时间信息泄漏。 |
 | **[24. 自主智能体](24_autonomous_agents/)** | 介绍 ReAct、思维树（Tree of Thoughts）和 Reflexion 架构、记忆系统、工具接口约定、工程栈（LangGraph、Claude SDK）、能维护状态的股票研究智能体、通过对抗式辩论开展的多智能体预测，以及生产环境中的可靠性。 |
 
 <a id="part-vi---production-chapters-25-26"></a>

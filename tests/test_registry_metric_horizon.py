@@ -1,3 +1,21 @@
+# 中文说明
+# 日内标签的重叠长度以测量它的序列步长为单位。
+#
+# ``compute_ic_uncertainty(horizon=...)`` 以 IC 序列的观测数为单位设置 HAC 带宽和自助法分块长度，
+# 而该序列在每个不同的预测时间戳上恰有一个 IC。
+# 这里先后出现了两个问题：
+#
+# * 最初从标签名解析预测期限，而分钟和月的单位缩写都是 ``m``。
+#   ``fwd_ret_1m`` 表示一个月，因此 ``m`` 被解析为 21 个交易日。
+#   ``fwd_ret_15m`` 表示十五分钟，却被解析为 315，导致计算每个 nasdaq100 信息系数的标准误时都用了 314 阶滞后，
+#   自助法也用了包含 315 个观测值的块。
+# * 第一次修复将声明的缓冲时长除以 ``decision.bar_frequency``。这个值是调仓间隔，
+#   并非序列步长：nasdaq100 每 15 分钟调仓一次，却在构建特征所用的一分钟网格上登记预测。
+#   这种修复会使原本过宽的置信带变得过窄，
+#   因为 60 分钟标签在一分钟序列中覆盖 60 个观测值，而非 4 个。
+#
+# 因此，除数直接从时间戳测得。这些测试确保除数始终按此方式确定，
+# 同时确保八个日频、周频和月频案例沿用原有的标签名解析方式。
 """A sub-daily label's overlap is counted in the steps of the series it is measured on.
 
 ``compute_ic_uncertainty(horizon=...)`` sets the HAC bandwidth and the bootstrap block in
@@ -40,6 +58,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def declared_buffer(case_study: str, label: str) -> str:
+    # 中文说明
+    # 从仓库自带的 setup.yaml 中读取缓冲时长。
+    #
+    # 这里不调用 ``_declared_label_buffer``，因为它通过 ``get_case_study_dir`` 解析案例目录，
+    # 因此会采用 ``ML4T_OUTPUT_DIR`` 指定的位置。``test.yml`` 中的每个作业
+    # 都将其设为不含 ``config/`` 的临时目录。如果使用这个重定向路径，
+    # 断言能否通过就会取决于输出碰巧指向哪里，
+    # 而非案例实际声明的缓冲时长。
     """Read the buffer out of the repo's own setup.yaml.
 
     Not through ``_declared_label_buffer``, which resolves the case-study directory via
@@ -66,15 +92,15 @@ class TestTheHorizonIsCountedInTheSeriesOwnStep:
     @pytest.mark.parametrize(
         ("buffer", "step_minutes", "expected"),
         [
-            # nasdaq100 as it actually registers: predictions on the one-minute grid.
+            # nasdaq100 的实际登记方式：在一分钟网格上登记预测。
             ("5min", 1, 5),
             ("15min", 1, 15),
             ("60min", 1, 60),
-            # The same labels were the predictions downsampled to the decision grid.
+            # 假设将预测降采样到决策时间网格，标签仍与上面相同。
             ("5min", 15, 1),
             ("15min", 15, 1),
             ("60min", 15, 4),
-            # An hourly buffer on a half-hourly series.
+            # 在半小时频率的序列上使用一小时缓冲时长。
             ("1H", 30, 2),
         ],
     )
@@ -86,6 +112,8 @@ class TestTheHorizonIsCountedInTheSeriesOwnStep:
         assert horizon_in_observations("5min", _grid(MINUTE * 15, 100)) == 1
 
     def test_the_name_parse_read_fifteen_minutes_as_fifteen_months(self):
+        # 中文说明
+        # 保留对旧缺陷的测试，以免重新启用已被替换的回退逻辑。
         """The defect this replaces, kept so the fallback is never wired back in."""
         assert _infer_horizon_from_label("fwd_ret_15m") == 315
         assert horizon_in_observations("15min", _grid(MINUTE, 200)) == 15
@@ -93,12 +121,16 @@ class TestTheHorizonIsCountedInTheSeriesOwnStep:
 
 class TestTheStepIsMeasuredNotAssumed:
     def test_the_modal_gap_wins_over_the_session_break(self):
+        # 中文说明
+        # 隔夜间隔不属于网格的正常步长，不得使测得的步长变大。
         """An overnight gap is not a step of the grid, and must not enlarge it."""
         session = [datetime.datetime(2020, 1, 2, 14, 30) + MINUTE * i for i in range(60)]
         session += [datetime.datetime(2020, 1, 3, 14, 30) + MINUTE * i for i in range(60)]
         assert _observation_step_seconds(pl.Series("timestamp", session)) == 60.0
 
     def test_repeated_timestamps_are_one_observation(self):
+        # 中文说明
+        # 每个决策时点的横截面中，每个实体各占一行，并非整个横截面只有一行。
         """A cross-section has one row per entity per decision time, not one row."""
         stamps = _grid(MINUTE * 15, 40).to_list()
         panel = pl.Series("timestamp", [stamp for stamp in stamps for _ in range(50)])
@@ -128,6 +160,8 @@ class TestEveryDailyAndSlowerLabelKeepsTheNameParse:
         ],
     )
     def test_a_declared_buffer_the_calendar_decides_resolves_nothing(self, case_study, label):
+        # 中文说明
+        # 一天、一周和一个月都没有固定时长，因此无法用除法换算。
         """A day, a week and a month have no fixed length, so no division can be made."""
         buffer = declared_buffer(case_study, label)
         assert horizon_in_observations(buffer, _grid(datetime.timedelta(days=1), 200)) is None
@@ -137,6 +171,8 @@ class TestEveryDailyAndSlowerLabelKeepsTheNameParse:
         [("fwd_ret_8h", 1), ("fwd_ret_24h", 3), ("fwd_dir_8h", 1)],
     )
     def test_crypto_is_sub_daily_too_and_keeps_the_overlap_it_already_had(self, label, expected):
+        # 中文说明
+        # 另一个日内案例的资金费结算周期为 8 小时，因此网格间隔也是 8 小时。
         """The other sub-daily case study: 8-hour funding periods, so the grid is 8-hourly."""
         buffer = declared_buffer("crypto_perps_funding", label)
         grid = _grid(datetime.timedelta(hours=8), 200)
@@ -154,6 +190,8 @@ class TestEveryDailyAndSlowerLabelKeepsTheNameParse:
 
 
 def _panel(step: datetime.timedelta, n_steps: int, n_entities: int = 20) -> pl.DataFrame:
+    # 中文说明
+    # 合成横截面数据：每个实体在每个决策时点都有一个评分。
     """A synthetic cross-section: every entity scored at every decision time."""
     import numpy as np
 
@@ -172,6 +210,8 @@ def _panel(step: datetime.timedelta, n_steps: int, n_entities: int = 20) -> pl.D
 
 
 class TestTheHorizonReachesTheUncertaintyCall:
+    # 中文说明
+    # 通过返回结果检验参数是否传递到位，而不依赖源码的写法。
     """The wiring, measured on what comes back rather than on the shape of the source."""
 
     def test_a_declared_buffer_sets_the_hac_lag_and_the_bootstrap_block(self):

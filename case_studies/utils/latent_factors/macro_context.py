@@ -1,3 +1,5 @@
+# 中文说明
+# 为潜在因子模型提供各历史时点当时可得的宏观背景信息。
 """Point-in-time macro context for latent-factor models."""
 
 from __future__ import annotations
@@ -15,6 +17,8 @@ MACRO_CONTEXT_ALIGNMENT = "backward_asof"
 def load_configured_macro_context(
     config: dict[str, Any] | None,
 ) -> tuple[pl.DataFrame, dict[str, Any]]:
+    # 中文说明
+    # 加载配置指定的宏观背景面板，按要求设置滞后，并为面板生成标识。
     """Load, lag, and identify a configured macro context panel."""
     if not config:
         raise ValueError("macro_context configuration is required")
@@ -69,6 +73,8 @@ def load_configured_macro_context(
 
 
 def _macro_context_digest(panel: pl.DataFrame) -> str:
+    # 中文说明
+    # 按既定顺序为宏观面板计算可复现的内容摘要。
     """Return a deterministic content digest for the ordered macro panel."""
     schema = "|".join(f"{name}:{dtype}" for name, dtype in panel.schema.items())
     payload = schema.encode() + b"\n" + panel.write_csv().encode()

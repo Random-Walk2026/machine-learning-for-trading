@@ -21,11 +21,11 @@ except (ImportError, ModuleNotFoundError):  # pragma: no cover - import depends 
     EngineBacktestConfig = None
 
 
-# The token names the bar a signal is filled on, not the price within it. Every
-# entry here that maps to "next_bar" fills on the bar after the decision bar; which
-# price that is belongs to the dataset. `NEXT_SESSION_CLOSE` is `sp500_options`,
-# whose AlgoSeek option chain carries one end-of-session quote per contract per day
-# and no open, so the next bar's only price is its close.
+# 标记指定信号在哪根 K 线上成交，不指定使用该 K 线上的哪个价格。
+# 这里映射到 "next_bar" 的条目都在决策 K 线的下一根 K 线上成交，
+# 具体使用哪个价格取决于数据集。`NEXT_SESSION_CLOSE` 对应 `sp500_options`，
+# 其 AlgoSeek 期权链每天只为每份合约提供一次收盘报价，
+# 没有开盘价，因此下一根 K 线上唯一可用的价格就是收盘价。
 _EXECUTION_MODE_BY_DELAY = {
     "NEXT_BAR_OPEN": "next_bar",
     "NEXT_SESSION_CLOSE": "next_bar",
@@ -36,6 +36,30 @@ _EXECUTION_MODE_BY_DELAY = {
 
 
 def traded_universe_declaration(prices: pl.DataFrame) -> dict[str, Any]:
+    # 中文说明
+    # 描述一次回测可以持有的标的集合，供调用方写入回测规格。
+    #
+    # ``MAX_SYMBOLS`` 只缩小价格面板。在引擎执行路径中，
+    # 这会限制回测可交易的标的，因为引擎无法为没有价格的标的撮合成交。
+    # 在向量化执行路径中，这不会限制交易范围，因为 ``gross_ret = weight * y_true``
+    # 根据预测计算，而 ``prices`` 只提供调仓日历。
+    # 在两条路径中，缩小范围这一变化此前都没有反映在 ``backtest_hash`` 中，因此使用同一组预测时，
+    # 缩小范围的回测与全范围回测得到相同的哈希值，后一次回测直接取用了前一次的结果。
+    # 2026-08-24 在 us_firm_characteristics/11_backtest 上的实测结果显示，
+    # 对 8 组预测 x 4 种方案，分别采用 300 个和 3,708 个标的时，全部 32 项回测的夏普比率、
+    # 复合年增长率和回撤均逐比特一致。
+    #
+    # 声明保存排序后标的代码列表的摘要，而非列表长度，
+    # 因为 ``{A, B}`` 和 ``{A, C}`` 虽然各含两个标的，却是两个不同的投资组合。
+    # 声明写入整体参与哈希计算的 ``strategy.signal``，因此作出声明的调用方拥有独立的回测标识，
+    # 既不会取用全标的范围的结果记录，其记录也不会被全范围回测取用。
+    # ``run_backtest`` 通过 ``apply_traded_universe`` 读回声明，用摘要核对传入的面板，
+    # 并将预测限制在该面板的标的范围内，确保两条执行路径实际交易的标的
+    # 都与回测标识所指的范围一致。
+    #
+    # 仅在有意缩小面板时调用此函数。如果调用方未作声明，
+    # 生成的规格与引入该键之前逐字节一致，因此所有已登记的回测
+    # 都保留写入时的标识。
     """Describe the symbol set a run can hold, for the caller to put in its spec.
 
     ``MAX_SYMBOLS`` reduces the price panel and nothing else. On the engine path that
@@ -79,6 +103,24 @@ def traded_universe_declaration(prices: pl.DataFrame) -> dict[str, Any]:
 def prediction_age_declaration(
     *, max_age_sessions: int, dropped: int, kept: int, symbols_dropped: int
 ) -> dict[str, Any]:
+    # 中文说明
+    # 描述实际剔除了数据行的预测时龄上限，供调用方写入回测规格。
+    #
+    # 此函数与 :func:`traded_universe_declaration` 配套，用于解决同一缺陷。
+    # 通过向后匹配的 as-of 连接将预测对齐到粒度更粗的 K 线时，即使某个标的的预测序列已经结束，
+    # 只要面板还在延续，就会一直沿用该标的的最后一个评分。限制评分的时龄会改变
+    # 回测所用的数据，但 ``prediction_hash`` 和策略规格仍完全相同，
+    # 因此设定上限与不设上限的回测得到相同的哈希值，后一次回测取用了前一次的结果。
+    # 在 `nasdaq100_microstructure/17_costs` 上实测，按 30 分钟频率对齐后，
+    # 该上限从 303,641 行中剔除了 19,667 行。
+    #
+    # 声明既包含上限，也包含计数，因为两次回测即使声明相同的上限，也可能剔除不同的行：
+    # 每次重新拟合都会改变所用的预测集，即使容许的时龄相同，
+    # 标的更早退出的回测也会得到不同的投资组合。
+    #
+    # 只在上限确实剔除了数据行时才作声明。如果没有剔除任何行，调用方传入 ``None``，
+    # 生成的规格与引入该键之前逐字节一致，因此所有已登记的回测
+    # 都保留写入时的标识。
     """Describe a prediction-age bound that removed rows, for the caller to put in its spec.
 
     The sibling of :func:`traded_universe_declaration`, and the same defect it exists for.
@@ -111,6 +153,10 @@ def prediction_age_declaration(
 
 
 def resolve_execution_mode(fill_timing: str):
+    # 中文说明
+    # 将 fill_timing 字符串映射为 ExecutionMode 枚举值。
+    #
+    # 遇到未知标记时抛出 ValueError，避免静默降级。
     """Map fill_timing string to ExecutionMode enum.
 
     Raises ValueError for unknown tokens instead of silently degrading.
@@ -128,6 +174,11 @@ def resolve_execution_mode(fill_timing: str):
 
 
 def preset_path(case_study: str) -> Path:
+    # 中文说明
+    # 受版本控制的回测预设文件的路径。
+    #
+    # 始终从源码仓库读取（绝不从 ML4T_OUTPUT_DIR 读取），因为
+    # config/backtest/base.yaml 是已提交到仓库的源文件，不是运行时数据。
     """Path to the source-controlled backtest preset.
 
     Always reads from the source repo (never ML4T_OUTPUT_DIR), since
@@ -232,20 +283,20 @@ def build_resolved_backtest_config(
         preset["slippage"]["model"] = "percentage"
         preset["slippage"]["rate"] = slippage_bps / 10_000.0
     elif cost_model == "per_share_plus_spread":
-        # IB-style realistic equity costs: per-share commission, integer-share
-        # sizing, half-spread slippage in dollars per share. Per-asset spreads
-        # can be supplied directly (asset_spreads dict in setup.yaml) or via a
-        # parquet artifact (asset_spreads_source) measured from quote data.
+        # 按 IB 模式模拟实际股票交易成本：按股收取佣金，按整数股确定头寸，
+        # 滑点取买卖价差的一半，以美元/股计。各标的的价差
+        # 可直接提供（通过 setup.yaml 中的 asset_spreads 字典），也可通过
+        # 保存报价数据测算结果的 Parquet 文件（asset_spreads_source）提供。
         preset["commission"]["model"] = "per_share"
         preset["commission"]["per_share"] = float(costs["per_share"])
         preset["commission"]["minimum"] = float(costs.get("minimum", 0.35))
 
-        # When execution_price is quote_side, the fill price already includes
-        # the bid/ask half-spread relative to mid (FillEngine returns
-        # ask for BUY / bid for SELL via broker.QUOTE_SIDE). Wiring the same
-        # measured half-spread into the slippage layer on top of that would
-        # charge the spread twice. Use a zero slippage layer in that case;
-        # per-share commission still applies independently.
+        # 当 execution_price 为 quote_side 时，成交价已包含
+        # 相对于中间价的半个买卖价差（FillEngine 通过 broker.QUOTE_SIDE
+        # 为 BUY 返回卖价，为 SELL 返回买价）。若在此基础上再将同一个
+        # 实测半价差计入滑点层，就会把价差计算两次。
+        # 此时应将滑点层设为零，
+        # 每股佣金仍单独计收。
         execution_price = preset.get("execution", {}).get("execution_price")
         if execution_price == "quote_side":
             preset["slippage"]["model"] = "percentage"
@@ -277,9 +328,9 @@ def build_resolved_backtest_config(
             f"Unknown costs.model {cost_model!r}. Supported: 'percentage', 'per_share_plus_spread'."
         )
 
-    # Share-type comes from setup.yaml::execution.share_type via case_config —
-    # never hardcoded per-cost-model branch. Falls back to the preset JSON's
-    # value (if any) when case_config.share_type is the default placeholder.
+    # 股数类型由 case_config 从 setup.yaml::execution.share_type 取得，
+    # 各成本模型的分支均不硬编码该值。当 case_config.share_type 为默认占位值时，
+    # 使用预设 JSON 中的值（如有）。
     share_type = getattr(case_config, "share_type", None)
     if share_type:
         preset["position_sizing"]["share_type"] = share_type
@@ -323,13 +374,20 @@ def runtime_backtest_config(spec: dict[str, Any]) -> EngineBacktestConfig:
     return runtime
 
 
-# Calendars that require session enforcement (drop bars outside trading
-# sessions, e.g. CME Saturdays). Mirror of the rule in backtest_runner._run_engine;
-# applied at spec construction so plan-time hashes match registered hashes.
+# 需要强制按交易时段筛选的日历（剔除交易时段以外的 K 线，
+# 例如 CME 的周六 K 线）。规则与 backtest_runner._run_engine 中的一致，
+# 在构建规格时应用，以使规划阶段的哈希值与登记的哈希值一致。
 SESSION_ENFORCED_CALENDARS = frozenset({"CME", "us_futures"})
 
 
 def apply_calendar_session_enforcement(config: EngineBacktestConfig, calendar: str | None) -> None:
+    # 中文说明
+    # 当 ``calendar`` 要求强制按交易时段筛选时，在 ``config`` 中设置 ``enforce_sessions=True``。
+    #
+    # 若不这样设置，``ensure_backtest_spec`` 在规划阶段生成的规格会包含
+    # ``enforce_sessions=False``，而 ``_run_engine`` 随后会在同一运行时配置中
+    # 将该值改为 ``True``，导致 ``_runtime_backtest_config`` 的哈希值
+    # 不再稳定。
     """Set ``enforce_sessions=True`` on ``config`` when ``calendar`` requires it.
 
     Without this, ``ensure_backtest_spec`` would produce a plan-time spec
@@ -350,6 +408,8 @@ def serializable_backtest_spec(spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def is_backtest_spec(spec: dict[str, Any]) -> bool:
+    # 中文说明
+    # 如果 ``spec`` 采用规范格式（包含 ``strategy`` + ``backtest_config``），则返回 True。
     """Return True if ``spec`` is in canonical form (has ``strategy`` + ``backtest_config``)."""
     return spec.get("version") == 2 and "strategy" in spec and "backtest_config" in spec
 
@@ -364,6 +424,29 @@ def ensure_backtest_spec(
     initial_cash: float,
     traded_universe: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 将 ``strategy_spec`` 转换为规范的回测规格格式。
+    #
+    # 此操作具有幂等性：如果 ``strategy_spec`` 已采用规范格式，
+    # 则刷新 ``_runtime_backtest_config`` 后返回该规格。否则，将扁平的 strategy_spec
+    # （包含 ``signal`` / ``execution`` / ``costs`` 等块）映射到
+    # 规范结构中，即 ``strategy.{signal, rebalance, allocation, risk}``
+    # 加上已解析的 ``backtest_config`` 块。
+    #
+    # 调仓阈值（``min_weight_change``、``min_trade_value``）
+    # 始终填入 ``strategy.rebalance``。优先取 ``execution.*`` 中的值，
+    # 缺失时取自 ``case_config``，后者从
+    # ``setup.yaml::backtest.rebalance.default`` 读取这些值。
+    #
+    # ``traded_universe`` 与 ``build_backtest_spec`` 接受的声明相同，
+    # 用途和规则也相同：有意缩小价格面板时，通过 ``traded_universe_declaration`` 构建声明，
+    # 并将其写入 ``strategy.signal``。该块整体参与哈希计算，
+    # 因此范围缩小会反映在 ``backtest_hash`` 中，使其区别于
+    # 使用同一组预测的全范围回测。无论是沿用已有规格，
+    # 还是从扁平规格映射而来，都只在调用方作出声明时才写入该字段，
+    # 因此所有现有调用点生成的规格都与此前逐字节一致，已登记回测的标识也都保持不变。
+    # 传入此处的声明会覆盖从待规范化规格继承的声明，因为本次回测的交易范围
+    # 由传入的面板决定。随后，``apply_traded_universe`` 会在回测执行器中用面板核对该声明。
     """Normalize ``strategy_spec`` to the canonical backtest spec form.
 
     Idempotent: if ``strategy_spec`` is already canonical, it is returned with
@@ -397,36 +480,36 @@ def ensure_backtest_spec(
         spec.setdefault(
             "chapter", spec.get("backtest_config", {}).get("metadata", {}).get("chapter")
         )
-        # Ensure rebalance thresholds are populated; specs that omit them
-        # would otherwise raise KeyError on `rebalance_spec["min_weight_change"]`.
+        # 确保已填入调仓阈值，否则，若规格缺少这些阈值，
+        # 访问 `rebalance_spec["min_weight_change"]` 时就会抛出 KeyError。
         rb = spec.setdefault("strategy", {}).setdefault("rebalance", {})
         rb.setdefault("min_weight_change", float(getattr(case_config, "min_weight_change", 0.005)))
         rb.setdefault("min_trade_value", float(getattr(case_config, "min_trade_value", 100.0)))
         if traded_universe is not None:
             spec["strategy"].setdefault("signal", {})["traded_universe"] = deepcopy(traded_universe)
         if "backtest_config" in spec:
-            # Always overwrite metadata.prediction_hash with the caller's
-            # argument — the spec may have been cloned from another run
-            # (e.g. Ch20 holdout reuses the validation rank-1 spec with a
-            # fresh holdout pred_hash), and downstream split-resolution
-            # depends on the metadata reflecting the prediction set actually
-            # being backtested.
+            # 始终用调用方传入的参数覆盖 metadata.prediction_hash，
+            # 因为规格可能克隆自另一次回测
+            # （例如，第 20 章的留出集回测复用验证集上排名第 1 的规格，并传入
+            # 新的留出集 pred_hash），而下游要确定所用的数据划分，
+            # 就需要元数据准确反映实际参与回测的
+            # 预测集。
             metadata = spec["backtest_config"].setdefault("metadata", {})
             metadata["prediction_hash"] = prediction_hash
             runtime = EngineBacktestConfig.from_dict(spec["backtest_config"])
-            # Only the session-enforced calendars actually mutate ``runtime``
-            # here; for all other calendars the from_dict/to_dict round-trip
-            # would be a silent re-serialize that could perturb hashes for
-            # any CS whose dict shape differs from the dataclass defaults
-            # (None→0 normalization, dropped unknown keys, etc.). Confine the
-            # ``backtest_config`` overwrite to the CSes where it is needed.
+            # 这里只在日历强制按交易时段筛选时才会实际修改 ``runtime``。
+            # 对于其他日历，依次调用 from_dict/to_dict 只会悄然重新序列化配置。
+            # 如果某个案例的字典结构与数据类的默认结构不同，重新序列化就可能改变其哈希值
+            # （例如执行 None→0 规范化、丢弃未知键等）。
+            # 因此只在确有需要的案例中
+            # 覆盖 ``backtest_config``。
             if case_config.calendar in SESSION_ENFORCED_CALENDARS:
                 apply_calendar_session_enforcement(runtime, case_config.calendar)
-                # Re-serialize so the canonical ``backtest_config`` matches
-                # the runtime; preserve every caller-supplied metadata key
-                # by merging the original metadata back over the dataclass's
-                # serialized view (the dataclass typically pins a schema
-                # and drops unknown keys).
+                # 重新序列化，使规范格式的 ``backtest_config`` 与运行时配置一致。
+                # 将原始元数据合并回数据类的序列化结果，并以原始值为准，
+                # 从而保留调用方提供的每个元数据键
+                # （数据类通常采用固定的字段结构，
+                # 会丢弃未知键）。
                 original_metadata = dict(metadata)
                 rebuilt = runtime.to_dict()
                 rebuilt_metadata = dict(rebuilt.get("metadata") or {})
@@ -505,6 +588,12 @@ SP500_OPTIONS_SCHEDULE_CONTRACT = "last_available_session_per_iso_week_v1"
 def _costs_block_from_case_config(
     case_config: CaseStudyBacktestConfig,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 根据案例配置构建 strategy_spec.costs 块。
+    #
+    # 对于百分比模型（默认），以基点形式输出成本。对于
+    # per_share_plus_spread 模型，传递 setup.yaml 中的完整成本配置，
+    # 以便 build_resolved_backtest_config 选择相应的处理分支。
     """Build the strategy_spec.costs block from the case config.
 
     For the percentage model (default), emit the bps form. For the
@@ -540,10 +629,10 @@ def build_backtest_spec(
     traded_universe: dict[str, Any] | None = None,
     prediction_age: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    # A case study that declares per-label cadences must be told which label it is building for.
-    # Defaulting to the case-study cadence here would put the spec on the wrong grid and register
-    # it as if it were right, which is the failure this parameter exists to prevent - so it is a
-    # refusal, not a fallback. Case studies that declare no override are unaffected.
+    # 如果案例按标签声明了决策频率，构建规格时就必须指定对应的标签。
+    # 如果在这里默认使用案例级频率，规格就会落在错误的时间网格上，却仍会被当作正确规格登记。
+    # 引入这个参数正是为了避免这种错误，因此缺少标签时会拒绝调用，
+    # 不会回退到默认频率。未声明频率覆盖值的案例不受影响。
     if getattr(case_config, "cadence_by_label", None) and not label:
         raise ValueError(
             f"{case_study} declares decision.cadence_by_label "
@@ -551,13 +640,13 @@ def build_backtest_spec(
             "label=; "
             "pass the label this spec is being built for."
         )
-    # The same refusal for the step, and for a sharper reason: the step is emitted below only
-    # when a label resolves one, while `run_backtest` stamps the declared step onto whatever
-    # spec it is handed. So an unlabelled call here does not build a spec on the wrong grid -
-    # it builds a spec that hashes to an identity no run ever registers, and a caller that
-    # pre-hashes it to decide what to skip finds every registered row missing
-    # . Measured on us_firm_characteristics: 2,276 of 2,276
-    # registered baseline rows invisible to `11_backtest`'s own skip check.
+    # 对于调仓步长，同样拒绝缺少标签的调用，原因更为直接：下方代码只有在能根据标签确定步长时
+    # 才会写入步长，而 `run_backtest` 会把已声明的步长写入它收到的任何规格。
+    # 因此，在此处不传标签并非只是让规格落在错误的时间网格上，
+    # 而是会使规格的哈希值对应一个从未有回测登记过的标识。如果调用方
+    # 预先计算该哈希值来判断哪些回测可以跳过，就会查不到任何已登记的记录。
+    # 在 us_firm_characteristics 上实测，2,276 条已登记的基线记录中，有 2,276 条
+    # 未被 `11_backtest` 自身的跳过检查识别。
     if declares_rebalance_step(case_study) and not label:
         raise ValueError(
             f"{case_study} declares labels.rebalance_step, which is part of the backtest "
@@ -568,29 +657,29 @@ def build_backtest_spec(
     resolved_signal = deepcopy(signal)
     if case_study == "sp500_options":
         resolved_signal.setdefault("schedule_contract", SP500_OPTIONS_SCHEDULE_CONTRACT)
-    # The universe a reduced run trades, from `traded_universe_declaration`. It sits in the
-    # signal block because that block is hashed whole, so the reduction reaches
-    # `backtest_hash` without a second place to keep in step with it. Emitted only when the
-    # caller declares one - the rule `cadence` and `step` already follow above - so a full
-    # run produces byte-identical specs to before this parameter existed and every
-    # registered backtest keeps the identity it was written under.
+    # 缩小范围后的回测所交易的标的集合来自 `traded_universe_declaration`。将它放入
+    # 信号块，是因为整个信号块都参与哈希计算，这样范围的变化就能反映在
+    # `backtest_hash` 中，无需在另一处同步维护。只有调用方作出声明时
+    # 才写入该集合，与上文 `cadence` 和 `step` 遵循的规则一致。因此，全范围回测
+    # 生成的规格与引入此参数之前逐字节一致，所有已登记的回测
+    # 也都保留写入时的标识。
     if traded_universe is not None:
         resolved_signal["traded_universe"] = deepcopy(traded_universe)
-    # The prediction-age bound, from `prediction_age_declaration`, on the same terms and in
-    # the same block for the same reason: it changes what the run is computed from without
-    # touching `prediction_hash`, so without this a bounded run and an unbounded one over the
-    # same predictions hash alike and the second is served the first's result.
+    # 预测时龄上限来自 `prediction_age_declaration`，按相同条件写入同一个块，
+    # 理由也相同：该上限会改变回测所用的数据，却不会改变
+    # `prediction_hash`。因此，如果不写入上限，对同一组预测设定和不设定上限的回测
+    # 就会得到相同的哈希值，后一次回测会取用前一次的结果。
     if prediction_age is not None:
         resolved_signal["prediction_age"] = deepcopy(prediction_age)
 
     strategy_spec: dict[str, Any] = {
         "signal": resolved_signal,
         "execution": {
-            # `VECTORIZED_CASE_STUDIES` rather than a second copy of the same set. The
-            # membership was written out here as well, and the two are read by different
-            # things: this one decides the dispatch in `backtest_runner`, and the constant
-            # decides `IS_VECTORIZED` in four risk-management notebooks. Adding a case study
-            # to one and not the other gives a notebook the wrong branch with nothing raising.
+            # 使用 `VECTORIZED_CASE_STUDIES`，避免重复维护同一集合。
+            # 此前这里也显式列出了集合成员，而两份列表由不同的代码读取：
+            # 这里的列表决定 `backtest_runner` 选择哪个执行分支，常量则决定
+            # 四个风险管理笔记本中的 `IS_VECTORIZED`。如果只在其中一处添加案例，
+            # 笔记本就会进入错误的分支，而且不会抛出异常。
             "mode": (
                 execution_mode
                 if execution_mode is not None
@@ -599,15 +688,15 @@ def build_backtest_spec(
                 else "engine"
             ),
             "engine_preset": "realistic",
-            # Per-label when the case study declares one. `cadence_for` returns the case-study
-            # default for an unlabelled caller and for a label with no override, so a case study
-            # that declares nothing produces byte-identical specs to before this parameter existed.
+            # 如果案例按标签声明了频率，就使用对应标签的频率。如果调用方未传入标签，
+            # 或标签没有对应的覆盖值，`cadence_for` 就返回案例的默认频率。因此，
+            # 未作声明的案例所生成的规格与引入此参数之前逐字节一致。
             "cadence": case_config.cadence_for(label),
-            # The step composes with the cadence to decide which slots are traded, so it
-            # belongs to the identity beside it. Emitted only
-            # when the case study declares one, so a case study that declares nothing
-            # produces byte-identical specs to before this key existed - the same rule
-            # `cadence_for` follows above.
+            # 步长与频率共同决定在哪些时间点交易，因此两者都应计入回测标识。
+            # 只有案例声明了步长时才会写入，
+            # 因此未声明步长的案例所生成的规格
+            # 与引入该键之前逐字节一致，这与上文
+            # `cadence_for` 遵循的规则相同。
             **(
                 {"step": _step}
                 if (_step := declared_rebalance_step(case_study, label)) is not None
@@ -691,6 +780,19 @@ def set_backtest_costs_per_share(
     spread_convention: str = "half_spread",
     minimum: float = 0.0,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 修改规格，使用每股佣金 + 价差滑点。
+    #
+    # 将引擎的佣金模型和滑点模型从 `percentage` 分别切换为
+    # `per_share` / `spread`。即使规格原本使用百分比模型，也可以安全调用，
+    # 原有的费率字段会被替换。对于数据集支持这种计费方式的案例
+    # （即有价格数据且按整数股确定头寸的案例），成本敏感性扫描
+    # 使用此函数，在按基点计费的方案之外，也遍历
+    # 每股佣金加价差的方案。
+    #
+    # `minimum` 是每笔订单的最低佣金，以美元计，默认值为
+    # `0.0`（不设下限）。传入 `minimum=0.35` 即可与 `build_resolved_backtest_config`
+    # 采用的 IBKR Pro 每笔订单最低佣金保持一致。
     """Mutate spec to use per-share commission + spread slippage.
 
     Switches the engine commission/slippage models from `percentage` to

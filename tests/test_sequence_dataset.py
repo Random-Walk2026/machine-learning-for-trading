@@ -1,3 +1,9 @@
+# 中文说明
+# case_studies/utils/sequence_dataset.py 的正确性测试。
+#
+# 这些测试体现了每个深度学习案例都依赖的一条方法原则：第一条验证序列必须预测 val_start 时刻的目标值，所用的输入窗口可以向前延伸至训练期（这是允许的，因为在 val_start 时刻，时间 ≤ val_start 的特征都已知，只有 val_start 之后的标签才被留出）。
+#
+# 这里的测试失败意味着验证序列存在预热期丢样本的缺陷，每个验证折开头的 `lookback` 个交易日都会被悄然丢弃。在排除的样本时段对模型不利时，这会虚增深度学习模型的夏普比率，也与模型在生产环境中的实际部署方式不符。
 """Correctness tests for case_studies/utils/sequence_dataset.py.
 
 These tests encode the methodology property that every DL case study
@@ -35,6 +41,10 @@ def _synthetic_fold_df(
     val_end: str = "2021-06-30",
     freq: str = "B",
 ) -> tuple[pd.DataFrame, pd.Series, pd.Series, pd.Timestamp, pd.Timestamp]:
+    # 中文说明
+    # 构造合成面板：N 个标的 × 训练期和验证期的工作日。
+    #
+    # 返回 (df, train_mask, val_mask, val_start_ts, val_end_ts)。
     """Build a synthetic panel: N symbols × business days train+val.
 
     Returns (df, train_mask, val_mask, val_start_ts, val_end_ts).
@@ -65,6 +75,10 @@ def _synthetic_fold_df(
 
 
 def test_val_sequence_starts_at_val_start():
+    # 中文说明
+    # 每个标的的第一条验证序列都应满足目标时间戳 == val_start。
+    #
+    # 这是判断是否正确的核心条件：在生产环境中，到了 val_start，验证期之前的所有特征都已可用，模型必须给出对 val_start 的预测。先前有缺陷的实现会丢弃每个验证折的前 `lookback` 行。
     """Every symbol's first val sequence should have target == val_start.
 
     This is the core correctness property: in production, on val_start
@@ -91,7 +105,7 @@ def test_val_sequence_starts_at_val_start():
 
     assert fold_info["val_sequences"] > 0, "No val sequences generated"
 
-    # For each symbol, find the first sequence's target timestamp
+    # 对每个标的，找出第一条序列的目标时间戳
     for symbol_id in range(val_store.n_symbols):
         end_positions = val_store.end_idx[val_store.symbol_idx == symbol_id]
         if len(end_positions) == 0:
@@ -107,6 +121,8 @@ def test_val_sequence_starts_at_val_start():
 
 
 def test_val_sequence_count_matches_val_calendar_days():
+    # 中文说明
+    # 每个标的的验证序列数 == 该标的在验证期的行数。
     """Number of val sequences per symbol == number of val-period rows."""
     from case_studies.utils.sequence_dataset import prepare_fold_sequence_stores
 
@@ -208,6 +224,10 @@ def test_declared_validation_keys_equal_sequence_store(missing_validation_row):
 
 
 def test_val_sequence_targets_never_include_train_period():
+    # 中文说明
+    # 任何验证序列都不应出现目标时间戳 < val_start 的情况。
+    #
+    # 训练期末尾的数据行仅用于为输入特征提供历史数据，其标签不得用作验证目标（否则会造成数据泄漏）。
     """No val sequence should have a target timestamp < val_start.
 
     Train-tail rows are used for priming input features only; their
@@ -242,6 +262,10 @@ def test_val_sequence_targets_never_include_train_period():
 
 
 def test_backwards_compatible_without_val_start():
+    # 中文说明
+    # 省略 val_start 时，应完全保留旧版行为。
+    #
+    # 这样可以确保不传入 val_start 的现有调用方仍得到相同的输出（虽有缺陷，但行为已知）。只有显式传入 val_start 才会启用修复。旧版路径可能会在后续提交中移除。
     """Omitting val_start should preserve the legacy behavior exactly.
 
     This ensures existing callers that don't pass val_start get the
@@ -262,11 +286,10 @@ def test_backwards_compatible_without_val_start():
         date_col="timestamp",
         entity_col="symbol",
         lookback=lookback,
-        # val_start intentionally omitted — legacy behavior
+        # 有意省略 val_start，以保留旧版行为
     )
 
-    # In legacy mode, first val sequence should be at position `lookback`
-    # within the val slice (the bug we're documenting).
+    # 在旧版模式下，第一条验证序列应位于验证切片的 `lookback` 位置（这就是此处记录的缺陷）。
     for symbol_id in range(val_store.n_symbols):
         end_positions = val_store.end_idx[val_store.symbol_idx == symbol_id]
         if len(end_positions) == 0:
@@ -503,6 +526,10 @@ def _strictly_positive_fold_df(
     missing_symbol: str = "S0",
     n_symbols: int = 3,
 ) -> tuple[pd.DataFrame, pd.Series, pd.Series, pd.Timestamp]:
+    # 中文说明
+    # 一个 `feat0` 观测值均为正、但有一个标的完全缺失该特征的面板。
+    #
+    # 模型估计的特征就具有这种数据形式：`garch_cond_vol` 是条件波动率，因此零低于它的所有可能取值，而在逐步估计过程中被跳过的标的完全没有估计值。
     """A panel whose `feat0` is strictly positive and missing for one symbol.
 
     This is the shape a model-based feature has: `garch_cond_vol` is a
@@ -516,6 +543,10 @@ def _strictly_positive_fold_df(
 
 
 def test_missing_feature_is_imputed_at_the_training_mean_not_below_the_minimum():
+    # 中文说明
+    # 模型必须把没有估计值的标的视为处于平均水平，而非极端水平。
+    #
+    # 在拟合标准化器之前填充原始数组，会将 0.0 填入一个严格为正的特征。标准化后，该填充值低于所有标准化观测值，于是模型会把被跳过的标的视为在其整个历史期内都是面板中波动最小的标的。
     """A symbol with no estimate must read as average, not as the extreme.
 
     Filling the raw array before the scaler is fitted puts a 0.0 into a
@@ -546,6 +577,8 @@ def test_missing_feature_is_imputed_at_the_training_mean_not_below_the_minimum()
 
 
 def test_training_statistics_ignore_rows_with_no_observation():
+    # 中文说明
+    # 均值和尺度反映的是有观测值的数据行，不包括用填充值补齐的行。
     """The mean and scale describe the observed rows, not the filled ones."""
     df, train_mask, val_mask, val_start_ts = _strictly_positive_fold_df()
 
@@ -569,6 +602,10 @@ def test_training_statistics_ignore_rows_with_no_observation():
 
 
 def test_an_infinity_does_not_reach_the_training_statistics():
+    # 中文说明
+    # `np.nan_to_num` 默认将 posinf 映射为 float32 的最大值。
+    #
+    # 训练折中只要有一个这样的值，就会主导所有标的共用的该特征均值和尺度，因此必须将无穷值视为缺失观测，不能把它当作极大的观测值。
     """`np.nan_to_num` maps posinf to the float32 maximum by default.
 
     One such value in a training fold would set that feature's mean and scale
@@ -600,6 +637,8 @@ def test_an_infinity_does_not_reach_the_training_statistics():
 
 
 def _panel_with_missing(dates, symbol_gaps, *, feature_names=("feat0",)):
+    # 中文说明
+    # 面板覆盖 `dates` 中的日期，`symbol_gaps` 将每个标的映射到该标的缺失的日期。
     """Panel over `dates`; `symbol_gaps` maps a symbol to the dates it lacks."""
     rows = [
         {
@@ -634,6 +673,10 @@ def _train_store(df, *, lookback, val_start, feature_names=("feat0",), **kwargs)
 
 
 def test_a_window_survives_a_single_absent_period_and_records_it():
+    # 中文说明
+    # 缺失一个交易日不再导致随后的 `lookback` 个窗口被丢弃。
+    #
+    # 旧规则会剔除所有跨越缺失时段的窗口，因此一个标的只要缺失 4% 的交易日，就会失去大部分窗口。现在，窗口会为缺失时段保留一个单元格，并将其标记为未观测。
     """One absent session no longer discards the next `lookback` windows.
 
     The old rule rejected every window crossing an absent period, so a symbol
@@ -664,10 +707,12 @@ def test_a_window_survives_a_single_absent_period_and_records_it():
 
 
 def test_a_window_missing_more_than_the_declared_fraction_is_rejected():
+    # 中文说明
+    # 窗口中已观测时段的占比低于下限时，该窗口不符合使用条件。
     """A window whose observed share falls below the floor is not eligible."""
     dates = pd.date_range("2021-01-01", periods=200, freq="B")
     lookback = 20
-    # Three absent sessions inside any window covering them: 17/20 = 0.85 < 0.90.
+    # 凡是覆盖这三个缺失交易日的窗口，其观测占比均为 17/20 = 0.85 < 0.90。
     gaps = {dates[100], dates[102], dates[104]}
     df = _panel_with_missing(dates, {"S0": gaps, "S1": set()})
     store = _train_store(df, lookback=lookback, val_start=dates[180])
@@ -688,6 +733,10 @@ def test_a_window_missing_more_than_the_declared_fraction_is_rejected():
 
 
 def test_one_long_outage_is_rejected_where_the_same_count_scattered_is_not():
+    # 中文说明
+    # 仅凭观测占比下限无法限定连续缺失的长度。
+    #
+    # 回看长度为 60 时，0.90 的下限允许六个单元格缺失。六次零散缺失意味着标的报价稀疏，连续六次缺失则意味着报价中断，模型会把窗口的六分之一读作一整段虚构的数据。
     """The consecutive bound is what the fraction floor cannot express.
 
     At lookback 60 a 0.90 floor admits six absent cells. Six scattered absences
@@ -696,7 +745,7 @@ def test_one_long_outage_is_rejected_where_the_same_count_scattered_is_not():
     """
     dates = pd.date_range("2021-01-01", periods=400, freq="B")
     lookback = 60
-    run = set(dates[200:206])  # six consecutive
+    run = set(dates[200:206])  # 连续缺失六期
     scattered = {dates[200], dates[210], dates[220], dates[230], dates[240], dates[250]}
 
     outage = _train_store(
@@ -744,6 +793,8 @@ def test_staleness_counts_periods_since_the_last_real_observation():
 
 
 def test_no_prediction_is_emitted_at_an_inserted_cell():
+    # 中文说明
+    # 插入单元格仅用于保持时间轴规整，绝不在这些位置进行预测评分。
     """Inserted cells exist to keep the time axis regular, never to be scored."""
     dates = pd.date_range("2021-01-01", periods=200, freq="B")
     gaps = {dates[100], dates[140]}
@@ -762,6 +813,10 @@ def test_no_prediction_is_emitted_at_an_inserted_cell():
 
 
 class TestTheDeclaredWindowStride:
+    # 中文说明
+    # `train_sequence_stride` 指定训练窗口的采样间隔，窗口数量随之确定。
+    #
+    # 另一种方式是使用 `max_train_sequences` 固定总数并据此推算间隔，因此两个长度不同的折会得到不同的采样间隔。在纳斯达克的分钟级面板上，750,000 个窗口的预算意味着每 5.4 分钟抽取一个窗口，而标签的时间跨度为 15 分钟，因此相邻窗口的标签时段相互重叠。
     """`train_sequence_stride` spaces the training windows; the count follows.
 
     `max_train_sequences` is the other form: it fixes the total and derives the spacing,
@@ -781,6 +836,8 @@ class TestTheDeclaredWindowStride:
         assert offsets.tolist() == list(range(0, 100, 15))
 
     def test_the_count_follows_the_stride_and_differs_between_folds(self):
+        # 中文说明
+        # 固定数量的方式无法保证两个折具有相同的采样间隔。
         """The property the count form cannot have: the same spacing in both folds."""
         long_fold, short_fold = (
             self._sample([4_066_041], stride=15),
@@ -791,11 +848,13 @@ class TestTheDeclaredWindowStride:
         assert np.diff(long_fold[0]).max() == np.diff(short_fold[0]).max() == 15
 
     def test_a_symbol_shorter_than_the_stride_keeps_its_first_window(self):
+        # 中文说明
+        # 按步长采样绝不会将任何标的剔出标的池。
         """Striding never drops a symbol from the universe."""
         offsets = self._sample([3, 1, 0], stride=15)
         assert offsets[0].tolist() == [0]
-        assert offsets[1] is None  # one endpoint, taken whole
-        assert offsets[2] is None  # none to take
+        assert offsets[1] is None  # 只有一个端点，全部保留
+        assert offsets[2] is None  # 没有可选取的端点
 
     def test_no_stride_leaves_the_count_form_untouched(self):
         assert self._sample([100, 100], stride=0, max_sequences=0) == [None, None]
@@ -803,6 +862,8 @@ class TestTheDeclaredWindowStride:
         assert sum(len(o) for o in capped) == 50
 
     def test_the_stride_wins_over_a_count_because_a_run_declares_one_or_the_other(self):
+        # 中文说明
+        # `resolve_dl_train_sequence_stride` 不允许同时指定步长和数量，此处测试采样器对这种情况的处理。
         """`resolve_dl_train_sequence_stride` refuses both; this is the sampler's half."""
         [offsets] = self._sample([100], stride=15, max_sequences=90)
         assert offsets.tolist() == list(range(0, 100, 15))

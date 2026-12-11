@@ -1,3 +1,11 @@
+# 中文说明
+# 第 04 阶段的 ``04_model_based_features`` 笔记本共用的已拟合模型辅助函数。
+#
+# 基于模型的特征由参数决定，参数又是用行情柱估计的，因此估计窗口也是特征信息集的一部分。由此产生了两个各笔记本共通的问题：怎样在一个折内沿时间向前推断而不读取未来，以及怎样排列拟合得到的状态，使同一个状态编号在不同折中含义一致。
+#
+# 此前每本需要这些功能的笔记本都复制了一份实现。单是前向递推就有六份几乎逐字相同的代码，每份都调用了 ``hmmlearn`` 的私有方法，却只有三份注明这一点。如果上游改名，六处都会失效，其中仅一半有说明可查。
+#
+# 这里的辅助函数都复现了笔记本原来就有的行为。``tests/test_temporal.py`` 将笔记本的原实现与这些函数并行对照，断言结果完全一致，以此锁定行为。
 """Fitted-model helpers shared by the stage-04 ``04_model_based_features`` notebooks.
 
 A model-based feature is a function of parameters estimated from bars, so the estimation
@@ -55,13 +63,20 @@ __all__ = [
     "write_model_based",
 ]
 
-# Guards the log of a zero transition or start probability. Small enough not to move a
-# fitted probability, large enough that log() stays finite.
+# 防止对零转移概率或零初始概率取对数。这个下限足够小，不会改变拟合概率，又足以使 log() 保持有限。
 _LOG_FLOOR = 1e-300
 
 
 @contextmanager
 def chain_worker_pool(n_threads: int):
+    # 中文说明
+    # 设置采样链工作进程的 BLAS 和 OpenMP 线程池大小，调用进程保留自己的配置。
+    #
+    # ``pm.sample(cores=...)`` 通过 multiprocessing 的 forkserver 为每条链启动独立进程。子进程使用全新的解释器，自行导入 numpy 和 scipy，导入时读取这些环境变量来确定线程池大小。只有设置环境变量才能影响子进程；``threadpoolctl`` 只能重新配置调用方解释器中已经加载的线程池，而工作进程另有解释器。在 sp500_options 的随机波动率（SV）拟合上实测，整棵进程树的线程峰值为：不作设置时 113，在采样器外围用 ``threadpool_limits`` 时 115，使用本函数时 41。
+    #
+    # forkserver 在首次并行采样时启动，因此必须在那之前设置变量，之后即可安全恢复。届时 forkserver 已经存在，后续采样会复用它。本进程自己的线程池照旧，笔记本拟合其他模型时也沿用原来的线程设置。
+    #
+    # 线程池大小不会改变采样结果。使用相同数据和种子，设 2,000 次抽样、2,000 次调参迭代及 4 条链，上述各方案返回的 ``sigma_eta`` 数组都逐位相同。因此这只是运行时设置，不计入任何结果标识。相比之下，``case_studies/utils/causal.py`` 中的 ``DML_THREAD_LIMIT`` 会写入解析后的规格，因为那里的归约次序确实会改变估计值。
     """Size the BLAS and OpenMP pools of sampler chain workers, leaving this process alone.
 
     ``pm.sample(cores=...)`` runs each chain in its own process, started through
@@ -99,6 +114,26 @@ def chain_worker_pool(n_threads: int):
 
 
 def filtered_state_probs(model: GaussianHMM, X: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 通过前向递推得到的滤波状态概率 :math:`P(z_t \mid x_{1:t})`。
+    #
+    # ``hmmlearn`` 的 ``predict_proba`` 返回的是*平滑*后验概率 :math:`P(z_t \mid x_{1:T})`，其条件包含整个序列，因而也包含 :math:`t` 之后的观测。把它当作特征会引入前视偏差：新数据到来时，:math:`t` 时刻已有的值竟会发生变化。前向计算只以过去和当前观测为条件，生产环境计算特征时也只有这些信息。
+    #
+    # ``model._compute_log_likelihood`` 是 ``hmmlearn`` 的**私有**接口（截至 0.3.x 仍存在），是本模块唯一容易受版本变化影响的调用。这里集中调用一次，以前则分散在六处。
+    #
+    # 它以形状为 ``(n_samples, n_components)`` 的数组返回各状态的发射对数密度 :math:`\log p(x_t \mid z_t = k)`。如果未来版本移除这个方法，现有公共方法都不能直接给出发射项：``score_samples`` 返回序列对数似然和*平滑*后验，``predict_proba`` 只返回平滑后验。可以改为直接计算拟合高斯分布的密度，其中第 ``k`` 列为 ``scipy.stats.multivariate_normal(model.means_[k], model.covars_[k]).logpdf(X)``。
+    #
+    # 参数
+    # ----------
+    # model
+    #     已拟合的 ``GaussianHMM``。
+    # X
+    #     按时间排列的观测，形状为 ``(n_samples, n_features)``。
+    #
+    # 返回值
+    # -------
+    # ndarray
+    #     形状为 ``(n_samples, n_components)``，每行之和为一。
     r"""Filtered state probabilities :math:`P(z_t \mid x_{1:t})`, by forward recursion.
 
     ``hmmlearn``'s ``predict_proba`` returns the *smoothed* posterior
@@ -138,8 +173,7 @@ def filtered_state_probs(model: GaussianHMM, X: np.ndarray) -> np.ndarray:
     log_startprob = np.log(model.startprob_ + _LOG_FLOOR)
     log_transmat = np.log(model.transmat_ + _LOG_FLOOR)
 
-    # Accumulated in the log domain: the joint P(z_t, x_{1:t}) underflows to zero in the
-    # linear domain within a few hundred observations, and these run to thousands.
+    # 在对数域内累积。在线性域中，联合概率 P(z_t, x_{1:t}) 到几百个观测就会下溢至零，而这里的序列长达几千个观测。
     fwdlattice = np.zeros((n_samples, n_components))
     fwdlattice[0] = log_startprob + framelogprob[0]
     for t in range(1, n_samples):
@@ -163,6 +197,41 @@ def garch11_conditional_volatility(
     gamma: float = 0.0,
     bounds: tuple[float, float] | None = None,
 ) -> np.ndarray:
+    # 中文说明
+    # 计算 GARCH(1,1) 或 GJR-GARCH(1,1,1) 的条件标准差，使已得到的值不随今后数据而变。
+    #
+    # 递推式为 :math:`\sigma^2_t = \omega + (\alpha + \gamma \mathbb{1}[\epsilon_{t-1} < 0])
+    # \epsilon_{t-1}^2 + \beta \sigma^2_{t-1}`，其中 :math:`\epsilon_t = r_t - \mu`。每个输入观测对应一个值，单位与*收益率*相同。``gamma=0`` 对应对称模型；``arch`` 在 ``o=1`` 设置下还会拟合非对称项。这里拟合波动率模型的四个案例中，有三个采用了非对称项。
+    #
+    # **为什么要专门实现这个函数，而没有直接调用 ``arch_model(...).fix(params)``。** 在向前滚动重估时，递推输入是从序列起点到当前输出区块末尾的前缀，最终只保留该区块自身的行。只有在 :math:`t` 时刻的结果完全由截至 :math:`t` 的观测决定、不依赖传入数组的其余部分时，这个过程才满足因果约束。``arch`` 的结果对象不满足这一点，原因就在 ``ARCHModel.fix`` 的一行代码中：
+    #
+    # .. code-block:: python
+    #
+    # resids = self.resids(self.starting_values())   # 这里使用的是起始值，并非调用方固定的参数
+    #     backcast = v.backcast(resids)
+    #     var_bounds = v.variance_bounds(resids)
+    #
+    # 初始值和上下界取自残差，而残差的计算使用了传入数组的**估计**均值。因此在 ``mean="Constant"`` 下，延长样本会改变均值，继而改变回溯初值，以及仍受该初值影响的每个结果。以下对照的是 ``arch==8.0.0`` 的实现。用 2,000 个含方差突变的观测和一组固定参数，比较仅取前 1,500 行与采用完整样本的结果：
+    #
+    # ================================  ==========================================================
+    # ``mean="Constant"``               样本均值从 0.03496 变为 0.03007，回溯初值从 0.57714 变为
+    #                                   0.57637。**1,500 个共有行中有 128 行改变**，最多达
+    #                                   0.064%；差异在开头最大，随后衰减至零。
+    # ``mean="Zero"``                   无需估计均值，因此残差等于收益率，初值也不变：**逐位一致**。
+    # ================================  ==========================================================
+    #
+    # 即使使用 ``mean="Zero"``，也不能就此视为安全。``variance_bounds`` 在每一行施加两个由全样本决定的界限，下界为 ``np.var(resids) / 1e8``，上界为 ``1e7 * (1 + max(resids**2))``；无论怎样设定均值，这两个界限都会变化。上下界相差六个数量级，只有方差触及其中之一时才会改变输出值，而退化的拟合结果恰好会触界。取 :math:`\omega=10^{-8}, \alpha=0.02, \gamma=-0.30,
+    # \beta=0.90` 时，下跌日反而会*降低*方差，而 ``arch`` 会照常返回这组参数。此时递推始终停在下界，**1,500 个共有行中有 1,498 行改变，最大差异达 64%**：晚了 500 个观测才出现的冲击抬高了 ``np.var(resids)``，也抬高了此前每一行的下界。
+    #
+    # 因此，只要均值是估计出来的，就一定会依赖未来；固定均值为零时，这种依赖恰好出现在结果被悄悄截断的拟合中。本函数改由调用方提供初值和上下界，若递推在无界的情况下退化，便抛出异常，以免把截断值当成正常输出。
+    #
+    # **每个参数都必须来自区块开始之前。** *backcast* 以 :math:`\omega + (\alpha + \gamma/2 + \beta) \cdot \mathrm{backcast}` 作为递推初值，其中 :math:`\gamma` 减半，表示冲击对称时非对称项的贡献。可以传入估计窗口内残差平方的均值，或使用 ``arch`` 自带的 ``result.model.volatility.backcast(training_residuals)``。如果给定 *bounds*，函数会像 ``arch`` 内部那样，在每一步对 :math:`\sigma^2` 实施截断。应通过训练残差上的 ``result.model.volatility.variance_bounds`` 求出界限。这里无法检查这两项的来源：传入的数组延伸到区块末尾，仅凭它计算的任何结果，都区分不了合规的初值和已经偷看本区块各行的初值。
+    #
+    # **为什么不用参数隐含的初值。** :math:`\omega/(1-\alpha-\gamma/2-\beta)` 是由系数隐含的长期方差，完全不依赖任何观测；在做下面的实测前，这里一直用它作为初值。在从 ``sp500_equity_option_analytics`` 抽出的 25 只证券上拟合 GJR-GARCH，发现了两类故障，单一检查无法同时覆盖。两次拟合得到持续性为 1.0000 的积分过程，该比值为无穷大，截断后为 :math:`\omega \times 10^6`，而 :math:`\beta=1` 意味着初值的影响永不衰减，输出行的误差达 56 倍。第三次拟合在数值上平稳，持续性为 0.9953，却有 :math:`\omega = 1.6 \times 10^{-8}`，于是隐含的初值为 :math:`3.4 \times 10^{-6}`，而数据支持的值为 2.283；递推到第 495 个观测时方差变为负数。无论把持续性的阈值设在哪里，都发现不了第二类故障。只要初值受估计窗口内的数据约束，即使优化器返回这样的参数，也不会出现上述两种初值问题。
+    #
+    # 未提供 *bounds* 时，递推对 :math:`\sigma^2` 是线性的，可用 ``scipy.signal.lfilter`` 计算，免去 Python 循环。每个实体的每个区块都要执行一次；对单本笔记本来说，往往要在含几千个观测的序列上执行几万次。截断会使递推变成非线性，因此给定 *bounds* 时要承担 Python 循环的开销。
+    #
+    # :raises ValueError: 当递推结果离开正实数范围时抛出。``arch`` 可能直接返回 :math:`\alpha + \gamma < 0`，使下跌日的冲击系数为负；方差随后跌破零，``sqrt`` 会得到 ``nan``。``nan`` 不能作为特征值写入产物。传入 *bounds* 即可防止这种情况。
     r"""GARCH(1,1) or GJR-GARCH(1,1,1) conditional standard deviation, computed so a value
     cannot move later.
 
@@ -256,8 +325,7 @@ def garch11_conditional_volatility(
 
     if bounds is None:
         # y[0] = driver[0]; y[t] = driver[t] + beta * y[t-1] - the recursion above, in C. The
-        # sign indicator is already in the driver, so the recursion in sigma^2 is still linear
-        # with constant coefficients.
+        # 符号指示变量已经包含在驱动项中，因此 sigma^2 的递推仍然是常系数线性递推。
         variance = lfilter([1.0], [1.0, -beta], driver)
         if not np.all(np.isfinite(variance)) or np.any(variance <= 0.0):
             first = int(np.argmax(~(np.isfinite(variance) & (variance > 0.0))))
@@ -278,6 +346,25 @@ def garch11_conditional_volatility(
 
 
 def arima_one_step_forecast(fitted: Any, y_prefix: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 用较早区块拟合的参数，对 *y_prefix* 的各行逐一作单步超前预测。
+    #
+    # 这是 :func:`garch11_conditional_volatility` 在 ARIMA 中的对应函数，两者存在的原因正好相反。``arch`` 在固定参数下对序列滤波时，总会从传入的数组重新计算回溯初值和方差界限，所以上面必须自行实现递推。``statsmodels`` 已经提供了所需接口：``ARIMAResults.apply(endog, refit=False)`` 会在新数据上重新运行卡尔曼滤波器，并保留原拟合系数。因此这里共享的是正确的调用方式和用于验证调用效果的检查，无需重写滤波器。
+    #
+    # 两种看似相近的调用都会出错，而检查输出数据框的断言发现不了这些错误。``apply(endog, refit=True)`` 会在传入数组上重新估计，对滚动特征而言，相当于每个输出值都用其自身所在区块拟合过。``forecast(h)`` 则从数据末尾继续向未来预测：对有 *n* 行的前缀，它只返回未来的 *h* 个值，与前缀中的行完全错位。项目锁定的 ``statsmodels`` 0.14.6 默认采用安全的 ``refit=False``。本段旧版曾把这个默认值写反；真正需要关注的原因在下一段。
+    #
+    # 比较参数有实际作用。若只看关键字 ``refit=False``，就只能凭名字相信它会保持参数固定。如果上游的默认行为变化，特征可能悄悄开始使用其输出窗口内的数据。相对于拟合，逐元素比较两个参数向量几乎没有开销，还能在参数变化时立即报错。
+    #
+    # 参数
+    # ----------
+    # fitted
+    #     已经拟合的 ``ARIMAResults``，仅由训练行估计。:func:`walk_forward_feature` 调用的闭包恰好只能看到这些行。
+    # y_prefix
+    #     要滤波的序列，形状为 ``(n,)`` 或 ``(n, 1)``；按时间排序，起点与用于拟合的序列相同。
+    #
+    # 返回 ``(n,)`` 个单步超前预测，*y_prefix* 的每一行对应一个。
+    #
+    # :raises ValueError: *y_prefix* 超过一列或参数发生变化时抛出。
     """One-step-ahead forecasts across *y_prefix*, under parameters fitted on an earlier block.
 
     The ARIMA counterpart of :func:`garch11_conditional_volatility`, and it exists for the
@@ -336,6 +423,12 @@ def arima_one_step_forecast(fitted: Any, y_prefix: np.ndarray) -> np.ndarray:
 
 
 def sort_states_by_variance(model: GaussianHMM) -> np.ndarray:
+    # 中文说明
+    # 按拟合方差从小到大排列状态索引，令状态 0 表示平静状态。
+    #
+    # EM 返回状态的次序不固定，因此同一个拟合状态在一个折中可能编号为 0，在下一个折中却编号为 1。如果用其中一个状态为特征命名，同名特征在不同折里就会有不同含义。排序必须使用特征名称所指的量。
+    #
+    # 多变量状态的离散程度用协方差矩阵的迹概括，即各特征方差之和。只有一个特征时，它就是该特征的方差。
     """State indices ordered by fitted variance, ascending, so state 0 is the calm one.
 
     EM returns the states in an arbitrary order, so the same fitted state can come back as
@@ -352,6 +445,10 @@ def sort_states_by_variance(model: GaussianHMM) -> np.ndarray:
 
 
 def sort_states_by_mean(model: GaussianHMM, dim: int = 0) -> np.ndarray:
+    # 中文说明
+    # 按观测维度 *dim* 的拟合均值从小到大排列状态索引。
+    #
+    # 本函数与 :func:`sort_states_by_variance` 配套，适用于输出高*水平*状态概率的特征。例如，持有收益（carry）的不同状态主要体现在均值位置上，观测值的离散程度并非区分它们的依据。
     """State indices ordered by fitted mean of observation *dim*, ascending.
 
     The companion to :func:`sort_states_by_variance`, for a feature emitted as the
@@ -366,6 +463,15 @@ def sort_states_by_mean(model: GaussianHMM, dim: int = 0) -> np.ndarray:
 def relabel_states(
     states: np.ndarray, probs: np.ndarray, order: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
+    # 中文说明
+    # 应用 ``sort_states_by_*`` 系列辅助函数给出的排序。
+    #
+    # ``order[i]`` 是将被重新编号为状态 ``i`` 的原拟合状态。因此概率矩阵按此顺序取列，状态标签则通过它的逆排列重映射。
+    #
+    # 返回值
+    # -------
+    # ndarray 元组
+    #     重新标号的状态序列，以及重新排列后的概率列。
     """Apply an ordering from one of the ``sort_states_by_*`` helpers.
 
     ``order[i]`` is the fitted state that becomes state ``i``, so the probability columns
@@ -387,6 +493,27 @@ def fit_hmm_kmeans_init(
     n_iter: int = 200,
     tol: float = 1e-2,
 ) -> GaussianHMM:
+    # 中文说明
+    # 拟合 ``GaussianHMM``，以 *X* 的 k-means 聚类结果初始化发射分布。
+    #
+    # 高斯 HMM 的 EM 算法会收敛到局部最优点；随机初始化时，最终到达哪个点会随种子而变。用 k-means 的结果初始化均值和协方差，让数据决定起点，可以大幅降低拟合对这一次随机选择的敏感度。只有初始状态概率和转移概率留给 ``hmmlearn`` 初始化（``init_params="st"``）；发射参数在这里先行设定，然后参与重新拟合。
+    #
+    # 每个簇的协方差矩阵在对角线上加 ``1e-6`` 作正则化，因而即使簇内样本接近共线，也能得到正定矩阵。若簇中只有一个样本，就无法估计协方差：``np.cov`` 会除以零自由度而返回 NaN，加上岭项也修复不了，``fit`` 随之失败。因此这类簇改用全样本协方差作为起点。
+    #
+    # 拟合在 ``threadpool_limits(1)`` 的作用域中运行。若不限制线程数，即便固定种子，也无法得到完全相同的模型。浮点加法不满足结合律，并行归约的求和顺序取决于线程完成的先后，k-means 的划分和 E 步的似然都会受到影响。这个函数实测了五种线程数，得到五个不同的对数似然（从单线程的 ``-12263.024967575566`` 到环境默认线程数下的 ``-12263.024967576186``）和五个不同的转移矩阵。起初只有第十五位上的差异，但 EM 会将其放大：etfs、fx_pairs 和 crypto_perps_funding 第 04 阶段产物的哈希值都因此在重复运行时变化。项目用摘要判断笔记本是否可复现，所以这是产物的缺陷。这里限制线程池没有可测出的额外开销：对含数千根行情柱的窗口，拟合只需几秒。
+    #
+    # 参数
+    # ----------
+    # X
+    #     按时间排列的观测，形状为 ``(n_samples, n_features)``。
+    # n_states
+    #     隐状态数量。
+    # random_state
+    #     同时传给 ``KMeans`` 和 ``GaussianHMM`` 的种子。
+    # n_iter
+    #     EM 迭代次数上限。
+    # tol
+    #     对每个样本平均对数似然增量设定的收敛阈值。默认沿用 ``hmmlearn`` 自身的阈值，保证引入此参数前的调用行为照旧。``crypto_perps_funding`` 和 ``fx_pairs`` 在各自的配置中指定 ``1e-4``。采用较宽松默认值的案例是否收敛不足，需要另行实测，因为它取决于数据。
     """Fit a ``GaussianHMM`` whose emissions start from a k-means partition of *X*.
 
     EM on a Gaussian HMM converges to a local optimum, and from a random start the one it
@@ -453,6 +580,10 @@ def fit_hmm_kmeans_init(
 
 
 class HmmFit(NamedTuple):
+    # 中文说明
+    # 最终选中的拟合结果，以及为找到它所付出的搜索代价。
+    #
+    # ``n_rejected`` 与 ``n_failed`` 分别计数，因为它们反映两种问题。被拒绝的重启已经收敛，但因最后一步使似然下降而被舍弃；失败的重启则抛出了异常。如果一个区块的所有重启均失败，或所有重启均遭拒绝，最终都会没有结果可输出。诊断表只报告一个数便无法区分二者。
     """The chosen fit and what the search around it cost.
 
     ``n_rejected`` and ``n_failed`` are separate because they mean different things: a
@@ -478,6 +609,18 @@ def fit_hmm_restarts(
     n_restarts: int = 1,
     reject_unstable_rel_tol: float | None = None,
 ) -> HmmFit:
+    # 中文说明
+    # 以多个起点运行 :func:`fit_hmm_kmeans_init`，保留最优的拟合。
+    #
+    # EM 收敛到局部最优点，具体到达哪个点取决于起点。拟合 HMM 的四个案例中有三个都遍历种子、保留训练似然最高的结果，却各自重新写了一份循环：``etfs`` 包装本模块的基础函数，``crypto_perps_funding`` 和 ``fx_pairs`` 则包装各自的 ``GaussianHMM``。这里将这段循环统一实现一次。
+    #
+    # 第 *i* 次重启使用 ``random_state + i``；这一种子同时改变 k-means 划分和模型。如果只改变模型种子，每次重启仍会从同一划分开始，而划分已经决定了起点的大部分内容。这样要花费 N 倍的代价，实际探索的范围却几乎没有增加。
+    #
+    # ``n_restarts=1`` 表示用 ``random_state`` 进行一次拟合，这也是基础函数本身的做法。调用方如果没有要求多次重启，得到的结果就与引入本函数之前完全一样。
+    #
+    # ``reject_unstable_rel_tol`` 把最后一步 EM 的变化与 ``-tol * max(|previous|, 1)`` 比较，若该步使似然*下降*超过阈值，就舍弃这次重启。这里使用相对阈值，因为这些对数似然可达五位数，用自然对数单位（nat）的绝对阈值会把最优点附近普通的浮点抖动也判为异常，把每次重启都剔除。参数默认为 ``None``。最后一步下降意味着拟合出了问题，剔除它通常更合理，但启用此规则会改变 ``etfs`` 和 ``cme_futures`` 最终选择的结果，因此应单独评估这项改动的影响，不能随着重启参数的引入而悄然改变行为。
+    #
+    # :raises RuntimeError: 当没有任何重启结果可保留时抛出，同时指出失败数和被拒绝数，因为两种情况需要不同的修复方法。
     """Fit :func:`fit_hmm_kmeans_init` from several starts and keep the best.
 
     EM converges to a local optimum, so which one it reaches depends on where it began.
@@ -543,6 +686,10 @@ def fit_hmm_restarts(
 
 
 def _cluster_covariance(cluster: np.ndarray, pooled: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 单个 k-means 簇的协方差，统一扩展为矩阵，且不会返回 NaN。
+    #
+    # 单特征簇的 ``np.cov`` 会返回 0 维数组，而非 1x1 矩阵，因此要对结果扩维；这里多数 HMM 只读取一个序列，单变量是常见情况。如果簇的成员少于两个，就没有足够样本用于估计，``np.cov`` 会返回 NaN。这时暂用全样本协方差作初值，之后 EM 仍会重新拟合。
     """Covariance of one k-means cluster, widened to a matrix and never NaN.
 
     ``np.cov`` of a single-feature cluster returns a 0-d array rather than a 1x1 matrix,
@@ -558,6 +705,10 @@ def _cluster_covariance(cluster: np.ndarray, pooled: np.ndarray) -> np.ndarray:
 
 @dataclass(frozen=True)
 class LiftedStream:
+    # 中文说明
+    # 将收益率序列切成相互重叠的窗口，每个窗口同时保留原始顺序和排序后的数据。
+    #
+    # 基于分布的状态估计器将一整个收益率窗口看作经验测度，而不逐点读取序列。这里的提升变换（lifting）就是一次完成这种重排：``segments`` 按时间顺序保存各窗口，``sorted_segments`` 则将每个窗口内的值升序排列。下面各项一维最优传输计算都使用后一种形式。每轮 k-means 迭代都要计算每个窗口相对各质心的距离，把排序集中在这里做一次，节约了距离计算中的大部分开销。
     """Overlapping windows of a return series, each held both raw and sorted.
 
     A distribution-based regime estimator does not read a return series point by point; it
@@ -568,14 +719,18 @@ class LiftedStream:
     affordable, since each window is re-scored against every centroid on every iteration.
     """
 
-    segments: np.ndarray  # (n_segments, window_len)
-    sorted_segments: np.ndarray  # Each row of `segments`, ascending
-    starts: np.ndarray  # Index into the input series where each window opens
+    segments: np.ndarray  # (n_segments, window_len)，即分段数与窗口长度。
+    sorted_segments: np.ndarray  # 将 `segments` 的每一行升序排列。
+    starts: np.ndarray  # 每个窗口起点在输入序列中的索引。
     window_len: int
     step: int
 
 
 def lift_stream(returns: np.ndarray, window_len: int, overlap: int) -> LiftedStream:
+    # 中文说明
+    # 把一维（1D）收益率序列变换成长度为 ``window_len``、相互重叠的窗口。
+    #
+    # 相邻窗口每次前移 ``window_len - overlap``，因此 ``overlap`` 就是两个相邻窗口共有的交易时段数。末尾不足一个整窗的数据直接舍弃；补齐短窗会改变其代表的测度，不能将它当作原测度的一段缩短视图。
     """Lift a 1D return stream into overlapping windows of ``window_len``.
 
     Consecutive windows advance by ``window_len - overlap``, so ``overlap`` is how many
@@ -601,6 +756,12 @@ def lift_stream(returns: np.ndarray, window_len: int, overlap: int) -> LiftedStr
 def wasserstein_distance_1d(
     sorted_a: np.ndarray, sorted_b: np.ndarray, p: float = 1.0
 ) -> np.ndarray:
+    # 中文说明
+    # 等权经验测度之间的一维（1D）p-Wasserstein 距离。
+    #
+    # 一维情况下，两个大小相同的样本按秩匹配：各自最小的值相配，再配各自第二小的值，依次递增。因此传输成本可直接对排序后数组上的逐项成本取均值，不需要优化器。两个参数都应事先升序排列，:class:`LiftedStream` 中保存的正是这种形式。
+    #
+    # 沿最后一个轴归约，在其余轴上广播。因此把一组已排序的窗口与一个已排序的质心相比较，每个窗口都会得到一个距离。
     """1D p-Wasserstein distance between equal-weight empirical measures.
 
     Two equal-sized samples in one dimension are matched by rank - the smallest of one to
@@ -615,6 +776,10 @@ def wasserstein_distance_1d(
 
 
 def wasserstein_barycenter_1d(sorted_members: np.ndarray, p: float = 1.0) -> np.ndarray:
+    # 中文说明
+    # 已排序一维（1D）测度的 Wasserstein 重心：在 ``p=1`` 时取中位数，在 ``p=2`` 时取均值。
+    #
+    # 每个秩分别聚合，得到的才是一个分布，而非把所有数平均成单值。例如取中位数时，重心中最小的原子就是各成员最小原子的中位数。
     """Wasserstein barycenter of sorted 1D measures: median at ``p=1``, mean at ``p=2``.
 
     Taken rank by rank, which is what makes the result a distribution rather than an
@@ -629,6 +794,8 @@ def wasserstein_barycenter_1d(sorted_members: np.ndarray, p: float = 1.0) -> np.
 def _wasserstein_assignments(
     sorted_segments: np.ndarray, centroids: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
+    # 中文说明
+    # 计算每个片段到每个质心的距离，并找出各片段最近的质心。
     """Distance from every segment to every centroid, and each segment's nearest."""
     dists = np.stack(
         [
@@ -647,6 +814,19 @@ def fit_wasserstein_kmeans(
     n_init: int = 5,
     random_state: int = 42,
 ) -> tuple[np.ndarray, np.ndarray]:
+    # 中文说明
+    # 对已排序的一维（1D）片段使用 Wasserstein 距离拟合 k-means。
+    #
+    # 仍使用标准的 Lloyd 算法，但把两个欧氏量替换为相应的最优传输量：分配步骤使用 :func:`wasserstein_distance_1d`，更新步骤使用 :func:`wasserstein_barycenter_1d`。因此每个簇本身是一个分布，分配给它的窗口是以*分布*的意义与它接近。这样即使两个时段均值相同，也能分辨哪个月份平静、哪个月份动荡。
+    #
+    # 空簇沿用原来的质心，不重新随机初始化。这样，某次重启即使坍缩为少于 ``n_clusters`` 个非空簇，也不会额外消耗 ``rng`` 的随机数，结果仍可复现。
+    #
+    # 以惯量为各次重启评分，即每个片段到其所属质心的距离之和，取最低者。评分所用的距离必须根据这次重启实际返回的质心重新计算。这一点不能从循环形式想当然地推出：旧版曾复用最后一次分配步骤计算的距离，而这个步骤发生在最终质心更新*之前*。因此，达到 ``max_iter`` 迭代上限的重启会按前一次更新的质心评分，可能选错结果。已收敛的重启不受影响，因为触发退出的那次更新所移动的质心距离小于 ``atol``。
+    #
+    # 返回值
+    # -------
+    # ndarray 元组
+    #     惯量最小的那次重启得到的标签和质心。质心保留获胜重启生成它们时的次序；若调用方用某个质心为输出特征命名，就必须另外规定次序，与 ``sort_states_by_*`` 为 HMM 排序的道理相同。
     """Fit k-means on sorted 1D segments under the Wasserstein distance.
 
     Ordinary Lloyd's algorithm with the two Euclidean quantities replaced by their
@@ -717,6 +897,12 @@ def fold_feature_geometry(
     time_column: str,
     fold_column: str | None = "fold",
 ) -> list[dict]:
+    # 中文说明
+    # 按折、按特征记录实际有值的起止位置。
+    #
+    # 每个（折，特征）组合返回一条记录，其中包含第一个和最后一个非空值的时间戳，以及空值数量。这些是描述性信息。已拟合特征理应在其估计窗口结束后才开始有值，因此需要与同一折的其他特征和标签比较，才能判断开头的缺口是否异常；单看这张表无法做到这一点。
+    #
+    # 之所以记录这些信息，是因为过去无法事后比较。一个基于模型的特征即使起步晚了，在产物、注册表或任何指标里都没有痕迹：``sequence_dataset`` 会把缺失特征转换为 ``0.0``，归一化后这个值正好代表特征均值。受影响的行就这样被当作平均观测参与拟合，全程不会报错。在写入时记录覆盖范围，后续阶段便可将变体的起始点与主版本比较，省去人工追查。
     """Per fold and feature, where the values actually start and stop.
 
     Returns one record per (fold, feature) with the first and last timestamp carrying a
@@ -733,9 +919,7 @@ def fold_feature_geometry(
     variant's start against the primary's instead of discovering it by hand.
     """
     records: list[dict] = []
-    # A fold-free artifact carries one estimation schedule for the whole panel, so its
-    # geometry is one record per feature with ``fold`` reported as None. The rest of the
-    # record means exactly what it means per fold.
+    # 不按折划分的产物对整张面板使用同一套估计计划，因此每项特征只有一条范围记录，``fold`` 记为 None。这条记录的其他字段与按折记录时的含义完全相同。
     parts: list[tuple[int | None, pl.DataFrame]] = (
         [(None, frame)]
         if fold_column is None
@@ -766,6 +950,14 @@ def _require_declared_fold_geometry(
     fold_column: str,
     metadata: Mapping[str, Any] | None,
 ) -> None:
+    # 中文说明
+    # 按折生成的产物必须声明每个折拟合时使用的窗口。
+    #
+    # 数据框只列出存在哪些折 ID，并未说明边界，消费方也无法从数值反推出这些边界。`temporal_artifact_fold_boundaries` 会回退到 `generate_cv_splits`，而后者只返回交叉验证折。因此，生产方在滚动折集合之外追加的折，对每个消费方都不可见；其估计器使用的拟合窗口也没有任何记录。
+    #
+    # 已经有过这样的情况：`us_equities_panel` 的第 04 阶段产物包含折 0..16，但解析得到的窗口范围只声明了 0..15。折 16 包含 9,978,112 行，覆盖 1990-01-30 至 2018-03-27，正是留出期，却没有记录估计时使用的边界。`require_fold_scoped_temporal_holdout_coverage` 因而只能直接信任并接受它。
+    #
+    # 在此处拒绝未声明窗口的产物，能在不重新生成既有数据的情况下堵住缺口。当前仓库没有任何第 04 阶段的生产端写入折列，因此现在引入规则没有代价；一旦出现折列，规则便立即生效，可避免再追加未声明的折。写入时使用与消费方读回时相同的规则验证声明，错误会当场暴露，无须等到数小时后运行笔记本才发现。
     """A fold-scoped artifact must state the window each of its folds was fitted over.
 
     The frame says which fold ids exist and never says what bounded them, and no consumer can
@@ -820,6 +1012,21 @@ def write_model_based(
     inputs: Mapping[str, str] | None = None,
     metadata: Mapping[str, Any] | None = None,
 ) -> dict:
+    # 中文说明
+    # 写入第 04 阶段产物，统一执行以前分散在八本笔记本中的检查。
+    #
+    # 取代各本 ``04_model_based_features`` 笔记本自行编写的写入代码。它们唯一共同的做法是调用 :func:`~case_studies.utils.artifact_digest.write_artifact`：八本中有六本检查了键是否重复，没有一本检查折 ID，也没有一本固定数据模式。因此即使输出列的数据类型错误或折根本不存在，写入和计算摘要仍会照常进行。
+    #
+    # 按以下次序检查，任一项失败时都在数据落盘前抛出异常：
+    #
+    # * 所有键列和折列均存在，键值无一为空。
+    # * ``keys + [fold_column]`` 唯一，以免同一折包含两份相同的行。
+    # * 所有声明的特征列均存在，而且在任何一个折内都不能全为空。
+    # * 若给定 ``expected_folds``，实际折 ID 必须与之完全一致。
+    #
+    # 对重估计划生成的不分折产物，传入 ``fold_column=None``。此时仅用键来标识一行，每个特征只记录一次覆盖范围；如果再传入 ``expected_folds``，函数会明确拒绝它。
+    #
+    # :func:`fold_feature_geometry` 计算的逐折特征覆盖范围会写入随附元数据的 ``fold_feature_geometry`` 字段。这里只记录，不据此断言，理由同该函数的说明：单靠这张表无法区分合理的估计预热期与过长的空缺，若一律拒绝开头有缺口的特征，就会错拒那些本应留空的案例。
     """Write the stage-04 artifact with the guards that were spread across eight notebooks.
 
     Replaces the ad-hoc write block each ``04_model_based_features`` notebook carried. Those
@@ -846,9 +1053,7 @@ def write_model_based(
     where the gap is correct.
     """
     frame_keys = list(keys)
-    # ``fold_column=None`` is the fold-free artifact: one estimation schedule for the whole
-    # panel, so a row is identified by its keys alone and there is no fold to check. Every
-    # other guard below applies unchanged.
+    # ``fold_column=None`` 表示不分折的产物：整张面板共用一套估计计划，每一行仅凭键标识，无须检查折。下面其余检查均照常进行。
     fold_cols = [] if fold_column is None else [fold_column]
     if fold_column is None and expected_folds is not None:
         raise ValueError("expected_folds was given for a frame written without a fold column")
@@ -911,30 +1116,23 @@ def write_model_based(
 
 
 # ---------------------------------------------------------------------------
-# The walk-forward refit schedule
+# 向前滚动的参数重估计划
 # ---------------------------------------------------------------------------
 #
-# Two channels carry data into a fitted feature value at time t: the CONDITIONING set (which
-# observations the value is computed from) and the PARAMETERS (which observations theta was
-# estimated from). A causal feature needs both to end at or before t. The forward-filtering
-# helpers above close the first channel. This closes the second.
+# 数据可以通过两条途径影响时刻 t 的模型特征值。一条是作为条件的观测集合，即计算该值直接用到了哪些观测；另一条是模型参数，即估计 theta 使用了哪些观测。要满足因果约束，两者都必须止于 t 或更早。上面的前向滤波函数堵住了第一条途径上的前视泄漏，下面的重估计划处理第二条。
 #
-# The design these replace fitted theta once per fold on the fold's whole training window and
-# then ran the model forward from the START of that same window. Every training row therefore
-# carried parameters estimated from its own future - for etfs' fold 0, the earliest rows carried
-# 9.8 years of it - while every validation row carried parameters estimated only from its past.
-# The model was then fitted on one version of the column and scored on another. Nothing raised,
-# because a fold's own rows are internally consistent and the artifact records no estimation
-# window.
+# 旧设计在每个折的整个训练窗口上拟合一次 theta，再从同一窗口的起点向前运行模型。这意味着每一条训练行都含有用其未来数据估计的参数。以 etfs 的折 0 为例，最早几行的参数用到了往后 9.8 年的数据；而每一条验证行的参数仅根据其过去估计。结果是同一列在训练和评分时代表了不同版本的特征。这不会触发异常，因为单个折内的行仍然彼此一致，产物也没有记录估计窗口。
 #
-# `walk_forward_feature` is the design cme_futures' ARIMA already used and this generalizes:
-# spend a burn-in, fit, emit until the next refit, refit on everything up to that point, carry
-# on. The schedule replaces the fold as the thing that bounds an estimate, so the artifact
-# stops needing a fold column at all - one value per (entity, timestamp), the same value
-# whichever fold later selects the row.
+# `walk_forward_feature` 推广了 cme_futures 的 ARIMA 原先已采用的设计：先经过预热期再拟合，持续输出到下一次重估，使用截至那一刻的全部数据重新拟合，随后继续向前推进。估计的边界由重估计划决定，不再由折决定，因此产物也无须折列。每个（实体，时间戳）只有一个值，以后无论哪个折选中这行，得到的值都相同。
 
 
 def _assert_one_series_in_time_order(timestamps: np.ndarray | pl.Series, n_obs: int) -> None:
+    # 中文说明
+    # 一次向前遍历只接受单个实体的数据，且必须从最早的行开始。
+    #
+    # ``walk_forward_feature`` 用第 *i* 行之前的数据生成该行的特征值，因此“之前”必须表示时间更早，而传入的数值数组本身无法保证这一点。所有已转换的第 04 阶段笔记本都先按实体和时间戳排序，再按实体分组。引入本检查之前，六个案例中已拟合特征的正确性完全依赖这一约定。数据框未排序，或一次分组意外混入两只证券，都会导致用打乱的历史估计特征，却不会报错，因为无论行以何种顺序传入，看到的都是一块浮点数。
+    #
+    # 完整的检查只有一项：时间严格递增。乱序序列总会在某处倒退；拼接两个实体的数据，其时间通常会在接缝处倒退。若一个实体的历史在另一个开始前就已结束，接缝不一定倒退；真实面板往往仍含重叠时间，此时下面的相同时间戳检查同样会拦住它。一次遍历中也不允许时间戳重复：两行之间若排不出先后，就无从判断估计其中一行的参数时能否使用另一行。
     """Refuse a walk over anything but one entity's rows, earliest first.
 
     ``walk_forward_feature`` emits a value for row *i* from the rows before it, so "before" has
@@ -962,9 +1160,7 @@ def _assert_one_series_in_time_order(timestamps: np.ndarray | pl.Series, n_obs: 
         )
     if n_obs < 2:
         return
-    # Datetime and date dtypes do not support `np.diff` on every numpy version polars hands
-    # back, and an integer index is a legitimate time axis here too. A pairwise comparison is
-    # dtype-agnostic and reads the same for all of them.
+    # 对于 polars 返回的 datetime 和 date 数据类型，并非所有 numpy 版本都支持 `np.diff`；此外，整数索引在这里也是合法的时间轴。直接逐对比较不依赖数据类型，对以上各种情况含义都相同。
     ordered = values[1:] > values[:-1]
     if not bool(np.all(ordered)):
         first = int(np.argmin(ordered))
@@ -978,6 +1174,12 @@ def _assert_one_series_in_time_order(timestamps: np.ndarray | pl.Series, n_obs: 
 
 
 def refit_boundaries(n_obs: int, burnin: int, refit_every: int) -> list[tuple[int, int]]:
+    # 中文说明
+    # 在 ``n_obs`` 个观测上向前遍历一次所用的 ``(fit_end, emit_end)`` 索引对。
+    #
+    # ``fit_end`` 是不包含在内的右端点，因此区块参数由 ``obs[:fit_end]`` 估计，随后用于 ``obs[fit_end:emit_end]``。任何观测都不会参与拟合用来描述它自身的模型。最初的 ``burnin`` 个观测不属于任何输出区块：它们用于第一次估计，自身没有特征值。
+    #
+    # 若历史不足以进行哪怕一次拟合，就返回空列表。这是序列本身的情况，调用方应为整个序列输出空值。
     """``(fit_end, emit_end)`` index pairs for one walk over ``n_obs`` observations.
 
     ``fit_end`` is exclusive, so a block's parameters are estimated from ``obs[:fit_end]`` and
@@ -1014,6 +1216,26 @@ def walk_forward_feature(
     on_fit_error: str = "raise",
     apply_scope: str = "prefix",
 ) -> np.ndarray:
+    # 中文说明
+    # 在一个序列上输出已拟合特征，按预设时间重估参数。
+    #
+    # ``fit(X_train)`` 返回 ``apply`` 所需的对象。``apply(model, X_prefix)`` 让已拟合模型在 ``X_prefix`` 上向前运行，对每条输入行返回一行；最终只保留当前区块内的行。因此 ``apply`` 可以使用截至每一行的全部信息，但不得读取所获数据末尾之后的内容。
+    #
+    # 使用扩展估计窗口时，``window`` 取 ``None``，每次重估都能看到全部已有历史；cme_futures 的 ARIMA 就采用这种方法。如果预计模型参数会漂移，也可以传入整数，指定滚动估计窗口的观测数。
+    #
+    # ``freeze_after`` 指定一个停止重估的索引，过了该位置就持续沿用最后一次拟合的参数。它专用于留出期：无论周围的递推多么符合因果约束，只要在留出期的交易时段重新拟合了系数，这组参数就已经用到了留出数据。因此整个留出期都应采用开始之前最后一次估得的系数。cme_futures 的 ARIMA 已经通过第二次 ``refit=False`` 遍历作了这种区分。
+    #
+    # 若某一次估计未收敛，``on_fit_error="skip"`` 会让该区块保持空值，并沿用此前的参数继续向前。默认做法是抛出异常，因为一个在大部分区块上都无法拟合的模型，无法提供可用的特征。
+    #
+    # ``apply_scope`` 决定交给 ``apply`` 的序列长度。默认值 ``"prefix"`` 适用于递推模型：GARCH 或卡尔曼滤波器必须从序列开头一直运行到当前区块，因此会收到 ``X[:emit_end]``，每条输入对应一条返回行。对只由当前行和参数决定输出值的模型，``"block"`` 仅传入 ``X[fit_end:emit_end]``，并要求返回同样多的行。
+    #
+    # 两种选择的差别在于计算成本。使用 ``"prefix"`` 时，遍历总共要传出 ``sum(emit_end)`` 行，随序列长度呈二次增长。在实践中，只有将 ``refit_every`` 设得足够大，计算量才受得住。nasdaq100_microstructure 的 HAR 回归对每只证券的 174,000 根行情柱逐根重估；采用前缀形式需要 ``apply`` 生成 1.5e10 行，最终只保留 174,000 行。使用 ``"block"`` 时，请求的恰好就是最终输出的那些行。
+    #
+    # ``timestamps`` 给出 *X* 中每行的决策时间。它必须提供，因为只有它能区分按时间向前遍历和遍历乱序数组。函数看到的其余内容只是一块 ``(n_obs, n_features)`` 形状的浮点数，无法判断它属于单个实体还是两个实体拼接而成，也无法分辨数据框是否排过序。上述所有保证都涉及时间，而数组本身没有携带这种信息。检查要求 *timestamps* 严格递增，这能拦住乱序输入，也能拦住时间戳在接缝处倒退的两个实体拼接序列。过去，防止重估计划在打乱的历史上拟合特征，只有调用方的 ``sort`` 或 ``partition_by`` 两道约定。
+    #
+    # 返回 ``(len(X), n_features)``，无可用参数的位置填 ``np.nan``：开头的预热期总是如此，被跳过的区块也是如此。
+    #
+    # :raises ValueError: 若 *timestamps* 的条目没有与 *X* 的行一一对应，或其时间没有严格递增，则抛出此异常。
     """Emit a fitted feature over one series, refitting on a schedule instead of per fold.
 
     ``fit(X_train)`` returns whatever object ``apply`` needs. ``apply(model, X_prefix)`` runs the

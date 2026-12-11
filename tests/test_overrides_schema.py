@@ -1,3 +1,11 @@
+# 中文说明
+# ``tests/overrides.yaml`` 的条目只能包含测试框架会读取的键。
+#
+# ``invocations_for`` 已经会拒绝调用配置*内部*的未知键。条目本身原先没有这种检查，因此 ``env:`` 虽然会被接受，其中的设置却不会传到任何地方：``test_chapter_notebook`` 调用 ``run_notebook`` 时不传 ``extra_env``，而 papermill 收到的参数全部来自 ``sole_invocation(...).parameters``。
+#
+# 这个问题一直未被发现，是因为缩减运行规模的设置即使没有传到任何地方，表面上也看不出是设置失效。``12_gradient_boosting/08_shap_analysis`` 在 ``env:`` 下声明了 ``MAX_SYMBOLS: 10``，每个单元格的超时限制为 300 s，实际训练却使用了整个标的池。耗时很长看起来只是笔记本运行缓慢；对整个标的池运行时确实很慢，但这并非缺陷所在。``12_gradient_boosting/07_hpo_comparison`` 犯了同样的错误，计时运行耗去 900 s 后，才看出参数没有注入。
+#
+# 这里有两项检查，因为单独使用其中任何一项都有可能被绕过。第一项对照键名列表检查，因此能发现已有键名的拼写错误，要绕过它就得显式修改列表。第二项检查文件自身的结构：无论写在哪里，以 SCREAMING_SNAKE 格式的名称为键的映射都是缩减运行规模的设置。因此，即使没人记得更新列表，新造的这类键也无法通过检查。
 """An entry in ``tests/overrides.yaml`` may carry only keys the harness reads.
 
 ``invocations_for`` already rejects an unknown key *inside* an invocation. The entry
@@ -33,6 +41,8 @@ def _entries(raw: dict) -> dict[str, dict]:
 
 
 def unknown_keys(raw: dict) -> dict[str, list[str]]:
+    # 中文说明
+    # 找出各条目中没有任何程序读取的键，以笔记本为键汇总。
     """Every entry's keys that no reader looks at, keyed by notebook."""
     found = {}
     for key, entry in _entries(raw).items():
@@ -43,6 +53,8 @@ def unknown_keys(raw: dict) -> dict[str, list[str]]:
 
 
 def _looks_like_a_reduction(value: object) -> bool:
+    # 中文说明
+    # 映射中的每个键名都采用 SCREAMING_SNAKE 格式，即 papermill 参数名的格式。
     """A mapping whose every name is SCREAMING_SNAKE, i.e. papermill parameter names."""
     if not isinstance(value, dict) or not value:
         return False
@@ -52,6 +64,8 @@ def _looks_like_a_reduction(value: object) -> bool:
 
 
 def reductions_papermill_never_sees(raw: dict) -> dict[str, list[str]]:
+    # 中文说明
+    # 条目中声明在 papermill 不会读取的位置的参数名。
     """Parameter names an entry declares somewhere papermill does not read."""
     found = {}
     for key, entry in _entries(raw).items():
@@ -92,6 +106,8 @@ def test_every_declared_reduction_reaches_papermill(overrides) -> None:
 
 
 class TestTheChecksCanFail:
+    # 中文说明
+    # 反例测试部分。没有这两个反例，上面的断言就无法证伪。
     """The negative half. Without these two the assertions above are unfalsifiable."""
 
     ENV_SHAPED = {"12_gradient_boosting/08_shap_analysis": {"env": {"MAX_SYMBOLS": 10}}}
@@ -122,6 +138,8 @@ class TestTheChecksCanFail:
         assert reductions_papermill_never_sees(entry) == {}
 
     def test_a_non_parameter_mapping_is_not_read_as_a_reduction(self) -> None:
+        # 中文说明
+        # `skip_reason` 这类说明文字和键名小写的映射都不属于参数名。
         """`skip_reason`-style prose and lowercase mappings are not parameter names."""
         assert reductions_papermill_never_sees({"nb": {"docker_env": {"image": "benchmark"}}}) == {}
         assert unknown_keys({"nb": {"docker_env": "benchmark"}}) == {}

@@ -1,3 +1,29 @@
+# 中文说明
+# 为每个案例研究计算选择偏差指标，并将其登记到 ``cohort_metrics`` 表中。
+#
+# 本模块是仓库中计算各组选择偏差指标的实现。策略分析笔记本
+# （``NN_strategy_analysis.py``）会运行该模块，因此读者即使从未读过第 20 章，
+# 也能得到已填入数据的 ``cohort_metrics`` 表。实现原样迁自
+# ``agents/scripts/backfill_cohort_metrics.py``（引擎重新运行后用于回填数据的脚本），
+# 唯一的改动是现在通过 :func:`case_studies.utils.registry.register_cohort_metrics`
+# 写入各组数据，取代了原先内联的插入或更新操作。
+#
+# 对于每个案例研究，表中按组记录以下指标：
+#
+# * 分别采用原始 K、MP-K 和 ER-K 计算的折减夏普比率（DSR），以及相应的 p 值、expected_max_sharpe 和 min_trl_periods
+# * 有效试验次数（n_trials_effective_mp / _er）
+# * 领先变体的 Rademacher 调整夏普比率界限 + 复杂度
+# * 以 ``STAGE_BASELINE`` 为基准的 White 现实检验
+# * 对逐折夏普比率矩阵应用 CSCV 得到的回测过拟合概率（PBO）
+# * 领先变体的夏普比率 / 索提诺比率 / MinTRL
+#
+# 计算采用三种分组粒度：按模型族、按（阶段，标签）组合，以及按标签。
+# 设计依据见 ``~/ml4t/agents/memory/UNCERTAINTY_ARCHITECTURE.md``。
+#
+# ``universe_filter`` 参数将各组限定为 ``signal.universe_filter`` 等于指定值的回测。
+# 这一限制对 ``nasdaq100_microstructure`` 至关重要：计算选择偏差所用的 K 时，
+# 必须避免将数千条已停用的全标的池记录混入，
+# 以免冲淡精心筛选的 ``causal_top50`` 回测集合的代表性。
 """Compute-and-register the per-case-study ``cohort_metrics`` selection-bias table.
 
 This is the in-repo home of the cohort selection-bias producer that the
@@ -56,19 +82,19 @@ from case_studies.utils.uncertainty import (
 
 logger = logging.getLogger("cohort_metrics")
 
-# Cohort trial counts must exclude prediction sets with any constant-prediction
-# (NULL-IC) fold — degenerate L1/EN configs are not valid trials. Single source
-# of truth for the clause lives in notebook_contracts.
+# 只要预测集中有一折的预测值为常数（IC 为 NULL），统计组内试验次数时就必须排除该预测集，
+# 因为退化的 L1/EN 配置不算有效试验。
+# 该筛选子句统一在 notebook_contracts 中定义。
 _DEGENERATE_CLAUSE = degenerate_prediction_sql("ps.prediction_hash")
 
-# Optional gated scope: when set, the three cohort listers additionally require
-# the backtest's signal-stage universe_filter to equal this value.
+# 可选的范围限制：设置后，列出三类分组的函数还要求
+# 回测在信号阶段的 universe_filter 等于指定值。
 _UNIVERSE_FILTER_CLAUSE = "json_extract(br.spec_json, '$.strategy.signal.universe_filter') = ?"
 
-# Optional scope to the population the caller reports. A cohort is "how many variants were
-# tried", so a retired generation left in it inflates K and can lead the cohort outright; the
-# correction is then computed over a variant the caller excludes. Without this, a notebook that
-# detects stale cohort rows and asks for a rebuild gets the same rows written back.
+# 可将范围限定为调用方报告的总体。分组反映的是“尝试过多少种变体”，
+# 因此，保留已淘汰的一代变体会使 K 虚增，其中的变体甚至可能位居全组第一。
+# 这样一来，校正计算就会纳入调用方已排除的变体。如果没有这项限制，笔记本即使
+# 检测到过时的分组记录并请求重建，写回的仍会是同一批记录。
 _LIVE_POPULATION_CLAUSE = " AND ps.prediction_hash IN (SELECT value FROM json_each(?))"
 
 
@@ -77,6 +103,11 @@ def _registry_db(cs: str) -> Path:
 
 
 def _equal_weight_benchmark_hash(db: sqlite3.Connection, label: str) -> str | None:
+    # 中文说明
+    # 查找此标签对应的等权基准的 backtest_hash。
+    #
+    # 启发式查找条件：stage='signal'、family='benchmark'、配置方法=equal_weight，
+    # 且标签匹配。若未找到，则回退到信号阶段的第一条等权记录。
     """Find the equal-weight benchmark backtest_hash for this label.
 
     Heuristic: stage='signal', family='benchmark', allocation method=equal_weight,
@@ -100,6 +131,8 @@ def _equal_weight_benchmark_hash(db: sqlite3.Connection, label: str) -> str | No
 
 
 def _stage_leader_hash(db: sqlite3.Connection, stage: str, label: str) -> str | None:
+    # 中文说明
+    # 在给定的阶段和标签组合下，查找夏普比率最高的回测。
     """Find the highest-Sharpe backtest at a given stage+label."""
     row = db.execute(
         f"""
@@ -119,6 +152,14 @@ def _stage_leader_hash(db: sqlite3.Connection, stage: str, label: str) -> str | 
 
 
 def _resolve_baseline_hash(db: sqlite3.Connection, stage: str, label: str) -> str | None:
+    # 中文说明
+    # 返回最近一个有记录的先前阶段中排名第一的回测，或返回等权基准。
+    #
+    # 所有 ``<stage>_leader`` 类型均按名称解析，无需硬编码列表。因此，在
+    # :data:`STAGE_SEQUENCE` 中新增阶段或调整阶段顺序，不会导致函数悄然返回 ``None``。
+    # 如果指定阶段没有该标签的回测，例如某个案例研究尚未运行风险阶段，
+    # 则沿 :data:`STAGE_SEQUENCE` 逐阶段向前查找，
+    # 最终回退到等权基准。
     """Leader of the nearest earlier stage that has rows, or the equal-weight benchmark.
 
     Any ``<stage>_leader`` kind resolves by name rather than by a hardcoded list, so adding
@@ -145,6 +186,11 @@ def _resolve_baseline_hash(db: sqlite3.Connection, stage: str, label: str) -> st
 
 
 def _per_fold_sharpe_by_variant(db: sqlite3.Connection, hashes: list[str]) -> dict[str, np.ndarray]:
+    # 中文说明
+    # 对每个变体，返回其逐折夏普比率数组（缺失折记为 NaN）。
+    #
+    # 如果某个变体没有任何折记录，就将其剔除。只要有*任一*变体包含某一折，
+    # 该折就纳入统一的折索引；缺失项记为 NaN。
     """For each variant, return the per-fold Sharpe array (NaN for missing folds).
 
     Variants are dropped if no fold rows are recorded. Folds present for *any*
@@ -178,6 +224,13 @@ def _list_family_cohorts(
     universe_filter: str | None = None,
     prediction_hashes: list[str] | None = None,
 ) -> list[tuple[str, str, str, list[str]]]:
+    # 中文说明
+    # 对每个按模型族划分的组，返回 [(stage, label, family, [hash, ...])]。
+    #
+    # 仅使用 ``split='validation'`` 的记录：各组的选择偏差在验证集上衡量，
+    # 而非在留出集上衡量。对于留出窗口与验证窗口互不重叠的案例研究，
+    # 纳入留出集回测会干扰通过内连接
+    # 对齐数据的结果。
     """Return [(stage, label, family, [hash, ...])] for each per-family cohort.
 
     Restricted to ``split='validation'`` rows: cohort selection-bias is a
@@ -212,6 +265,8 @@ def _list_stagelabel_cohorts(
     universe_filter: str | None = None,
     prediction_hashes: list[str] | None = None,
 ) -> list[tuple[str, str, list[str]]]:
+    # 中文说明
+    # 与 ``_list_family_cohorts`` 一致，仅使用验证集。
     """Per ``_list_family_cohorts``: validation-split only."""
     extra = f" AND {_UNIVERSE_FILTER_CLAUSE}" if universe_filter else ""
     params = (universe_filter,) if universe_filter else ()
@@ -240,11 +295,11 @@ def _list_label_cohorts(
     universe_filter: str | None = None,
     prediction_hashes: list[str] | None = None,
 ) -> list[tuple[str, list[str]]]:
-    # Exclude cost_sensitivity: those rows are perturbation analyses on a
-    # fixed strategy spec, not alternative strategies. They must not inflate
-    # the selection-bias K - see ``strategy_analysis.SELECTION_STAGES`` for the
-    # matching rank-1 rule.
-    # Restricted to validation split per ``_list_family_cohorts``.
+    # 排除 cost_sensitivity：这些记录是对固定策略配置所做的扰动分析，
+    # 并不代表其他候选策略。不得将它们计入试验次数，导致选择偏差计算所用的 K 虚增。
+    # 相应的第 1 名选取规则见
+    # ``strategy_analysis.SELECTION_STAGES``。
+    # 与 ``_list_family_cohorts`` 一致，仅使用验证集。
     extra = f" AND {_UNIVERSE_FILTER_CLAUSE}" if universe_filter else ""
     params = (universe_filter,) if universe_filter else ()
     extra += _LIVE_POPULATION_CLAUSE if prediction_hashes is not None else ""
@@ -279,6 +334,12 @@ def process_cohort(
     member_hashes: list[str],
     ppy: float,
 ) -> tuple[dict | None, str]:
+    # 中文说明
+    # 计算一组的指标。返回 ``(cohort_row_or_None, message)``。
+    #
+    # 成功时，第一个元素是可直接传给 :func:`register_cohort_metrics` 的字典 ``{cohort_type, stage, label,
+    # family, metrics}``；跳过该组时，第一个元素为 ``None``
+    # （例如，有收益率数据的变体不足两个，或计算结果为空）。
     """Compute one cohort. Returns ``(cohort_row_or_None, message)``.
 
     On success the first element is a dict ``{cohort_type, stage, label,
@@ -293,7 +354,7 @@ def process_cohort(
     if len(returns_by_hash) < 2:
         return None, f"only {len(returns_by_hash)} variant(s) with returns"
 
-    # Baseline lookup for Reality Check
+    # 查找现实检验所用的基准
     baseline_stage = stage or ("signal" if cohort_type == "label" else None)
     baseline_hash = None
     if baseline_stage:
@@ -305,18 +366,18 @@ def process_cohort(
         if baseline_hash
         else None
     )
-    # If baseline is in the cohort, drop it from challengers to avoid self-reference
+    # 如果基准属于该组，就将其从挑战者中移除，以免与自身比较
     challengers = (
         {h: f for h, f in returns_by_hash.items() if h != baseline_hash}
         if baseline_hash
         else returns_by_hash
     )
     if len(challengers) < 2:
-        challengers = returns_by_hash  # baseline drop would collapse cohort
+        challengers = returns_by_hash  # 移除基准会使组内变体不足两个
 
-    # Per-fold Sharpe for PBO (only meaningful for family cohorts).
-    # Dict keys ARE backtest_hash — compute_cohort_metrics requires this
-    # for the leader_hash FK contract.
+    # 用于计算 PBO 的逐折夏普比率（仅对按模型族划分的组有意义）。
+    # 字典的键必须是 backtest_hash，compute_cohort_metrics 要求使用该键
+    # 以满足 leader_hash 的外键约束。
     fold_returns_by_hash: dict[str, np.ndarray] | None = None
     if cohort_type == "family":
         fold_returns_by_hash = _per_fold_sharpe_by_variant(db, list(challengers.keys()))
@@ -362,6 +423,26 @@ def compute_and_register(
     case_dir: Path | None = None,
     prediction_hashes: PredictionScope,
 ) -> dict[str, int]:
+    # 中文说明
+    # 计算 ``cs`` 的所有分组指标，并将结果写入 ``cohort_metrics``。
+    #
+    # 对案例研究注册表按三种粒度（family、stagelabel、label）进行计算，
+    # 然后一次调用 :func:`register_cohort_metrics`，写入所有已计算的分组记录
+    # （该函数还会删除领先变体已找不到对应 ``backtest_runs``
+    # 记录的分组）。
+    #
+    # 返回按分组粒度统计数量的字典，例如
+    # ``{"family": 6, "stagelabel": 4, "label": 2, "errors": 0,
+    # "dangling_pruned": 0}``。
+    #
+    # ``prediction_hashes`` 将每个组限定在指定总体内，因此，调用方报告当前仍在使用的变体时，
+    # 得到的校正值仅根据这些变体计算，而非根据整个注册表计算。
+    # ``ENTIRE_REGISTRY`` 表示请求读取整个注册表。
+    #
+    # 此参数没有默认值。K 是计算下方折减夏普比率时所校正的试验次数，
+    # 因此该参数决定了公布的数值涵盖哪些试验。以前默认采用最宽范围时，
+    # 即使省略该参数，代码也能通过类型检查并正常运行，得到一个看似合理的 K，
+    # 其中却计入了调用方未报告的其他代变体。参见 ``uncertainty.ENTIRE_REGISTRY``。
     """Compute all cohorts for ``cs`` and persist them to ``cohort_metrics``.
 
     Runs the three cohort granularities (family, stagelabel, label) over the
@@ -441,6 +522,7 @@ def compute_and_register(
                     )
                 except Exception as exc:  # noqa: BLE001 — one cohort must not abort the rest
                     if verbose:
+                        # 显示文字：[`{i}`/`{len(cohorts)}`] `{cohort_type}` 错误：`{exc}`
                         print(f"    [{i}/{len(cohorts)}] {cohort_type} ERROR: {exc}", flush=True)
                     counts["errors"] += 1
                     continue
@@ -448,6 +530,7 @@ def compute_and_register(
                     cohort_rows.append(row)
                     counts[cohort_type] += 1
                     if verbose:
+                        # 显示文字：[`{i}`/`{len(cohorts)}`] `{cohort_type}` 阶段=`{c['stage']}` 标签=`{c['label']}` 模型族=`{c['family']}` `{msg}` (`{time.time() - t0:.1f}`s)
                         print(
                             f"    [{i}/{len(cohorts)}] {cohort_type} "
                             f"stage={c['stage']} label={c['label']} family={c['family']} "
@@ -455,6 +538,7 @@ def compute_and_register(
                             flush=True,
                         )
                 elif verbose:
+                    # 显示文字：[`{i}`/`{len(cohorts)}`] `{cohort_type}` 阶段=`{c['stage']}` 标签=`{c['label']}` 模型族=`{c['family']}` 跳过：`{msg}`
                     print(
                         f"    [{i}/{len(cohorts)}] {cohort_type} "
                         f"stage={c['stage']} label={c['label']} family={c['family']} "
@@ -467,6 +551,7 @@ def compute_and_register(
     n_pruned = register_cohort_metrics(cs, cohort_rows, replace_all=True, case_dir=case_dir)
     counts["dangling_pruned"] = n_pruned
     if verbose:
+        # 显示文字：[cohort_metrics] `{cs}`：按模型族=`{counts['family']}` 按阶段和标签=`{counts['stagelabel']}` 按标签=`{counts['label']}` 错误数=`{counts['errors']}` dangling_pruned=`{n_pruned}`
         print(
             f"[cohort_metrics] {cs}: family={counts['family']} "
             f"stagelabel={counts['stagelabel']} label={counts['label']} "

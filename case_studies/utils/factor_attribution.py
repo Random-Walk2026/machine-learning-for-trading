@@ -1,3 +1,21 @@
+# 中文说明
+# 用于分析案例研究中交易策略的因子归因工具。
+#
+# 对策略日收益率进行 Fama-French 因子 + 动量因子回归，
+# 计算滚动因子敞口、安慰剂基准和自助法置信区间。
+#
+# 用法::
+#
+#     from case_studies.utils.factor_attribution import (
+#         load_factor_data,
+#         run_factor_regression,
+#         compute_rolling_exposures,
+#         run_placebo_benchmark,
+#         compute_bootstrap_ci,
+#         format_attribution_summary,
+#         plot_rolling_exposures,
+#         plot_attribution_waterfall,
+#     )
 """Factor attribution for case study strategy analysis.
 
 Runs Fama-French + Momentum regressions on strategy daily returns,
@@ -31,7 +49,7 @@ import statsmodels.api as sm
 from data.factors.loader import load_ff_factors
 
 # ---------------------------------------------------------------------------
-# Factor data loading
+# 加载因子数据
 # ---------------------------------------------------------------------------
 
 
@@ -40,6 +58,16 @@ def load_factor_data(
     end: str | None = None,
     model: Literal["ff5_mom", "ff3", "ff5"] = "ff5_mom",
 ) -> pd.DataFrame:
+    # 中文说明
+    # 加载 Fama-French 因子，并将其合并为一个日频 DataFrame。
+    #
+    # 参数:
+    #     start: 起始日期（YYYY-MM-DD）
+    #     end: 结束日期（YYYY-MM-DD）
+    #     model: 因子模型设定
+    #
+    # 返回值:
+    #     以日期为索引的 pandas DataFrame，包含各因子列和 RF 列
     """Load and merge Fama-French factors into a single daily DataFrame.
 
     Args:
@@ -55,7 +83,7 @@ def load_factor_data(
     else:
         ff = load_ff_factors(dataset="ff3", frequency="daily", start_date=start, end_date=end)
 
-    # Normalize timestamp to date (join in polars, convert to pandas at boundary)
+    # 将时间戳统一转换为日期（在 polars 中连接数据，返回时转换为 pandas）
     ff = ff.with_columns(pl.col("timestamp").cast(pl.Date).alias("date")).drop("timestamp")
 
     if model == "ff5_mom":
@@ -63,13 +91,15 @@ def load_factor_data(
         mom = mom.with_columns(pl.col("timestamp").cast(pl.Date).alias("date")).drop("timestamp")
         ff = ff.join(mom, on="date", how="inner")
 
-    # Convert to pandas at boundary (downstream OLS requires pandas)
+    # 返回时转换为 pandas（后续 OLS 回归需要 pandas）
     ff_pd = ff.to_pandas().set_index("date")
     ff_pd.index = pd.to_datetime(ff_pd.index)
     return ff_pd
 
 
 def _factor_columns(model: str) -> list[str]:
+    # 中文说明
+    # 返回指定模型设定对应的因子列名。
     """Return the factor column names for a given model specification."""
     if model == "ff5_mom":
         return ["Mkt-RF", "SMB", "HML", "RMW", "CMA", "MOM"]
@@ -80,33 +110,42 @@ def _factor_columns(model: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Core regression
+# 核心回归
 # ---------------------------------------------------------------------------
 
 
 def _detect_periods_per_year(index: pd.DatetimeIndex) -> int:
+    # 中文说明
+    # 根据收益率序列的频率推断年化系数。
     """Infer annualization factor from return series frequency."""
     if len(index) < 2:
         return 252
     diffs = pd.Series(index).diff().dropna().dt.days
     median_gap = float(diffs.median())
     if median_gap <= 2:
-        return 252  # daily (1-2 day gaps = business days)
+        return 252  # 日频（间隔 1-2 天表示按工作日采样）
     elif median_gap <= 8:
-        return 52  # weekly
+        return 52  # 周频
     elif median_gap <= 18:
-        return 26  # biweekly
+        return 26  # 每两周一次
     elif median_gap <= 45:
-        return 12  # monthly (28-33 day gaps)
+        return 12  # 月频（间隔 28-33 天）
     elif median_gap <= 100:
-        return 4  # quarterly
-    return 1  # annual
+        return 4  # 季频
+    return 1  # 年频
 
 
 def _aggregate_factors_to_frequency(
     factors: pd.DataFrame,
     target_dates: pd.DatetimeIndex,
 ) -> pd.DataFrame:
+    # 中文说明
+    # 聚合因子日收益率，使其与较低频率的收益率序列匹配。
+    #
+    # 对每个目标日期，将上一个目标日期（不含当日）至
+    # 当前目标日期（含当日）的因子日收益率求和。这样得到的
+    # 因子收益率与策略收益率的周期一致，可用于回归分析
+    # （例如，用因子月收益率解释策略月收益率）。
     """Aggregate daily factor returns to match a lower-frequency return series.
 
     For each target date, sums daily factor returns from the previous target
@@ -125,9 +164,9 @@ def _aggregate_factors_to_frequency(
             continue
         row = {"date": end_date}
         for col in factor_cols:
-            # Compound factor returns over the period
+            # 按复利计算该期间的因子收益率
             row[col] = float((1 + window[col]).prod() - 1)
-        # RF: sum of daily rates
+        # RF: 每日无风险利率之和
         row["RF"] = float(window["RF"].sum())
         rows.append(row)
     if not rows:
@@ -144,6 +183,27 @@ def run_factor_regression(
     dollar_neutral: bool = True,
     periods_per_year: int | None = None,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 使用 HAC（Newey-West）标准误进行因子回归。
+    #
+    # 自动检测策略收益率的频率，并据此聚合因子
+    # 日收益率。对于日频策略，直接使用日频因子。对于
+    # 周频或月频策略，将因子日收益率按复利累积到相应
+    # 周期。
+    #
+    # 对于资金中性策略，以原始收益率（非超额收益率）为因变量。
+    # 对于纯多头策略，使用超额收益率（收益率 - RF）。
+    #
+    # 参数:
+    #     returns: 策略收益率（以日期为索引，频率不限）
+    #     factors: load_factor_data() 返回的日频因子 DataFrame
+    #     model: 因子模型设定
+    #     hac_lags: Newey-West 带宽
+    #     dollar_neutral: 若为 True，则使用原始收益率（零投资策略的标准做法）
+    #     periods_per_year: 年化系数（为 None 时自动推断）
+    #
+    # 返回值:
+    #     包含 alpha、各因子的 beta 系数、t 统计量、R²、残差夏普比率等的字典
     """Run factor regression with HAC (Newey-West) standard errors.
 
     Automatically detects return frequency and aggregates daily factor
@@ -168,11 +228,11 @@ def run_factor_regression(
     factor_cols = _factor_columns(model)
     available_cols = [c for c in factor_cols if c in factors.columns]
 
-    # Detect frequency
+    # 检测收益率频率
     ppy = periods_per_year or _detect_periods_per_year(returns.index)
 
-    # Aggregate factors if strategy is lower than daily frequency
-    if ppy < 200:  # Not daily — need to aggregate
+    # 若策略收益率的频率低于日频，则聚合因子收益率
+    if ppy < 200:  # 非日频数据需要聚合
         f_agg = _aggregate_factors_to_frequency(factors, returns.index)
         common = returns.index.intersection(f_agg.index)
         if len(common) < 10:
@@ -186,33 +246,33 @@ def run_factor_regression(
         y = returns.loc[common]
         f = factors.loc[common]
 
-    # LHS: raw returns for dollar-neutral, excess for long-only
+    # 因变量：资金中性策略使用原始收益率，纯多头策略使用超额收益率
     if not dollar_neutral:
         y = y - f["RF"]
 
     X = sm.add_constant(f[available_cols])
 
-    # OLS with Newey-West HAC standard errors
+    # 使用 Newey-West HAC 标准误的 OLS 回归
     ols = sm.OLS(y.values, X.values).fit(cov_type="HAC", cov_kwds={"maxlags": hac_lags})
 
-    # Extract results
+    # 提取回归结果
     col_names = ["const"] + available_cols
     params = dict(zip(col_names, ols.params, strict=False))
     tvalues = dict(zip(col_names, ols.tvalues, strict=False))
     pvalues = dict(zip(col_names, ols.pvalues, strict=False))
 
-    # Annualize using correct frequency
+    # 按相应频率年化
     alpha_per_period = params["const"]
     alpha_annualized = alpha_per_period * ppy
 
-    # Residual Sharpe = alpha / residual_vol (annualized)
+    # 残差夏普比率 = alpha / residual_vol（年化）
     resid = ols.resid
     resid_vol_period = float(resid.std())
     resid_sharpe = (
         float(alpha_per_period / resid_vol_period * np.sqrt(ppy)) if resid_vol_period > 0 else 0.0
     )
 
-    # Strategy Sharpe for comparison
+    # 计算策略夏普比率以供比较
     strategy_sharpe = float(y.mean() / y.std() * np.sqrt(ppy)) if y.std() > 0 else 0.0
 
     return {
@@ -239,7 +299,7 @@ def run_factor_regression(
 
 
 # ---------------------------------------------------------------------------
-# Rolling exposures
+# 滚动因子敞口
 # ---------------------------------------------------------------------------
 
 
@@ -251,6 +311,20 @@ def compute_rolling_exposures(
     dollar_neutral: bool = True,
     periods_per_year: int | None = None,
 ) -> pd.DataFrame:
+    # 中文说明
+    # 使用滑动窗口计算各因子的滚动 beta 系数。
+    #
+    # 参数:
+    #     returns: 策略收益率（频率不限）
+    #     factors: 日频因子 DataFrame（必要时在函数内聚合）
+    #     model: 因子模型设定
+    #     window: 滚动窗口的期数（默认自动设定：日频为 63，
+    #         月频为 12，周频为 26）
+    #     dollar_neutral: 若为 True，则以原始收益率为因变量
+    #     periods_per_year: 年化系数（为 None 时自动推断）
+    #
+    # 返回值:
+    #     以日期为索引、包含滚动 beta 系数的 DataFrame
     """Compute rolling factor betas over a sliding window.
 
     Args:
@@ -269,7 +343,7 @@ def compute_rolling_exposures(
     available_cols = [c for c in factor_cols if c in factors.columns]
     ppy = periods_per_year or _detect_periods_per_year(returns.index)
 
-    # Aggregate factors if needed
+    # 必要时聚合因子收益率
     if ppy < 200:
         f_matched = _aggregate_factors_to_frequency(factors, returns.index)
         common = returns.index.intersection(f_matched.index)
@@ -283,7 +357,7 @@ def compute_rolling_exposures(
     if not dollar_neutral:
         y_all = y_all - f_all["RF"]
 
-    # Default window: ~1 year of observations
+    # 默认窗口包含约 1 年的观测值
     if window is None:
         window = min(max(ppy, 12), len(common) // 3)
 
@@ -310,7 +384,7 @@ def compute_rolling_exposures(
 
 
 # ---------------------------------------------------------------------------
-# Placebo benchmark
+# 安慰剂基准
 # ---------------------------------------------------------------------------
 
 
@@ -324,6 +398,30 @@ def run_placebo_benchmark(
     seed: int = 42,
     periods_per_year: int | None = None,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 从同一股票池中生成随机投资组合，用作安慰剂对照。
+    #
+    # 构建 n_sims 个随机投资组合，并分别进行因子回归。
+    # 返回因子载荷的分布，以判断股票池的构成能在多大程度上
+    # 解释策略的因子敞口。
+    #
+    # 当 dollar_neutral=True（默认值）时，构建多空组合
+    # （做多 top_k 只股票，做空 top_k 只股票）。当其为 False 时，构建纯多头组合
+    # （随机选取 top_k 只股票并等权配置），适用于纯多头策略。
+    #
+    # 参数:
+    #     daily_returns_wide: DataFrame，列为股票代码，索引为日期，
+    #         值为日收益率
+    #     factors: 因子 DataFrame
+    #     n_sims: 随机投资组合数量
+    #     top_k: 多空组合每一侧的股票数量，或纯多头组合的股票总数
+    #     model: 因子模型设定
+    #     dollar_neutral: 若为 True，使用多空对照组合；若为 False，使用纯多头对照组合
+    #     seed: 随机种子
+    #     periods_per_year: 年化系数（为 None 时自动推断）
+    #
+    # 返回值:
+    #     包含各对照组合的 beta 系数、alpha 和 R² 分布的字典
     """Generate random portfolios from the same universe for placebo comparison.
 
     Constructs n_sims random portfolios and runs factor regressions on each.
@@ -352,20 +450,20 @@ def run_placebo_benchmark(
     factor_cols = _factor_columns(model)
     available_cols = [c for c in factor_cols if c in factors.columns]
 
-    # Align
+    # 按日期对齐数据
     common_dates = daily_returns_wide.index.intersection(factors.index)
     rets = daily_returns_wide.loc[common_dates].dropna(axis=1, how="all")
-    # `rng.choice(n_symbols, ...)` draws COLUMN POSITIONS, so which symbols a placebo book
-    # holds is decided by the order of the frame it was handed - and a caller building that
-    # frame with `pivot` gets first-appearance order, which is a property of the parquet it
-    # read rather than of any code. Sorting here makes the draw a function of the universe
-    # instead, so the placebo distribution the strategy is compared against does not move
-    # when an upstream artifact is regenerated in a different row order.
+    # `rng.choice(n_symbols, ...)` 抽取的是列的位置，因此对照组合
+    # 持有哪些股票取决于传入数据表的列序。调用方若使用 `pivot` 构建该表，
+    # 各列就按股票代码首次出现的顺序排列。这个顺序取决于读入的 parquet 文件，
+    # 而非代码。在这里先排序，抽样结果就只取决于股票池本身。
+    # 这样，即使重新生成的上游数据改变了行序，用于与策略比较的
+    # 对照组合分布也不会变化。
     #
-    # Both current callers already pass sorted columns, one via a `.sort("symbol", "date")`
-    # three lines above its pivot and the other by an accident of how `prices.parquet` is
-    # written, so this moves no reported number today - verified against both universes.
-    # That is the point: the dependence was real and undeclared, and only satisfied by luck.
+    # 目前两处调用传入的列都已排好序。一处在透视操作前三行调用了 `.sort("symbol", "date")`，
+    # 另一处则是因为 `prices.parquet` 的写入方式碰巧使列有序。
+    # 因此，在这里排序不会改变目前报告的任何数值，这一点已在两个股票池中验证过。
+    # 问题就在于，代码确实依赖特定的列序，却未明确说明这一条件，此前也只是碰巧满足了它。
     rets = rets.reindex(sorted(rets.columns), axis=1)
     f = factors.loc[common_dates]
     ppy = periods_per_year or _detect_periods_per_year(rets.index)
@@ -382,15 +480,15 @@ def run_placebo_benchmark(
         selected = rng.choice(n_symbols, size=n_select, replace=False)
 
         if dollar_neutral:
-            # Long-short: long top_k, short top_k
+            # 多空组合：做多 top_k 只股票，做空 top_k 只股票
             long_ret = rets.iloc[:, selected[:top_k]].mean(axis=1)
             short_ret = rets.iloc[:, selected[top_k:]].mean(axis=1)
             port_ret = long_ret - short_ret
         else:
-            # Long-only: equal-weight top_k
+            # 纯多头组合：等权持有 top_k 只股票
             port_ret = rets.iloc[:, selected].mean(axis=1)
 
-        # Quick regression (no HAC for speed)
+        # 快速回归（为提高速度，省略 HAC 校正）
         y = port_ret.values
         X = sm.add_constant(f[available_cols].values)
         try:
@@ -416,13 +514,13 @@ def run_placebo_benchmark(
     summary["alpha_ann_mean"] = float(pdf["alpha_ann"].mean())
     summary["alpha_ann_std"] = float(pdf["alpha_ann"].std())
     summary["r_squared_mean"] = float(pdf["r_squared"].mean())
-    summary["_raw"] = pdf  # Keep raw for plotting
+    summary["_raw"] = pdf  # 保留原始结果以供绘图
 
     return summary
 
 
 # ---------------------------------------------------------------------------
-# Block bootstrap
+# 分块自助法
 # ---------------------------------------------------------------------------
 
 
@@ -437,6 +535,27 @@ def compute_bootstrap_ci(
     seed: int = 42,
     periods_per_year: int | None = None,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 使用分块自助法估计 alpha 和各因子 beta 系数的置信区间。
+    #
+    # 采用指定块长的移动分块自助法，保留残差的
+    # 序列依赖性。也能自动处理非日频的
+    # 收益率序列。
+    #
+    # 参数:
+    #     returns: 策略收益率（频率不限）
+    #     factors: 日频因子 DataFrame（必要时在函数内聚合）
+    #     model: 因子模型设定
+    #     n_boot: 自助法重复抽样次数
+    #     block_size: 每块包含的期数（默认自动设定：日频为 20，
+    #         月频为 3，周频为 8）
+    #     dollar_neutral: 若为 True，则以原始收益率为因变量
+    #     confidence: 置信水平（默认为 0.95）
+    #     seed: 随机种子
+    #     periods_per_year: 年化系数（为 None 时自动推断）
+    #
+    # 返回值:
+    #     包含 alpha 和各因子 beta 系数的点估计及置信区间上下限的字典
     """Block bootstrap confidence intervals for alpha and betas.
 
     Uses moving-block bootstrap with the specified block size to preserve
@@ -463,7 +582,7 @@ def compute_bootstrap_ci(
     available_cols = [c for c in factor_cols if c in factors.columns]
     ppy = periods_per_year or _detect_periods_per_year(returns.index)
 
-    # Aggregate factors if needed
+    # 必要时聚合因子收益率
     if ppy < 200:
         f_matched = _aggregate_factors_to_frequency(factors, returns.index)
         common = returns.index.intersection(f_matched.index)
@@ -481,7 +600,7 @@ def compute_bootstrap_ci(
     X_arr = sm.add_constant(f[available_cols].values)
     T = len(y_arr)
 
-    # Default block size: ~1 month of observations
+    # 默认每块包含约 1 个月的观测值
     if block_size is None:
         block_size = max(2, min(ppy // 12, T // 4))
 
@@ -516,7 +635,7 @@ def compute_bootstrap_ci(
     for j, name in enumerate(col_names):
         vals = params_arr[:, j]
         if name == "alpha":
-            vals_display = vals * ppy  # Annualize with correct frequency
+            vals_display = vals * ppy  # 按相应频率年化
             ci[f"{name}_ann_mean"] = float(vals_display.mean())
             ci[f"{name}_ann_lo"] = float(np.quantile(vals_display, alpha_level))
             ci[f"{name}_ann_hi"] = float(np.quantile(vals_display, 1 - alpha_level))
@@ -529,7 +648,7 @@ def compute_bootstrap_ci(
 
 
 # ---------------------------------------------------------------------------
-# Assessment integration
+# 将归因结果纳入策略评估
 # ---------------------------------------------------------------------------
 
 
@@ -537,6 +656,11 @@ def format_attribution_summary(
     regression: dict[str, Any],
     bootstrap: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 将因子归因结果整理为 strategy_assessment.json 所需的格式。
+    #
+    # 返回的字典可嵌入评估结果 JSON，作为
+    # ``factor_attribution`` 键的值。
     """Format factor attribution results for strategy_assessment.json.
 
     Returns a dict suitable for embedding in the assessment JSON under the
@@ -556,7 +680,7 @@ def format_attribution_summary(
         "significant_factors": [k for k, v in regression["p_values"].items() if v < 0.05],
     }
 
-    # Classify the attribution result
+    # 对归因结果进行分类
     abs_residual = abs(regression["residual_sharpe"])
     if regression["alpha_significant"] and abs_residual > 0.3:
         summary["classification"] = "alpha-driven"
@@ -579,7 +703,7 @@ def format_attribution_summary(
 
 
 # ---------------------------------------------------------------------------
-# Plotting helpers
+# 绘图辅助函数
 # ---------------------------------------------------------------------------
 
 
@@ -587,6 +711,15 @@ def plot_rolling_exposures(
     rolling: pd.DataFrame,
     title: str = "Rolling Factor Exposures",
 ) -> plt.Figure:
+    # 中文说明
+    # 在 2×3 网格中绘制各因子的滚动 beta 系数。
+    #
+    # 参数:
+    #     rolling: compute_rolling_exposures() 返回的 DataFrame
+    #     title: 图表标题
+    #
+    # 返回值:
+    #     matplotlib Figure 对象
     """Plot rolling factor betas in a 2×3 grid.
 
     Args:
@@ -596,20 +729,22 @@ def plot_rolling_exposures(
     Returns:
         matplotlib Figure
     """
-    # Determine factor columns (exclude alpha_ann and date index)
+    # 确定因子列（排除 alpha_ann 和日期索引）
     factor_cols = [c for c in rolling.columns if c != "alpha_ann"]
-    n_factors = len(factor_cols) + 1  # +1 for alpha
+    n_factors = len(factor_cols) + 1  # +1 为 alpha 预留一个子图
     ncols = 3
     nrows = int(np.ceil(n_factors / ncols))
 
     fig, axes = plt.subplots(nrows, ncols, figsize=(14, 4 * nrows), constrained_layout=True)
     axes = np.atleast_2d(axes)
 
-    # Plot alpha first
+    # 先绘制 alpha
     ax = axes.flat[0]
     ax.plot(rolling.index, rolling["alpha_ann"], linewidth=0.8)
     ax.axhline(0, color="gray", linestyle="--", linewidth=0.5)
+    # 显示文字：阿尔法（年化）
     ax.set_title("Alpha (annualized)")
+    # 显示文字：阿尔法
     ax.set_ylabel("Alpha")
 
     for i, col in enumerate(factor_cols):
@@ -619,7 +754,7 @@ def plot_rolling_exposures(
         ax.set_title(col)
         ax.set_ylabel("Beta")
 
-    # Hide unused subplots
+    # 隐藏未使用的子图
     for j in range(n_factors, nrows * ncols):
         axes.flat[j].set_visible(False)
 
@@ -631,6 +766,13 @@ def plot_attribution_waterfall(
     regression: dict[str, Any],
     title: str = "Factor Attribution",
 ) -> plt.Figure:
+    # 中文说明
+    # 用柱状图展示各因子对策略夏普比率的大致贡献。
+    #
+    # 将策略夏普比率分解为因子可解释的部分和残差部分。
+    # 各因子的贡献与 |beta| 成正比，而非与 beta × factor_Sharpe 成正比，
+    # 因此柱高只能直观地反映各因子的大致贡献，
+    # 并不代表对收益率的精确分解。
     """Bar chart showing approximate factor contributions to strategy Sharpe.
 
     Decomposes strategy Sharpe into factor-explained and residual components.
@@ -644,8 +786,8 @@ def plot_attribution_waterfall(
     factor_sr = strategy_sr - residual_sr
 
     labels = list(betas.keys()) + ["Residual"]
-    # Approximate factor contribution as beta × factor Sharpe (proportional)
-    # For visualization, just show betas scaled to sum to factor_sr
+    # 用 beta × 因子夏普比率近似表示因子贡献（按比例分配）
+    # 为便于展示，仅绘制按比例缩放后的 beta 值，使其总和为 factor_sr
     beta_vals = np.array(list(betas.values()))
     abs_sum = np.abs(beta_vals).sum()
     if abs_sum > 0:
@@ -656,10 +798,11 @@ def plot_attribution_waterfall(
 
     fig, ax = plt.subplots(figsize=(10, 5), constrained_layout=True)
     colors = ["#4A90D9" if v >= 0 else "#D94A4A" for v in values]
-    colors[-1] = "#7B7B7B"  # Gray for residual
+    colors[-1] = "#7B7B7B"  # 用灰色表示残差
 
     ax.bar(labels, values, color=colors, edgecolor="white", linewidth=0.5)
     ax.axhline(0, color="black", linewidth=0.5)
+    # 显示文字：策略夏普比率 = `{strategy_sr:.2f}`
     ax.axhline(
         strategy_sr,
         color="gray",
@@ -668,11 +811,12 @@ def plot_attribution_waterfall(
         label=f"Strategy Sharpe = {strategy_sr:.2f}",
     )
 
+    # 显示文字：对夏普比率的贡献
     ax.set_ylabel("Sharpe Contribution")
     ax.set_title(title)
     ax.legend(loc="upper right", frameon=False)
 
-    # Add value labels
+    # 添加数值标签
     for i, (label, val) in enumerate(zip(labels, values, strict=False)):
         ax.text(i, val + (0.02 if val >= 0 else -0.04), f"{val:+.2f}", ha="center", fontsize=9)
 

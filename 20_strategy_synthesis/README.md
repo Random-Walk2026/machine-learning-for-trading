@@ -39,13 +39,13 @@
 | Notebook | 作用 |
 |-----------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------|
 | [`01_aggregate_synthesis`](01_aggregate_synthesis.ipynb) | 汇总各案例的登记库，在 `output/` 中生成全章共用的 Parquet 文件。 |
-| [`02_feature_evaluation`](02_feature_evaluation.ipynb) | 构建跨案例筛选漏斗（表 20.3），绘制比较特征存续与策略存续的图。 |
-| [`03_signal_quality`](03_signal_quality.ipynb) | 逐案例列出模型族平均 IC（表 20.4），绘制 IC 与夏普比率散点图（图 20.2）。 |
-| [`04_signal_to_strategy`](04_signal_to_strategy.ipynb) | 列出模型族逐层变化（表 20.5）、主动管理基本定律诊断（图 20.3）及前 K 名参数扫描（图 20.4）。 |
-| [`05_portfolio_allocation`](05_portfolio_allocation.ipynb) | 列出最优配置方法（表 20.6）、最好与最差方法的差距（表 20.7），考察配置与信号的相互作用。 |
-| [`06_cost_survival`](06_cost_survival.ipynb) | 编制盈亏平衡评分表（表 20.8）、绘制成本瀑布图（图 20.5），解读持有到期策略的逐层变化。 |
-| [`07_regime_risk`](07_regime_risk.ipynb) | 考察从验证集到留出集的衰减（图 20.6）及附加风险控制的影响（图 20.7）。 |
-| [`08_recommendations`](08_recommendations.ipynb) | 汇总整套流程的证据（表 20.11），逐案例记录下一步，并说明集成机会。 |
+| [`02_feature_evaluation`](02_feature_evaluation.ipynb) | 构建跨案例的特征筛选漏斗（表 20.3），绘制比较特征存续与策略存续的图。 |
+| [`03_signal_quality`](03_signal_quality.ipynb) | 按案例列出各模型族的平均 IC（表 20.4），绘制 IC 与夏普比率的散点图（图 20.2）。 |
+| [`04_signal_to_strategy`](04_signal_to_strategy.ipynb) | 列出各模型族在流程各阶段的表现（表 20.5），用主动管理基本定律进行诊断（图 20.3），并比较选取前 K 名时不同 K 值下的结果（图 20.4）。 |
+| [`05_portfolio_allocation`](05_portfolio_allocation.ipynb) | 列出表现最好的配置方法（表 20.6）及最好与最差方法之间的差距（表 20.7），考察配置方法与信号的相互作用。 |
+| [`06_cost_survival`](06_cost_survival.ipynb) | 编制盈亏平衡评分表（表 20.8），绘制成本瀑布图（图 20.5），解读持有到期（HTM）策略在各阶段的变化。 |
+| [`07_regime_risk`](07_regime_risk.ipynb) | 考察从验证期到留出期的表现衰减（图 20.6）及附加风险控制措施的影响（图 20.7）。 |
+| [`08_recommendations`](08_recommendations.ipynb) | 汇总整套流程的证据（表 20.11），逐案例列出下一步工作，并说明集成策略。 |
 
 <a id="running-the-notebooks"></a>
 
@@ -68,7 +68,7 @@ uv run pytest tests/test_chapter_notebooks.py -v -k "20_strategy_synthesis"
 
 ## 依赖关系
 
-上游依赖：`case_studies/` 下每个案例的 `run_log/registry.db` 都应包含训练、预测和回测记录；§20.8 另需主要标签上的 `causal_runs` 记录。下列 Notebook 读取的留出集结果，由各案例的 `NN_holdout_predictions` 和 `NN_holdout_backtest` 配对生成。第 20 章只读取这些结果。
+上游依赖：`case_studies/` 下每个案例的 `run_log/registry.db` 都必须包含针对主要标签的训练、预测和回测记录。§20.8 还需要针对该标签的 `causal_runs` 记录。下列 Notebook 读取的留出集记录由各案例自己的 `NN_holdout_predictions` 和 `NN_holdout_backtest` 配对写入。第 20 章只读取这些结果。
 
 下游依赖：无。第 20 章是整套流程的综合分析终点。
 

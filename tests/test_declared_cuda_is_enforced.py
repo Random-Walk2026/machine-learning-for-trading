@@ -67,13 +67,9 @@ def test_sequence_runtime_refuses_a_cuda_spec_without_cuda(no_cuda: None) -> Non
 
 def test_the_latent_and_deep_learning_guards_are_present_and_ordered(no_cuda: None) -> None:
     # 中文说明
-    # 另外两处检查位于调用链深处，没有已完成拟合的研究就无法触及。
+    # 另外两处检查位于调用链深处，没有已完成拟合的研究实例就无法触及。
     #
-    # 因此，这里验证的是无需拟合就能确认的行为：两处检查都仍然存在，并且都在
-    # 使用设备之前执行。要通过实际调用触发它们，必须让
-    # ``reconstruct_locked_request`` 执行到运行时代码块，这需要一个可写的研究、
-    # 一次规范的激活操作，以及已加载的案例研究上下文。这套测试环境值得搭建，
-    # 但应在能够执行拟合的会话中搭建。
+    # 因此，这里验证无需该实例就能确认的两件事：两处检查都仍然存在，并且都在使用设备之前执行。要通过实际调用触发它们，必须让 ``reconstruct_locked_request`` 执行到运行时代码块。这需要一个可写的研究实例、在正式（canonical）层级激活该实例，以及已加载的案例研究上下文。这套测试环境值得搭建，但应在能够执行拟合的会话中搭建。
     """The other two guards sit too deep in their call paths to reach without a fitted study.
 
     So this pins what can be pinned without one: that each still exists, and that it runs

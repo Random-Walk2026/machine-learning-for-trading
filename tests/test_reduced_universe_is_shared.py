@@ -1,3 +1,31 @@
+# 中文说明
+# 缩小案例研究的运行规模后，各阶段仍须覆盖同一组标的。
+#
+# `tests/overrides.yaml` 将 `MAX_SYMBOLS: 5` 注入 `nasdaq100_microstructure` 的
+# 01-05 阶段，使流水线在 CI 中以较小规模运行。各阶段必须选中相同的五个标的，
+# 否则标签和财务特征会覆盖一组标的，时序特征却覆盖另一组。
+# 只被一方选中的标的在联接后会得到空值特征，
+# 整个过程不会报错，却会给出错误结果。
+#
+# 在规则统一之前，用这组测试数据实测发现，`02_labels` 和
+# `03_financial_features` 通过加载器使用固定种子随机抽样，选出
+# {AAPL, AMD, CMCSA, CSCO, SIRI}，而 `04_model_based_features` 选取观测次数最多的五个标的，
+# 即 {AAPL, AMD, AMZN, FB, TSLA}。五个标的中有三个完全没有
+# 时序特征。
+#
+# 现在各阶段统一使用一条规则（`utils.data_quality.top_entities`），
+# `tests/test_data_quality.py` 无需数据即可验证其行为，`04` 和 `05` 也调用这条规则，
+# 不再自行排序。直到 2026-09-05，这两个阶段才开始使用这条规则。此前的问题出在生产环境的
+# 面板数据中，测试数据没有暴露它：在整个窗口内都有报价的标的都对齐到同一个补齐后的
+# 分钟网格上，因此有 115 个标的的行数相同，按行数降序排序只会得到分组操作返回的顺序。
+# 用相同的代码和数据运行同一套缩减版 04 配置两次，分别选出了 {AAPL, MSFT, TSLA} 和
+# {AMZN, FB, GOOG}。测试数据一直没有暴露这个问题，因为取前五个时，
+# 分界处恰好没有并列。
+#
+# 因此，这里检查两个笔记本都没有自行编写可能导致结果不稳定的筛选表达式，
+# 并检查覆盖配置注入的标的数量是否仍然一致。两项检查都不需要数据。
+# 原先需要借助测试数据检查是否有并列项分居分界线两侧；随着相关表达式移除，
+# 这项检查也一并移除了。
 """Every stage of a reduced case-study run covers the same symbols.
 
 `tests/overrides.yaml` injects `MAX_SYMBOLS: 5` into `nasdaq100_microstructure`
@@ -48,12 +76,16 @@ def _injected_max_symbols(stage: str) -> int | None:
 
 
 def test_the_overrides_still_reduce_these_stages() -> None:
+    # 中文说明
+    # 确保以下测试的前提成立：如果没有注入参数，这些断言就检验不了任何东西。
     """Guards the tests below: with no injection they would assert nothing."""
     injected = {stage: _injected_max_symbols(stage) for stage in REDUCED_STAGES}
     assert all(injected.values()), f"no MAX_SYMBOLS injected for {injected}"
 
 
 def test_every_reduced_stage_is_given_the_same_size() -> None:
+    # 中文说明
+    # 数量相同还不足以说明选中了同一组标的，但数量不同就足以说明所选标的不一致。
     """Equal counts are not sufficient, but unequal ones are already a split."""
     sizes = {_injected_max_symbols(stage) for stage in REDUCED_STAGES}
     assert len(sizes) == 1, f"stages 02-05 are reduced to different sizes: {sizes}"
@@ -61,6 +93,11 @@ def test_every_reduced_stage_is_given_the_same_size() -> None:
 
 @pytest.mark.parametrize("stage", ("04_model_based_features", "05_evaluation"))
 def test_a_reducing_stage_reaches_the_shared_rule(stage: str) -> None:
+    # 中文说明
+    # 02 和 03 通过加载器缩减标的范围，04 和 05 则自行筛选。
+    #
+    # 这里要检验的就是各阶段是否采用*相同的筛选方式*。判断依据是它们调用了哪个
+    # 函数，而不是某组测试数据中各标的恰好有多少行。
     """02 and 03 reduce through the loader; 04 and 05 reduce for themselves.
 
     Whether they reduce the *same way* is the whole question, and it is answered by which
@@ -72,6 +109,12 @@ def test_a_reducing_stage_reaches_the_shared_rule(stage: str) -> None:
 
 @pytest.mark.parametrize("stage", ("04_model_based_features", "05_evaluation"))
 def test_a_reducing_stage_has_no_expression_of_its_own(stage: str) -> None:
+    # 中文说明
+    # 此前结果不稳定的正是在本地先计数再截取的写法，因此测试禁止这种写法。
+    #
+    # 匹配针对解析后的源码，而非源码文本：只要在同一表达式中，`group_by(...)` 之后的
+    # 任意位置出现 `head(...)`，无论计数部分如何写，都属于沿实体维度缩减数据。
+    # 只有 `top_entities` 中可以出现这样的调用链。
     """A local count-and-take is the shape that was unstable, so it is the shape refused.
 
     Matched on the parsed source rather than on text: `group_by(...)` followed anywhere in

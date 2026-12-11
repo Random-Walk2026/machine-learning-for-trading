@@ -1,3 +1,5 @@
+# 中文说明
+# 根据输入内容生成模型训练输入的标识。
 """Content identities for model-training inputs."""
 
 from __future__ import annotations
@@ -15,6 +17,8 @@ def modeling_input_fingerprint(
     feature_names: list[str],
     max_symbols: int,
 ) -> str:
+    # 中文说明
+    # 对决定本次模型拟合的产物及其组合后的输入约定计算哈希。
     """Hash the artifacts and assembled contract that determine a model fit."""
     digest = hashlib.sha256()
     relative_paths = (

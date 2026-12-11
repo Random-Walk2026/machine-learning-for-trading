@@ -83,11 +83,7 @@ def test_crypto_preview_then_canonical_workspace_isolates_symlinked_inputs(
     (case_root / "config").mkdir()
     (case_root / "config" / "setup.yaml").write_text("evaluation: {}\n")
     (release / "case_studies" / "config").mkdir()
-    # The release root is named through the environment rather than by patching the
-    # module's REPO_ROOT: `research_workflow.open_study` no longer passes one, so that
-    # every caller reaches the same resolution - an explicit argument, else
-    # ML4T_RELEASE_ROOT, else REPO_ROOT - and the harness can point a run at a
-    # checkout-shaped tree instead of at the worktree's symlinks into ~/ml4t/artifacts.
+    # 通过环境变量指定发布根目录。现在 `research_workflow.open_study` 不再显式传入模块的 REPO_ROOT，所有调用方按同样顺序解析：先用显式参数，其次 ML4T_RELEASE_ROOT，再其次 REPO_ROOT。测试框架因此可使用模拟检出目录的树，而不会沿工作树的符号链接进入 ~/ml4t/artifacts。
     monkeypatch.setenv("ML4T_RELEASE_ROOT", str(release))
 
     workspace = tmp_path / "workspace"
@@ -116,8 +112,7 @@ def test_crypto_preview_then_canonical_workspace_isolates_symlinked_inputs(
     assert case_root.joinpath("config", "setup.yaml").read_text() == "evaluation: {}\n"
     study.output_root.joinpath("config", "probe.yaml").write_text("workspace: true\n")
     assert not release.joinpath("case_studies", "config", "probe.yaml").exists()
-    # The workspace starts an empty run log rather than inheriting the released one,
-    # so a preview cannot read released results as if it had produced them.
+    # 工作区从空运行日志开始，不继承发布版日志，防止预览将发布结果误当作自身所生成。
     assert study.root.joinpath("run_log", "registry.db").read_bytes() != b"released-run-log"
     assert artifacts.joinpath("run_log", "registry.db").read_bytes() == b"released-run-log"
     assert study.manifest["baseline_source_commit"]
@@ -160,8 +155,7 @@ def test_crypto_model_population_is_frozen_before_the_first_fit(tmp_path, monkey
 
     class _FailingPlan(ModelPlan):
         def run(self):
-            # The registry must already carry the complete declared population at the moment
-            # the first fit is attempted, so a failed member cannot silently disappear.
+            # 首次准备拟合时，登记库必须已经持有完整的已声明候选集合，防止失败成员无声消失。
             with sqlite3.connect(root / "run_log" / "registry.db") as db:
                 row = db.execute(
                     "SELECT p.name, p.member_kind, m.member_hash "
@@ -203,6 +197,8 @@ def test_crypto_model_population_is_frozen_before_the_first_fit(tmp_path, monkey
 def test_crypto_official_population_declares_gpu_and_imbalance_treatment(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 若悄悄回退到 CPU，将改变所有 GPU 模型族的训练标识。
     """A silent CPU fallback would change the training identity of every GPU family."""
     from case_studies.crypto_perps_funding import research_workflow
 
@@ -237,19 +233,20 @@ def test_crypto_official_population_declares_gpu_and_imbalance_treatment(
 
     assert overrides["tabular_dl"]["device"] == "cuda"
     assert overrides["deep_learning"]["device"] == "cuda"
-    # Unbalanced intraday direction is the point of the TabM path; losing this silently
-    # trains on the majority class and still registers a complete-looking result.
+    # 日内涨跌类别不平衡正是测试 TabM 路径的重点；丢掉处理后会无声地偏向多数类训练，仍登记出表面完整的结果。
     assert overrides["tabular_dl"]["class_weight"] == "balanced"
-    # A CPU-only family must not carry a device override at all, or its identity moves too.
+    # 仅支持 CPU 的模型族不应携带设备覆盖字段，否则其标识也会改变。
     assert overrides["linear"] == {}
     assert overrides["gbm"] == {}
-    # Sequence families are declared for the regression labels only.
+    # 序列模型族只在回归标签上声明。
     assert labels["deep_learning"] == set(research_workflow.REGRESSION_LABELS)
     assert labels["linear"] == set(research_workflow.ALL_LABELS)
     assert all(request.execution_tier is ExecutionTier.CANONICAL for request in requests)
 
 
 def test_crypto_official_population_equals_the_union_of_the_model_notebooks(tmp_path) -> None:
+    # 中文说明
+    # 声明与实际产物应一一对应，不能有声明但无人生成，或生成但未声明。
     """Nothing may be declared that no notebook produces, or produced that nothing declares."""
     from case_studies.crypto_perps_funding import research_workflow as rw
 
@@ -262,9 +259,7 @@ def test_crypto_official_population_equals_the_union_of_the_model_notebooks(tmp_
         manifest={},
     )
 
-    # Restated independently of research_workflow: one entry per model notebook, matching the
-    # catalog each one builds. If a notebook's slice moves, this disagrees with the official
-    # population rather than letting the population quietly cover something nothing produces.
+    # 独立于 research_workflow 列出预期，每本建模笔记本一个条目，与它构建的目录相合。若某本的范围改变，这个预期会与正式集合发生差异，避免集合悄悄涵盖实际上无人产出的成员。
     notebook_slices = [
         ("linear", rw.ALL_LABELS, None),
         ("gbm", rw.ALL_LABELS, None),
@@ -286,11 +281,10 @@ def test_crypto_official_population_equals_the_union_of_the_model_notebooks(tmp_
 
     assert official == from_notebooks
 
-    # And the union must exhaust the published menu apart from the members the sequence
-    # runner cannot execute, which must be non-empty here or the rule is untested.
+    # 各项的并集须覆盖全部发布菜单，惟序列运行器无法执行的成员除外。这里应至少有一项例外，否则无法检验此规则。
     assert rw.declared_menu() - official == rw.unsupported_requests()
     assert rw.unsupported_requests()
-    # nlinear has published results in the released registry, so it must be covered, not excluded.
+    # nlinear 在正式登记库里已有结果，应覆盖它。
     assert ("deep_learning", "fwd_ret_8h", "nlinear") in official
 
 
@@ -754,6 +748,10 @@ def test_custom_cv_cannot_relabel_fold_scoped_temporal_features() -> None:
 def test_preview_records_the_entry_point_when_generated_dirs_are_not_symlinks(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 全新克隆的仓库使用普通的生成目录，其运行也必须标明由谁写入。
+    #
+    # `open_study` 的符号链接分支是为维护者工作树提供的方便机制，其他环境采用的分支也必须携带 `entry_point`，否则登记记录失去唯一指出来源笔记本的列。
     """A clean clone has regular generated directories, and its runs must still say who wrote them.
 
     The symlink branch of `open_study` is a maintainer-worktree convenience; the branch taken
@@ -794,6 +792,8 @@ def test_preview_records_the_entry_point_when_generated_dirs_are_not_symlinks(
 
 
 def _register_one(study, **kwargs):
+    # 中文说明
+    # 登记一次预览训练，使下列测试只在所声明的信息上有差异。
     """One preview training registration, so the tests below differ only in what they declare."""
     return study.results.register_training(
         {
@@ -822,6 +822,10 @@ def _recorded_entry_point(training) -> str | None:
 def test_provenance_fills_the_entry_point_column_when_the_study_was_not_told(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 即使笔记本只声明 `notebook=`，该列也应记录它不含扩展名的文件名。
+    #
+    # `open_study(entry_point=...)` 与 `build_requests(notebook=...)` 是两处描述同一事实的声明。只填一处很常见：2026-09-12 检查调用 `run_model_population` 的 53 本笔记本，13 本只声明来源信息。这些运行虽在写入的记录中已有答案，该列却为 NULL，让人误以为此列没有含义。
     """A notebook that declares only `notebook=` still gets its stem into the column.
 
     `open_study(entry_point=...)` and `build_requests(notebook=...)` are the same fact declared
@@ -844,6 +848,10 @@ def test_provenance_fills_the_entry_point_column_when_the_study_was_not_told(
 
 
 def test_an_explicit_entry_point_wins_over_the_provenance_field(tmp_path: Path) -> None:
+    # 中文说明
+    # 如果 Study 已明确指定所服务的笔记本，备用来源不能覆盖它。
+    #
+    # 这是上一测试的反面。若没有它，无条件采用来源字段的实现也能通过上一测试，却会悄悄改写每一本显式声明笔记本所写记录的名称。
     """The fallback must not overwrite a Study that was told which notebook it serves.
 
     The negative half of the test above: without it, a fallback that took the provenance field
@@ -864,6 +872,10 @@ def test_an_explicit_entry_point_wins_over_the_provenance_field(tmp_path: Path) 
 
 
 def test_neither_half_declared_still_registers_a_row(tmp_path: Path) -> None:
+    # 中文说明
+    # 重建留出期不是运行某本笔记本，不能给它误标名称。
+    #
+    # 若调用方没有给出笔记本，`_runtime_provenance` 将完全省略 `notebook_path`；错误名称比没有名称更糟。备用路径应保留此行为，不能随意取另一字符串补上。
     """A holdout reconstruction is not a notebook run, and must not acquire a wrong name.
 
     `_runtime_provenance` omits `notebook_path` entirely when its caller names no notebook, for
@@ -883,6 +895,10 @@ def test_neither_half_declared_still_registers_a_row(tmp_path: Path) -> None:
 
 
 def test_open_study_says_it_read_inputs_in_place(tmp_path: Path, capsys) -> None:
+    # 中文说明
+    # `open_study` 可走两条路径，过去没有说明实际选了哪条。
+    #
+    # 维护者工作树将生成目录链接到共享产物，所以原地读取输入；CI 检出使用真实目录，改用工作区。决定分支的是检出目录的形状，并非调用者，所以同一本笔记本在两处读取不同的输入，日志却可能没有区分。
     """`open_study` takes one of two branches and used to say nothing about which.
 
     A maintainer worktree symlinks its generated directories to shared artifacts, so it reads
@@ -911,6 +927,8 @@ def test_open_study_says_it_read_inputs_in_place(tmp_path: Path, capsys) -> None
 
 
 def test_open_study_says_the_workspace_is_the_root(tmp_path: Path, capsys) -> None:
+    # 中文说明
+    # 另一条分支由 CI 使用，本机这些工作树都不覆盖它。
     """The other branch, which is the one CI takes and the one no worktree here exercises."""
     release = _seed_release(tmp_path)
     generated = release / "case_studies" / "etfs"
@@ -934,6 +952,14 @@ def test_open_study_says_the_workspace_is_the_root(tmp_path: Path, capsys) -> No
 def test_a_second_study_previewing_into_one_workspace_repoints_the_input_links(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 两个研究对象先后使用同一工作区时，第二个不能继承第一个的输入。
+    #
+    # `activate` 将 `labels`、`features` 链接到 `<workspace>/.preview/<case>/`，使预览读取真实输入，只向工作区写。链接应属于当前激活的研究对象。第二个对象若输入目录不同，激活时必须更新链接，否则会在新研究的名下读取上个研究的标签。
+    #
+    # 这是曾发布过的问题。`_ensure_input_link` 发现链接指向另一处时就拒绝，而再往下十行的 `_ensure_config_link` 却会修复 `config` 的同一问题。两者应采用修复链接的做法。
+    #
+    # CI 中从未暴露这个问题，因为普通克隆的生成目录为普通目录，所有研究对象都走相同分支，解析相同输入。只有维护者工作树将 `labels`、`features` 和 `run_log` 链接到共享数据，才会触及两个研究对象不一致的路径。失败还依赖顺序：某笔记本单独运行成功，却可能在同会话运行前一本之后失败。
     """Two studies, one workspace, in sequence: the second must not inherit the first's inputs.
 
     `activate` links `labels` and `features` into `<workspace>/.preview/<case>/` so a preview
@@ -980,6 +1006,10 @@ def test_a_second_study_previewing_into_one_workspace_repoints_the_input_links(
 
 
 class TestTheSingleRootReadOnlyForm:
+    # 中文说明
+    # 分析笔记本使用不会激活环境的 `Study.at` 形式。
+    #
+    # 只读笔记本没有待写入结果需要定位，而取得 `Study` 的其他方式最终都会执行 `activate()`。它在整个进程中改写 `ML4T_OUTPUT_DIR`，清除以该变量为键的缓存，后续 `get_case_study_dir` 会回答另一个目录。预览层该目录是 `.preview/<case>`，`activate()` 会在此建立空登记库。因此相关故障不会表现为崩溃，而是空比较仍报告成功。
     """`Study.at`, the form an analysis notebook uses because it must not activate.
 
     A notebook that only reads has no writes to place, and every other way into a `Study` ends
@@ -991,6 +1021,8 @@ class TestTheSingleRootReadOnlyForm:
     """
 
     def test_it_does_not_move_the_active_output_root(self, tmp_path: Path) -> None:
+        # 中文说明
+        # 下面从两个方向断言笔记本依赖的性质。
         """The property the notebooks depend on, asserted in both directions."""
         release = _seed_release(tmp_path)
         case_dir = release / "case_studies" / "etfs"
@@ -1004,6 +1036,10 @@ class TestTheSingleRootReadOnlyForm:
         assert "ML4T_OUTPUT_DIR" not in os.environ
 
     def test_activating_it_points_the_path_helpers_at_its_own_root(self, tmp_path: Path) -> None:
+        # 中文说明
+        # `Study.at` 自身不激活，但它返回的对象可能激活。
+        #
+        # `LabelCatalog.get` 解析产物前调用 `study.activate(tier)`，所以只读研究对象仍会进入 `activate()`。该分支过去会移除 `ML4T_OUTPUT_DIR`；环境变量缺失后，`get_case_study_dir` 回退到仓库自身的 `case_studies/`。进程余下的查询便改在仓库查找。若此前重定向了输出，仓库不会有这些产物，错误表面看起来像标签缺失。
         """`Study.at` never activates, but the things it hands out do.
 
         `LabelCatalog.get` calls `study.activate(tier)` before resolving the artifact, so a
@@ -1026,6 +1062,10 @@ class TestTheSingleRootReadOnlyForm:
         assert get_case_study_dir("etfs", create=False) == case_dir.resolve()
 
     def test_both_roots_are_the_directory_it_was_given(self, tmp_path: Path) -> None:
+        # 中文说明
+        # `OfficialPopulation.one` 读取 `root`；`Result.open` 读取 `release_case_root`。
+        #
+        # 二者必须为同一目录，否则笔记本会从一个登记库解析集合，又从另一个登记库加载其成员产物。
         """`OfficialPopulation.one` reads `root`; `Result.open` reads `release_case_root`.
 
         They have to be the same directory, or the notebook resolves a population from one
@@ -1042,6 +1082,10 @@ class TestTheSingleRootReadOnlyForm:
         assert study.output_root is None
 
     def test_it_reads_the_root_it_is_given_and_not_the_repo_checkout(self, tmp_path: Path) -> None:
+        # 中文说明
+        # `release_root` 仍返回仓库位置，因此来源追溯继续有效。
+        #
+        # 夹具或输出树可以提供与 `<repo>/case_studies/<name>` 不同的目录，无法由 `release_root` 推导，因此这种用法显式传递案例目录。
         """`release_root` still answers for the repo, so provenance lookups keep working.
 
         The directory a fixture or an output tree hands over is not `<repo>/case_studies/<name>`
@@ -1064,13 +1108,12 @@ class TestTheSingleRootReadOnlyForm:
 
 
 def _publish_into_release_registry(release: Path, prediction_hash: str) -> None:
+    # 中文说明
+    # 在发布登记库中按真实存储格式写入一组已发布预测。
     """One published prediction in a released registry, written as the registry stores it."""
     case_dir = release / "case_studies" / "etfs"
     _open_registry(case_dir).close()
-    # Closed, not merely committed. The registry runs in WAL mode and a released root is
-    # read with `immutable=1`, which tells SQLite to skip WAL recovery - so a row left in
-    # the log rather than checkpointed into the database file is invisible to the read
-    # under test, and the test would pass by not seeing what it is meant to see.
+    # 必须关闭写入连接，仅提交还不够。登记库使用 WAL，发布根目录以 `immutable=1` 读取，SQLite 将因此跳过 WAL 恢复。若行仍留在日志里、尚未写回数据库主文件，本测试要检查的读取看不到它，测试反而可能无意义地通过。
     db = sqlite3.connect(case_dir / "run_log" / "registry.db")
     try:
         db.execute(
@@ -1090,6 +1133,8 @@ def _publish_into_release_registry(release: Path, prediction_hash: str) -> None:
 
 
 def test_the_release_root_defaults_to_the_repository(monkeypatch) -> None:
+    # 中文说明
+    # 未设置环境变量时，不重定向位置：读者与正式运行都读取所在的检出目录。
     """Unset, nothing moves: a reader and a production run read the checkout they are in."""
     monkeypatch.delenv("ML4T_RELEASE_ROOT", raising=False)
     from case_studies.research.workspace import default_release_root
@@ -1099,6 +1144,10 @@ def test_the_release_root_defaults_to_the_repository(monkeypatch) -> None:
 
 
 def test_the_environment_names_the_release_root_a_study_reads(tmp_path: Path, monkeypatch) -> None:
+    # 中文说明
+    # 这是让测试框架独立于本机环境的隔离修复的一部分。
+    #
+    # `open_study` 通过 REPO_ROOT 解析正式读取，其 `case_studies/<cs>/run_log` 在维护者工作树中是通向发布登记库的符号链接，在 CI 运行机上却不存在。叠加正式结果本身符合约定；导致本地与 CI 看到不同行的是未指定根目录时会选中哪棵发布树。
     """The half of the isolation fix that makes a harness run hermetic.
 
     `open_study` resolved canonical reads through REPO_ROOT, whose
@@ -1118,6 +1167,10 @@ def test_the_environment_names_the_release_root_a_study_reads(tmp_path: Path, mo
 
 
 def test_a_named_release_root_still_wins_over_the_environment(tmp_path: Path, monkeypatch) -> None:
+    # 中文说明
+    # 否则即使调用方已指定自己的根目录，环境变量也会悄然将它重定向。
+    #
+    # 过去显式传入 `release_root=REPO_ROOT` 的每个 research_workflow 如今依赖默认解析，因此必须检验优先级。
     """Otherwise the variable would silently redirect a caller that named its own root.
 
     Every research_workflow that used to pass `release_root=REPO_ROOT` explicitly now
@@ -1136,6 +1189,10 @@ def test_a_named_release_root_still_wins_over_the_environment(tmp_path: Path, mo
 
 
 def test_a_checkout_shaped_release_root_carries_no_run_log(tmp_path: Path) -> None:
+    # 中文说明
+    # 测试框架构建什么，以及它如何与本机数据隔离。
+    #
+    # 它只镜像 `config/` 与受版本控制的顶层文件。尤其不能包含 `run_log`：维护者工作树将该目录链接到 `~/ml4t/artifacts`，CI 克隆根本没有此目录。也不复制 `features`、`labels`，使 `_release_manifest_digest` 无须遍历未被请求的产物树。
     """What the harness builds, and the property that makes it hermetic.
 
     It mirrors `config/` and the tracked top-level files and stops there. No `run_log`
@@ -1161,6 +1218,12 @@ def test_a_checkout_shaped_release_root_carries_no_run_log(tmp_path: Path) -> No
 def test_a_bare_label_read_keeps_the_tier_the_study_was_opened_at(
     tmp_path: Path, monkeypatch
 ) -> None:
+    # 中文说明
+    # `labels.get(name)` 不得把研究对象重新按正式层激活。
+    #
+    # `LabelCatalog.get` 过去将 `execution_tier` 默认设为 CANONICAL 并传给 `Study.activate`。未显式给出层级的调用会悄然撤销笔记本在 `open_study` 中所作的预览激活。正式激活绕过 `.preview` 路径，也不会将 `labels/` 和 `features/` 链到预览案例目录，最终尝试在无人写入的 `<workspace>/<case_study>/labels/<name>.parquet` 寻找标签，误报文件缺失。
+    #
+    # 应断言实际解析路径，因为返回的引用在两种情形下相同，而原问题出在路径上。
     """`labels.get(name)` must not re-activate the study at canonical.
 
     `LabelCatalog.get` used to default `execution_tier` to CANONICAL and pass it straight to
@@ -1184,7 +1247,7 @@ def test_a_bare_label_read_keeps_the_tier_the_study_was_opened_at(
             "fwd_ret_21d": [0.01, -0.02],
         }
     ).write_parquet(artifacts / "fwd_ret_21d.parquet")
-    # A maintainer worktree, which is the shape open_study reads inputs in place for.
+    # 构造维护者工作树的目录形态，open_study 在此会原地读取输入。
     (case_dir / "labels").symlink_to(artifacts, target_is_directory=True)
 
     workspace = tmp_path / "workspace"
@@ -1194,14 +1257,17 @@ def test_a_bare_label_read_keeps_the_tier_the_study_was_opened_at(
 
     assert resolved.is_file(), f"a bare read resolved to a path nothing writes: {resolved}"
     assert ".preview" in resolved.parts, f"a bare read left the preview tier: {resolved}"
-    # And naming the tier explicitly reaches the same artifact, so the default is a default
-    # rather than a second behaviour.
+    # 显式指定层级也应找到同一产物，以确认默认设置没有引入另一套行为。
     assert study.labels.get("fwd_ret_21d", execution_tier="preview").path == resolved
 
 
 def test_relative_preview_workspace_lands_outside_the_repository(
     tmp_path: Path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 仅传入工作区名称过去会相对于调用方当前目录解析，而该目录往往是仓库根目录。
+    #
+    # 笔记本从仓库根目录运行，因此 `WORKSPACE=smoke-1045` 曾在那里生成 `config` 符号链接、`.preview/` 目录树与 268K 的登记库，全部进入 `git status` 的视野。如今相对名称以声明的预览根目录为基准，因此无需依赖 `.gitignore` 遮蔽这些文件。
     """A bare workspace name used to resolve against the caller's cwd, which is the repo root.
 
     Notebooks run from the repo root, so `WORKSPACE=smoke-1045` put a `config` symlink, a
@@ -1230,6 +1296,10 @@ def test_relative_preview_workspace_lands_outside_the_repository(
 
 
 def test_absolute_preview_workspace_is_taken_as_given(tmp_path: Path, monkeypatch) -> None:
+    # 中文说明
+    # 驱动程序传入绝对路径（`smoke-chain.sh` 默认使用产物存储区）。
+    #
+    # 若把绝对路径也重定向到预览根目录，会移动所有现有冒烟测试工作区。因此绝对路径完全遵从调用方指定的位置。
     """The drivers pass absolute paths (`smoke-chain.sh` defaults to the artifact store).
 
     Redirecting those under the preview root would move every existing smoke workspace, so an
@@ -1252,6 +1322,12 @@ def test_absolute_preview_workspace_is_taken_as_given(tmp_path: Path, monkeypatc
 def test_regeneration_refuses_the_default_release_root_under_a_test_runner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # 中文说明
+    # 测试不得通过原地读取路径接触发布登记库。
+    #
+    # `Study.regenerate` 会沿生成产物的符号链接写入，因此在维护者工作树中，它写的是 `~/ml4t/artifacts/case_studies/<cs>/run_log/registry.db`。2026-08-16 对 `fx_pairs` 13–16 的测试就曾向发布登记库写入 269 项 `backtest_runs`、13 项 `official_populations` 及一个候选集合，其中一个集合在未完整时即冻结于不可变名称下。
+    #
+    # 真正用来区分路径的是默认 `release_root`。不能单凭是否在 pytest 中判断；上述三条测试提供各自预置的发布树，本应继续有效。下面断言的后半部分验证这一点。
     """A test must not reach the published registry through the in-place path.
 
     `Study.regenerate` writes through the generated-artifact symlinks, so in a maintainer
@@ -1268,9 +1344,6 @@ def test_regeneration_refuses_the_default_release_root_under_a_test_runner(
     with pytest.raises(PermissionError, match="canonical in-place regeneration is refused"):
         Study.regenerate("etfs")
 
-    # Through the entry point a notebook actually uses. `open_study` resolves the default
-    # release root before calling `Study.regenerate`, so a guard that asks whether the caller
-    # passed one is dead here while looking correct at the other call site. That is what the
-    # first version of this guard did, and only this assertion catches it.
+    # 通过笔记本实际使用的入口检验。`open_study` 在调用 `Study.regenerate` 前就解析了默认发布根目录，因此只检查调用者是否显式传入根目录，在这个入口无法发挥作用，尽管在另一调用点看似正确。第一版保护逻辑正有这一问题，只有本断言能检出。
     with pytest.raises(PermissionError, match="canonical in-place regeneration is refused"):
         open_study("etfs")

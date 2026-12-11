@@ -1,3 +1,5 @@
+# 中文说明
+# 供各案例研究的潜在因子笔记本运行时共用的辅助函数。
 """Shared case-study helpers for latent-factor notebook runs."""
 
 from __future__ import annotations
@@ -23,10 +25,7 @@ from utils.paths import get_case_study_dir
 
 logger = logging.getLogger(__name__)
 
-# The schema `training_input_identity` returns. A notebook that records the spec's
-# fields asserts against this rather than against a literal of its own: the literal
-# "v1" outlived the move to v2 and took etfs/11e down at its fourth cell, which
-# abandoned the eight etfs notebooks queued behind it.
+# `training_input_identity` 返回的数据结构。记录规格字段的笔记本应据此作断言。如果自己另写一个字面值，就可能发生先前那样的问题：规格已迁移到 v2，笔记本还在断言 "v1"，导致 etfs/11e 在第四个单元格失败，后面排队的八本 etfs 笔记本也被放弃。
 INPUT_IDENTITY_VERSION = "v2"
 
 
@@ -62,6 +61,10 @@ class LatentFactorCaseStudyContext:
     deterministic_algorithms: bool = True
 
     def model_kwargs_for_label(self, label: str) -> dict[str, dict[str, Any]]:
+        # 中文说明
+        # 返回为特定标签合并预设和案例配置后得到的 model_kwargs。
+        #
+        # 主标签的关键字参数已预先合并到 ``model_kwargs`` 中。变体标签可以在 ``case_studies/config/{model}/{label}.yaml`` 中声明不同的预设选项或超参数，因此需要为每个标签重新解析，再应用案例配置中声明的全局覆盖值。
         """Return preset+setup-merged model_kwargs for a specific label.
 
         The primary-label kwargs are pre-merged in ``model_kwargs``. Variant
@@ -172,6 +175,8 @@ def load_case_study_context(
 
 
 def _load_macro_panel(lf_setup: dict[str, Any]) -> pl.DataFrame:
+    # 中文说明
+    # 加载配置指定的、各时点当时可得的宏观数据。
     """Load the configured point-in-time macro surface."""
     configured_series = lf_setup.get("macro_series")
     if configured_series is not None:
@@ -274,8 +279,7 @@ def run_case_study_variants(
 
     results: dict[str, dict[str, Any]] = {}
     for variant_label in context.variant_labels:
-        # Skip variants whose training menu has no latent_factors family
-        # (e.g., classification variants that intentionally exclude LF/DL).
+        # 若变体的训练选项中没有 latent_factors 家族，就跳过该变体，例如有意排除了潜在因子和深度学习（LF/DL）的分类变体。
         try:
             load_configs(context.case_study_id, variant_label, "latent_factors")
         except ConfigError:
@@ -292,9 +296,7 @@ def run_case_study_variants(
             variant_label,
             eval_label=modeling_dataset.eval_label_col,
         )
-        # Honour the same max_folds truncation the primary run uses, so a
-        # `max_folds=2` smoke test does not silently retrain variants on the
-        # full split set.
+        # 遵循主要运行所用的同一 max_folds 折数上限。这样，当冒烟测试使用 `max_folds=2` 时，就不会在没有提示的情况下仍用全部分折重新训练变体。
         variant_splits = (
             select_folds(modeling_dataset.splits, range(context.max_folds))
             if context.max_folds
@@ -306,10 +308,7 @@ def run_case_study_variants(
             models=[model_name],
             n_factors=n_factors,
             n_epochs=n_epochs,
-            # Re-resolve per-label preset kwargs: variants can declare
-            # different model menus or hyperparameters under
-            # `case_studies/config/{family}/{label}.yaml`, and reusing the
-            # primary-label kwargs would silently override them.
+            # 为每个标签重新解析预设中的关键字参数：变体可在 `case_studies/config/{family}/{label}.yaml` 下声明不同的模型选项或超参数，如果复用主标签的参数，就会悄悄覆盖这些声明。
             model_kwargs=context.model_kwargs_for_label(variant_label),
             case_study_id=context.case_study_id,
             label_col=variant_label,
@@ -326,9 +325,7 @@ def run_case_study_variants(
             entity_col=modeling_dataset.entity_cols[0]
             if modeling_dataset.entity_cols
             else "symbol",
-            # Forward macro_panel so SDF variants train with macro inputs;
-            # without this the variant SDF runs would silently degrade to a
-            # macro-less fit while the primary uses the full panel.
+            # 继续传递 macro_panel，以便 SDF 变体训练时也使用宏观输入。否则，主模型使用完整面板，变体 SDF 却会在没有任何提示的情况下退化为不含宏观输入的拟合。
             macro_panel=context.macro_panel,
             macro_context_spec=context.macro_context_spec,
             input_data_spec=input_data_spec,
@@ -351,6 +348,8 @@ def training_input_identity(
     *,
     eval_label: str | None = None,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 为每一项已经生成的建模输入返回可跨环境使用的内容标识。
     """Return portable content identity for every materialized modeling input."""
     inputs = {
         "financial": resolve_storage_path(
@@ -437,8 +436,5 @@ def _merge_model_kwargs(
     return merged
 
 
-# Deprecated private aliases. Thirty notebook cells import these names with their leading
-# underscore, which is what made them look private in the first place; each is a
-# cross-module interface and is now public. The aliases keep those callers working until
-# each notebook is re-executed with the public name, and go when the last one moves.
+# 已弃用的私有别名。三十个笔记本单元格导入这些带前导下划线的名称，也正是下划线让它们看起来像私有名称。实际上它们都是跨模块接口，现在已经公开。别名使现有调用仍可使用，直到每本笔记本都以公开名称重新执行；最后一个调用完成迁移后即可移除别名。
 _training_input_identity = training_input_identity

@@ -1,3 +1,18 @@
+# 中文说明
+# 提交检查要求每个 ``.ipynb`` 都与通过 jupytext 配对的 ``.py`` 一致。
+#
+# 如果 ``.ipynb`` 比配对的 ``.py`` 更新且内容不同，JupyterLab 的 jupytext 内容管理器将拒绝打开笔记本。读者看到的是 ``File Load Error`` 对话框，以为笔记本已损坏，尽管内容其实完好。公开问题 #372 就是这种情况：papermill 给 41 本已发布笔记本的每个单元格都写入了空的 ``tags: []``，对应的 ``.py`` 中却没有这个字段。
+#
+# ``strip_empty_cell_tags.py`` 用来清理这种遗留字段。这里的检查要求配对文件始终一致，无论差异来自空标签、手工编辑 ``.ipynb``，还是忘记运行 ``jupytext --sync``，都应在读者遇到问题之前检出。
+#
+# 这与 ``notebook_provenance.py`` 的检查相辅相成。后者验证 ``.ipynb`` 是否为执行**当前** ``.py`` 所得到的结果，这里验证的是配对文件能否**打开**。一本笔记本可能通过前一项检查，却无法通过这一项。
+#
+# 脚本优先试运行 ``sys.executable -m jupytext``，随后才尝试 ``PATH`` 中的 ``jupytext``，只有实测可运行的命令才会采用。其他环境遗留的控制台脚本可能指向已不再安装该模块的解释器，其标准输出为空，与“已同步”时看起来完全相同。2026-10-13，这项检查正因此放行了两本从未实际比较的笔记本，随后 CI 将两本都拒绝了。现在检查只使用已验证可运行的工具，无法进行比较时会明确报告。
+#
+# 用法::
+#
+#     uv run python .github/scripts/check_notebook_pair_sync.py          # 检查全部配对笔记本
+#     uv run python .github/scripts/check_notebook_pair_sync.py a.ipynb b.py  # 仅检查指定文件（提交前检查）
 """Gate: a committed ``.ipynb`` must agree with its jupytext-paired ``.py``.
 
 JupyterLab's jupytext contents manager refuses to open a paired notebook whose
@@ -52,6 +67,8 @@ def _tracked_notebooks() -> list[Path]:
 
 
 def _selected(argv: list[str]) -> list[Path]:
+    # 中文说明
+    # 决定要检查哪些笔记本。有路径参数时查找每个路径配对的 .ipynb，否则检查整个仓库。
     """Notebooks to check: the paired .ipynb of any given path, else the whole repo."""
     if not argv:
         return _tracked_notebooks()
@@ -64,10 +81,16 @@ def _selected(argv: list[str]) -> list[Path]:
 
 
 class JupytextUnusable(RuntimeError):
+    # 中文说明
+    # `jupytext --diff` 未能运行，因此尚未比较配对文件。
     """`jupytext --diff` could not be run, so the pair was never compared."""
 
 
 def _works(cmd: list[str]) -> bool:
+    # 中文说明
+    # 如果 `cmd --version` 确实能够运行则返回 True，须实际探测才能确认。
+    #
+    # 这一步与文件差异检查分开。用 `python -m` 时，“没有名为 jupytext 的模块”和“jupytext 运行后发现差异”都可能返回非零退出码。只看差异检查的状态码无法分辨是环境出错还是文件不同步。
     """True if `cmd --version` actually runs. Probing is the whole point.
 
     Separate from the diff because `python -m` conflates two exit codes: "no
@@ -83,6 +106,10 @@ def _works(cmd: list[str]) -> bool:
 
 
 def _jupytext_cmd() -> list[str]:
+    # 中文说明
+    # 返回第一个经试运行确认可用的 jupytext 调用方式，优先使用当前解释器。
+    #
+    # 先试运行 `sys.executable -m jupytext`，以便在启动这项检查的环境中比较文件。如果这个命令无法运行，就尝试 `jupytext` 控制台脚本，因为运行这项检查的解释器有时并未安装 jupytext 模块。每个候选命令都要实际试运行。本机 PATH 中就有一个已删除环境遗留的脚本，启动时会抛出 ModuleNotFoundError，留下的空标准输出与“已同步”时完全一样。
     """The first jupytext invocation that runs, preferring this interpreter.
 
     `sys.executable -m jupytext` comes first so the gate measures with the
@@ -103,6 +130,10 @@ def _jupytext_cmd() -> list[str]:
 
 
 def pair_diff(nb: Path) -> str:
+    # 中文说明
+    # 使用 jupytext 自身比较笔记本及其 .py 配对文件。输出为空表示同步。
+    #
+    # 只有确认 jupytext 真正运行后，标准输出为空才表示“已同步”。PATH 中的 `jupytext` 缺失或损坏也可能产生空标准输出。把这种情况当作一致会使从未比较过的文件通过检查。2026-10-13 实测，一个启动即报错的 `~/.local/bin/jupytext` 使本项检查及其提交前钩子都放行了两本笔记本。当时 papermill 给两本笔记本的每个单元格都写入了 `tags: []`，后来 CI 拒绝了它们。如果工具无法运行，检查就不能算通过。
     """jupytext's own diff between the notebook and its .py. Empty == in sync.
 
     An empty stdout means "in sync" only if jupytext actually ran. A missing or
@@ -125,8 +156,7 @@ def pair_diff(nb: Path) -> str:
         )
     except OSError as e:
         raise JupytextUnusable(f"could not execute jupytext: {e}") from e
-    # jupytext --diff exits 0 whether or not it printed a diff, and the command
-    # was probed above, so a non-zero exit is the tool itself failing.
+    # jupytext --diff 无论是否打印了差异，都会以状态码 0 退出。前面已经试运行过命令，因此这里收到非零退出码，说明工具本身运行失败。
     if r.returncode != 0:
         raise JupytextUnusable(
             f"jupytext --diff exited {r.returncode} on {py.name}:\n"
@@ -150,10 +180,10 @@ def main(argv: list[str]) -> int:
     if not desynced:
         return 0
 
+    # 显示文字：以下笔记本与配对的 py 文件存在差异，JupyterLab 将拒绝打开它们：
     print("notebook/py pairs disagree — JupyterLab will refuse to open these:")
     for nb in desynced:
-        # A path argument can sit outside the repo (e.g. a PR head extracted to a
-        # scratch dir to reproduce a CI failure). Reporting it must not raise.
+        # 路径参数也可能位于仓库之外，例如为了复现 CI 失败而将拉取请求的最新版本提取到临时目录。报告该路径时不应抛出异常。
         try:
             shown = nb.relative_to(REPO_ROOT)
         except ValueError:

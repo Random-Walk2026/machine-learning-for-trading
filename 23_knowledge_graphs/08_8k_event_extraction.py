@@ -867,7 +867,7 @@ if len(extraction_results) != len(filing_data):
 print(f"\nExtraction completed in {elapsed:.1f}s")
 # 显示文字：初次提取：`{len(all_events)}` 个事件
 print(f"Initial extraction: {len(all_events)} events")
-# 显示文字：各份申报的处理结果：`{outcome_counts}`
+# 显示文字：按处理结果统计的申报份数：`{outcome_counts}`
 print(f"Filing outcomes: {outcome_counts}")
 
 # 应用确定性的模式规范化。
@@ -986,7 +986,7 @@ add_message_title(
     "Extracted event categories, and who they name",
     subtitle=f"{MODEL_NAME} over the fixed staged 8-K cohort; schema-valid events only",
 )
-# 显示文字：两幅图。左侧条形图对 `{len(event_types)}` 个类别中的 `{len(accepted_events)}` 个合规事件计数，最高的类别为 `{dominant_label}`，有 `{dominant_count}` 个。右侧水平条形图列出在事件中被提及最多的 `{len(names)}` 家公司，最长条形为 `{sorted_cos[0][0]}`，涉及 `{sorted_cos[0][1]}` 个事件。
+# 显示文字：图分为两个面板。左侧条形图按 `{len(event_types)}` 个类别统计通过模式验证的 `{len(accepted_events)}` 个事件，其中 `{dominant_label}` 类最多，有 `{dominant_count}` 个事件。右侧水平条形图列出被最多事件提及的 `{len(names)}` 家公司，最长的条形对应 `{sorted_cos[0][0]}`，共有 `{sorted_cos[0][1]}` 个事件提及该公司。
 show_with_alt(
     fig,
     f"Two panels. The left bar chart counts {len(accepted_events)} schema-valid events "

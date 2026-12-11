@@ -215,8 +215,9 @@ class Finding:
     parameter: str = _POPULATION_NAME
     # 能够确定时，应粘贴的值为最新一代的哈希；如果确实是第一代，则为 ""。None 表示无法确定，作者需要自行核查。
     remedy: str | None = None
-    # 按标签声明因果标识时，该标识对应的标签。修复时只须替换映射中的这一项，不能替换整条声明，因为 `supersedes_for` 会拒绝仅含哈希值的声明
-    # from a notebook that fits several labels.
+    # 按标签声明因果哈希时，该哈希对应的标签。修复时必须只替换映射中该标签对应的条目，
+    # 不能替换整个声明：如果笔记本针对多个标签进行拟合，`supersedes_for` 会拒绝
+    # 单独传入的哈希值。
     label: str | None = None
 
     @property

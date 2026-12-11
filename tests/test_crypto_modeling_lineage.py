@@ -65,7 +65,7 @@ def test_crypto_training_hash_changes_with_modeling_artifact(tmp_path) -> None:
 
 def test_crypto_hybrid_registry_uses_output_presets(tmp_path, monkeypatch) -> None:
     # 中文说明
-    # 采用混合执行模式时，必须在独立的案例输出目录中查找预设配置。
+    # 采用混合执行模式时，必须在与独立案例输出相邻的位置查找预设配置。
     """Hybrid execution must resolve presets beside the isolated case output."""
     preset = tmp_path / "config" / "ols" / "ols.yaml"
     preset.parent.mkdir(parents=True)

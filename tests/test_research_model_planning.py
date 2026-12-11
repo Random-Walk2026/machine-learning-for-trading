@@ -147,8 +147,7 @@ def test_planned_fold_major_runner_attempts_later_group_after_failure(
         return [SimpleNamespace(index=1, error=None, result=object())]
 
     monkeypatch.setattr(module, batch_name, observed_batch)
-    # `base` is the dict the planner builds. A panel is already in it, so the runner's reload
-    # branch stays out of a test about failure ordering.
+    # `base` 是规划器构造的字典。其中已有面板，因此运行器的重载分支不会干扰这个针对错误发生顺序的测试。
     payload = (
         ("first", [(0, {})], {"mds": object()}, {}),
         ("second", [(1, {})], {"mds": object()}, {}),
@@ -165,6 +164,10 @@ def test_planned_fold_major_runner_attempts_later_group_after_failure(
     [(linear, "_run_batch_group"), (gbm, "_run_gbm_batch_group")],
 )
 def test_planned_runner_holds_one_panel_at_a_time(monkeypatch, module, batch_name) -> None:
+    # 中文说明
+    # 计划载荷不携带建模数据集，运行时仅常驻一份。
+    #
+    # 规划器曾在每个载荷项中保留 `base["mds"]`，使涉及四个标签的调用从规划到最后一次拟合都保有四个建模数据集。2026-09-10 在 `nasdaq100_microstructure` 实测，首次拟合前常驻内存已达 22.53 GiB，其 `06_linear` 在第三个标签时占用 48.6 GB 并中断。这里固定能解决问题的结构：载荷不含面板，到达相应组才加载，组结束即释放。
     """The plan payload carries no modeling dataset, and the runner keeps one alive.
 
     The planner used to leave `base["mds"]` in every payload entry, so a call spanning four
@@ -251,6 +254,8 @@ def test_planned_tabm_runner_attempts_later_group_after_failure(monkeypatch) -> 
 
 
 def _planned_spec(config_name: str) -> dict:
+    # 中文说明
+    # 构造包含 `planned_model_plan` 所读区块、结构与登记规格相同的规格。
     """A spec with the blocks `planned_model_plan` reads, shaped like a registered one."""
     return ResolvedSpec.create(
         family="planned_family",
@@ -290,6 +295,8 @@ def _plan_of(study, config_names, monkeypatch):
 
 
 def test_planned_model_plan_reads_the_table_out_of_the_plan(monkeypatch) -> None:
+    # 中文说明
+    # 在不完整解析请求的情况下生成笔记本计划表；大面板无法承担全部预解析。
     """The notebook's table without resolving, which is what a large panel cannot afford."""
     from case_studies.research.configs import planned_model_plan
 
@@ -305,11 +312,13 @@ def test_planned_model_plan_reads_the_table_out_of_the_plan(monkeypatch) -> None
     assert frame.get_column("validation_end").to_list() == ["2022-12-30", "2022-12-30"]
     assert frame.get_column("checkpoints").to_list() == [1, 1]
     assert frame.get_column("training_hash").n_unique() == 2
-    # An entity count would need the eligibility keys, which is the memory this path avoids.
+    # 统计实体数量需要资格键，而这正是此路径要避免的内存开销。
     assert "eligible_entities" not in frame.columns
 
 
 def test_run_official_models_given_a_plan_does_not_plan_a_second_time(monkeypatch) -> None:
+    # 中文说明
+    # 笔记本先展示计划再执行。大面板若规划两次，代价不可忽略。
     """A notebook shows its plan and then runs it. Planning a large panel twice is not free."""
     from case_studies.research import execution
 
@@ -339,17 +348,19 @@ def test_run_official_models_given_a_plan_does_not_plan_a_second_time(monkeypatc
     )
 
     assert population.name == "p"
-    # The plan path has to carry the lineage too. A refit under a corrected parameter is a changed
-    # population under an existing name, and the registry refuses that write without it.
+    # 计划路径也必须携带谱系。用修正参数重拟合会改变已有名称下的候选集合，缺少谱系时登记库将拒绝写入。
     assert population.supersedes == "0ff1ce"
     assert forwarded["expected"] == plan.expected_prediction_hashes
-    # Unresolved, so run_models takes the fold-major batch path instead of holding one prepared
-    # fold set per configuration - the failure the planning path exists to prevent.
+    # 尚未解析，因此 run_models 走以折为外层的批量路径，避免每个配置各保留一套已准备的折。这正是引入规划路径要解决的问题。
     assert forwarded["requests"] == plan.requests
     assert all(isinstance(request, ModelRequest) for request in forwarded["requests"])
 
 
 def test_a_plan_whose_requests_resolve_to_one_identity_is_refused(monkeypatch) -> None:
+    # 中文说明
+    # 两项请求若解析到同一训练标识，不能悄悄合并成一项。
+    #
+    # `plan_models` 将不同训练哈希数与提交的请求数比较。适配器若重复返回同一规格，属于规划缺陷，否则第二个请求将悄悄继承第一个请求的结果。
     """Two requests that resolve to the same training identity must not collapse into one.
 
     `plan_models` counts distinct training hashes against the number of requests submitted, so
@@ -374,6 +385,10 @@ def test_a_plan_whose_requests_resolve_to_one_identity_is_refused(monkeypatch) -
 
 
 def test_a_checkpoint_schedule_that_repeats_an_entry_is_refused(monkeypatch) -> None:
+    # 中文说明
+    # 重复的检查点会使两个成员拥有相同的预测标识。
+    #
+    # 登记库无法区分这两个成员，第二次写入会落在第一项所在行。此保护独立于上面的训练标识检查，因为只提交一次请求时，训练标识检查会先通过，然后才检查它自身的检查点日程。
     """A repeated checkpoint yields two members with one prediction identity.
 
     The pair would be indistinguishable in the registry, so the second write would land on the

@@ -41,7 +41,7 @@ def render(notebook: Path, out_dir: Path, name: str | None) -> Path:
     import nbformat
     from nbconvert import HTMLExporter
 
-    # 两项都必须传给构造函数。`extra_template_basedirs` 就是 `affects_environment`，模板会在 __init__ 期间解析。等初始化结束后才赋值，为时已晚，程序就找不到仓库自带的模板。
+    # 两项都要传给构造函数。`extra_template_basedirs` 带有 `affects_environment` 标记，而模板会在 `__init__` 期间解析。等初始化完成后再赋值就太晚了，程序会找不到仓库自带的模板。
     exporter = HTMLExporter(
         template_name=TEMPLATE_NAME, extra_template_basedirs=[str(TEMPLATE_BASEDIR)]
     )

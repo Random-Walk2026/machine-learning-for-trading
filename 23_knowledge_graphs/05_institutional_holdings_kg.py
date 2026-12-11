@@ -127,7 +127,7 @@ print(f"  Node Types: {list(SCHEMA['nodes'].keys())}")
 print(f"  Relationship Types: {list(SCHEMA['relationships'].keys())}")
 
 # %% [markdown]
-# 两个模式字段改用准确说明内容的名称。`Institution.equity_13f_value` 表示管理人在组合形成季度内披露的美国股票多头总市值；旧名为 `aum`，容易让人误以为它代表更多内容。13F 只涵盖美国上市股票等应申报证券，不能说明基金的现金、债务、外国或非公开资产组合。`Stock.label` 是用于显示的发行人简称，旧名 `ticker` 同样不确切：13F 文件以 CUSIP 为证券键，完全没有交易代码。图中也不再设 `strategy` 属性，旧版本的该字段在所有节点上均为常量“Unknown”。
+# 两个模式字段的名称都直接说明了其存储的内容。`Institution.equity_13f_value` 表示管理人在样本形成季度末持有的美国股票多头头寸总市值。该字段原名 `aum`，但这一数值并不等于管理资产总额：13F 涵盖美国上市股票，无法反映基金的现金、债务、境外或非公开市场头寸。`Stock.label` 是供显示用的发行人简称。该字段原名 `ticker`，但简称也不是股票交易代码，因为这份 13F 数据以 CUSIP 为证券标识，根本不含交易代码。图中没有 `strategy` 属性：原来的这个属性在每个节点上的值都是常量字符串 "Unknown"。
 
 # %% [markdown]
 # <a id="2-real-13f-data"></a>
@@ -551,7 +551,7 @@ data_source = "EDGAR 13F"
 
 # 显示文字：数据源：`{data_source}`
 print(f"\nData source: {data_source}")
-# 显示文字：本次分析包括 `{len(data_institutions)}` 家机构、`{len(data_stocks)}` 只股票、最近一期的 `{len(data_holdings)}` 笔持仓（所有报告期合计向 Neo4j 写入 `{len(data_holdings_all_periods)}` 条边）
+# 显示文字：本次分析使用 `{len(data_institutions)}` 家机构、`{len(data_stocks)}` 只股票和最近一期的 `{len(data_holdings)}` 笔持仓（所有报告期合计有 `{len(data_holdings_all_periods)}` 条边供 Neo4j 加载）。
 print(
     f"Working with: {len(data_institutions)} institutions, {len(data_stocks)} stocks, "
     f"{len(data_holdings)} latest-period holdings "
@@ -744,7 +744,10 @@ print(f"QUERY 1: Shared Holdings ({inst1_name} and {inst2_name})")
 print()
 # 显示文字：等价的 Cypher：
 print("Cypher equivalent:")
-# 显示文字：查询两家机构共同持有的股票：MATCH (a:Institution {name: "`{inst1_name}`"})-[:HOLDS]->(s:Stock) <-[:HOLDS]-(b:Institution {name: "`{inst2_name}`"}) RETURN s.label, s.issuer
+# 显示文字：// 查询两家机构共同持有的股票，返回每只股票的标签和发行人。
+# MATCH (a:Institution {name: "`{inst1_name}`"})-[:HOLDS]->(s:Stock)
+#       <-[:HOLDS]-(b:Institution {name: "`{inst2_name}`"})
+# RETURN s.label, s.issuer
 print(f"""
 MATCH (a:Institution {{name: "{inst1_name}"}})-[:HOLDS]->(s:Stock)
       <-[:HOLDS]-(b:Institution {{name: "{inst2_name}"}})
@@ -777,7 +780,12 @@ print("QUERY 2: Crowding Analysis (Most Widely Held Stocks)")
 print()
 # 显示文字：等价的 Cypher：
 print("Cypher equivalent:")
-# 显示文字：查询持有人数超过 2 的股票：MATCH (i:Institution)-[h:HOLDS]->(s:Stock) WITH s, COUNT(i) AS holder_count, SUM(h.value) AS total_value WHERE holder_count > 2 RETURN s.label, holder_count, total_value ORDER BY holder_count DESC
+# 显示文字：// 筛选持有机构数超过 2 的股票，按持有机构数降序返回股票标签、机构数和持仓总额。
+# MATCH (i:Institution)-[h:HOLDS]->(s:Stock)
+# WITH s, COUNT(i) AS holder_count, SUM(h.value) AS total_value
+# WHERE holder_count > 2
+# RETURN s.label, holder_count, total_value
+# ORDER BY holder_count DESC
 print("""
 MATCH (i:Institution)-[h:HOLDS]->(s:Stock)
 WITH s, COUNT(i) AS holder_count, SUM(h.value) AS total_value
@@ -821,8 +829,7 @@ crowding_df = pl.DataFrame(crowding_data).sort(["holder_count", "stock"], descen
 crowding_df
 
 # %% [markdown]
-# **解读**：`WHERE holder_count > 2` 子句展示了在完整 13F 范围内如何查询拥挤
-# 持仓；在完整范围，大多数证券并没有被样本机构持有。应用于本样本时，它几乎选中全部股票，实际数量见上方输出：这 50 只股票本就是按十家管理人的大额持仓筛选出来的，所以广泛持有首先是选择条件，不能作为独立发现。多个持有人同时减仓时，这种拥挤是否放大价格冲击，是第 23.4 节相关特征背后的假设，本篇没有检验。
+# **解读**：在完整的 13F 证券范围内，样本中的十家管理人对大多数证券都没有持仓。此时可以用 `WHERE holder_count > 2` 筛出持有机构较多的股票。在本例的股票样本中，几乎所有股票都满足这个条件，具体数量见上方输出。这 50 只股票是按样本形成季度末十家管理人对每只股票的合计持仓市值从高到低选出的。它们被广泛持有，很大程度上反映了选样方式，不能视为一项独立发现。多家持有机构同时卖出持仓时，这种拥挤是否会放大价格冲击，是第 23.4 节相关特征背后的假设，本笔记本没有检验这一假设。
 
 # %%
 # 找出两只有多家机构持有的股票，供网络路径查询使用
@@ -852,7 +859,10 @@ print(f"QUERY 3: Network Path (Institutions Connecting {stock1_name} and {stock2
 print()
 # 显示文字：等价的 Cypher：
 print("Cypher equivalent:")
-# 显示文字：查询连接两只股票的机构及路径长度：MATCH path = (s1:Stock)<-[:HOLDS]-(i:Institution)-[:HOLDS]->(s2:Stock) WHERE s1.cusip = '`{stock1_cusip}`' AND s2.cusip = '`{stock2_cusip}`' RETURN i.name, SIZE([r IN relationships(path) | r]) AS path_length
+# 显示文字：// 查询同时持有这两只股票的机构，返回机构名称与路径长度。
+# MATCH path = (s1:Stock)<-[:HOLDS]-(i:Institution)-[:HOLDS]->(s2:Stock)
+# WHERE s1.cusip = '`{stock1_cusip}`' AND s2.cusip = '`{stock2_cusip}`'
+# RETURN i.name, SIZE([r IN relationships(path) | r]) AS path_length
 print(f"""
 MATCH path = (s1:Stock)<-[:HOLDS]-(i:Institution)-[:HOLDS]->(s2:Stock)
 WHERE s1.cusip = '{stock1_cusip}' AND s2.cusip = '{stock2_cusip}'
@@ -876,8 +886,7 @@ if len(connecting_institutions) > 10:
     print(f"  ... and {len(connecting_institutions) - 10} more")
 
 # %% [markdown]
-# **发现**：经共同机构持有人形成的网络路径，揭示股票之间
-# 间接的风险敞口渠道。两只股票若通过多家机构相连，实际收益相关性是否更高，以及集中清算时是否发生相关回撤，本笔记本没有测量。
+# **发现**：经过共同持股机构的网络路径揭示了股票之间间接的风险敞口渠道。对于由多家共同持股机构连接的两只股票，本笔记本没有测量其收益率相关性是否确实更高，也没有测量它们在持仓变现期间的回撤是否相关。
 
 # %% [markdown]
 # <a id="5-co-ownership-similarity"></a>
@@ -972,15 +981,14 @@ print(
 top_group.head(10)
 
 # %% [markdown]
-# **解读**：Jaccard 相似度衡量两只股票的机构持有人
-# 有多大重合。可选机构如此少时，指标十分粗粒度：只增减一家机构，分数就会跳动一个明显台阶。持有人重叠是否导致价格联动，是 §23.5 拥挤度特征拟在下游检验的假设。本篇没有测量价格联动，而这样小的机构组也难以分辨这种关系。
+# **解读**：Jaccard 相似度衡量两只股票的机构持有人集合有多大重叠。可能的持有机构如此之少，这个指标的分辨率就很低：只要增加或减少一家持有机构，分数就会跳变一个明显的幅度。持有人重叠是否会导致价格联动，是 §23.5 的拥挤度特征旨在后续检验的假设。本笔记本没有测量持有人重叠与价格联动之间的关系。以这组机构的样本规模，即使存在这种关系，也无法辨别。
 
 # %% [markdown]
 # <a id="institutional-crowding-visualization"></a>
 #
 # ### 机构持仓拥挤度可视化
 #
-# 持有人数使用完整可取范围作坐标轴，即从 0 到样本中的机构总数。若按观测数据的最小和最大值自动缩放，就会把“多数机构持有”至“全部机构持有”之间的窄带夸张成很分散的范围。窄带本身才是重点：十家管理人各自申报数千项持仓，而其中规模最大的 50 只股票几乎人人持有。
+# 图中持有机构数量的坐标轴覆盖全部可能取值，从 0 到样本机构总数。若按观测值的范围缩放条形图，从多数机构持有到全部机构持有的窄带就会显得分布很散。值得观察的正是这条带有多窄：十家管理人各自申报了数千项持仓，其中持仓规模最大的 50 只股票，几乎每家管理人都持有。
 
 # %%
 fig, axes = plt.subplots(2, 1, figsize=FIGSIZE["dual_v"], constrained_layout=True)
@@ -1063,7 +1071,12 @@ print(f"QUERY 4: Top Holdings in {sector_to_analyze} Sector")
 print()
 # 显示文字：等价的 Cypher：
 print("Cypher equivalent:")
-# 显示文字：查询行业内持仓市值前十的股票：MATCH (i:Institution)-[h:HOLDS]->(s:Stock)-[:IN_SECTOR]->(sec:Sector {name: '`{sector_to_analyze}`'}) WITH s, SUM(h.value) AS total_ownership RETURN s.label, s.issuer, total_ownership ORDER BY total_ownership DESC LIMIT 10
+# 显示文字：// 在指定行业内按持仓总额降序排列，返回前 10 只股票的标签、发行人及持仓总额。
+# MATCH (i:Institution)-[h:HOLDS]->(s:Stock)-[:IN_SECTOR]->(sec:Sector {name: '`{sector_to_analyze}`'})
+# WITH s, SUM(h.value) AS total_ownership
+# RETURN s.label, s.issuer, total_ownership
+# ORDER BY total_ownership DESC
+# LIMIT 10
 print(f"""
 MATCH (i:Institution)-[h:HOLDS]->(s:Stock)-[:IN_SECTOR]->(sec:Sector {{name: '{sector_to_analyze}'}})
 WITH s, SUM(h.value) AS total_ownership

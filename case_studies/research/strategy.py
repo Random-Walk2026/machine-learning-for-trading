@@ -721,8 +721,8 @@ class Strategy:
     def _funding_rates(self, prices: pl.DataFrame) -> pl.DataFrame | None:
         if self.study.case_study != "crypto_perps_funding":
             return None
-        # 只保留一套实现，防止按自身价格窗口取数的留出集运行偏离与它作比较的验证集运行。
-        # from the validation runs it is compared against.
+        # 留出集回测按自身的价格窗口获取资金费率，并与用作对照的验证集回测共用同一套实现，
+        # 因此两者获取资金费率的方式始终一致。
         from case_studies.crypto_perps_funding.funding_data import funding_rates_for_prices
 
         return funding_rates_for_prices(prices)

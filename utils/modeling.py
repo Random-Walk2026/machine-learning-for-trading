@@ -1588,8 +1588,8 @@ def load_modeling_dataset(
     # 检测标签类型（回归或分类）
     task_type, num_classes, class_values = detect_label_type(label_col, dataset[label_col])
 
-    # 对于分类标签，加载用于生成它们的连续收益率标签
-    # from so IC can be computed against returns rather than the binary target.
+    # 对于分类标签，加载生成它们所用的连续收益率标签，
+    # 以便用收益率而非二元目标值计算 IC。
     eval_label_col: str | None = None
     eval_label_path: Path | None = None
     if task_type == "classification":

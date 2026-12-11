@@ -1,3 +1,5 @@
+# 中文说明
+# 测试按语义维护回测记录的操作是否具有幂等性。
 """Tests for idempotent semantic backtest maintenance."""
 
 from __future__ import annotations
@@ -73,6 +75,8 @@ def test_semantic_backtest_deduplication_is_idempotent(tmp_path: Path) -> None:
 
 
 def _seed_twin_registry(path: Path, keep_hash: str, decoy_hash: str, spec: dict) -> None:
+    # 中文说明
+    # 同一份配置有两种写法，当前代码能按哈希定位的那条记录排在第二位。
     """Two spellings of one spec, with the addressable row sorting second."""
     with closing(sqlite3.connect(str(path))) as db, db:
         db.executescript(REGISTRY_SCHEMA_SQL)
@@ -97,6 +101,13 @@ def _seed_twin_registry(path: Path, keep_hash: str, decoy_hash: str, spec: dict)
 
 
 def test_deduplication_keeps_the_row_the_current_code_addresses(tmp_path: Path) -> None:
+    # 中文说明
+    # 不能按哈希值的十六进制排序决定两条等价记录中保留哪一条。
+    #
+    # 每组中，配置曾用过的每种写法各占一行，其中只有一行与
+    # `backtest_hash_from_parts` 当前返回的哈希值对应。如果删除这一行，下次遍历配置时，
+    # 程序就无法在算出的地址找到记录，只好重新运行该配置并再次登记。
+    # 省略引擎默认值正是为了避免这种重复计算。
     """Hex order must not decide which twin survives.
 
     A group holds one row per spelling the spec has had, and only one of them answers to

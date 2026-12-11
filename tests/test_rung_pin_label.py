@@ -1,3 +1,21 @@
+# 中文说明
+# 纳斯达克案例第 1 名档位的固定筛选条件指定了一个标签，该标签就是案例研究声明的标签。
+#
+# 固定筛选条件将范围限定在成本可行的候选集合内，该集合涵盖全部四个已声明的标签。如果没有
+# 标签条件，`ORDER BY sharpe DESC LIMIT 1` 就会在这些标签之间择优。按 2026-09-14 的数据，
+# 它会选中夏普比率为 +2.416 的 `fwd_dir_15m`，高于主标签的最佳值 +2.300。这样，第 1 名
+# 档位就会落在该案例并未重点展示的标签上，而输出对此毫无提示。
+#
+# 过去，这个标签条件之所以关键，原因涉及的范围较小：固定筛选条件还指定了
+# `family == "ensemble"`，而 `14_backtest` 为每个标签登记一个集成模型。匹配的三行
+# 分别为 +0.566（`fwd_ret_15m`）、+0.215（`fwd_ret_5m`）和 -0.268（`fwd_ret_60m`）。如今已移除模型家族
+# 条件，标签的筛选范围便从三个集成模型扩大到整次扫描中所有成本可行的候选项，
+# 而标签选择所决定的夏普比率差距也从 0.351 变为 0.116。
+#
+# 这里验证两件事，其中第二件如果没有测试，很容易逐渐失准：首先，固定筛选条件
+# 确实包含标签；其次，这个标签就是 `config/setup.yaml::labels.primary`。
+# 如果把筛选标签写成字面量，与它必须匹配的声明值分开维护，
+# 声明值一变，两者就容易出现偏差。
 """The nasdaq rank-1 rung pin names a label, and that label is the one the case study declares.
 
 The pin restricts to the cost-feasible universe, which spans all four declared labels. Without
@@ -50,6 +68,12 @@ def test_the_pinned_label_is_the_declared_primary(case_study):
 
 @pytest.mark.parametrize("case_study", PINNED_WITH_A_LABEL)
 def test_the_predicate_and_its_mirror_agree(case_study):
+    # 中文说明
+    # Polars 谓词及其对应的普通键必须选出相同的结果。
+    #
+    # 这些键供无法接受表达式的 SQL 路径使用，因此，如果只修正谓词而不同步修正
+    # 对应的键，同一名称下就会出现两种选择结果。对于每个标签各占一行的数据框，
+    # 谓词必须恰好保留对应键所指定的那一行。
     """The polars predicate and the plain keys beside it must select the same thing.
 
     The keys exist for the SQL paths that cannot take an expression, so a predicate corrected
@@ -57,8 +81,8 @@ def test_the_predicate_and_its_mirror_agree(case_study):
     per label, the predicate must keep exactly the row the mirror names.
     """
     pin = RUNG_PINS[case_study]
-    # Families vary across the rows so a predicate that still narrows on one would keep fewer
-    # rows than the mirror names, rather than passing on a frame where every family agrees.
+    # 各行设置了不同的模型家族，这样，如果谓词仍限定某个家族，保留的行就会少于
+    # 对应键指定的行，避免测试因数据框中所有行的家族都相同而误通过。
     frame = pl.DataFrame(
         {
             "label": ["fwd_ret_5m", "fwd_ret_15m", "fwd_ret_60m", "fwd_dir_15m"],

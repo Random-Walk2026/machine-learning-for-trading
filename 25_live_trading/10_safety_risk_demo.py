@@ -482,7 +482,7 @@ run_demo(
 )
 
 # %% [markdown]
-# 上述每个情景都使用独立的经纪商实例，从而使股数上限、单头寸金额上限和总敞口上限分别触发自己的拒绝逻辑，不会被排在前面的其他检查遮住。组合层面的限制很重要，因为事故往往来自一连串单独看都合理、累积起来却过大的订单。
+# 上述每个情景都使用独立的经纪商实例，以便分别触发股数上限、单头寸金额上限和总敞口上限，避免先执行的检查掩盖正在测试的拒单条件。之所以需要组合层面的限额，是因为一连串订单即使每笔单独看都合理，累积起来也可能形成过大的持仓。
 
 # %% [markdown]
 # <a id="5-demonstration-rate-limiting"></a>
@@ -524,7 +524,7 @@ for i in range(5):
     )
 
 # %% [markdown]
-# 这些订单逐笔都能通过其他检查，但连续快速提交时，第四笔就被拒绝。吞吐量上限能保护账户，防止循环失控、信号重复，或下单代码请求过于频繁而导致经纪商封禁。
+# 尽管这批订单中的每一笔都能通过其余所有检查，连续快速提交时，第四笔订单仍会被拒绝。订单速率上限可以保护账户，限制失控循环或重复信号引发的连续下单，也能避免执行代码因请求过于频繁而触发经纪商的限流封禁。
 
 # %% [markdown]
 # <a id="6-demonstration-asset-restrictions"></a>
@@ -703,7 +703,7 @@ safe_broker.record_market_snapshot("AAPL", 100.0)
 print("\n1. Submitting order in shadow mode:")
 order = run_demo(safe_broker.submit_order_async("AAPL", 100, OrderSide.BUY))
 
-# 显示文字：2. 查看虚拟头寸（映射经纪商持仓）：
+# 显示文字：2. 查看虚拟头寸（模拟实际经纪商执行该订单后会形成的持仓）：
 print("\n2. Checking virtual position (shadows real broker):")
 pos = safe_broker.get_position("AAPL")
 if pos:

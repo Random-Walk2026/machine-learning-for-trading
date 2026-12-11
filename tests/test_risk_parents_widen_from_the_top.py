@@ -1,3 +1,23 @@
+# 中文说明
+# 增大风险叠加层的选择宽度时，应在原有选择的基础上扩充，保持原顺序。
+#
+# `test_risk_width_is_overridable.py` 断言每个风险管理笔记本都会*读取*其声明的宽度。该测试
+# 只读取源码，无法说明宽度为三时实际会选中哪些配置。本测试会执行选择过程。
+#
+# 需要验证两条性质。即使参数值确实生效，扩大宽度时仍可能违反
+# 其中任意一条：
+#
+# - **排在首位的父配置始终不变。** 所有已记录的运行都按声明的宽度一选取配置，
+#   因此，如果扩大宽度时改变排名，就会在没有任何提示的情况下改变已发布结果的含义。
+#   `ranked[:n]` 必须是原排名的前缀，不能重新选择。
+# - **宽度超过集合大小时，返回整个集合**，既不能报错，也不能少读成员，
+#   因为扩展扫描启动时宽度设为 999，而集合中只有几十个成员。
+#
+# 这里直接测试 `crypto_perps_funding` 的辅助函数，因为在三种实现中，只有它
+# 是函数，其余都是笔记本单元格中的表达式。`cme_futures` 和
+# `fx_pairs` 直接对同类排名做切片，分别使用 `rank_by_validation_sharpe(...)[:n]` 和
+# `sorted(eligible, key=_eligible_order)[:n]`。这些切片都依赖前缀性质，
+# 这里针对三者共用的排名规则验证这一性质。
 """A wider risk-overlay width extends the narrow selection rather than reordering it.
 
 `test_risk_width_is_overridable.py` asserts every risk notebook *reads* its declared width; it
@@ -101,12 +121,16 @@ def test_a_wider_slice_is_a_prefix_of_the_narrow_one(monkeypatch, width: int) ->
 
 
 def test_a_width_above_the_population_returns_the_population(monkeypatch) -> None:
+    # 中文说明
+    # 扩展扫描以宽度 999 启动，处理只有几十个成员的集合，这是正常情况。
     """The expansion launches at 999 against sets of tens; that is not an error."""
     candidate_set = _set(monkeypatch, ROWS)
     assert len(candidate_set.ranked_validation_sharpe(limit=999)) == len(ROWS)
 
 
 def test_a_width_below_one_is_refused(monkeypatch) -> None:
+    # 中文说明
+    # 父配置数为零时，风险叠加层的参数网格为空，扫描却会被报告为已完成。
     """Zero parents is an empty overlay grid reported as a completed sweep."""
     candidate_set = _set(monkeypatch, ROWS)
     with pytest.raises(ValueError, match="limit must be positive"):

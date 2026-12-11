@@ -1,3 +1,16 @@
+# 中文说明
+# N7：每个案例研究的结果讨论只应放在两个笔记本中。
+#
+# `rules/notebook-standards.md` 的 N1 和 N7 规定了笔记本中数值可以出现的位置：
+# 图中，或带有 `results` 标签的 Markdown 单元格中。每个案例研究都有一个
+# 模型分析笔记本和一个策略分析笔记本，其中带标签的单元格数量可按论证需要确定。
+# 其余笔记本最多只能有三个这样的单元格，
+# 通常一个就够了。
+#
+# 此前没有检查这条规则，执行中便出现了偏差。2026-08-25 编写这项检查时，
+# 有十六个笔记本超出上限，下面逐一记录了各自当时的单元格数。这份清单
+# 只允许数量往下减，不提供豁免：未列入清单的笔记本不得超过上限，
+# 已列入的也不得再增加。每移除一个条目，就还清了一笔技术债。
 """N7: results discussion belongs to two notebooks per case study, and nowhere else.
 
 `rules/notebook-standards.md` N1 and N7 say where a number may appear in a notebook:
@@ -21,37 +34,37 @@ import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 
-# A cell whose `# %%` line carries the `results` tag. jupytext writes the tag list on
-# the cell marker in the .py, which is why the .py is what is read here - the tag lives
-# in .ipynb cell metadata, where it is invisible to a reader and awkward to grep.
+# 指 `# %%` 所在行带有 `results` 标签的单元格。jupytext 将标签列表写在
+# .py 文件的单元格标记上，所以这里读取 .py 文件。在 .ipynb 中，标签位于
+# 单元格元数据里，读者看不到，用 grep 搜索也不方便。
 RESULTS_CELL = re.compile(r'^# %%.*tags=\[[^\]]*"results"', re.MULTILINE)
 
 CAP = 3
 
-# Where a result is interpreted, compared and argued about. Exempt by N7.
+# 这些笔记本用于解读、比较和讨论结果。N7 对它们免设上限。
 EXEMPT_SUFFIXES = ("model_analysis", "strategy_analysis")
 
-# Over the cap on 2026-08-25, with the count on that day. Each entry is a notebook whose
-# results discussion needs consolidating into at most three tagged cells. Fixing one costs
-# a re-run, because any change to the .py makes the executed .ipynb stale, so these are
-# paid off as each notebook is next re-run for another reason rather than in one sweep.
+# 以下是 2026-08-25 超出上限的笔记本及其当天的单元格数。每个条目对应一个笔记本，
+# 其结果讨论需要合并到最多三个带标签的单元格中。每修复一个笔记本就要重新运行一次，
+# 因为对 .py 的任何改动都会使已执行的 .ipynb 过时。因此，等各笔记本下次因其他原因
+# 重新运行时再逐个处理，不一次性全部修复。
 KNOWN_OVER_CAP = {
     "case_studies/cme_futures/06_linear.py": 4,
     "case_studies/cme_futures/07_gbm.py": 6,
     "case_studies/crypto_perps_funding/07_gbm.py": 6,
-    # Written 2026-08-23 and over the cap on the day this list was measured, but on an
-    # unmerged branch, so the sweep could not see it. Same debt as the entries above
-    # rather than new drift. The four cells are the prediction catalog, the decision
-    # clock, the coverage check and the sweep result; the first three fold into one
-    # cell about what is being backtested. Paid off on the notebook's next canonical
-    # run, which waits on #636 - crypto_perps_funding cannot re-execute 13 until the
-    # 196 moved deep-learning prediction identities are migrated.
+    # 该笔记本写于 2026-08-23，统计这份清单时已经超限，但当时位于
+    # 尚未合并的分支，因此扫描时没有发现。它和上面的条目一样属于既有欠账，
+    # 并非新出现的偏差。四个单元格分别讨论预测目录、决策时点、
+    # 覆盖情况检查和参数扫描结果。前三个可以合并为一个
+    # 说明回测对象的单元格。这项欠账将在笔记本下次按标准流程运行时处理，
+    # 而这次运行要等 #636 完成：crypto_perps_funding 必须等到
+    # 196 个已变更的深度学习预测标识迁移完毕，才能重新执行 13。
     "case_studies/crypto_perps_funding/13_backtest.py": 4,
     "case_studies/etfs/06_linear.py": 4,
     "case_studies/etfs/07_gbm.py": 8,
     "case_studies/fx_pairs/06_linear.py": 4,
     "case_studies/fx_pairs/07_gbm.py": 6,
-    # Arrived with #612, after this list was first measured. nasdaq100_microstructure owns it.
+    # 该条目随 #612 引入，晚于这份清单的首次统计。它归 nasdaq100_microstructure 负责。
     "case_studies/nasdaq100_microstructure/07_gbm.py": 4,
     "case_studies/us_equities_panel/16_backtest.py": 5,
     "case_studies/us_equities_panel/17_portfolio_management.py": 5,
@@ -89,6 +102,11 @@ def test_results_cells_within_cap(path: Path) -> None:
 
 
 def test_known_over_cap_list_has_no_stale_entries() -> None:
+    # 中文说明
+    # 笔记本的单元格数降回上限以内后，就应从清单中移除。
+    #
+    # 没有这项检查，清单只会越来越过时，后来的读者将无法分辨哪些条目
+    # 确实尚待处理，哪些笔记本已经有人修复。
     """A notebook that has been brought back under the cap comes off the list.
 
     Without this the list only ever grows stale, and a later reader cannot tell which

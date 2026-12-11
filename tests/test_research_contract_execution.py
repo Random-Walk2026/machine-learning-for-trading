@@ -566,13 +566,7 @@ def test_preview_prediction_is_excluded_from_official_population(
     assert preview_selection.height == 1
     with pytest.raises(ValueError, match="preview.*candidate set"):
         study.predictions.freeze(preview_selection, name="preview-must-not-freeze")
-    # Back to canonical first, because the tier is ambient and sticky: `run_models`
-    # calls `study.activate` per request and nothing restores it, so the process is
-    # still in preview here. `OfficialPopulation.create` checks the running tier
-    # before it checks its members (population.py, `_refuse_preview_activation`), so
-    # without this the run-level guard fires and the member-tier check below - which
-    # is what this asserts - is never reached. A notebook re-activates the same way
-    # when it moves from a preview to a canonical step.
+    # 先切回正式层级。层级属于进程环境并会持续生效：`run_models` 为每个请求调用 `study.activate`，之后无人恢复，所以此处进程仍在预览层。`OfficialPopulation.create` 先检查运行层级，再检查成员（population.py，`_refuse_preview_activation`）。如不切回，只会先触发运行级保护，永远到不了此处要验证的成员层级检查。笔记本从预览转入正式步骤时也会重新激活。
     study.activate("canonical")
     with pytest.raises(ValueError, match="preview.*cannot enter"):
         OfficialPopulation.create(
@@ -993,6 +987,10 @@ def test_official_population_cannot_silently_omit_failed_member(tmp_path: Path) 
 
 
 def test_refit_under_a_changed_parameter_needs_the_snapshot_it_replaces(tmp_path: Path) -> None:
+    # 中文说明
+    # 候选集合由预测标识组成，变更估计器参数后需替换原集合。
+    #
+    # 这模拟 `max_bin` 的重拟合：配置菜单与成员名不变，但各项预测的哈希均不同，所以同一个集合名称已代表另一批成员。第二份快照若不说明取代哪份旧快照，写入会被拒绝，否则无法建立哪项运行生成哪些预测的谱系。
     """A population is prediction identities, so a changed estimator parameter replaces it.
 
     This is the `max_bin` refit: the configuration menu is untouched and every member name is the
@@ -1030,6 +1028,8 @@ def test_refit_under_a_changed_parameter_needs_the_snapshot_it_replaces(tmp_path
 
 
 def test_resolving_a_population_by_name_returns_the_generation_in_force(tmp_path: Path) -> None:
+    # 中文说明
+    # 下游按名称查询，因此替换操作不能使名称含义不明。
     """Downstream notebooks ask by name, so superseding must not make the name ambiguous."""
     study = _study(tmp_path)
 
@@ -1054,6 +1054,10 @@ def test_resolving_a_population_by_name_returns_the_generation_in_force(tmp_path
 
 
 def test_declared_supersedes_applies_only_to_the_generation_it_produces(tmp_path: Path) -> None:
+    # 中文说明
+    # 笔记本声明被取代的哈希时，重跑应复现链端，不能擅自再生成一代。
+    #
+    # fx_pairs/07_gbm 带有非空的 ``SUPERSEDES_POPULATION``，使重跑解析到已发布的一代。它只描述取代该哈希后所得的一代，只在这一代当前有效时适用。若只判断是否已有任意一代，新克隆仓库的第二次运行便会出错：运行 1 创建首代，其 supersedes 为 None，此时再次传入声明哈希将意外创建第二代。
     """A notebook declaring the hash it supersedes must reproduce a tip, never extend past one.
 
     fx_pairs/07_gbm carries a non-empty ``SUPERSEDES_POPULATION`` so that re-running it resolves
@@ -1071,6 +1075,8 @@ def test_declared_supersedes_applies_only_to_the_generation_it_produces(tmp_path
         return ResolvedModelRequest(study=study, family="linear", spec=spec, _context=None)
 
     def declared_for(name: str, declared: str | None) -> str | None:
+        # 中文说明
+        # 集中实现笔记本的规则，下方断言实际检验它。
         """The notebook's rule, in one place, so the assertions below exercise it rather than restate it."""
         try:
             current = OfficialPopulation.one(study, name=name)
@@ -1078,7 +1084,7 @@ def test_declared_supersedes_applies_only_to_the_generation_it_produces(tmp_path
             return None
         return declared if declared in (current.supersedes, current.hash) else None
 
-    # Run 1 on an empty registry: nothing to supersede, so the declaration is withheld.
+    # 在空登记库中执行第 1 次运行：无旧代可取代，故不传入该声明。
     assert declared_for("gbm-declared-v1", "deadbeefcafe") is None
     first = snapshot_official_models(
         study,
@@ -1087,9 +1093,7 @@ def test_declared_supersedes_applies_only_to_the_generation_it_produces(tmp_path
         supersedes=declared_for("gbm-declared-v1", "deadbeefcafe"),
     )
 
-    # Run 2 on that same registry is the case the wrong rule breaks. The generation in force is
-    # the first one, whose supersedes is None, so the declaration still does not apply and the
-    # rerun resolves to the identical hash rather than writing a second generation.
+    # 第 2 次在同一登记库运行时，错误规则会暴露问题。当前仍是首代，supersedes 为 None，因此仍不使用声明，重跑应返回相同哈希，不写入第二代。
     assert declared_for("gbm-declared-v1", "deadbeefcafe") is None
     rerun = snapshot_official_models(
         study,
@@ -1100,8 +1104,7 @@ def test_declared_supersedes_applies_only_to_the_generation_it_produces(tmp_path
     assert rerun.hash == first.hash
     assert OfficialPopulation.one(study, name="gbm-declared-v1").hash == first.hash
 
-    # Now supersede for real, and the declaration naming the retired hash becomes the one that
-    # reproduces the tip - which is the state a maintainer's registry is in.
+    # 现在实际取代上一代。此时指定被退役哈希的声明可复现链端，这也是维护者登记库中的状态。
     second = snapshot_official_models(
         study, [request(2.0)], population_name="gbm-declared-v1", supersedes=first.hash
     )
@@ -1114,12 +1117,10 @@ def test_declared_supersedes_applies_only_to_the_generation_it_produces(tmp_path
     )
     assert again.hash == second.hash
 
-    # And a declaration naming some other generation does not apply, so it cannot fork the chain.
+    # 声明若指向另一代则不适用，不能借此分叉。
     assert declared_for("gbm-declared-v1", "deadbeefcafe") is None
 
-    # The authoring case, which testing only `current.supersedes == declared` blocks. An author
-    # holding the tip and declaring THAT hash is publishing the next generation, not reproducing
-    # one, and withholding there would fix the reader by making the publication impossible.
+    # 只测试 `current.supersedes == declared` 会挡住作者发布新版本。作者持有链端并声明该链端的哈希时，意图发布下一代；若也不传入哈希，虽解决了读者重跑的问题，却使正式发布不再可能。
     tip = OfficialPopulation.one(study, name="gbm-declared-v1")
     assert declared_for("gbm-declared-v1", tip.hash) == tip.hash
     third = snapshot_official_models(
@@ -1214,6 +1215,10 @@ def test_prediction_retry_finishes_metrics_without_new_identity(
 
 
 def test_backtest_catalog_carries_the_registered_sharpe_interval(tmp_path: Path) -> None:
+    # 中文说明
+    # 目录读取方无需手写 SQL，也能判断夏普比率区间是否显著高于零。
+    #
+    # 不确定性层为每次回测登记 ``sharpe_ci95_lo``/``_hi``；目录过去只投影点估计，因此笔记本只能报告夏普比率网格，无法用区间与零比较。
     """A catalog reader can say whether a Sharpe clears zero without raw SQL.
 
     The uncertainty layer registers ``sharpe_ci95_lo``/``_hi`` on every backtest, but the
@@ -1247,6 +1252,10 @@ def test_backtest_catalog_carries_the_registered_sharpe_interval(tmp_path: Path)
 
 
 def test_a_workspace_resolves_the_released_canonical_causal_result(tmp_path: Path) -> None:
+    # 中文说明
+    # 在发布版本上打开的工作区初始 run_log 为空；底层发布版本仍应参与查找。
+    #
+    # `11_model_analysis` 在各层都读取正式预测集合，故也在各层请求正式因果产物。预测与回测目录都会在工作区上叠加发布数据，而因果查询过去只读取 `study.root`，因此在工作区没有找到结果。
     """A workspace opened over a release starts with an empty run_log; the release still counts.
 
     `11_model_analysis` reads canonical prediction populations at every tier, so it asks for the
@@ -1296,6 +1305,10 @@ def test_a_workspace_resolves_the_released_canonical_causal_result(tmp_path: Pat
 
 
 def test_a_workspace_causal_result_wins_over_the_release_it_supersedes(tmp_path: Path) -> None:
+    # 中文说明
+    # 优先采用较近的登记库，仅在需要时回退到发布版。
+    #
+    # 若将两者合并，工作区因纠正输入而重新推导的当前标识，会与发布版的旧标识并列为两个“当前”结果，导致查询拒绝返回刚写入的结果。
     """The nearer registry answers; the release is a fallback, not a second opinion.
 
     Merging the two makes a workspace that re-derived the result under a corrected input read
@@ -1350,7 +1363,7 @@ def test_a_workspace_causal_result_wins_over_the_release_it_supersedes(tmp_path:
     assert result.hash == "causalworkspace1"
     assert result.metrics["dml_effect"] == pytest.approx(-0.07)
 
-    # A workspace row at an older identity is not a result at this one, so the release answers.
+    # 工作区的旧标识不构成当前标识的结果，应转从发布版查询。
     with sqlite3.connect(study.root / "run_log" / "registry.db") as db:
         db.execute(
             "UPDATE causal_runs SET spec_json = ? WHERE causal_hash = ?",
@@ -1366,6 +1379,10 @@ def test_a_workspace_causal_result_wins_over_the_release_it_supersedes(tmp_path:
 def test_a_release_registry_without_causal_runs_reports_nothing_rather_than_erroring(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 在任何因果运行之前预置的发布登记库没有 `causal_runs` 表。
+    #
+    # SELECT 引用不存在的表会报错。若回退查询不先检查表是否存在，就会在各处均无因果产物时抛出 SQLite OperationalError，而非返回空结果。
     """A release seeded before any causal run holds a registry with no `causal_runs` table.
 
     Naming an absent table in a SELECT is an error rather than an empty result, so the fallback
@@ -1387,6 +1404,8 @@ def test_a_release_registry_without_causal_runs_reports_nothing_rather_than_erro
 def test_reproducing_a_published_population_is_a_no_op_whatever_it_says_it_supersedes(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 笔记本必须可以自我复现。`supersedes` 既有独立列，也纳入快照哈希，所以第二代哈希取决于它替换哪一代。发布者没有记录这一事实，例如六个具有多代的 ETF 集合都由声明 `SUPERSEDES_POPULATION = ""` 的笔记本生成。若重跑时根据相同成员算出不同哈希，名称检查就会误判集合已改变。准确复现已发布名单应直接返回原快照。
     """A notebook must be able to re-run itself. `supersedes` sits inside the hashed
     snapshot as well as in its own column, so a second generation's hash depends on which
     generation it replaced. The notebook that published it holds no record of that - all six
@@ -1407,8 +1426,7 @@ def test_reproducing_a_published_population_is_a_no_op_whatever_it_says_it_super
     )
     assert second.hash != first.hash
 
-    # The notebook re-run: same members as the published generation, and no predecessor to
-    # name, because the notebook never recorded one.
+    # 模拟笔记本重跑：与发布版本成员相同；由于原笔记本未记录前序版本，无法指名它。
     again = snapshot_official_models(study, [request(2.0)], population_name="pca-v1")
 
     assert again.hash == second.hash
@@ -1417,6 +1435,8 @@ def test_reproducing_a_published_population_is_a_no_op_whatever_it_says_it_super
 
 
 def test_a_member_list_that_actually_differs_still_needs_its_predecessor(tmp_path: Path) -> None:
+    # 中文说明
+    # 上述放宽只适用于未改变的名单。若用已生效的名称发布不同成员却不指明取代对象，读者便无从知道下游结果基于哪个快照。
     """The relaxation above must not reach a list that changed. Publishing different members
     under a live name without naming what they replace is what leaves a reader unable to tell
     which snapshot a downstream result was computed over."""
@@ -1434,6 +1454,14 @@ def test_a_member_list_that_actually_differs_still_needs_its_predecessor(tmp_pat
 
 
 def test_a_sweep_that_computes_nothing_reports_that_it_computed_nothing(tmp_path: Path) -> None:
+    # 中文说明
+    # 完全从登记库读取的重跑，不能将结果总数报告成本次工作量。
+    #
+    # `len(execution.results)` 统计扫描解析到了多少结果。重复完全相同的扫描时，各成员都来自缓存。仅报告该长度，与冷启动看起来完全一样，读者和维护者都无法区分实际重新计算与无须计算。
+    #
+    # `run_backtests` 一直逐成员记录计算或复用状态，只是此前没有对外报告。
+    #
+    # 也不能只用本次实际计算数替代集合大小。发布页面若只说“计算 0 项”，虽如实反映本次执行，却会误导想了解阶段结果的读者。因此笔记本分两行报告。这里同时固定两者：暖缓存重跑后，阶段结果数应不变，实际计算和复用计数则应更新。
     """A re-run served entirely from the registry must not report the full count as work.
 
     `len(execution.results)` counts what the sweep resolved, not what it did. Every member of
@@ -1473,6 +1501,10 @@ def test_a_sweep_that_computes_nothing_reports_that_it_computed_nothing(tmp_path
 
 
 def test_reuse_disclosure_never_opens_on_a_zero_count() -> None:
+    # 中文说明
+    # 缓存重跑应体现复用了成果，避免让人误以为整个章节没有产出。
+    #
+    # 原表述在全部复用时会显示 ``0 computed, 262 served from the registry``。读章节的人可能因开头的零误以为没有回测，实际是以前已计算全部 262 项，此次全部复用。这里直接断言面向读者的性质：该函数生成的任何文字均不以零开头。
     """A warm re-run reads as reuse, not as a section that computed nothing.
 
     The phrasing this replaced was a count pair, so the all-reused case rendered as
@@ -1509,6 +1541,10 @@ def test_reuse_disclosure_never_opens_on_a_zero_count() -> None:
 
 
 def test_backtest_execution_discloses_its_own_counts(tmp_path: Path, monkeypatch) -> None:
+    # 中文说明
+    # 执行对象的属性与独立函数报告相同结果。
+    #
+    # 四本笔记本通过 ``execution.disclosure()`` 报告，十本通过独立函数报告自计数。两者若不一致，九个案例将对同一事实给出两种说法，因此统一措辞。
     """The property on the execution and the free function agree.
 
     Four notebooks report through ``execution.disclosure()`` and ten through the free
@@ -1536,6 +1572,15 @@ def test_backtest_execution_discloses_its_own_counts(tmp_path: Path, monkeypatch
 
 
 def test_no_case_study_notebook_spells_its_own_reuse_disclosure() -> None:
+    # 中文说明
+    # 各次扫描的汇总都使用共享表述，避免各自重写。
+    #
+    # 十四本笔记本共用这句话，才值得统一修订；若只修其中一本，对读者反而更不一致。因此还要防止以后新扫描又单独拼接计数，因为 ``reuse_disclosure`` 的单元测试发现不了调用方未使用它。
+    #
+    # 禁止将计数直接插在 ``computed`` 或 ``served from the registry`` 前面，否则缓存已热时就会生成 ``0 computed, 262 served from the registry``。建模笔记本的 ``{n} configurations: {fitted} folds fitted, {reused} reused`` 则允许，因为开头是非零的配置总数，缓存已热时也能正确理解：
+    # - 共有二十种配置，没有重新拟合，复用了五百个折。``Planned {n} backtests; {m} already complete`` 同样允许，它描述扫描开始前的计划。
+    #
+    # 扫描对象是笔记本的 ``.py`` 配对源文件，忽略注释行。解释复用概念的 Markdown 单元格不是运行汇总，若干笔记本都包含这类说明。
     """Every sweep summary routes through the shared wording, and none rebuilds it.
 
     The wording was worth fixing only because it is the same sentence in fourteen
@@ -1579,6 +1624,10 @@ def test_no_case_study_notebook_spells_its_own_reuse_disclosure() -> None:
 
 
 def test_the_reuse_disclosure_guard_catches_the_phrasing_it_replaced() -> None:
+    # 中文说明
+    # 上述保护检查应当通过，下面证明它也能在应当失败时失败。
+    #
+    # 一次扫描没有发现问题，也可能因为匹配模式失效。因此把工单 #1083 中的实际问题行交给相同表达式，验证它确实能被捕获。
     """The guard above passes; this is what shows it can fail.
 
     A scan that finds nothing is indistinguishable from a scan whose pattern is broken, so

@@ -1,3 +1,7 @@
+# 中文说明
+# 重建时必须能够删除本次不再生成的记录。
+#
+# `register_paired_metrics` 是以 `(challenger_hash, benchmark_hash)` 为键的 UPSERT 操作。这适用于增量写入的调用方，但也意味着，如果按不同的选择结果重建，就会将新配对写在上次所选记录的*旁边*，而不会替换旧记录。当 `derived_tables_off_canonical_universe` 报告表已过期时，`18_strategy_analysis` 会触发重建；按这种写法，重建后表仍然过期，下次运行时还会再次报告过期，表中也会同时保留两次选择的比较结果。
 """A rebuild must be able to remove what it no longer produces.
 
 `register_paired_metrics` is an UPSERT keyed on `(challenger_hash, benchmark_hash)`. That is
@@ -27,8 +31,7 @@ from case_studies.utils.uncertainty import ENTIRE_REGISTRY, NO_CARRIER
 def case_dir(tmp_path: Path) -> Path:
     case_dir = tmp_path / "nasdaq100_microstructure"
     (case_dir / "run_log").mkdir(parents=True)
-    # The registry's own schema, not a hand-rolled stand-in: `register_paired_metrics`
-    # writes every column, so a two-column table would pass this test and fail in use.
+    # 使用注册库自身的数据库模式，不能用手写的简化版本代替：`register_paired_metrics` 会写入每一列，因此只有两列的表即使能通过这项测试，实际使用时也会失败。
     _open_registry(case_dir).close()
     return case_dir
 
@@ -50,6 +53,8 @@ def _seed(case_dir: Path, *pairs: tuple[str, str]) -> None:
 
 
 def _seed_run(case_dir: Path, backtest_hash: str) -> None:
+    # 中文说明
+    # `backtest_paired_metrics.challenger_hash` 有外键约束，而 `benchmark_hash` 按设计没有外键约束。
     """`backtest_paired_metrics.challenger_hash` has a FK; `benchmark_hash` deliberately has none."""
     with sqlite3.connect(case_dir / "run_log" / "registry.db") as db:
         db.execute(
@@ -79,6 +84,10 @@ def test_the_pairs_this_run_wrote_survive(case_dir: Path) -> None:
 
 
 def test_a_run_that_wrote_nothing_destroys_nothing(case_dir: Path) -> None:
+    # 中文说明
+    # 所有配对都被跳过，意味着重建失败，不能据此认定规范快照为空。
+    #
+    # 缺少基准产物会导致所有配对都被跳过。若把这种情况视为“快照为空”，就会删除最后保留的有效记录，再也没有可供回退的数据。
     """Every pair skipping is a failed rebuild, not an empty canonical snapshot.
 
     A missing benchmark artifact skips every pair. Treating that as "the snapshot is empty"
@@ -95,6 +104,8 @@ def test_a_case_dir_with_no_registry_is_not_an_error(tmp_path: Path) -> None:
 
 
 class TestTheRebuildEntryPoint:
+    # 中文说明
+    # `18_strategy_analysis` 使用的调用形式是 `populate_paired_metrics(replace_all=True)`。
     """`populate_paired_metrics(replace_all=True)` as `18_strategy_analysis` calls it."""
 
     @staticmethod
@@ -129,6 +140,8 @@ class TestTheRebuildEntryPoint:
         )
 
     def _stub_pair_one(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # 中文说明
+        # 让配对 #1 成功，并跳过之后的所有配对。
         """Let pair #1 succeed and every later pair drop out."""
         returns = pl.DataFrame(
             {
@@ -177,6 +190,8 @@ class TestTheRebuildEntryPoint:
     def test_replace_all_false_leaves_the_earlier_rows(
         self, case_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # 中文说明
+        # False 表示增量写入，选择此设置的调用方必须继续得到这一行为。
         """False is additive, and the callers that ask for it must keep getting it."""
         _seed_run(case_dir, "full_leader")
         _seed_run(case_dir, "feasible_leader")
@@ -196,6 +211,8 @@ class TestTheRebuildEntryPoint:
         assert ("full_leader", "side_ew:nasdaq100_microstructure:fwd_ret_5m") in _pairs(case_dir)
 
     def test_a_run_that_produced_no_candidate_leaves_the_table_alone(self, case_dir: Path) -> None:
+        # 中文说明
+        # 没有候选项意味着无法根据当前注册库重建，不能据此认定快照为空。
         """No candidates is a registry that cannot be rebuilt from, not an empty snapshot."""
         _seed(case_dir, ("full_leader", "side_ew:nasdaq100_microstructure:fwd_ret_5m"))
 

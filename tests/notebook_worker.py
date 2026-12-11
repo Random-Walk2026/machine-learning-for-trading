@@ -86,9 +86,9 @@ def _run_full_notebook(
         f"{repo_root}:{nb_dir}:{existing}" if existing else f"{repo_root}:{nb_dir}"
     )
 
-    # Located with find_spec rather than by importing torch: this process only needs
-    # the paths, and executing the package to read them costs 502 MB resident in every
-    # worker (#558). The resulting string is identical.
+    # 通过 find_spec 查找路径，无需导入 torch：这个进程只需要路径，
+    # 而为了读取路径去执行包代码，会让每个工作进程占用 502 MB 常驻内存
+    # （#558）。两种方法得到的字符串完全相同。
     try:
         torch_spec = importlib.util.find_spec("torch")
     except (ImportError, ValueError):
@@ -180,9 +180,9 @@ def main() -> None:
             output_dir=output_dir,
             data_dir=data_dir,
             extra_env=extra_env,
-            # Same rule as tests/test_case_studies.py: a notebook that only READS at
-            # the tier it is handed cannot run preview in a fresh workspace, because
-            # nothing wrote preview rows there. overrides.yaml decides per notebook.
+            # 与 tests/test_case_studies.py 的规则相同：如果笔记本只读取指定数据层级的数据，
+            # 就无法在全新的工作区运行预览，因为还没有程序在那里写入预览数据行。
+            # overrides.yaml 为每个笔记本分别决定是否启用预览。
             research_preview=get_overrides(str(path.relative_to(REPO_ROOT).with_suffix(""))).get(
                 "research_preview", True
             ),

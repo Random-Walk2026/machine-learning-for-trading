@@ -564,7 +564,9 @@ horizons
 
 # %% tags=["results"]
 development_end = dict(plan.group_by("label").agg(pl.col("validation_end").max()).iter_rows())
-# 只考虑连续标签。`fwd_dir_8h` 有两个取值，`fwd_dir_8h_3c` 有三个取值，而两点分布的峰度无论数据如何都是 -2，因此如果在表中报告这两个标签的峰度，得到的数字描述的就是编码方式，而非市场。
+# 只考察连续标签。`fwd_dir_8h` 有两个取值，`fwd_dir_8h_3c` 有三个取值。原文称，无论数据如何，两点分布的超额峰度都是 -2，因此若在表中报告这两个标签的超额峰度，所得数字反映的是编码方式，而非市场。
+#
+# 译注：两点分布仅在两个取值等概率时才有 -2 的超额峰度，此时普通峰度为 1。若两个取值的概率不同，超额峰度会随类别比例变化。三分类标签也不属于两点分布。
 continuous_labels = [
     label for label in panel_labels if study.labels.get(label).definition.task_type == "regression"
 ]

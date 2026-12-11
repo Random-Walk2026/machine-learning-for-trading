@@ -1,7 +1,7 @@
 # 中文说明
-# 一条成本曲线必须描述单一策略，而仅凭预测无法唯一确定策略。
+# 一条成本曲线必须描述单一策略，而仅凭一组预测无法唯一确定策略。
 #
-# 多个配置共用一个预测集，注册表又不可变，因此旧版本被取代后仍留在注册表中，与取代它的新版本使用相同的预测哈希。在 us_firm_characteristics 中，已停用的 ``walk_forward_v2`` 共形参数扫描及其后继版本 ``walk_forward_v3`` 都对预测 ``63060fdcc823`` 使用 ``conformal_weighted`` 配置器，因此仅按预测筛选数据，会把两个版本画成一条线。
+# 多个配置共用一个预测集，注册表又不可变，因此旧版本被取代后仍留在注册表中，与取代它的新版本使用相同的预测哈希。在 us_firm_characteristics 中，已停用的 ``walk_forward_v2`` 和取代它的 ``walk_forward_v3`` 都基于预测集 ``63060fdcc823``，采用 ``conformal_weighted`` 进行成本扫描。因此，仅按预测集读取记录，会把两个版本的结果画成一条线。
 """A cost curve must describe one strategy, and a prediction does not identify one.
 
 Several configurations share a prediction set, and the registry is immutable, so a

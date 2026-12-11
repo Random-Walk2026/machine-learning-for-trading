@@ -14,46 +14,42 @@
 # ---
 
 # %% [markdown]
-# # US Firm Characteristics: Feature Engineering
+# <a id="us-firm-characteristics-feature-engineering"></a>
 #
-# This notebook assembles the model matrix for the cross-sectional factor study. Its input is the
-# released Chen-Pelger-Zhu characteristic panel, which arrives already cross-sectionally
-# rank-transformed, and its output is `features/financial.parquet` keyed on the persistent anonymous
-# firm axis that `02_labels` keys its labels on.
+# # 美国公司特征：特征工程
 #
-# Because the characteristics arrive ranked, this notebook fits nothing and looks back over nothing.
-# Every column it adds is a function of other columns *in the same row*. That makes the timing
-# contract in Section D unusually strong and unusually cheap to demonstrate: rebuilding the panel
-# with the holdout withheld reproduces every pre-holdout value exactly, and Section D.3 asserts it.
+# 本笔记本为横截面因子研究构建模型矩阵。输入是 Chen–Pelger–Zhu 发布的公司特征面板，其中数据已经过横截面排名转换。输出 `features/financial.parquet`，按持续有效的匿名公司标识建立键，与 `02_labels` 的标签采用同一标识。
 #
-# ## Learning objectives
+# 因为特征已排名，这里不拟合参数，也不回看历史。所有新增列均只使用*同一行*的其他列。因此 D 节的时间约束既严格又容易演示：不使用留出期重建面板，仍能精确复现此前的每一个数值，D.3 节以断言核实。
 #
-# - Read a register that states, per family, what is expected to carry information and when it is
-#   knowable
-# - Separate the provider's update conventions from windows this notebook computes, and audit only
-#   what this notebook is in a position to audit
-# - Build composites and interactions without introducing a fitted transform
-# - Demonstrate a timing contract by rebuild-and-compare rather than by assertion in prose
-# - Emit a keyed artifact with a digest sidecar that the next stage reads
+# <a id="learning-objectives"></a>
 #
-# ## Book reference, prerequisites and artifacts
+# ## 学习目标
 #
-# Chapter 8, Section 8.4 (Contextual and Slow-Moving Features).
+# - 阅读特征登记清单，了解各类特征预期携带什么信息、何时可知。
+# - 区分供应方的更新惯例与笔记本自行计算的窗口，限定审计真正能覆盖的事项。
+# - 构造综合指标与交互项，无需拟合任何变换。
+# - 通过重建和逐值对照来验证时间约束。
+# - 生成带键的产物和供下游读取的配套摘要文件。
+#
+# <a id="book-reference-prerequisites-and-artifacts"></a>
+#
+# ## 书中对应内容、前置条件与产物
+#
+# 第 8 章第 8.4 节（背景特征与缓慢变化的特征）。
 #
 # | | |
 # |---|---|
-# | Requires | [`02_labels`](02_labels.ipynb) - the label panel and its firm identity |
-# | Reads | `load_firm_characteristics()`; `labels/fwd_ret_1m.parquet` for the key check only |
-# | Writes | `features/financial.parquet` + `financial.parquet.digest.json` |
-# | Read by | [`04_evaluation`](04_evaluation.ipynb), and the modeling stages downstream of it |
+# | 前置条件 | [`02_labels`](02_labels.ipynb) 提供标签面板及公司标识 |
+# | 读取 | `load_firm_characteristics()`；`labels/fwd_ret_1m.parquet` 仅用于核对键 |
+# | 写入 | `features/financial.parquet` + `financial.parquet.digest.json` |
+# | 下游读取 | [`04_evaluation`](04_evaluation.ipynb)，以及后续建模阶段 |
 #
-# The feature *screen* - information coefficients, HAC uncertainty, false-discovery control - is
-# not here. `04_evaluation` owns it, and it reaches one decision per feature with three things
-# around the correlation: how uncertain that correlation is once monthly overlap is accounted for,
-# whether its sign holds across the walk-forward folds, and how many features were tested at once.
-# A bare correlation computed here, as an appendix to construction, would carry none of them.
+# 特征*筛查*由 `04_evaluation` 负责，包括信息系数、HAC 不确定性估计与假发现控制。它在相关性之外，还考虑月度重叠校正后的不确定性、向前滚动各折的方向稳定性，以及同时检验了多少特征，再逐项决定去留。若在构造阶段附带计算一个简单相关系数，将缺少这三项依据。
 
 # %%
+# 中文说明
+# 美国公司特征：特征工程。
 """US Firm Characteristics: Feature Engineering."""
 
 from datetime import date
@@ -90,20 +86,18 @@ FEATURES_DIR = CASE_DIR / "features"
 LABELS_DIR = CASE_DIR / "labels"
 
 # %% [markdown]
-# Production runs both dates as `None` and takes the window from `setup.yaml`; CI overrides them
-# to shorten it. There is no firm cap: every family below is cross-sectional, so capping the
-# cross-section would change the ranks rather than the runtime.
+# 正式运行将两个日期都设为 `None`，从 `setup.yaml` 取窗口；持续集成测试会覆盖日期以缩短窗口。不限制公司数，因为下列各族均依赖横截面，限制公司数会改变排名本身。
 
 # %% tags=["parameters"]
 START_DATE = None
 END_DATE = None
 
 # %% [markdown]
-# ## Configuration
+# <a id="configuration"></a>
 #
-# The window, the register, the label name and the holdout boundary are declared in
-# `config/setup.yaml` and bound here. A window retyped in the notebook is a second source of truth
-# for a decision that the register, the warmup audit and the timing figure all have to agree on.
+# ## 配置
+#
+# 窗口、特征清单、标签名及留出期边界在 `config/setup.yaml` 声明，在此绑定。若在笔记本内再次硬编码窗口，清单、预热检查及时点图可能各自使用不同值。
 
 # %%
 setup = yaml.safe_load((CASE_DIR / "config" / "setup.yaml").read_text())
@@ -116,55 +110,43 @@ PERIODS_PER_YEAR = setup["evaluation"]["periods_per_year"]
 WINDOW_START = date.fromisoformat(START_DATE) if START_DATE else WINDOW["start"]
 WINDOW_END = date.fromisoformat(END_DATE) if END_DATE else WINDOW["end"]
 
-# The panel key, and the partition every within-date statistic is taken over.
+# 面板的键，以及所有日期内统计所用的分区。
 ENTITY = "symbol"
 PANEL_KEY = ["symbol", "timestamp"]
 
-# Two features whose orderings agree this closely are read as one piece of evidence in F5.
-# It is a reading aid for the dendrogram and not a screen: nothing is dropped at this level,
-# here or anywhere. `04_evaluation` decides what survives, from its own correlation matrix.
+# F5 中两项特征的排名若一致到这个程度，就视为提供同一份证据。阈值仅帮助阅读树状图，不会在这里或其他地方按此阈值剔除特征。`04_evaluation` 将根据自己的相关矩阵决定去留。
 REDUNDANCY_CUT = 0.7
 
-# Every table below is meant to be read in full. Polars shows ten rows and cuts a string cell
-# at 32 characters by default, which would hide three of the register's families and clip the
-# longest failure mode, so both limits are taken from what the register actually holds.
+# 下表均需完整阅读。Polars 默认显示十行，并将单元格字符串截至 32 个字符，这会隐藏清单中的三个族，并截断最长的失效情形，因此按清单的实际内容设定两项显示上限。
 WIDEST_REGISTER_CELL = max(len(str(v)) for row in register_frame(FAMILIES).iter_rows() for v in row)
 pl.Config.set_tbl_rows(max(50, len(FAMILIES)))
 pl.Config.set_fmt_str_lengths(WIDEST_REGISTER_CELL)
 
+# 显示文字：特征窗口：`{WINDOW_START}` 至 `{WINDOW_END}`，首尾月份均包含在内。
 print(f"Feature window: {WINDOW_START} to {WINDOW_END}, both months included.")
+# 显示文字：登记清单有 `{len(FAMILIES)}` 个族，完整规定矩阵可以包含的内容。
 print(f"Register: {len(FAMILIES)} families - the whole of what the matrix may contain.")
+# 显示文字：主标签：`{PRIMARY_LABEL}`，即 E 节核对键所用的一个月远期收益。
 print(f"Primary label: {PRIMARY_LABEL}, the one-month forward return Section E keys against.")
+# 显示文字：留出期：从 `{HOLDOUT_START}` 起。纳入产物，并参与 D 节与 E 节的完整性检查。
 print(f"Holdout: {HOLDOUT_START} onward. In the artifact, and in D and E's integrity checks.")
+# 显示文字：供读者对特征集形成判断的 F 节只读取留出期之前的行。
 print("  Section F, where a reader forms a view of the feature set, reads only what precedes it.")
+# 显示文字：每年决策日期数：`{PERIODS_PER_YEAR}`，决定 F6 中滞后轴的最大范围。
 print(f"Decision dates per year: {PERIODS_PER_YEAR}, which is how far F6 runs its lag axis.")
 
 # %% [markdown]
-# ## A. What the thesis says should carry information
+# <a id="a-what-the-thesis-says-should-carry-information"></a>
 #
-# The thesis is cross-sectional and it is not one claim but six: among the several thousand firms
-# the release covers in a month, the ones that are cheap against fundamentals, more profitable,
-# growing their asset base less aggressively, and trending, earn the higher subsequent return, read
-# against a risk and liquidity state that says how much of that ordering is tradable.
+# ## A. 研究假设认为哪些信息有效
 #
-# The register below is declared in `config/setup.yaml::features.families` rather than here, for the
-# same reason the label name and the holdout boundary are: it states what the feature set *is*, and
-# a statement only the notebook holds cannot be read by a test, by a later stage, or by anyone
-# asking what changed between two runs.
+# 横截面论点由六部分构成：在每月发布数据所覆盖的数千家公司中，相对基本面便宜、盈利较强、资产扩张较谨慎以及已有价格趋势的公司，随后收益预期较高；再结合风险和流动性状态，判断这些排序中有多少具有可交易性。
 #
-# It comes in two halves. The first says **when** each family is knowable, which is what decides
-# whether a feature is usable at all; the second says **why** it should carry information, which is
-# what the rest of the pipeline is going to test.
+# 下方清单在 `config/setup.yaml::features.families` 声明，理由与标签名和留出边界一样：它定义了特征集本身。若只在本笔记本中陈述，测试、后续阶段或想弄清两次运行间变了什么的人就无法读取这项声明。
 #
-# A **bar** here is one month, because this panel is monthly: a lookback of 12 bars is a window a
-# year long, and a lag of 6 bars means six months pass between the period a number describes and
-# the decision allowed to read it. Of the two columns, `lag` is the one that decides look-ahead and
-# it is fully sourced - the release publishes its update conventions, and an annual variable is
-# published at the end of June against a December fiscal year end. `lookback` is not equally
-# sourced: the release does not publish a per-characteristic estimation window. Where a
-# characteristic names its own window it is used (`r36_13` reads 36 months back to 13); otherwise
-# the entry is the span of one provider observation. Section B says what follows from that, and
-# Section D audits only what this notebook is in a position to audit.
+# 清单分两部分。第一部分说明每个族**何时**可知，决定特征能否使用；第二部分说明**为何**可能有信息，是后续流程要检验的内容。
+#
+# 本面板按月，因此一根**价格柱**等于一个月。回看 12 根柱表示一年窗口；滞后 6 根柱表示从数值对应的时期到允许读取它的决策之间须间隔六个月。两列中，`lag` 决定是否前视，有明确来源：原发布说明载明了更新惯例，以十二月为财年末的年度变量在六月底公布。`lookback` 的依据较少，发布方没有给出逐项估计窗口。特征名称若指明窗口，则采用它（例如 `r36_13` 回看 36 个月前至 13 个月前）；其余记为供应方一个观测的跨度。B 节说明相关影响，D 节仅审计本笔记本能验证的事项。
 
 # %%
 register_frame(FAMILIES).select(
@@ -172,41 +154,23 @@ register_frame(FAMILIES).select(
 )
 
 # %% [markdown]
-# The second half is the claim itself. `driver hypothesis` is what the family is expected to say
-# about subsequent returns, and `failure mode` is the way that claim is most likely to be wrong -
-# written down here, before anything is measured, so that a later stage finding nothing has a
-# stated alternative to weigh rather than an absence to explain.
+# 第二部分就是经济论点。`driver hypothesis` 描述该族对随后收益预期提供何种信息，`failure mode` 描述该论点最可能如何失效。两者在测量前就写下，使下游发现无信号时有明确的替代解释可供权衡。
 
 # %%
 register_frame(FAMILIES).select(["family", "driver hypothesis", "failure mode"])
 
 # %% [markdown]
-# ## B. Inputs and their observability
+# <a id="b-inputs-and-their-observability"></a>
 #
-# `load_firm_characteristics(split="all")` returns the released panel: one row per firm-month,
-# 46 characteristics, a realized return and the authors' split label. This notebook consumes the
-# 46 characteristics and the panel key. It does not consume `ret` - the label panel is built by
-# `02_labels`, and reading a realized return here would put the outcome in the feature matrix.
+# ## B. 输入及其可观察性
 #
-# **The firm identity is the load-bearing input, and it has to be recovered.** The release
-# publishes three blocks of a three-dimensional array - date by firm by characteristic - and within
-# a block the firm axis is fixed, so position *j* on that axis is the same company at every date.
-# That position is what `symbol` holds, offset per block because the archive publishes no mapping
-# between them, and it is what `02_labels` keys its labels on.
+# `load_firm_characteristics(split="all")` 返回发布面板，每个公司–月份一行，包含 46 项特征、实现收益及作者的划分标签。这里仅读取面板键与 46 项特征，不使用 `ret`；标签面板由 `02_labels` 构建，若在此读取实际收益，就会把结果混入特征矩阵。
 #
-# What is not a firm is a row's place in a month's cross-section. A firm appears in a month only
-# where its return is present, so flattening the array to one row per firm-month leaves a different
-# number of rows each month and renumbers them as firms enter and leave. Keying a matrix on that
-# position produces something that looks like an identifier, joins to no label, and raises nothing
-# while doing it - which is why Section E asserts the join against the label panel.
+# **公司标识是关键输入，需要从发布数据恢复。** 发布方提供三个三维数组区块，维度依次为日期、公司、特征。每个区块内部的公司轴固定，轴上位置 *j* 在每个日期均指同一公司。`symbol` 保存此位置，并因区块之间没有公开映射而设置区块偏移；`02_labels` 的标签也按此键索引。
 #
-# **What observability means for a panel that arrives ranked.** The provider computed each
-# characteristic's window and applied its own publication convention before releasing the panel, and
-# it releases complete cases only. Two consequences follow, and both constrain what Section D can
-# claim. The leading nulls that a rolling window leaves behind were removed upstream, so this panel
-# cannot evidence the windows in the register. And no null policy of this notebook's own is needed
-# for the released columns, because there are no nulls in them - Section E asserts that rather than
-# assuming it.
+# 行在当月横截面中的位置不能用作公司身份。某公司仅在收益存在的月份出现，将数组展平后各月行数不同，公司进出时位置也会重新编号。若用此位置建键，表面像标识符，实际却无法匹配标签，而且未必报错；因此 E 节要断言与标签面板的连接结果。
+#
+# **发布时已排名的面板，其可观察性意味着什么？** 供应方在发布前按自己的窗口与披露惯例构造各特征，并仅发布完整样本。这对 D 节形成两项限制：滚动窗口起始处的空值已在上游删除，无法据本面板证实清单中的窗口；原始发布列没有空值，因此无需另加缺失策略。E 节会显式检查后一项。
 
 # %%
 firm_chars = load_firm_characteristics(split="all").with_columns(pl.col("timestamp").cast(pl.Date))
@@ -217,27 +181,23 @@ firm_chars = firm_chars.filter(
 CONSUMED = ["timestamp", "symbol", "ret", "split"]
 RELEASED = [c for c in firm_chars.columns if c not in CONSUMED]
 
+# 显示文字：已载入 `{len(firm_chars):,}` 个公司–月份，覆盖 `{firm_chars['timestamp'].n_unique()}` 个月
 print(f"Loaded {len(firm_chars):,} firm-months over {firm_chars['timestamp'].n_unique()} months")
+# 显示文字：时期：`{firm_chars['timestamp'].min()}` 至 `{firm_chars['timestamp'].max()}`
 print(f"Period {firm_chars['timestamp'].min()} to {firm_chars['timestamp'].max()}")
+# 显示文字：持续有效的匿名公司标识数：`{firm_chars['symbol'].n_unique():,}`
 print(f"Persistent anonymous firms: {firm_chars['symbol'].n_unique():,}")
+# 显示文字：使用的原始发布特征数：`{len(RELEASED)}`
 print(f"Released characteristics consumed: {len(RELEASED)}")
 
 # %% [markdown]
-# ### What the released panel actually contains
+# <a id="what-the-released-panel-actually-contains"></a>
 #
-# The table below is the whole input: every characteristic the release publishes, under the
-# register family whose pattern claims it. The names are the provider's own abbreviations, and the
-# ones this notebook goes on to use by themselves are worth reading off before it does.
+# ### 原始发布面板实际包含什么
 #
-# `BEME` is book value of equity over market value of equity - the classic measure of cheapness,
-# high when the market prices a firm below what its accounts say it owns. `CF2P` is cash flow over
-# price and `E2P` earnings over price, the same question asked of two different accounting lines.
-# `PROF` is gross profitability and `ROE` return on equity, two ways of asking how much a firm earns
-# on what it holds. `LME` is lagged market equity, the previous month's market capitalization, which
-# is size. `IdioVol` is the volatility of the part of a firm's return that its market exposure does
-# not explain. `r12_2` is the cumulative return from twelve months back to two months back and
-# `r12_7` from twelve back to seven: momentum measured over roughly a year, both stopping short of
-# the most recent month, which tends to reverse rather than continue.
+# 下表列出全部输入，发布的每项特征按声明的匹配模式归入对应特征族。名称采用供应方缩写，有几项稍后将单独使用，值得先弄清含义。
+#
+# `BEME` 是股权账面价值与股权市值之比，即经典的便宜程度指标。当市场给公司的估值低于账面所记录的价值时，比率较高。`CF2P` 是现金流与价格之比，`E2P` 是盈利与价格之比，从两种会计项目看同一问题。`PROF` 是毛盈利能力，`ROE` 是净资产收益率，均衡量企业凭所持资源赚了多少。`LME` 是滞后股权市值，即上月市值，用于衡量规模。`IdioVol` 是公司收益中市场暴露无法解释部分的波动率。`r12_2` 是十二个月前到两个月前的累计收益，`r12_7` 是十二个月前到七个月前的累计收益；两者从不同窗口刻画约一年范围内的动量，并都跳过最近一个倾向于反转的月份。
 
 # %%
 MEMBERS = {family.name: [c for c in RELEASED if family.matches(c)] for family in FAMILIES}
@@ -251,38 +211,38 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## C. Feature construction
+# <a id="c-feature-construction"></a>
 #
-# Three subsections, and none of them fits a parameter or reads another row.
+# ## C. 特征构造
+#
+# 以下分三小节，均不拟合参数，也不使用其他行。
 
 # %% [markdown]
-# ### C.1 The released characteristics, carried through unchanged
+# <a id="c1-the-released-characteristics-carried-through-unchanged"></a>
 #
-# The 46 characteristics arrive already cross-sectionally rank-transformed onto the symmetric
-# interval the register records under `representation`, and Section E prints the range they
-# actually span. They are carried through as they arrive. Re-ranking them
-# here would be a second cross-sectional transform over a quantity that is already one, and a
-# rolling z-score over a bounded rank is a statistic of the ranking, not of the firm.
+# ### C.1 原样传递发布的特征
+#
+# 46 项原始特征已按横截面排名映射到登记清单 `representation` 记录的对称区间，E 节会打印实际范围。这里直接保留它们。重新排名是在已完成的横截面变换之上再做一次，而在有界排名上计算滚动 z 分数描述的是排名本身，并非公司的原始属性。
 
 # %%
 features = firm_chars.select(PANEL_KEY + RELEASED)
+# 显示文字：原样传递的原始特征数：`{len(RELEASED)}`
 print(f"Released characteristics carried through: {len(RELEASED)}")
 
 # %% [markdown]
-# ### C.2 Within-family and cross-family composites
+# <a id="c2-within-family-and-cross-family-composites"></a>
 #
-# Seven equal-weight means: one per accounting family, one over the two 12-month momentum
-# characteristics, and three cross-family pairs. Averaging ranks cancels characteristic-specific
-# noise while keeping the members' scale, so a composite is comparable with the columns it averages.
+# ### C.2 族内与跨族综合指标
 #
-# Each mean divides by the number of members present in that row rather than by the family size, so
-# a composite is null only where every member is null. On this release that distinction never bites,
-# because the panel is complete; it is written this way so the same code gives a composite rather
-# than whichever members happened to be published on a release that is not.
+# 构造七个等权均值：每个会计特征族一个，两个 12 个月动量特征的均值一个，另有三对跨族均值。平均排名可抵消特征特有的噪声，同时保留成员的尺度，便于与组成列比较。
+#
+# 各行按实际非空成员数作分母，只有全部成员为空时综合值才为空。由于本次发布是完整面板，两种分母没有区别。这样写是为了将来面对不完整数据时，仍能根据实际已发布的成员生成同样定义的综合指标。
 
 
 # %%
 def family_mean(df: pl.DataFrame, columns: list[str], alias: str) -> pl.DataFrame:
+    # 中文说明
+    # 逐行对各*列*求均值，除以本行非空成员数。
     """Row-wise mean over *columns*, dividing by the per-row non-null count."""
     present = [c for c in columns if c in df.columns]
     total = pl.sum_horizontal(pl.col(c) for c in present)
@@ -316,13 +276,11 @@ COMPOSITES = [c for c in features.columns if c.startswith("composite_")]
 print(f"Composites: {len(COMPOSITES)} - {', '.join(COMPOSITES)}")
 
 # %% [markdown]
-# ### C.3 Interactions
+# <a id="c3-interactions"></a>
 #
-# Four products of two ranks each, for theses that are conditional rather than additive: cheap is
-# worth more when the firm is also profitable, and momentum reads differently at high idiosyncratic
-# volatility. Because the members are centred on zero, the product encodes *agreement* - it is
-# positive when both ranks sit on the same side of the cross-section and negative when they
-# disagree, and it is large at both extremes, which is the failure mode the register records.
+# ### C.3 交互项
+#
+# 构造四个两两排名乘积，用于刻画条件性关系：例如公司同时盈利良好时，低估值可能更有价值；高特质波动率下，动量的解读也不同。由于各排名以零为中心，乘积表示两者是否*一致*：同侧为正，异侧为负；两边同处极端时都会得到较大正值，这正是清单所记的失效情形。
 
 # %%
 features = features.with_columns(
@@ -336,30 +294,30 @@ INTERACTIONS = [c for c in features.columns if c.startswith("interaction_")]
 CONSTRUCTED = COMPOSITES + INTERACTIONS
 FEATURE_COLS = RELEASED + CONSTRUCTED
 print(f"Interactions: {len(INTERACTIONS)}")
+# 显示文字：特征矩阵：`{len(FEATURE_COLS)}` 列（原始发布 `{len(RELEASED)}`，自行构造 `{len(CONSTRUCTED)}`）
 print(
     f"Feature matrix: {len(FEATURE_COLS)} columns ({len(RELEASED)} released, "
     f"{len(CONSTRUCTED)} constructed)"
 )
 
 # %% [markdown]
-# ## D. The timing contract
+# <a id="d-the-timing-contract"></a>
+#
+# ## D. 时间约束
 
 # %% [markdown]
-# ### D.1 Every operation, and the window it sees
+# <a id="d1-every-operation-and-the-window-it-sees"></a>
 #
-# | Operation | Where | Rows it reads | Window |
+# ### D.1 各项操作读取哪些窗口
+#
+# | 操作 | 位置 | 读取的行 | 窗口 |
 # |---|---|---|---|
-# | Window filter | B | its own row | none |
-# | Carry released characteristic | C.1 | its own row | none |
-# | Family mean | C.2 | its own row, member columns | none |
-# | Product of two ranks | C.3 | its own row | none |
+# | 筛选窗口 | B | 本行 | 无 |
+# | 原样传递发布特征 | C.1 | 本行 | 无 |
+# | 族内均值 | C.2 | 本行的成员列 | 无 |
+# | 两项排名相乘 | C.3 | 本行 | 无 |
 #
-# No feature is built by a rolling operation, an expanding operation, a ranking or a
-# cross-sectional aggregate: every value in the matrix is a function of its own row. Sections E
-# and F do group by timestamp, to count coverage and to take within-month percentiles for the
-# figures, but nothing they compute is written to the artifact. The provider's windows are
-# upstream and are recorded in the register; the figure below draws them so that a reader of the
-# model matrix knows what each column spans, even though the span was not computed here.
+# 所有矩阵值仅取决于自身所在行，没有用滚动、扩展窗口、排名或横截面聚合来构造特征。E、F 节会按时间戳分组统计覆盖率，并为图形计算月内百分位数，但这些结果不写入产物。供应方的窗口属于上游，记录在清单中；下图绘出它们，方便矩阵使用者了解各列对应的范围。
 
 # %%
 plot_timing_contract(
@@ -380,31 +338,21 @@ plot_timing_contract(
 )
 
 # %% [markdown]
-# ### D.2 Warmup, asserted
+# <a id="d2-warmup-asserted"></a>
 #
-# `warmup_audit` holds each constructed column to the number of bars its window spans and raises if
-# a column is populated earlier than that, or is null everywhere.
+# ### D.2 通过断言核对预热期
 #
-# **What this audit reaches, and what it cannot.** The released characteristics are complete cases:
-# the provider removed their warmup nulls before publishing, so holding them to the register's
-# lookbacks would fail on every one of them, and what it would be measuring is the provider's screen
-# rather than this notebook's construction. They are therefore not in the audit. The constructed
-# columns are functions of their own row and span no window of their own, so their declared floor is
-# zero, and the branch that fires for them is the one that catches a column null everywhere - which
-# is what a mistyped member list produces.
+# `warmup_audit` 根据各构造列的窗口跨度，以价格柱数规定最早可出现非空值的位置。若提前出现值或整列均为空，则报错。
 #
-# What can actually go wrong here is the member list, and two assertions cover it. The register's
-# patterns must partition the released columns, each claimed exactly once and no family left empty,
-# which a mistyped pattern breaks. And each composite must equal the mean of its declared members,
-# recomputed by a separate route, which a fault in `family_mean` breaks. Neither is satisfied by the
-# panel being complete, so neither passes for free.
+# **审计的范围与边界。** 原始发布列已经是完整样本，上游删除了预热期空值；若按清单回看长度检查，这些列会全部失败，测到的只是供应方的筛选方式，所以不纳入审计。自行构造的列只依赖本行，没有自己的时间窗口，下限为零。因此实际会触发的分支是整列为空，例如成员清单拼错时。
+#
+# 这里实际可能出错的是成员清单，两条断言对此作检查。首先，清单的模式必须将原始列完整划分，每列恰好归属一次，且不允许空族；模式拼写出错会破坏此条件。其次，经独立方法重新计算，每项综合指标必须等于所声明成员的均值，可检出 `family_mean` 的错误。面板完整并不自动让这两条断言通过。
 
 # %%
 census = warmup_audit(features, dict.fromkeys(CONSTRUCTED, 0), entity=ENTITY)
 print(census)
 
-# All seven composites, not just the four built straight from released columns: the three
-# cross-family ones average two composites, so their declared member list is those two.
+# 核对全部七项综合指标，而不限于直接从原始列构造的四项：三项跨族指标各自平均两个综合指标，因此其声明成员就是那两项。
 COMPOSED_OF = {
     "composite_value": MEMBERS["value"],
     "composite_quality": MEMBERS["quality"],
@@ -418,7 +366,7 @@ assert set(COMPOSED_OF) == set(COMPOSITES), (
     f"composites built but not audited: {sorted(set(COMPOSITES) - set(COMPOSED_OF))}"
 )
 
-# 1. the register partitions the released columns: claimed exactly once, no family empty
+# 1. 清单完整划分原始列：各列恰好归属一次，各族均非空
 claimed = [c for family in FAMILIES for c in RELEASED if family.matches(c)]
 assert sorted(claimed) == sorted(RELEASED), (
     "the register does not claim the released columns exactly once: "
@@ -428,29 +376,30 @@ resolved = {f.name: [c for c in FEATURE_COLS if f.matches(c)] for f in FAMILIES}
 empty = sorted(name for name, cols in resolved.items() if not cols)
 assert not empty, f"register families that claim no column in the matrix: {empty}"
 
-# 2. each composite equals the mean of its declared members, recomputed separately
+# 2. 每项综合指标等于其声明成员独立重算的均值
 for name, members in COMPOSED_OF.items():
     independent = features.select(members).mean_horizontal()
     gap = (features[name] - independent).abs().max()
     assert gap is not None and gap < 1e-12, (
         f"{name} does not equal the mean of {members}: max gap {gap}"
     )
+# 显示文字：清单对全部 `{len(RELEASED)}` 个原始发布列各认领一次
 print(f"Register claims all {len(RELEASED)} released columns exactly once")
+# 显示文字：全部 `{len(COMPOSED_OF)}` 项综合指标均等于声明成员的均值
 print(f"All {len(COMPOSED_OF)} composites equal the mean of their declared members")
 
 # %% [markdown]
-# ### D.3 Rebuild without the holdout, and compare
+# <a id="d3-rebuild-without-the-holdout-and-compare"></a>
 #
-# The strongest available statement about look-ahead is not that no transform was fitted, it is that
-# withholding the holdout changes nothing. The panel is rebuilt from the pre-holdout rows alone and
-# compared value by value against the full build cut back to the same rows. A trailing statistic
-# reads only its own row's history and a within-row statistic reads only its own row, so both are
-# unchanged; a parameter fitted over a whole column is not, and this comparison finds it without
-# anyone having remembered to flag it.
+# ### D.3 排除留出期后重建并比较
+#
+# 要验证没有前视，最有力的证据是排除留出期不会改变任何数值。仅用留出期前的行重建面板，再将完整构建截取至相同行逐值比较。向后看的统计只看各行之前的历史，行内统计只看本行，二者都不应改变；若某参数曾在整列上拟合，就可能出现变化，即使没人事先标记它也能检出。
 
 
 # %%
 def build(panel: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 在 *panel* 上重跑 C.1 至 C.3，确保重建与初次构建走同一路径。
     """Run C.1 to C.3 over *panel*, so the rebuild is the same code path as the build."""
     out = panel.select(PANEL_KEY + RELEASED)
     out = family_mean(out, MEMBERS["value"], "composite_value")
@@ -483,31 +432,31 @@ agreement = assert_values_agree(
     columns=FEATURE_COLS,
     keys=PANEL_KEY,
 )
+# 显示文字：比较了 `{agreement['rows compared'].max():,}` 行留出期前数据的 `{len(FEATURE_COLS)}` 列。
 print(
     f"Compared {len(FEATURE_COLS)} columns over "
     f"{agreement['rows compared'].max():,} pre-holdout rows."
 )
+# 显示文字：各列中的最大差异：`{agreement['max abs difference'].max():g}`
 print(f"Largest disagreement in any of them: {agreement['max abs difference'].max():g}")
+# 显示文字：一侧有值另一侧为空的个数：`{agreement['null only on one side'].sum()}`
 print(
     f"Values present on one side and null on the other: {agreement['null only on one side'].sum()}"
 )
 
 # %% [markdown]
-# ## E. Matrix assembly and coverage
+# <a id="e-matrix-assembly-and-coverage"></a>
 #
-# The panel key is `symbol` + `timestamp`, and it is asserted unique. Two columns of the released
-# panel are excluded, each for a stated reason:
+# ## E. 组装矩阵与检查覆盖率
 #
-# | Excluded | Reason |
+# 面板键为 `symbol` + `timestamp`，并断言其唯一。原始面板的两列被排除，理由如下：
+#
+# | 排除列 | 原因 |
 # |---|---|
-# | `ret` | the realized return, which is the outcome; `02_labels` owns it |
-# | `split` | the authors' own train/test partition, superseded by this study's `evaluation` block |
+# | `ret` | 已实现收益是结果变量，由 `02_labels` 负责 |
+# | `split` | 作者原有的训练/测试划分，已由本研究的 `evaluation` 区块取代 |
 #
-# **One null policy, applied once.** The release publishes complete cases, so the policy is to
-# assert completeness rather than to impose a rule: every released characteristic must be fully
-# populated over the window, and every constructed column must be populated wherever its members
-# are. Nothing is dropped, so the row set the artifact carries is the row set the release
-# published, and the assertions below say so loudly the first time that stops being true.
+# **只采用一项缺失值策略，并只执行一次。** 发布数据只含完整样本，因此直接断言完整：在窗口内，每项发布特征都必须完整；成员有值时，相应构造列也必须有值。不丢弃任何行，所以产物与原发布的行集合一致。如果这个条件不再成立，下面的断言会立即报错。
 
 # %%
 assert features.select(PANEL_KEY).n_unique() == len(features), "panel key is not unique"
@@ -559,22 +508,28 @@ plot_coverage_through_time(
 )
 
 # %% [markdown] tags=["results"]
-# ### E. What the matrix contains
+# <a id="e-what-the-matrix-contains"></a>
 #
-# The cell below is the matrix as it will be written: its row count, its key, its per-month
-# cross-section, and the number of columns in each register family.
+# ### E. 矩阵中有什么
+#
+# 下面单元格展示即将写入的矩阵，包括行数、键、逐月横截面规模，以及各登记族的列数。
 
 # %%
 per_month = features.group_by("timestamp").len()["len"]
+# 显示文字：行数：`{len(features):,}`  键：`{' + '.join(PANEL_KEY)}`
 print(f"Rows: {len(features):,}   key: {' + '.join(PANEL_KEY)}")
+# 显示文字：公司数：`{features['symbol'].n_unique():,}`  月份数：`{features['timestamp'].n_unique()}`
 print(f"Firms: {features['symbol'].n_unique():,}   months: {features['timestamp'].n_unique()}")
+# 显示文字：每月横截面规模：最小 `{per_month.min():,}`，中位 `{int(per_month.median()):,}`，最大 `{per_month.max():,}`
 print(
     f"Cross-section per month: min {per_month.min():,}  median {int(per_month.median()):,}  "
     f"max {per_month.max():,}"
 )
+# 显示文字：特征数：`{len(FEATURE_COLS)}`
 print(f"Features: {len(FEATURE_COLS)}")
 released_min = min(features[c].min() for c in RELEASED)
 released_max = max(features[c].max() for c in RELEASED)
+# 显示文字：原始发布特征的取值范围为 [`{released_min:.3f}`，`{released_max:.3f}`]
 print(f"Released characteristics span [{released_min:.3f}, {released_max:.3f}]")
 
 register_frame(FAMILIES, columns=FEATURE_COLS).select(
@@ -582,33 +537,21 @@ register_frame(FAMILIES, columns=FEATURE_COLS).select(
 )
 
 # %% [markdown]
-# ## F. What the features look like
+# <a id="f-what-the-features-look-like"></a>
 #
-# Four descriptive views: shape, spread through time, redundancy, and persistence. None of them
-# states an information coefficient - `04_evaluation` owns predictive strength and measures it with
-# fold stability and false-discovery control around it. What these establish is whether the columns
-# are shaped the way the register says they
-# are, and whether they are distinct enough and stable enough to be worth screening at all.
+# ## F. 特征的形态
 #
-# **Every view below reads development rows only.** Section E wrote the full panel, because the
-# artifact has to carry the holdout rows for a later stage to score them. This section is
-# different: it is where a reader forms a judgement about which features are worth carrying
-# forward, and a judgement about the feature set is selection whether or not a metric is
-# attached to it. So it is formed on the rows before the boundary.
+# 从四个描述性角度观察：分布形状、随时间的离散情况、冗余和持续性。这里不计算 IC；`04_evaluation` 衡量预测力，并结合跨折稳定性和假发现控制。本节要核实各列形状是否符合清单描述，以及它们是否独特、稳定到值得进入筛查。
 #
-# The cluster assignment below is **descriptive and local**: it stays in this notebook, and
-# `04_evaluation` builds its own pairwise Spearman matrix and triages every feature rather than
-# one representative per cluster. What this view is for is telling a reader how many distinct
-# orderings the matrix actually carries, before any column is scored. It is computed on a seeded
-# 200,000-row sample of the development panel rather than all of it, which is enough to place a
-# correlation to two decimals and keeps a full pairwise rank matrix over every column affordable.
+# **以下图表只读取开发期数据。** E 节生成完整面板，因为下游需要为留出期评分。这里读者会判断哪些特征值得保留，有没有附加量化指标，这种判断都属于选择，故仅使用边界之前的行。
 #
-# Read the dendrogram by where branches meet rather than by how they are coloured: two columns are
-# in the same cluster when the branch joining them meets to the right of the dashed cut. The cell
-# after the figure lists the memberships that matter, one line per composite.
+# 下方的聚类结果**仅供本笔记本描述使用**。`04_evaluation` 将自行建立两两 Spearman 矩阵，对每项特征作判断。本图是在评分前帮助读者了解矩阵携带多少种不同排序。对开发面板使用固定种子抽取 200,000 行，足以将相关估到两位小数，也使计算全矩阵的两两秩相关成本可控。
+#
+# 读树状图时看分支的连接位置。若连接两列的分支位于虚线切割点右侧，则两列同簇。图后的单元格逐项综合指标列出相关的成员关系。
 
 # %%
 development = features.filter(pl.col("timestamp") < pl.lit(HOLDOUT_START))
+# 显示文字：F 节读取 `{len(features):,}` 行中的 `{len(development):,}` 行（末日为 `{development['timestamp'].max()}`，留出期开始于 `{HOLDOUT_START}`）
 print(
     f"Section F reads {len(development):,} of {len(features):,} rows "
     f"({development['timestamp'].max()} is the last, holdout starts {HOLDOUT_START})"
@@ -680,42 +623,42 @@ plot_persistence(
 )
 
 # %% [markdown] tags=["results"]
-# ### F. Redundancy, as numbers
+# <a id="f-redundancy-as-numbers"></a>
 #
-# A dendrogram shows structure but not counts, so the counts go here: how many groups the matrix
-# falls into once closely-agreeing features are read together, and how many of the columns a
-# composite averages end up beside it. Both are over development rows only.
+# ### F. 用数字查看冗余
 #
-# The linkage is average, so a group is one whose *average* distance to its neighbours is below the
-# cut. Two columns can therefore share a group without their own correlation reaching 0.7, which is
-# why the count below is reported as clusters at a cut and not as a pairwise threshold.
+# 树状图显示结构，下面补充计数：将排序高度一致的特征归在一起后，矩阵分为多少组；某个综合指标的各个组成列中，有多少与它同簇。两者均仅用开发期行计算。
+#
+# 使用平均连接法：组内平均邻近距离低于切分阈值。因而两列即使各自的相关性未达 0.7，也可能同簇，所以应解读为在特定切分距离下得到的簇数，而非简单按成对相关阈值划分。
 
 # %%
 n_clusters = len(set(clusters.values()))
 largest = max(sum(1 for v in clusters.values() if v == c) for c in set(clusters.values()))
 shared = sum(1 for c in set(clusters.values()) if sum(1 for v in clusters.values() if v == c) > 1)
+# 显示文字：在距离 `{1 - REDUNDANCY_CUT:.1f}` 处切分，`{len(FEATURE_COLS)}` 列得到 `{n_clusters}` 个平均连接簇
 print(
     f"Average-linkage clusters cut at distance {1 - REDUNDANCY_CUT:.1f}: "
     f"{n_clusters} over {len(FEATURE_COLS)} columns"
 )
+# 显示文字：包含多列的簇：`{shared}` 个；最大簇含 `{largest}` 列
 print(f"Clusters holding more than one column: {shared}; the largest holds {largest}")
 
 for name, members in COMPOSED_OF.items():
     together = sorted(m for m in members if clusters[m] == clusters[name])
+    # 显示文字：`{name}`：`{len(members)}` 个组成成员中 `{len(together)}` 个与它同簇 — `{together}`
     print(f"  {name}: {len(together)} of {len(members)} members in its cluster - {together}")
 
 # %% [markdown]
-# ## G. Emit
+# <a id="g-emit"></a>
 #
-# The matrix is written with `write_artifact`, which puts a digest sidecar beside the parquet. The
-# sidecar records the panel key, this notebook as the writer, and the digest of the input panel
-# restricted to the columns and window actually consumed - so a later stage can tell whether it is
-# reading the matrix that was built from the data it thinks it was.
+# ## G. 写出产物
 #
-# | Artifact | Read by |
+# 使用 `write_artifact` 写入矩阵，同时在 Parquet 文件旁生成摘要文件。该文件记录面板键、本笔记本为写入者，以及对实际使用的输入列与窗口计算的摘要。这样下游能核实所读矩阵是否确由预期的数据版本生成。
+#
+# | 产物 | 使用者 |
 # |---|---|
-# | `features/financial.parquet` | [`04_evaluation`](04_evaluation.ipynb), which screens the columns and writes one decision per feature, and the modeling stages downstream of it |
-# | `features/financial.parquet.digest.json` | a reader, or a maintainer, checking by hand which build of the matrix a downstream result came from |
+# | `features/financial.parquet` | [`04_evaluation`](04_evaluation.ipynb) 逐列筛查并写出每项特征的决定，以及后续建模阶段 |
+# | `features/financial.parquet.digest.json` | 手工核查下游结果来自哪次矩阵构建的读者或维护者 |
 
 # %%
 matrix = features.select(PANEL_KEY + FEATURE_COLS).sort(PANEL_KEY)
@@ -733,27 +676,19 @@ record = write_artifact(
 )
 
 print(f"Wrote {display_path(FEATURES_DIR / 'financial.parquet')}")
+# 显示文字：行数 `{record['n_rows']:,}`  摘要 `{record['digest']}`
 print(f"  rows {record['n_rows']:,}   digest {record['digest']}")
 
 # %% [markdown]
-# ## What the matrix holds, and what it owes
+# <a id="what-the-matrix-holds-and-what-it-owes"></a>
 #
-# Two questions about the file this stage just wrote. The first is what is in each column - nulls,
-# how much sits at exactly zero, how far the extreme values are from the body, whether anything is
-# constant. A threshold crossed there asks for a sentence of explanation and settles nothing on
-# its own: a characteristic reported by a fraction of firms is thin because the filing is optional,
-# and one reported by none would be a defect.
+# ## 矩阵包含什么，又应当覆盖什么
 #
-# The second is the question a null count cannot reach. **Coverage is measured against the keys
-# the labels declare, not against the rows this matrix happens to hold.** A `(symbol, timestamp)`
-# carrying a label and no feature row is one no model can be asked to score, and it is lost to
-# every family at once before any of them is fitted.
+# 刚写出的文件要回答两个问题。先看各列：有多少缺失、恰为零的比例、极端值偏离主体多远、是否存在常量。越过阈值需要解释，不能凭此单独定性。某特征只在部分公司有值，可能因为披露是自愿的；没有任何公司有值则是缺陷。
 #
-# The declaration here is as strict as stage 02's, and for the same reason. **This matrix is the
-# firm-month panel with released characteristics attached**, not a set of trailing windows over a
-# price series, so nothing warms up and nothing runs off the end: a firm-month either carries a
-# characteristic release or it does not, and the row exists either way. Every key the labels
-# declare is owed a row, and anything missing is something this stage did.
+# 第二个问题无法由空值计数回答。**覆盖率应相对于标签声明的键衡量。** 某个 `(symbol, timestamp)` 若有标签却缺少特征行，就不会被任何模型评分；在拟合前，所有模型族已一同失去该观测。
+#
+# 此处像阶段 02 一样采用严格要求。**矩阵是附带发布特征的公司–月份面板**，不在价格序列上另做向后窗口，因此没有预热期，也不会在样本末端越界。不论某公司–月份有无特征发布，该行都应存在。标签所声明的每个键都应有一行，任何缺失都是本阶段造成的。
 
 # %%
 report = quality_report(
@@ -768,47 +703,25 @@ report = quality_report(
 render_quality_report(report)
 
 # %% [markdown]
-# ### Sign-off
+# <a id="sign-off"></a>
 #
-# **The matrix covers the label universe exactly: 804,530 of 804,530 firm-months, nothing missing
-# and nothing unexpected.** That is the strictest of the three declarations this notebook could
-# have made and the only one it is entitled to, because nothing here warms up. The matrix is the
-# firm-month panel with released characteristics attached rather than a set of trailing windows
-# over a price series, so there is no window to fill and no forward return to run off the end of
-# the sample - a firm-month either carries a release or it does not, and the row exists either way.
+# ### 核验结论
 #
-# A single missing key here would be a row this stage dropped, and there are none. What varies
-# across this matrix is *within* the rows: a characteristic reported by a fraction of firms is
-# thin because the filing is optional, and the null shares in the profile below say which. Those
-# are the numbers a model stage has to reckon with, and they are a different question from whether
-# the panel is whole, which it is.
+# **矩阵精确覆盖标签总体：804,530 个公司–月份共覆盖 804,530 个，没有缺失或额外记录。** 在可作的三种声明中，这是最严格的一种，也是此处唯一合理的一种，因为没有特征需要预热。矩阵直接附带已发布的公司特征，不从价格序列构造滚动窗口，所以既无窗口需要填满，也无远期收益会延伸到样本末端以外。不论有无当月特征发布，公司–月份行都存在。
 #
+# 此处缺少任何一个键，都将意味着本阶段丢行；实际一个也没有。真正可能变化的是*行内*的特征覆盖：某特征可能只在自愿披露的公司中出现，下面的空值比例可显示哪些列如此。模型阶段必须处理的是这些列内情况，与面板行集合是否完整属于不同问题。
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. A panel that arrives cross-sectionally ranked moves the timing question upstream. The
-#    construction here fits nothing and reads no other row, so the contract can be demonstrated by
-#    rebuilding without the holdout and comparing values rather than argued for in prose.
-# 2. State what an audit can reach. The provider releases complete cases, so its warmup nulls are
-#    gone and no assertion made here can recover the windows the register records; saying so is
-#    worth more than an assertion that passes because there is nothing left for it to catch.
-# 3. A composite is only a composite if it averages the member list it declares. What establishes
-#    that is D.2 recomputing each one from its declared members by a separate route, and asserting
-#    the register's patterns claim every released column exactly once. Choose checks that can fail
-#    on the data in front of you: on a panel with no nulls anywhere, a nullity check passes whatever
-#    the composites contain.
-# 4. Where a release already guarantees complete cases, the null policy is to assert that guarantee
-#    rather than to impose a rule on top of it. Dropping rows on whichever columns a frame happens
-#    to list first is a screen nobody chose, and it stays invisible until the data changes.
-# 5. The firm identity is part of the artifact's contract, not an implementation detail. Flattening
-#    an array to a panel offers two positions that both look like identifiers - the fixed axis,
-#    which is one, and the row's place in a filtered cross-section, which is not - so Section E
-#    asserts the one-to-one join against the labels instead of assuming it.
+# ## 要点回顾
 #
-# **Known limitations.** The register's lookbacks are the provider's stated conventions and the
-# windows some characteristics name, not per-characteristic estimation windows, which the release
-# does not publish. The `other` family is a residual grouping with no single thesis, so a
-# family-level reading of it means less than it does for the five named families.
+# 1. 若接收的面板已经做过横截面排名，时间逻辑中的一部分也移到了上游。本阶段不拟合参数、不读取别的行，因此可通过取消留出期后重建并逐值对比来验证自身的时间约束。
+# 2. 要说明审计真正能检查什么。上游只发布完整样本，预热期空值已消失，这里无法仅靠断言恢复清单所记的窗口。应明确这一限制，而非采用因已无问题可查而必然通过的断言。
+# 3. 要证实综合指标名副其实，须验证它确实对所声明成员求均值。D.2 节通过独立路径重算，并断言登记模式对每一原始列恰好认领一次。应选有机会在现有数据上发现错误的检查：面板处处非空时，只查缺失无论如何都能通过。
+# 4. 若发布方保证完整样本，空值政策就应核验该保证。根据数据框碰巧排在开头的列来丢行，相当于采用无人选择的筛查规则，只有数据改变后问题才可能浮现。
+# 5. 公司身份属于产物的接口约定。将数组展平时会出现两种看似标识符的位置：固定的公司轴位置确实代表公司，过滤后横截面中的行序号则不能。因此 E 节显式断言与标签为一对一连接。
 #
-# **Next**: [`04_evaluation`](04_evaluation.ipynb) screens these features, with HAC uncertainty,
-# fold-level sign stability and false-discovery control.
+# **已知局限。** 登记清单中的回看期依据供应方所述惯例和部分特征名称中标注的窗口。发布方没有披露逐特征的实际估计窗口。`other` 是综合收纳其余指标的一组，缺少单一论点，因此对该组的整体解读弱于其余五个具名族。
+#
+# **下一步：** [`04_evaluation`](04_evaluation.ipynb) 将结合 HAC 不确定性估计、
+# 逐折方向稳定性与假发现控制，筛查这些特征。

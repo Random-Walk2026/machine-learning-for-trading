@@ -371,9 +371,9 @@ def test_a_failed_observed_covariance_withholds_the_refutation_verdict(monkeypat
 
 def test_the_permutation_p_value_refuses_a_non_finite_observed_statistic() -> None:
     # 中文说明
-    # 再往下一层也有同一缺陷，第 15 章的笔记本会直接调用这一层。
+    # 同一缺陷也出现在下一层，第 15 章的笔记本会直接调用这一层。
     #
-    # `run_dml_analysis` 的检查能保护经由该函数的调用。`15_causal_estimation/03_econml_dml.py:579` 和 `04_dml_crypto_regime.py:725` 则各自用观测 t 统计量直接调用 `empirical_permutation_p`，因此，即使拟合时的协方差估计失败，它们也会发布 `1 / (n + 1)` 这个 p 值。按它们的 100 次抽样计算，该值为 0.0099，足以轻松得到 "Passes" 的判定。
+    # `run_dml_analysis` 的检查能保护经由它的调用方。`15_causal_estimation/03_econml_dml.py:579` 和 `04_dml_crypto_regime.py:725` 各自用观测到的 t 统计量直接调用 `empirical_permutation_p`。如果底层函数没有这项检查，那么即使协方差估计失败，这两个笔记本原本也会为该次拟合发布 `1 / (n + 1)` 的 p 值。按它们各自的 100 次抽样计算，该值为 0.0099，足以得到 "Passes" 的判定。
     """The same defect one layer down, where the chapter-15 notebooks reach it.
 
     `run_dml_analysis`'s guard covers callers that go through it.

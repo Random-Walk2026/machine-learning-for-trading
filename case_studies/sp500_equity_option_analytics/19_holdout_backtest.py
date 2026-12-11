@@ -490,7 +490,7 @@ print(
 )
 # 显示文字：算术差值 `{_holdout['sharpe'] - _validation['sharpe']:+.3f}`，未做差值检验
 print(f"Arithmetic difference {_holdout['sharpe'] - _validation['sharpe']:+.3f}, untested")
-# 显示文字：留出期区间
+# 显示文字：留出期夏普比率的置信区间
 # 显示文字：跨过零，因此这一年不足以证明策略能获得正收益
 # 显示文字：不含零，因此这一年的夏普比率区间与零分离
 print(

@@ -558,7 +558,7 @@ skew_table
 
 # %%
 largest_skew = skew_table.iloc[0]
-# 显示文字：读取晚一个交易日的数据会使所有特征发生变化。变动最大的是 ``{largest_skew['feature']}``，变化幅度为 `{largest_skew['mean_abs_delta']:.4g}`（样本股票平均值）。具体影响取决于模型；关键是所有值都受到影响，因为模型用第一组向量训练，却接收了第二组向量。
+# 显示文字：使用下一交易日的数据提供特征服务，会使每项特征都发生变化。其中 ``{largest_skew['feature']}`` 的变化最大，在样本股票上的平均绝对变化量为 `{largest_skew['mean_abs_delta']:.4g}`。给定幅度的变化是否重要，取决于模型。这里要注意的是，只要有一项特征发生变化，用第一组向量训练的模型在线上收到的就已经是另一组向量。
 display(
     Markdown(
         f"Serving one session late moves every feature. `{largest_skew['feature']}` moves "

@@ -369,11 +369,8 @@ def validate_cypher(cypher: str) -> tuple[bool, list[str]]:
     for prop in sorted(props - GRAPH_SCHEMA["properties"]):
         issues.append(f"Unknown property: {prop}")
 
-    # 每个节点模式都必须绑定标签。只检查已用标签是否已知，根本查不出没有标签的模式：`MATCH (n)
-    # RETURN n LIMIT 1000` 因为没有标签可检查而通过了验证，
-    # 匹配到数据库中的每个节点。可以再次绑定已在查询其他位置带有标签的变量：
-    # 在 `(i:Institution)` 之后使用 `MATCH (i)-[:HOLDS]->(m:Stock)`，
-    # 就能通过该变量将第二个模式与第一个相连。
+    # 每个节点模式都必须绑定标签。只检查所用标签是否已知，无法发现完全没有标签的模式。`MATCH (n)
+    # RETURN n LIMIT 1000` 因为没有标签可供检查，反而通过了标签检查，并匹配了数据库中的每个节点。可以再次绑定已在查询其他位置带有标签的变量。在 `(i:Institution)` 之后使用 `MATCH (i)-[:HOLDS]->(m:Stock)`，第二个模式就通过变量 `i` 与第一个模式相连。
     bound = set(BOUND_VARIABLE_PATTERN.findall(code))
     for node in NODE_PATTERN.findall(code):
         inner = node.strip()

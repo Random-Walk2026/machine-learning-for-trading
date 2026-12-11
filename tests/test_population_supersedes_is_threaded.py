@@ -1,3 +1,9 @@
+# 中文说明
+# 每个写入正式模型集合的函数都必须能够指明它取代的是哪一代。
+#
+# 除非调用方指明要取代哪一代，否则 `OfficialPopulation.create` 会在写入时拒绝以已有名称写入变更后的成员列表。因此，如果封装函数不接收 `supersedes`，就无法用笔记本参数满足这项写入要求：一旦有任何改动改变了成员标识，扫描就会抛出异常，只有修改模块才能继续。`cme_futures` 的四次回测扫描就遇到了这个问题，这项测试防范的就是这类缺陷。`crypto_perps_funding` 的 `freeze_official_model_population` 也记录了同样的缺漏。
+#
+# 这里检查源代码，而不检查实际运行的注册表，因为这是一个结构性缺陷：在遇到需要该参数的那次运行之前，封装函数一直都能编译、运行并生成正确的模型集合。直到那次运行，是否逐层传递 `supersedes` 的两种封装函数在运行时才表现出差异，因此无法更早地针对行为差异做断言。
 """Every writer of an official population must be able to name the generation it retires.
 
 `OfficialPopulation.create` refuses a changed member list under an existing name unless the

@@ -1,3 +1,11 @@
+# 中文说明
+# 序列模型和 TabM 的留出集钩子必须调用生成验证键的规则，不能自行重写这套规则。
+#
+# `validate_locked_expected_keys` 将规格中列明合格预测键的清单与生成该清单的规则进行比对。因此，如果钩子用自己复制的规则计算清单，生成的留出集就能成功注册并通过校验，错误却恰好出在没有检查覆盖的地方：校验结果和被校验的值源自同一个错误，自然会一致。
+#
+# 因此，下面检验结果是否相等的测试只是较弱的一部分。关键的另一部分会替换共享的键生成函数，让它返回一个明显不同的数据框，并要求钩子的结果随之改变。如果钩子自行重写了规则，它就会忽略这次替换，继续返回原本正确的结果，这正是本文件要捕获的缺陷。
+#
+# 之所以需要这些钩子，是因为 `sp500_options`。将该案例的标签缓冲期修正为按日历时间计算后，选中的配置从 `linear/lasso_f0.7` 变成了 `deep_learning/patchtst`。在此之前，还没有任何案例要求序列模型家族生成留出集预测。
 """The sequence and TabM holdout hooks must CALL the validation key rule, not restate it.
 
 `validate_locked_expected_keys` compares a spec's eligibility manifest against the rule that
@@ -67,8 +75,7 @@ def study(monkeypatch: pytest.MonkeyPatch) -> Any:
         class_values=[],
         eval_label_col=None,
         temporal_by_fold=None,
-        # Empty rather than None: the Darts key builder is handed `list(mds.temporal_keys)`
-        # unconditionally, so None is a shape production never presents it with.
+        # 这里使用空列表而非 None：传给 Darts 键构建器的始终是 `list(mds.temporal_keys)`，因此它在生产环境中绝不会收到 None。
         temporal_keys=[],
         temporal_feature_names=[],
         input_lineage={"artifacts": []},
@@ -136,6 +143,8 @@ def _tabm_spec() -> dict[str, Any]:
 
 
 def _marker_frame() -> pl.DataFrame:
+    # 中文说明
+    # 实际推导不会返回这样的数据框，因此可通过其摘要识别来源。
     """A frame no real derivation would return, so its digest identifies its source."""
     return pl.DataFrame(
         {"symbol": ["Z"], "timestamp": [datetime(2016, 6, 30)], "fold": [2]},
@@ -158,6 +167,8 @@ def test_the_sequence_hook_writes_a_one_fold_manifest(study: Any) -> None:
 def test_the_sequence_hook_takes_its_keys_from_sequence_validation_keys(
     study: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 替换规则后，钩子的返回结果必须随之改变。
     """Replace the rule and the hook's answer has to move with it."""
     from case_studies.utils import deep_learning
 
@@ -179,6 +190,8 @@ def test_the_sequence_hook_takes_its_keys_from_sequence_validation_keys(
 def test_the_darts_branch_takes_its_keys_from_darts_validation_keys(
     study: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 即便随附的配置都未用到这个分支，它也必须遵循同一规则。
     """The branch no shipped configuration exercises is held to the same rule."""
     from case_studies.utils import darts_forecasting, deep_learning
 
@@ -198,6 +211,8 @@ def test_the_darts_branch_takes_its_keys_from_darts_validation_keys(
 def test_the_tabm_hook_takes_its_keys_from_tabm_expected_keys(
     study: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 即便还没有案例选用这个模型家族进行留出集评估，它也必须遵循同一规则。
     """The family no case study has selected for a holdout is held to the same rule."""
     from case_studies.utils import tabular_dl
 
@@ -219,6 +234,10 @@ def test_the_tabm_hook_takes_its_keys_from_tabm_expected_keys(
 def test_the_tabm_hook_rekeys_class_weights_from_the_function_that_wrote_them(
     study: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 分类任务的规格还有第二个以折为键的字段，它的键也必须随之更新。
+    #
+    # 如果 `task.imbalance.effective_class_weights_by_fold` 仍以验证折为键，`validate_locked_holdout_keying` 就会拒绝该规格。因此，若钩子只更新 `expected_prediction_keys` 的键，生成的规格虽可注册，却会在重建时失败。这些权重来自 `_tabm_class_weights_by_fold`，也就是原先写入验证折权重的函数。此处替换该函数，正是为了验证钩子确实从它取得权重，而没有自行重写同一规则。
     """A classification spec carries a second fold-keyed field, and it has to move too.
 
     `validate_locked_holdout_keying` refuses a spec whose
@@ -251,6 +270,8 @@ def test_the_tabm_hook_rekeys_class_weights_from_the_function_that_wrote_them(
 def test_a_regression_spec_keeps_no_class_weights_to_rekey(
     study: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 在常见的回归任务中，不得给规格添加该模型家族从未写入的字段。
     """The common case must not acquire a field the family never wrote."""
     from case_studies.utils import tabular_dl
 

@@ -1124,7 +1124,7 @@ hmm_estimates = []
 
 def _hmm_recording_fit(train: np.ndarray) -> tuple[GaussianHMM, np.ndarray]:
     # 中文说明
-    # 用一个数据块估计参数，并记录结果，供 D 节使用。
+    # 为一个区块执行一次估计，并记录结果，供 D 节使用。
     """Estimate one block and record what came out of it, for section D."""
     model, order = hmm_fit(train)
     low, high = int(order[0]), int(order[1])
@@ -1278,7 +1278,7 @@ assert _gap.max() > MIN_FORWARD_SMOOTHED_SEPARATION, (
     "was replaced by the library's whole-series call, or this series no longer separates the "
     "two and the column's causality needs evidence this notebook cannot supply"
 )
-# 显示文字：输出列是前向递推的结果，这一点在该序列上可以验证：整条序列算出的结果与它最大相差 `{_gap.max():.4f}`（平均相差 `{_gap.mean():.5f}`），在有输出的 `{int(_both.sum()):,}` 个交易日中，有 `{int((_gap > 0.001).sum()):,}` 个交易日存在差异。
+# 显示文字：输出列给出前向递推的结果，这一点可以在该序列上验证。用整条序列算出的概率与前向概率最大相差 `{_gap.max():.4f}`（平均相差 `{_gap.mean():.5f}`）。在有输出的 `{int(_both.sum()):,}` 个交易日中，两者的差异大于 0.001 的有 `{int((_gap > 0.001).sum()):,}` 个。
 print(
     f"The emitted column is the forward answer, and on this series that is a checkable "
     f"claim: the whole-series answer differs from it by up to {_gap.max():.4f} "

@@ -1,3 +1,14 @@
+# 中文说明
+# 供策略分析笔记本使用的外部基准加载函数。
+#
+# 提供 SPY（宽基股票 ETF）和 FF 市场基准（Ken French 的 Mkt-RF + RF）
+# 的收益率序列，采用标准列结构（`timestamp`、`benchmark_return`）。
+# 两种加载函数均返回 Polars DataFrame，由调用方负责将基准收益率
+# 与策略收益率对齐。
+#
+# 诊断辅助函数 `compute_benchmark_diagnostics` 返回策略收益率序列
+# 相对于基准收益率序列的信息比率、贝塔系数、
+# 相关系数和跟踪误差。
 """External benchmark loaders for strategy-analysis notebooks.
 
 Provides SPY (broad-equity ETF) and FF-market (Ken French Mkt-RF + RF)
@@ -34,6 +45,10 @@ def load_spy_returns(
     start: str | _dt.date | None = None,
     end: str | _dt.date | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # SPY 日总收益率（当日收盘价相对上一交易日收盘价的百分比变化）。
+    #
+    # 返回的列为 `timestamp`（Date）和 `benchmark_return`（Float64）。
     """SPY daily total returns (close-to-close pct change).
 
     Returns columns: `timestamp` (Date), `benchmark_return` (Float64).
@@ -59,6 +74,11 @@ def load_ff_market_returns(
     end: str | _dt.date | None = None,
     frequency: str = "daily",
 ) -> pl.DataFrame:
+    # 中文说明
+    # Fama-French 市场收益率（Mkt-RF + RF，即名义市场收益率）。
+    #
+    # `frequency` 的取值为 `"daily"` 或 `"monthly"`。返回的列为
+    # `timestamp`（Date）和 `benchmark_return`（Float64）。
     """Fama-French market return (Mkt-RF + RF, i.e. nominal market).
 
     `frequency` is `"daily"` or `"monthly"`. Returns columns:
@@ -83,6 +103,12 @@ def align_to_strategy(
     strategy_col: str = "strategy",
     benchmark_col: str = "benchmark_return",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 将基准序列与策略收益率序列进行内连接。
+    #
+    # 两个输入都必须包含标准时间戳列（Date 类型）。
+    # 结果包含 `[timestamp_col, strategy_col, benchmark_col]` 这些列。
+    # 调用方按月对齐数据时，应先进行重采样。
     """Inner-join a benchmark series onto strategy returns.
 
     Both inputs must carry the canonical timestamp column (Date). The
@@ -102,6 +128,9 @@ def align_to_strategy_monthly(
     strategy_col: str = "strategy",
     benchmark_col: str = "benchmark_return",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 按月份进行内连接（FF 月度数据的日期为每月 1 日，基准序列的日期
+    # 通常为月末）。以（年，月）为连接键。
     """Month-anchored inner join (FF monthly is first-of-month; benchmark
     series often end-of-month). Joins on (year, month) key.
     """
@@ -125,6 +154,15 @@ def compute_subperiod_diagnostics(
     benchmark_col: str | None = "benchmark",
     periods_per_year: int = 252,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 计算分时段分析表中各时段的诊断指标。
+    #
+    # `df` 必须包含已对齐的 `(timestamp, strategy[, benchmark])` 三元组。
+    # `buckets` 是由 `(label, start_date, end_date)` 三元组组成的列表，
+    # 每个时段均包含起止日期。各时段的指标包括 `n`、
+    # `cum_return`、`ann_return`、`sharpe` 和 `max_drawdown`。若提供
+    # `benchmark_col`，表中还会包含 `beta_vs_bm` 和
+    # `info_ratio_vs_bm`。
     """Per-bucket diagnostics for sub-period decomposition tables.
 
     `df` must carry an aligned `(timestamp, strategy[, benchmark])` triple.
@@ -178,6 +216,12 @@ def compute_benchmark_diagnostics(
     benchmark: np.ndarray,
     periods_per_year: int = 252,
 ) -> dict[str, float | int]:
+    # 中文说明
+    # 计算策略相对于基准的信息比率、贝塔系数、相关系数和跟踪误差。
+    #
+    # 输入为已按期对齐的收益率序列，长度必须相同。若任一序列在某期的值为 NaN，
+    # 则成对剔除该期的观测值。如果某项指标的输入数据退化
+    # （全部为 NaN 或方差为零），则该指标返回 NaN。
     """Information ratio, beta, correlation, tracking error vs benchmark.
 
     Inputs are aligned period returns; lengths must match. NaNs are

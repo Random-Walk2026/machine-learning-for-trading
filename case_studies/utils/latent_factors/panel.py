@@ -1,3 +1,5 @@
+# 中文说明
+# 潜在因子案例研究的数据准备工具。
 """Data preparation utilities for latent factor case studies."""
 
 from __future__ import annotations
@@ -9,8 +11,7 @@ import numpy as np
 import polars as pl
 from scipy import stats
 
-# One definition, in a module the coverage guard can import without torch - see that
-# module's docstring for why it is not in this file.
+# 只保留一份定义，放在覆盖检查无须安装 torch 也能导入的模块中。为何放在该模块可参阅其文档字符串。
 from case_studies.utils.persistent_panel import (
     DEFAULT_MIN_COVERAGE,
     PERSISTENT_PANEL_MODELS,
@@ -28,6 +29,10 @@ def prepare_ragged_panel_data(
     eval_label_col: str | None = None,
     macro_panel: pl.DataFrame | None = None,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 按日期构建横截面面板，每个日期只纳入当天实际有观测的资产。
+    #
+    # 返回的数组统一填充到输入窗口中最大的横截面规模。各资产的位置只在其所在日期内有效，同一位置跨时间不一定对应同一实体。
     """Build a dated cross-sectional panel with per-date observed assets only.
 
     The returned arrays are padded to the maximum cross-section size within the
@@ -96,6 +101,8 @@ def prepare_panel_data(
     eval_label_col: str | None = None,
     macro_panel: pl.DataFrame | None = None,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 构建实体标识跨期稳定的面板，根据训练数据判定哪些实体可以纳入。
     """Build a persistent-entity panel with eligibility learned from training data."""
     df = _sort_panel_frame(dataset, date_col=date_col, entity_col=entity_col)
     eligibility_df = _sort_panel_frame(
@@ -171,6 +178,8 @@ def prepare_panel_data(
 
 
 def rank_normalize_cross_section(chars: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 在每个日期内按秩将各项特征归一化到 [-0.5, 0.5] 区间。
     """Rank-normalize each date's characteristics to the [-0.5, 0.5] interval."""
     arr = np.asarray(chars, dtype=np.float32)
     original_ndim = arr.ndim
@@ -204,6 +213,8 @@ def compute_managed_portfolios(
     chars: np.ndarray,
     returns: np.ndarray,
 ) -> np.ndarray:
+    # 中文说明
+    # 逐日计算采用对角形式的特征管理投资组合。
     """Compute diagonal characteristic-managed portfolios for each date."""
     if chars.ndim != 3:
         raise ValueError(f"chars must be 3D (T, N, L); got shape {chars.shape}")
@@ -244,6 +255,8 @@ def align_macro_to_dates(
     dates: Sequence[object],
     date_col: str = "timestamp",
 ) -> tuple[np.ndarray, list[str]]:
+    # 中文说明
+    # 通过向后查找最近可用观测的时点连接（as-of join），将宏观特征对齐到案例研究的日期。
     """Align macro features to case-study dates with backward as-of joins."""
     macro = macro_panel.clone()
     if hasattr(macro[date_col].dtype, "time_zone") and macro[date_col].dtype.time_zone is not None:

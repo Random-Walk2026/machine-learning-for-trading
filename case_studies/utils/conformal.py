@@ -1,3 +1,17 @@
+# 中文说明
+# 为每个预测计算用于确定头寸大小的共形区间宽度。
+#
+# 验证集的宽度遵循 ``walk_forward_v3`` 约定，各折采用同一规则：在时间戳 ``t``，某一实体所用的宽度以该实体在 ``t - h`` 及之前的全部残差校准。其中，``h`` 是以预测数据步数计的**头寸规模校准滞后期**，取自 :func:`sizing_conformal_lag`，绝不直接取自 :data:`HOLDOUT_CONFORMAL_EMBARGO_STEPS`。先前各折的残差和当前折中已经历时段的残差均可用于校准。若某实体的合格残差少于 ``min_calibration_n`` 个，则使用汇总所有实体的合格残差所得的宽度。这样，配置头寸时就不会悄然剔除未经校准的实体，从而改变已选定的标的组合。
+#
+# ``h`` 在两方面都至关重要。设标签本身的期限为 ``k``，则 ``t'`` 时刻的残差要经过 ``(t', t'+k]`` 才能确定。因此，如果不设滞后期，满足 ``t' + k > t`` 的残差就会把决策之后的信息带入该次头寸规模决策。原先只使用先前各折的规则在每个折的边界都会引入这种信息，并非只在留出集边界如此。设定滞后期后，最早一折也无须全程放弃交易：预热期过后，就能用本折已积累的历史数据校准。对于两折划分，这意味着损失的只是预热期，而非一半评估期。``h`` 取 ``max(1, k)``：其中 ``k`` 排除了尚未实现的残差，下限则排除了当前决策自身的残差，因为无论期限多长，决策时都还无法获得这一残差。
+#
+# **滞后期不同于留出集隔离期，两张表回答的是不同的问题。**
+# :data:`HOLDOUT_CONFORMAL_EMBARGO_STEPS` 记录残差向未来延伸多远，这决定了校准残差是否会跨越验证集与留出集的边界而造成信息泄漏。对于零期限标签，该值为零。确定头寸大小所用的滞后期关注的是选择头寸时已知哪些信息，因此无论期限多长，滞后期都至少为一步。对于期限为一步或更长的所有标签，两者均相等，因此在声明零期限标签之前，一张表就能兼顾两种用途。:func:`sizing_conformal_lag` 说明了其中的理由。
+#
+# **这里既不承诺覆盖率，也不依赖覆盖率保证。** 分割共形预测的有限样本覆盖率要求校准分数与测试分数具有可交换性，而收益率残差具有异方差性，且依赖于市场状态，因此不满足这一条件。配置器用共形分位数代替波动率估计值，按不确定性的倒数确定头寸大小。下游流程不读取区间或覆盖水平。
+#
+# 存储位置与 ``predictions.parquet`` 相同，都在同一个预测哈希目录中。
+# 写入时按 alpha 值合并：新 alpha 对应的行会追加到已有的 ``conformal_widths.parquet`` 中（相同 alpha 对应的行会被替换），因此一个文件可保存多个 alpha 的结果。无论源文件 predictions.parquet 使用 ``product`` 还是 ``stock_id``，输出都使用 ``symbol`` 作为实体列，与 ``backtest_loaders.load_predictions_for_backtest`` 的列名规范一致。
 """Per-prediction conformal widths for position sizing.
 
 Validation widths follow the ``walk_forward_v3`` contract, which is one rule for
@@ -60,8 +74,7 @@ from utils.paths import get_case_study_dir
 
 ID_COLS: tuple[str, ...] = ("symbol", "product")
 
-# Legacy → canonical column rename map. Older prediction parquets (pre-IC
-# unification) use {fold, prediction, actual}; newer use {fold_id, y_score, y_true}.
+# 旧列名 → 规范列名的重命名映射。旧版预测 Parquet 文件（统一 IC 之前）使用 {fold, prediction, actual}，新版使用 {fold_id, y_score, y_true}。
 _LEGACY_RENAME: dict[str, str] = {
     "fold": "fold_id",
     "prediction": "y_score",
@@ -70,13 +83,7 @@ _LEGACY_RENAME: dict[str, str] = {
 
 DEFAULT_ALPHA: float = 0.20
 DEFAULT_MIN_CALIBRATION_N: int = 30
-# `walk_forward_v3` has required a lag of at least one step since it was introduced in
-# `ee67b3b8`, so no artifact carrying this version was ever calibrated on the residual of the
-# decision it sizes and none has to be regenerated. Naming the lag (`sizing_conformal_lag`)
-# changed which number a caller passing `label` gets for a zero-horizon label, not what the
-# stored contract guarantees. A version bump belongs to a change in the calibration rule
-# itself, and it is expensive: it invalidates every stored width and moves the identity of
-# every backtest that consumes one, across nine case studies.
+# `walk_forward_v3` 自提交 `ee67b3b8` 引入以来，就要求至少滞后一步。因此，带有此版本标记的文件从未使用某次决策自身的残差来校准该次决策的头寸宽度，无须重新生成。为滞后期命名（`sizing_conformal_lag`）改变的是调用方传入 `label` 时为零期限标签取到的数值，已存文件所遵循的约定并未改变。只有校准规则本身发生变化才应提升版本号，而且代价很高：九个案例研究中所有已存宽度都会失效，每个使用这些宽度的回测也都会改变标识。
 CALIBRATION_VERSION: str = "walk_forward_v3"
 POOLED_FALLBACK: str = "pooled_prior_oos"
 
@@ -92,54 +99,26 @@ HOLDOUT_CONFORMAL_EMBARGO_STEPS: dict[str, int] = {
     "crypto_perps_funding/fwd_ret_8h": 1,
     "crypto_perps_funding/fwd_dir_8h": 1,
     "crypto_perps_funding/fwd_dir_8h_3c": 1,
-    # Counted in minutes, because that is this panel's step. The three entries used to be
-    # the label horizon divided by a 15-minute decision cadence (1, 4, 1). The prediction
-    # panel does not sit on that cadence: measured over the registered prediction sets,
-    # the modal gap between adjacent prediction timestamps is 0:01:00 for all four labels
-    # (fwd_ret_15m 78,829 of 79,082 gaps; fwd_ret_5m 81,359 of 81,612; fwd_ret_60m 67,444
-    # of 67,697; the remainder are overnight and weekend). `compute_conformal_widths`
-    # documents `h` as a lag "in prediction data steps" and builds its index from that
-    # artifact, so a value of 1 embargoed one MINUTE where the label reaches 16.
+    # 以分钟计数，因为该面板的时间步长是一分钟。这三项原先取标签期限除以 15 分钟的决策间隔，得到 (1, 4, 1)。预测面板并不遵循这一频率：在已登记的预测集上测量，四个标签各自相邻预测时间戳的间隔众数都是 0:01:00（fwd_ret_15m 的 79,082 个间隔中有 78,829 个，fwd_ret_5m 的 81,612 个中有 81,359 个，fwd_ret_60m 的 67,697 个中有 67,444 个，其余为隔夜或周末间隔）。`compute_conformal_widths` 的文档将 `h` 定义为“以预测数据步数计”的滞后期，并根据该预测文件构建索引。因此，取值为 1 时只隔离了一分钟，而标签向未来延伸了 16 分钟。
     #
-    # Each value is `labels.buffer` for the label, which this case study sets to the
-    # horizon PLUS ONE BAR: the entry leg is the VWAP of the bar after the decision, so a
-    # label at t consumes a quote at t+H+1. Taking the horizon alone would leave the last
-    # bar of every calibration residual unresolved at the moment the width is used.
+    # 各项均取对应标签的 `labels.buffer`，本案例将其设为标签期限再加一根 K 线：入场价采用决策后第一根 K 线的成交量加权平均价（VWAP），因此 t 时刻的标签会用到 t+H+1 时刻的报价。如果只取标签期限，那么在使用宽度时，每个校准残差的最后一根 K 线都还未走完。
     "nasdaq100_microstructure/fwd_ret_15m": 16,
     "nasdaq100_microstructure/fwd_ret_60m": 61,
     "nasdaq100_microstructure/fwd_ret_5m": 6,
-    # Declared in labels.variants with variant_buffers.fwd_dir_15m = 16min, and carried
-    # 18 registered training runs while absent from this table entirely.
+    # 该标签已在 labels.variants 中声明，variant_buffers.fwd_dir_15m = 16min。在此表尚未收录它时，已有 18 次登记的训练运行使用了它。
     "nasdaq100_microstructure/fwd_dir_15m": 16,
     "sp500_equity_option_analytics/fwd_ret_5d": 5,
     "sp500_equity_option_analytics/fwd_ret_risk_adj_5d": 5,
-    # The three below joined the table when this case study declared the conformal_weighted
-    # allocator, which sizes every declared label rather than the primary alone. Each value is
-    # the label's own horizon from labels.horizons in sessions, the panel's step: a ten-session
-    # return needs ten sessions of embargo for the calibration residuals to stop overlapping the
-    # holdout, and the direction labels reach exactly as far as the returns they are signs of.
+    # 本案例声明 conformal_weighted 配置器时，表中加入了以下三项，因为该配置器会为每个已声明的标签确定头寸大小，而非只处理主标签。每项均取 labels.horizons 中对应标签自身的期限，单位为交易日，也是该面板的步长。十个交易日的收益率需要隔离十个交易日，校准残差才不会与留出集重叠。方向标签取相应收益率的符号，因此两者向未来延伸的时间完全相同。
     "sp500_equity_option_analytics/fwd_ret_10d": 10,
     "sp500_equity_option_analytics/fwd_dir_5d": 5,
     "sp500_equity_option_analytics/fwd_dir_10d": 10,
-    # ret_to_expiry has no fixed horizon: each row is a 30-day ATM straddle held to its
-    # own expiry, so the residual at session t resolves at that contract's expiry rather
-    # than a constant number of steps later. The bound is labels.buffer = 35D, the widest
-    # DTE the selection admits (measured max dte_calendar = 35), and five calendar weeks
-    # hold exactly 25 weekdays, which NYSE holidays can only reduce. The prediction panel
-    # is one row per session per symbol, so 25 sessions is the tight bound and the
-    # measured maximum over the label panel is 25 steps (median 21). Embargoing the
-    # median would leave the longest-dated quarter of the calibration residuals still
-    # resolving inside the holdout.
+    # ret_to_expiry 没有固定期限：每行代表一个持有至自身到期日的 30 天期平值跨式期权组合，因此交易日 t 的残差要到该合约到期时才能确定，并非统一经过固定步数后就能确定。上限为 labels.buffer = 35D，即筛选允许的最长剩余到期天数（DTE，实测最大值 dte_calendar = 35）。五个日历周恰有 25 个工作日，纽约证券交易所（NYSE）的休市日只会减少其中的交易日数。预测面板中每个标的每个交易日占一行，因此 25 个交易日是紧上界，标签面板上的实测最大值也为 25 步（中位数为 21）。若按中位数设置隔离期，期限最长的四分之一校准残差仍要到留出集窗口内才能确定。
     "sp500_options/ret_to_expiry": 25,
     "us_equities_panel/fwd_ret_5d": 5,
     "us_equities_panel/fwd_ret_1d": 1,
     "us_equities_panel/fwd_ret_21d": 21,
-    # Zero because the horizon is zero. us_firm_characteristics dates each row by the month
-    # the return was earned, and `labels.horizons` in its setup.yaml declares `0D` for all
-    # three, so the outcome is already realised at the observation and no residual reaches
-    # into the holdout window. The entries were 1, which is not a conservative reading of
-    # this table - the table records the label horizon, and a value above it discards the
-    # last month of calibration for a leak the label cannot have.
+    # 取零，因为标签期限为零。us_firm_characteristics 按取得收益的月份标记每行日期，其 setup.yaml 中的 `labels.horizons` 将三个标签的期限均声明为 `0D`。因此，观测时收益已经实现，没有残差会延伸到留出集窗口内。这些项原先取 1，这并非对该表的保守解读：表里记录的是标签期限，取值超过期限，会为了防范该标签不可能造成的泄漏而丢弃最后一个月的校准数据。
     "us_firm_characteristics/fwd_ret_1m_win": 0,
     "us_firm_characteristics/fwd_ret_1m": 0,
     "us_firm_characteristics/fwd_class_1m": 0,
@@ -153,6 +132,18 @@ def walk_forward_conformal_coverage(
     levels: tuple[float, ...] = (0.80, 0.90, 0.95),
     min_calibration_n: int = DEFAULT_MIN_CALIBRATION_N,
 ) -> list[dict[str, float | int]]:
+    # 中文说明
+    # 在各个名义覆盖水平下，计算用于确定头寸大小的区间宽度的实际覆盖率。
+    #
+    # 估计器为 :func:`walk_forward_widths`，也是 `conformal_weighted` 配置头寸的依据：按实体分别估计，样本不足时改用汇总估计；校准使用截至 ``t - embargo_steps`` 已知的全部残差，并以 ``interpolation="higher"`` 取分位数。若某次决策的绝对残差不超过配置器为该次决策确定头寸大小时所用宽度的一半，就计为覆盖。
+    #
+    # 原实现衡量的是另一种估计器，却将结果输出为策略的覆盖率。它汇总所有实体，只计算一个分位数，在最早一折上将其固定，不设隔离期，并使用精确的次序统计量。这些差别中影响最大的是跨实体汇总：将波动率不同的合约汇总后得到的分位数，并不是决定任何单一头寸大小的量。`compute_conformal_weights` 在每个时间戳分别对多头侧和空头侧的 ``1/width`` 归一化，因此只有各实体宽度在横截面上的差异会影响投资组合，而汇总恰好消除了这一维度的差异。
+    #
+    # ``embargo_steps`` 是以预测数据步数计的校准滞后期，应取 :func:`sizing_conformal_lag` 的返回值，而非留出集隔离表中的值。两者回答的问题不同，在零期限标签上取值也不同。
+    #
+    # **这是对残差离散程度的诊断，并非覆盖率保证。** 分割共形预测的有限样本覆盖率要求校准分数与测试分数具有可交换性，而收益率残差具有异方差性，且依赖于市场状态。头寸配置流程不读取区间或覆盖水平，宽度在这里代替波动率估计值。
+    #
+    # 每个覆盖水平返回一行，包含 ``nominal_level``、``empirical_coverage``、``mean_interval_width_frac_std``、``n_test`` 和 ``n_uncalibrated``。最后一项统计未满足预热要求的决策：对于这些决策，配置器会按汇总宽度确定头寸大小，或者根本不配置头寸，任何覆盖率数字都不能描述这些决策的覆盖情况。
     """Realised coverage of the widths that size positions, at each nominal level.
 
     The estimator is :func:`walk_forward_widths`, the one `conformal_weighted` allocates on:
@@ -234,9 +225,7 @@ def walk_forward_conformal_coverage(
         sized = covered.drop_nulls("width")
         if sized.is_empty():
             raise ValueError(f"no decision at level {level} carries a calibrated width")
-        # The scale is the spread of the outcomes the widths were measured against, so a family
-        # trading a different return magnitude stays comparable. Taken over the sized rows
-        # rather than over a calibration window, because the widths are not calibrated on one.
+        # 以评估这些宽度时所对照的实际结果的标准差作为尺度，使收益率量级不同的交易策略族仍可相互比较。标准差按已确定头寸大小的那些行计算，而非在某个校准窗口内计算，因为这些宽度并非基于同一个窗口校准。
         scale = float(sized["y_true"].std() or 0.0)
         if not math.isfinite(scale) or scale <= 0:
             raise ValueError("conformal coverage target scale is invalid")
@@ -255,6 +244,8 @@ def walk_forward_conformal_coverage(
 
 
 def holdout_conformal_embargo_steps(case_study: str, label: str) -> int:
+    # 中文说明
+    # 返回经核定的标签期限，以预测数据步数计。
     """Return the reviewed label horizon in prediction data steps."""
     key = f"{case_study}/{label}"
     try:
@@ -266,6 +257,14 @@ def holdout_conformal_embargo_steps(case_study: str, label: str) -> int:
 
 
 def sizing_conformal_lag(case_study: str, label: str) -> int:
+    # 中文说明
+    # 用于确定头寸大小的宽度所必须采用的校准滞后期，以数据步数计。
+    #
+    # 这与 :data:`HOLDOUT_CONFORMAL_EMBARGO_STEPS` 回答的问题不同。正是因为直接用其中一个值代替另一个值，才把决策自身的残差纳入了该次决策所用的宽度。
+    #
+    # 该表记录残差**向未来**延伸多远：``t'`` 时刻的残差要经过 ``(t', t'+h]`` 才能确定，因此在验证集与留出集的边界处，满足 ``t' + h > t`` 的残差含有 ``t`` 之后的信息。零期限标签不会延伸到未来，核定的表项为 0。`us_firm_characteristics` 按取得收益的月份标记每行日期，``labels.horizons`` 将其三个标签的期限均声明为 ``0D``。
+    #
+    # 头寸规模滞后期关注的是选择头寸时哪些信息**已知**，这是另一个问题。赚取 ``t`` 月收益的头寸是在 ``t-1`` 月末选定的，回测将其权重应用于 ``t`` 时刻的 ``y_true``。因此，无论标签期限多长，确定该头寸大小时都还无法获得 ``t`` 时刻的残差。所以，即便留出集隔离期为零，滞后期也至少为一步，其余情况下则等于标签期限。对于期限为一步或更长的所有标签，两者均相等，因此在声明零期限标签之前，一张表就能兼顾两种用途。
     """The calibration lag a width used to size a position must carry, in data steps.
 
     Not the same question :data:`HOLDOUT_CONFORMAL_EMBARGO_STEPS` answers, and reading one off
@@ -293,6 +292,14 @@ def ensure_conformal_calibration_identity(
     *,
     holdout_embargo_steps: int | None = None,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 返回一份完整标识其共形配置方式的策略规格。
+    #
+    # 仅在留出集运行中，``holdout_embargo_steps`` 除了写入宽度文件，还应记入这份规格。宽度是回测的输入，而隔离期决定宽度，因此省略隔离期会让两种不同的校准共用同一标识：即使更改隔离期并重新运行，哈希值也不会变化。注册表随后会拒绝覆盖已登记的运行，以冲突而非一个数值来暴露这种情况，因此不会悄然给出错误结果。不过，正确的行为应当是不同校准对应不同的哈希值，记录隔离期就能做到这一点。
+    #
+    # 隔离期记在 ``input_identity`` 下。规格本来就在这里记录回测实际使用、而非由回测声明的输入的摘要值，例如价格数据框和资金费率。宽度也是这样的输入，而隔离期决定宽度。这里特意不把隔离期放进配置块：留出集重放通过该块匹配对应的验证运行，两者执行的是同一策略。此前将隔离期放在这里，导致每份留出集规格都与其对应的验证运行规格不同，``select_holdout_self_backtest`` 因而无法匹配。也不能把它作为 ``backtest_config`` 中的一个配置节：该模式是封闭的，新增配置节会因名称不在允许范围内而被拒绝。
+    #
+    # 仅在留出集执行路径上传入该参数。隔离期用于验证集到留出集的边界，在验证集内部没有意义。将它加入验证规格，会改变所有已登记的共形回测哈希值，只为记录一个对这些回测毫无影响的参数。
     """Return a spec whose conformal allocation carries its full identity.
 
     ``holdout_embargo_steps`` belongs here rather than only in the widths artifact, and
@@ -366,6 +373,10 @@ def _write_widths(
     *,
     immutable: bool = False,
 ) -> None:
+    # 中文说明
+    # 将宽度保存到 ``path``，按 alpha 合并。
+    #
+    # 如果 ``path`` 已存在，则删除 ``alpha`` 相同的行，并用 ``new_widths`` 替换，保留其他 alpha 对应的行。这样，一个文件就能保存多个 alpha 的结果，符合 ``load_conformal_widths`` 按 ``alpha`` 筛选时的预期。
     """Persist widths to ``path``, merging by alpha.
 
     If ``path`` already exists, rows with the same ``alpha`` are dropped and
@@ -375,31 +386,18 @@ def _write_widths(
     """
     merged = new_widths
     if path.exists():
-        # Tolerate a partially-written file from a concurrent worker — the
-        # parallel sweep can race two workers onto the same prediction_hash
-        # when both auto-generate widths via load_conformal_widths(). Treat an
-        # unreadable existing file as "no prior widths" and overwrite.
+        # 允许其他并发工作进程尚未写完文件。并行扫描时，如果两个工作进程都通过 load_conformal_widths() 自动生成宽度，就可能同时写入同一 prediction_hash。若已有文件无法读取，则按“没有历史宽度”处理并覆盖。
         try:
             existing = pl.read_parquet(path)
         except (pl.exceptions.ComputeError, pl.exceptions.NoDataError, OSError, EOFError):
             if immutable:
                 raise ValueError(f"locked conformal artifact is unreadable: {path}") from None
-            # A zero-byte or missing-magic-bytes file from a half-finished
-            # concurrent write surfaces as NoDataError/OSError, not just
-            # ComputeError — treat any unreadable file as "no prior widths".
+            # 并发写入尚未完成时，零字节文件或缺少魔数字节的文件除可能触发 ComputeError 外，还可能触发 NoDataError/OSError。任何无法读取的文件都按“没有历史宽度”处理。
             existing = None
         if existing is not None:
-            # A superseded artifact is REPLACED, not refused. Both refusals below used
-            # to be unconditional, and their message told the caller to snapshot the file
-            # and delete it by hand. That made a corrected calibration unusable until a
-            # person intervened in every lane holding a stale artifact: on 2026-08-30 it
-            # took us_firm_characteristics' whole conformal stage down - all 52 backtests,
-            # 11 of 11 cost levels, including the canonical rank-1 - and the recovery was
-            # eleven manual file moves. Superseding IS the intended outcome of a
-            # calibration fix, so the writer performs it.
+            # 遇到已被取代的文件时，写入程序会将其替换，而不会拒绝写入。下面两处原先都会无条件拒绝写入，并提示调用方先为文件创建快照，再手动删除文件。结果是，每条仍保有过时文件的运行流程都需要人工干预，之后才能使用修正后的校准。2026-08-30，这一问题导致 us_firm_characteristics 的整个共形处理阶段停摆：全部 52 次回测、11 个成本水平中的全部 11 个均受影响，包括规范的第 1 名方案。恢复运行需要手动移动文件十一次。替换旧文件本就是修正校准后的预期结果，因此由写入程序执行。
             #
-            # `immutable` keeps the old behaviour and must: a locked artifact is pinned by
-            # digest, and silently rewriting one would break the pin it exists to hold.
+            # `immutable` 必须保留原有行为：锁定的文件由摘要值固定，悄然重写文件会破坏锁定机制所要维持的摘要绑定。
             legacy = "calibration_version" not in existing.columns
             versions = set() if legacy else set(existing["calibration_version"].unique().to_list())
             superseded = legacy or (versions and versions != {CALIBRATION_VERSION})
@@ -412,8 +410,7 @@ def _write_widths(
             if superseded:
                 existing = None
         if existing is not None:
-            # Float equality on alpha is fine here: we write Float64 and read
-            # back Float64; both sides round-trip bit-identically through parquet.
+            # 这里可以直接判断 alpha 浮点值是否相等：写入和读回的类型都是 Float64，比较双方经 Parquet 写入再读回后均逐位不变。
             same_alpha = existing.filter(pl.col("alpha") == alpha)
             if immutable and not same_alpha.is_empty():
                 from case_studies.utils.artifact_digest import value_digest
@@ -433,6 +430,10 @@ def _write_widths(
 
 
 def _expanding_calibration(frame: pl.DataFrame, *, alpha: float) -> pl.DataFrame:
+    # 中文说明
+    # 对每个网格步，计算截至该步（含该步）的全部残差的分位数和数量。
+    #
+    # ``frame`` 中每个不同的 ``step`` 对应一行，记录调用方在该步已经掌握的信息。隔离期由读取此表的 as-of 连接施加，并非在这里施加，因此同一构造方法既适用于单个实体的残差，也适用于汇总后的残差。
     """Per grid step: the quantile and count of every residual up to and including it.
 
     One row per distinct ``step`` in ``frame``, carrying what a caller standing at that
@@ -466,6 +467,13 @@ def walk_forward_widths(
     embargo_steps: int,
     context: str,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 计算 ``walk_forward_v3`` 规则能够校准的每个（时间戳，实体）组合的宽度。
+    #
+    # ``preds`` 使用规范列名，``id_col`` 指定其中的实体列。从磁盘读取预测文件、检查数据和重命名列均由调用方负责。将宽度计算独立出来后，笔记本输出的覆盖率便可根据这些宽度衡量，无须另建一个遵循不同规则的估计器。
+    #
+    # 返回 ``[timestamp, <id_col>, fold_id, width, alpha, calibration_n, calibration_scope,
+    # calibration_version]``，每个满足预热要求的决策对应一行。
     """The width at every (timestamp, entity) the ``walk_forward_v3`` rule can calibrate.
 
     ``preds`` carries canonical column names and ``id_col`` names its entity column; everything
@@ -482,16 +490,11 @@ def walk_forward_widths(
     if preds.is_empty():
         raise ValueError(f"{context}: no residuals to calibrate on")
 
-    # The embargo is expressed in data steps, so it is applied on the position of a
-    # timestamp in the prediction set's own grid rather than on the calendar. A gap in
-    # the grid is a gap in the data, and stepping over it is what "h steps back" means.
+    # 隔离期以数据步数计，因此按时间戳在预测集自身时间网格中的位置施加，而不按日历计算。网格中的缺口意味着数据缺失，“回退 h 步”指的是沿数据步回退，直接跨过这些缺口。
     grid = preds.select("timestamp").unique().sort("timestamp").with_row_index("step")
     preds = preds.join(grid, on="timestamp", how="inner")
 
-    # The entity literal carries the source column's dtype rather than whatever polars infers
-    # from the Python value. `join_asof` compares its `by` columns by dtype and raises on a
-    # mismatch, and a panel keyed on integer identifiers - permnos on us_firm_characteristics -
-    # infers Int32 from an unannotated literal against a UInt32 column.
+    # 实体字面量沿用源列的 dtype，而不让 polars 根据 Python 值推断类型。`join_asof` 会比较 `by` 列的 dtype，类型不匹配时会抛出异常。对于以整数标识符为键的面板（如 us_firm_characteristics 中的 permno），未注明类型的字面量会被推断为 Int32，而对应列的类型为 UInt32。
     entity_dtype = preds.schema[id_col]
     per_entity = pl.concat(
         [
@@ -507,19 +510,10 @@ def walk_forward_widths(
         preds.select("timestamp", id_col, "fold_id", "step")
         .unique()
         .with_columns(known_by=pl.col("step").cast(pl.Int64) - embargo_steps)
-        # Sorted within entity as well as globally: join_asof cannot verify sortedness once
-        # `by` groups are given, and an unsorted group silently resolves to the wrong row.
+        # 既要保证整体有序，也要保证每个实体内部有序：一旦指定 `by` 分组，join_asof 就无法验证排序，而未排序的组会匹配到错误的行，却不报错。
         .sort(id_col, "known_by")
     )
-    # polars emits "Sortedness of columns cannot be checked when 'by' groups provided"
-    # on every `join_asof` that takes `by=`, whatever the caller did. It is a statement
-    # about what polars can verify, not about this frame: both sides are sorted directly
-    # above, on the compound key for the `by=` join and on `step` for the pooled one, and
-    # the comment there says why. Measured: the message is emitted with `by=` and not
-    # without it, and `set_sorted()` on the join keys does not suppress it, so there is no
-    # way to be correct enough to silence it. Scoped here rather than added to the
-    # notebook warning policy, which would hide the same message everywhere including
-    # somewhere it would mean something.
+    # 无论调用方如何处理，每次调用 `join_asof` 时只要传入 `by=`，polars 都会发出“指定 'by' 分组时无法检查列是否有序”的警告。它说明的是 polars 的验证能力，并非当前数据框的排序状况：上方已直接对连接两侧排序，带 `by=` 的连接按复合键排序，汇总后的连接按 `step` 排序，相关注释已说明原因。实测表明，有 `by=` 时会发出警告，没有时则不会；对连接键调用 `set_sorted()` 也无法消除警告，因此无论排序多么正确，警告都会出现。只在这里屏蔽该警告；若将其加入笔记本的警告策略，它在所有位置都会被隐藏，包括它确实能提示问题的地方。
     with warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore",
@@ -601,6 +595,23 @@ def compute_conformal_widths(
     label: str | None = None,
     embargo_steps: int | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 用逐步扩展的校准样本前推计算共形区间宽度，并可选择保存结果。
+    #
+    # 每个能够校准宽度的（时间戳，实体）组合返回一行，列为 ``[timestamp, <id_col>, fold_id, width, alpha,
+    # calibration_n, calibration_scope, calibration_version]``。
+    #
+    # 各折采用同一校准规则：实体 ``s`` 在时间戳 ``t`` 所用的宽度，是对该实体在 ``t − h`` 及之前的全部残差的绝对值 ``|y_true − y_score|`` 计算所得的 ``2·q_{1-α}``。其中，``h`` 是以预测数据步数计的头寸规模校准滞后期。先前各折的残差和当前折中已经历时段的残差均可用于校准，因此最早一折也能在预热期过后开始交易，无须全程放弃交易。
+    #
+    # ``h`` 是头寸规模校准滞后期。对于期限为一步或更长的所有标签，其值与 :func:`compute_holdout_conformal_widths` 在验证集与留出集边界处采用的值相同：``t'`` 时刻的残差取决于 ``(t', t'+h]`` 内实现的收益率，因此满足 ``t' + h > t`` 的残差含有决策之后的信息。对于零期限标签，滞后期比边界隔离期多一步：尽管标签不会延伸到未来，但选择 ``t`` 时刻的头寸时，``t`` 时刻的残差仍未知。可直接传入 ``embargo_steps``，也可传入 ``label`` 以使用 :func:`sizing_conformal_lag` 的返回值。
+    #
+    # 实体自身的合格残差少于 ``min_calibration_n`` 个时，使用汇总所有实体的合格残差所得的分位数。这样，配置头寸时就不会悄然剔除未经校准的实体，从而改变已选定的标的组合。
+    #
+    # 写入时按 alpha 值合并（见模块文档字符串）：同一预测哈希下已有的 ``conformal_widths.parquet`` 会保留其他 alpha 对应的行，当前 ``alpha`` 对应的行则会被替换。
+    #
+    # 以下情况会抛出 ``ValueError``：既未提供 ``embargo_steps``，也未提供隔离期已经核定的 ``label``；``embargo_steps`` 小于一步；或没有任何（时间戳，实体）组合满足预热要求。
+    #
+    # 该滞后期的下限为一步，它与 :data:`HOLDOUT_CONFORMAL_EMBARGO_STEPS` 记录的量不同，见 :func:`sizing_conformal_lag`。在两者可能不同的情况下，请传入该函数的返回值，而非表中的值。
     """Compute and optionally persist expanding walk-forward conformal widths.
 
     Returns one row per (timestamp, entity) for which a width could be
@@ -653,8 +664,7 @@ def compute_conformal_widths(
                 "horizon as an embargo - pass embargo_steps, or label to look up the "
                 "reviewed value"
             )
-        # The sizing lag, not the holdout table: they differ on a zero-horizon label and this
-        # is the estimator that sizes a position.
+        # 这里使用确定头寸大小所需的滞后期，不查留出集隔离表：对于零期限标签，两者取值不同，而此估计器用于确定头寸大小。
         embargo_steps = sizing_conformal_lag(case_study, label)
     if embargo_steps < 1:
         raise ValueError(
@@ -667,7 +677,7 @@ def compute_conformal_widths(
     if legacy_present:
         preds = preds.rename(legacy_present)
     src_id_col = _detect_id_col(preds.columns)
-    # Canonical: emit widths keyed by "symbol", matching backtest_loaders normalization.
+    # 按规范使用 "symbol" 作为输出宽度的键，与 backtest_loaders 的列名规范一致。
     if src_id_col != "symbol":
         preds = preds.rename({src_id_col: "symbol"})
     id_col = "symbol"
@@ -690,9 +700,7 @@ def compute_conformal_widths(
     )
 
     if write:
-        # `pred_dir` honours the `case_dir` override the predictions were read
-        # from; recomputing it without that override would write the widths into
-        # an unrelated run log.
+        # `pred_dir` 沿用读取预测数据时通过 `case_dir` 指定的替代目录。如果重新计算目录时忽略这一设置，宽度就会写入无关的运行日志。
         _write_widths(pred_dir / "conformal_widths.parquet", widths, alpha)
 
     return widths
@@ -709,6 +717,19 @@ def compute_holdout_conformal_widths(
     write: bool = True,
     immutable: bool = False,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 按标的汇总各折残差，为留出集窗口计算分割共形区间宽度。
+    #
+    # 校准集包含验证预测集的全部验证残差，按标的跨折汇总。预测集包含留出集预测 Parquet 文件中的每个（时间戳，标的）组合。
+    #
+    # 每个标的汇总计算所得的 q_{1-α}(|y_true - y_score|) 应用于该标的整个留出集窗口。验证残差少于 ``min_calibration_n`` 个的标的，使用施加隔离期后汇总全部剩余验证残差所得的宽度。
+    #
+    # ``embargo_steps`` 从校准集中剔除验证集末尾 ``embargo_steps`` 个不同时间戳的数据。当标签的远期收益率期限 ``h`` 非零时，必须进行这一步：验证集时间戳 ``t`` 的残差取决于 ``(t, t+h]`` 内实现的收益率。如果 ``t+h`` 落在留出集窗口内，该残差就会将留出期的价格信息泄漏到校准过程中。将此参数设为以数据步数表示的标签期限。例如，按交易日采样时，``fwd_ret_21d`` 取 ``21``；使用每 8 小时采样一次的加密资产数据时，``fwd_ret_24h`` 取 ``3``；使用 15 分钟 K 线时，``fwd_ret_15m`` 取 ``1``。
+    #
+    # 输出模式与 ``compute_conformal_widths`` 的验证集输出一致：
+    # ``[timestamp, symbol, fold_id, width, alpha, calibration_n]``，其中 ``fold_id = -1`` 是表示“留出集，不分折”的哨兵值，此外还有两列只有此函数才能提供的溯源信息。
+    #
+    # ``calibration_source`` 记录 ``val_prediction_hash``，``calibration_embargo_steps`` 记录 ``embargo_steps``。两者都是此函数的参数，以前却都没有写入文件，因此无法从文件判断宽度由哪组验证预测校准，也无法判断采用了什么隔离期。*任何*用验证集校准的宽度文件都可以同时具有 ``fold_id = -1`` 和当前的 ``calibration_version``。即使宽度来自其他模型，或者模型正确但隔离期不同，也能通过 ``case_studies/research/strategy.py`` 中留出集防护逻辑能检查的所有标记。写入这两项后，直接查看文件即可确定校准来源和隔离期，无须追溯写入文件的那次调用。
     """Pooled per-symbol split-conformal widths for the holdout window.
 
     Calibration set: all validation residuals for the val prediction set,
@@ -898,6 +919,10 @@ def load_conformal_widths(
     label: str | None = None,
     embargo_steps: int | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 加载已保存的宽度。若指定 alpha，则只保留该值对应的行。
+    #
+    # 如果缺少 ``conformal_widths.parquet``，就通过 ``compute_conformal_widths`` 自动生成，使 conformal_weighted 配置器能够在标准参数扫描中完成整个流程，无须单独执行宽度初始化步骤。自动生成时只计算默认 alpha 对应的宽度。如果调用方要在新的预测集上使用非默认 alpha，应预先计算相应的宽度。
     """Load persisted widths. Filters to a specific alpha if supplied.
 
     Auto-generates ``conformal_widths.parquet`` via ``compute_conformal_widths``
@@ -921,17 +946,17 @@ def load_conformal_widths(
         _generate()
     df = pl.read_parquet(path)
 
-    # An artifact holding only a superseded calibration is REGENERATED, not refused.
-    # Auto-generation used to be conditional on the file being absent, so a lane that had
-    # computed widths before a calibration fix could never move past it: the read raised
-    # "No widths for calibration_version=..." and the write refused to mix versions, and
-    # the only way through was to move the file aside by hand. That is the loop this has
-    # been round several times. Regenerating is what the caller wanted in every one of
-    # them, and it is safe because the widths are derived from the prediction set, which
-    # has not changed - only the rule for calibrating against it has.
+    # 如果文件只含已被取代的校准结果，就重新生成文件，而不会拒绝加载。
+    # 以前只有文件不存在时才会自动生成，因此，如果某条执行流程在校准规则修正前
+    # 就已经计算过宽度，它就会一直卡在这里：读取时报错
+    # "找不到 calibration_version=... 对应的宽度"，写入时又不允许混用版本，
+    # 只有手动移走文件才能继续。这个循环已经出现过好几次。
+    # 每次调用方需要的都是重新生成文件，而且这样做是安全的，
+    # 因为宽度是根据预测集计算的，预测集本身没有变化，
+    # 变的只是利用该预测集进行校准的规则。
     #
-    # Only when the CURRENT version was asked for. A caller naming an older version is
-    # asking a question about history and gets the honest empty answer.
+    # 仅在请求当前版本时才重新生成。调用方指定旧版本时，查询的是历史结果，
+    # 若没有对应的宽度，就如实告知结果为空。
     stale = (
         "calibration_version" not in df.columns
         or df.filter(pl.col("calibration_version") == calibration_version).is_empty()
@@ -956,11 +981,13 @@ def load_conformal_widths(
 
 
 def coverage_summary(case_study: str, prediction_hash: str, *, alpha: float | None = None) -> dict:
+    # 中文说明
+    # 按折诊断覆盖率和宽度的离散程度（无副作用）。
     """Per-fold coverage and width-dispersion diagnostics (no side effects)."""
     pred_dir = _predictions_dir(case_study, prediction_hash)
     preds = pl.read_parquet(pred_dir / "predictions.parquet")
     src_id_col = _detect_id_col(preds.columns)
-    # Widths file always uses canonical "symbol" (see compute_conformal_widths).
+    # 宽度文件始终使用标准列名 "symbol"（见 compute_conformal_widths）。
     widths = load_conformal_widths(case_study, prediction_hash, alpha=alpha)
     id_col = "symbol"
 

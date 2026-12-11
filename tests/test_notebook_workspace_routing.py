@@ -1,3 +1,9 @@
+# 中文说明
+# 凡是提供 WORKSPACE 参数的笔记本，都必须在两个执行层级使用该参数。
+#
+# 规范运行未指定工作区时，`open_study` 会通过 `Study.regenerate` 处理，后者沿生成产物的符号链接写入已发布的案例目录。因此，如果笔记本只在预览分支读取 `WORKSPACE`，它就会接受参数，报告所请求的工作区，却把数据行登记到已发布的数据存储中，既不抛出异常，也不发出警告。2026-09-15，这一问题在 `sp500_options` 中留下了 60 行配置分配记录和 201 个文件，而运行的退出状态却显示它已在冻结检查处拒绝执行。
+#
+# 引发问题的写法是调用 `open_study` 时传入工作区，却将执行层级硬编码为 `execution_tier="preview"`。现在整套笔记本都传入 `EXECUTION_TIER` 参数，使规范运行分支也能将数据写入指定工作区；这里要求每个笔记本都遵循这一写法。
 """Every notebook that offers a WORKSPACE parameter must honour it at both tiers.
 
 `open_study` answers a canonical run with no workspace through `Study.regenerate`, which
@@ -32,6 +38,10 @@ def _workspace_notebooks() -> list[Path]:
 
 
 def unrouted_open_study_calls(source: str) -> list[str]:
+    # 中文说明
+    # 报告每一处传入工作区却硬编码执行层级的 `open_study` 调用。
+    #
+    # 调用必须通过笔记本自身的 `EXECUTION_TIER` 参数接收执行层级。在这里使用字符串字面量会把调用固定在一个层级，而实际被固定的只有预览层级。缺陷就在这里：这样一来，规范运行分支就永远不会继续传递工作区参数。
     """Report every `open_study` call that takes a workspace under a hardcoded tier.
 
     The tier has to reach the call as the notebook's own `EXECUTION_TIER` parameter. A string
@@ -68,6 +78,8 @@ def test_a_notebook_offering_a_workspace_routes_it_at_both_tiers(path: Path) -> 
 
 
 def test_the_checker_reports_the_shape_it_exists_to_catch() -> None:
+    # 中文说明
+    # 阴性对照：#1100 之前的写法，每个已修复的笔记本都曾使用过。
     """Negative control: the pre-#1100 shape, which every fixed notebook used to carry."""
     unrouted = unrouted_open_study_calls(
         'WORKSPACE: str = ""\n'
@@ -93,6 +105,8 @@ def test_the_checker_passes_the_shape_the_fleet_uses() -> None:
 
 
 def test_every_case_study_with_a_workspace_parameter_is_covered() -> None:
+    # 中文说明
+    # 检查器如果什么都没选中，也会直接通过，因此要明确它选中了哪些对象。
     """A checker that selects nothing passes vacuously, so say what it selected."""
     notebooks = _workspace_notebooks()
     case_studies = {path.parent.name for path in notebooks}

@@ -1,3 +1,7 @@
+# 中文说明
+# 填充测试夹具后，输出目录中必须只包含夹具本身。
+#
+# CI 每次运行都会将测试数据仓库检出到干净的容器中。测试流水线重跑时沿用已有的 ML4T_OUTPUT_DIR，因此即使代码完全相同，填充后遗留的任何内容也会造成 CI 与该流水线测量对象的差异。
 """The fixture seed has to leave the output dir holding the fixture and nothing else.
 
 CI checks the test-data repo out into a clean container on every run. A lane re-runs
@@ -21,6 +25,8 @@ def _fixture(root: Path, **subdirs: str) -> Path:
 
 
 def test_seed_replaces_a_registry_left_by_a_previous_run(tmp_path: Path) -> None:
+    # 中文说明
+    # 关键文件是 run_log/registry.db。上次运行留下的注册库包含那次运行登记的每一次训练、每个预测集和每次回测，笔记本随后就会解析出夹具中并不存在的标识。
     """run_log/registry.db is the one that matters: a previous run's registry carries
     every training run, prediction set and backtest that run registered, and the
     notebooks then resolve identities the fixture does not carry."""
@@ -35,6 +41,8 @@ def test_seed_replaces_a_registry_left_by_a_previous_run(tmp_path: Path) -> None
 
 
 def test_seed_removes_a_subdir_the_fixture_no_longer_ships(tmp_path: Path) -> None:
+    # 中文说明
+    # 没有对应源目录的子目录不会被覆盖，因此其中的残留内容在此后每次运行时都会保留下来，并被当作夹具数据读取。
     """Nothing overwrites a subdir with no source, so a leftover there survives every
     later run while reading as fixture data."""
     src = _fixture(tmp_path / "intermediates", labels="fixture labels")
@@ -72,6 +80,8 @@ def test_seed_is_idempotent(tmp_path: Path) -> None:
 
 
 def test_every_seeded_subdir_is_reset(tmp_path: Path) -> None:
+    # 中文说明
+    # 无论列表包含哪些条目，填充完成后都不能留下任何条目的旧副本。
     """Whatever the list is, a stale copy of each entry does not survive the seed."""
     src = _fixture(tmp_path / "intermediates")
     dst = tmp_path / "out" / "etfs"

@@ -1,3 +1,10 @@
+# 中文说明
+# 注册库采样器输出根目录保护机制的测试。
+#
+# 重新生成流程的第 3 步会先删除每个目标注册库，再打开对应的源注册库。
+# 生产环境中的 registry.db 大小为 43-180 MB，且被 Git 忽略。因此，
+# --output 一旦设错，就会毁掉保存权威结果的源库，而且无从恢复。
+# 这是该流程中唯一无法靠重新运行来挽回的故障。
 """Tests for the registry sampler's output-root guard.
 
 Step 3 of the regeneration path unlinks each destination registry before opening
@@ -26,6 +33,9 @@ def test_the_intended_output_root_is_accepted() -> None:
 
 
 def test_a_case_studies_tree_is_rejected() -> None:
+    # 中文说明
+    # 规则按目录名判断，而非比较路径是否相等：在工作树中，CODE_CS_DIR 指向工作树自身的目录树，
+    # 而正式注册库位于 ~/ml4t/artifacts。
     """Named-directory rule, not path equality: in a worktree CODE_CS_DIR is the
     worktree's own tree while the canonical registries live in ~/ml4t/artifacts."""
     assert rejected_output_root(CODE_CS_DIR) is not None
@@ -34,12 +44,18 @@ def test_a_case_studies_tree_is_rejected() -> None:
 
 
 def test_a_root_resolving_onto_a_source_registry_is_rejected() -> None:
+    # 中文说明
+    # cs_id 的目标路径是 <root>/<cs_id>/run_log/registry.db，因此，如果根目录位于案例研究目录树的上一级，
+    # 即使换个名称，目标路径仍会与源路径重合。
     """The destination for cs_id is <root>/<cs_id>/run_log/registry.db, so a root one
     level above a case-study tree collides with the source even under another name."""
     assert rejected_output_root(CODE_CS_DIR.parent / "case_studies") is not None
 
 
 def test_a_symlinked_destination_is_rejected(tmp_path: Path) -> None:
+    # 中文说明
+    # 设置工作树时，会将每个案例研究的 run_log 通过符号链接指向对应的正式目录，
+    # 因此，目标目录看似独立、实际却指向同一位置，是常见情况，并不罕见。
     """The worktree setup symlinks each case study's run_log to the canonical one, so
     a destination that only looks separate is the normal case, not an exotic one."""
     root = tmp_path / "intermediates"
@@ -58,21 +74,25 @@ def test_a_symlinked_case_study_directory_is_rejected(tmp_path: Path) -> None:
 
 
 def test_every_case_study_is_covered_by_the_check(tmp_path: Path) -> None:
+    # 中文说明
+    # 保护机制会遍历 CASE_STUDY_IDS；如果列表为空，检查就形同虚设。
     """The guard iterates CASE_STUDY_IDS; an empty list would make it vacuous."""
     assert len(CASE_STUDY_IDS) == 9
     assert rejected_output_root(tmp_path) is None
 
 
-# --- The tables a sampled registry gets rows for ------------------------------
+# --- 采样注册库中会复制数据行的表 ------------------------------
 #
-# Step 1 copies every table's CREATE statement, so a table nothing copies rows for
-# still exists in the fixture - empty. `causal_runs` and `backtest_paired_metrics`
-# were in exactly that state across all nine shipped registries: a notebook reading
-# either found no rows and could not distinguish "not computed" from "not sampled",
-# and the fixture had quietly replaced a populated table with an empty one.
+# 第 1 步会复制每张表的 CREATE 语句，因此，即使没有复制某张表的任何数据行，
+# 这张表仍会作为空表出现在测试夹具中。随附的九个注册库里，`causal_runs` 和 `backtest_paired_metrics`
+# 都是如此：笔记本读取其中任何一张表都找不到数据行，
+# 也无法区分“未计算”和“未采样”，
+# 因为夹具已经悄然用空表替换了原本有数据的表。
 
 
 def _source_registry(path: Path) -> sqlite3.Connection:
+    # 中文说明
+    # 包含两次回测、一次配对比较和一次因果分析运行的注册库。
     """A registry with two backtests, one paired comparison and one causal run."""
     connection = sqlite3.connect(path)
     connection.executescript(
@@ -122,6 +142,8 @@ def _sampled(tmp_path: Path) -> sqlite3.Connection:
 
 
 def test_causal_runs_reaches_the_sampled_registry(tmp_path: Path) -> None:
+    # 中文说明
+    # 该表以 causal_hash 为键，没有任何筛选条件，因此必须复制全部数据行。
     """Keyed by causal_hash and filtered by nothing, so full is the only answer."""
     dst = _sampled(tmp_path)
     assert dst.execute("SELECT causal_hash FROM causal_runs").fetchall() == [("c1",)]
@@ -136,6 +158,9 @@ def test_a_paired_comparison_reaches_it_when_both_sides_do(tmp_path: Path) -> No
 
 
 def test_a_pair_whose_benchmark_was_not_sampled_is_dropped(tmp_path: Path) -> None:
+    # 中文说明
+    # benchmark_hash 没有外键约束，因此没有其他机制会剔除这条记录，
+    # 而以夹具中不存在的回测为基准的比较也无法解读。
     """benchmark_hash carries no foreign key, so nothing else would drop it, and a
     comparison against a backtest the fixture does not have is not readable."""
     dst = _sampled(tmp_path)
@@ -146,6 +171,8 @@ def test_a_pair_whose_benchmark_was_not_sampled_is_dropped(tmp_path: Path) -> No
 
 
 def test_a_registry_without_these_tables_still_samples(tmp_path: Path) -> None:
+    # 中文说明
+    # 占位注册库或较旧的正式注册库可能两张表都没有，这不算错误。
     """A stub or an older canonical registry has neither, and that is not an error."""
     src_path, dst_path = tmp_path / "src.db", tmp_path / "dst.db"
     src = sqlite3.connect(src_path)
@@ -176,6 +203,12 @@ PARAMETERS_CELL = '# %% tags=["parameters"]'
 
 
 def _parameters_cell(notebook_py: Path) -> str | None:
+    # 中文说明
+    # 如果百分号格式的笔记本声明了参数单元格，则返回该单元格的源码。
+    #
+    # Papermill 只替换该单元格中的赋值，因此，在笔记本后面定义的 ``*_CONFIG``
+    # 不是参数，不能当作参数读取。
+    # 该单元格从带标签的标记开始，到下一处位于行首的 ``# %%`` 为止。
     """The source of a percent-format notebook's parameters cell, if it declares one.
 
     Papermill replaces assignments in that cell and nowhere else, so a ``*_CONFIG``
@@ -195,6 +228,11 @@ def _parameters_cell(notebook_py: Path) -> str | None:
 
 
 def _pinned_parameters_of(notebook_py: Path) -> tuple[str | None, dict[str, str]]:
+    # 中文说明
+    # 笔记本的 CASE_STUDY_ID，以及其参数单元格中获赋值的 ``*_CONFIG`` 名称。
+    #
+    # 两者的值都从该单元格的赋值语句中按字符串常量读取，
+    # 这正是 papermill 在运行时替换的内容。
     """A notebook's CASE_STUDY_ID and the ``*_CONFIG`` names its parameters cell assigns.
 
     Both are read as string constants assigned in that cell, which is what papermill
@@ -222,6 +260,23 @@ def _pinned_parameters_of(notebook_py: Path) -> tuple[str | None, dict[str, str]
 
 
 def test_every_config_a_pinned_notebook_runs_with_is_declared_for_sampling() -> None:
+    # 中文说明
+    # 采样器遗漏某项配置时，故障只会在 CI 中出现，而且要到运行中途才会暴露。
+    #
+    # PINNED_PREDICTION_CONFIGS 决定将哪些配置的预测 Parquet 文件放入
+    # 夹具。没有机制将这份声明与笔记本实际请求的配置关联起来：_resolve_pinned_hashes
+    # 对照生产环境检查声明，而生产环境中所有配置都存在。因此，即使某个名称被声明遗漏，
+    # 仍能查到对应的注册库记录，但记录没有对应的产物，笔记本便会在运行中途
+    # 抛出异常。这种情况已经发生过一次，出问题的是
+    # 26_mlops_governance/02_online_drift_detection。
+    #
+    # 测试会检查配置名称的两个来源：笔记本自身参数单元格中的 ``*_CONFIG`` 默认值，
+    # 以及 `tests/overrides.yaml` 指定的替换值。即使某个默认值当前已被覆盖，
+    # 也要检查，因为声明本应包含该默认配置。这样，一旦重新生成的夹具包含
+    # 所有固定配置，就可以删除覆盖项。测试通过
+    # ``invocations_for`` 枚举各次运行，而不直接读取 ``parameters``，因此，即使某个条目改用
+    # ``invocations`` 结构，仍会接受验证，不会被悄然跳过。被跳过的条目
+    # 看起来与通过验证的条目完全一样。
     """A configuration the sampler does not carry fails only in CI, halfway through a run.
 
     PINNED_PREDICTION_CONFIGS is what puts a configuration's predictions parquet in the

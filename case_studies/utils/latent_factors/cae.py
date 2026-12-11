@@ -1,3 +1,5 @@
+# 中文说明
+# 在按日期组织的横截面数据上构建条件自编码器。
 """Conditional autoencoder on dated cross-sections."""
 
 from __future__ import annotations
@@ -10,9 +12,7 @@ import numpy as np
 from case_studies.utils.latent_factors.common import TaskType
 from case_studies.utils.latent_factors.library_bridge import run_cae_fold_with_library
 
-# Bumped when a change to this module would change a fitted CAE result. It enters
-# every cae training identity through `adapter._source_identity`, which declares behaviour
-# rather than hashing these bytes - see that function for why.
+# 若修改本模块会改变拟合出的 CAE 结果，就递增此版本号。`adapter._source_identity` 将它纳入每次 cae 训练的标识。该函数显式声明行为版本，其说明解释了为何不直接对源文件的字节计算哈希。
 
 
 def run_cae_fold(
@@ -37,6 +37,8 @@ def run_cae_fold(
     log_fn=print,
     artifact_dir: Path | None = None,
 ) -> tuple[dict[int, np.ndarray], dict[str, Any]]:
+    # 中文说明
+    # 训练 CAE，并输出指定检查点网格上各个检查点的预测。
     """Train the CAE and emit forecasts from the requested checkpoint grid."""
     del log_fn
     return run_cae_fold_with_library(

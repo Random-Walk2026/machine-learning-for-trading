@@ -170,6 +170,11 @@ def test_non_finite_fold_is_rejected_before_registry_or_artifact_write(
 
 
 def _seed_prediction_store(case_dir: Path, rows: list[tuple[str, int | None]]) -> None:
+    # 中文说明
+    # 写入最小的 training_runs/prediction_sets 配对记录，每个 (hash, identity) 组合在两张表中各占一行。
+    #
+    # ``identity`` 为 None 时写入 NULL，这与该字段引入前
+    # 创建的记录在此字段上的取值一致。
     """Write a minimal training_runs/prediction_sets pair, one row per (hash, identity).
 
     ``identity`` of None writes NULL, which is what a row created before the field
@@ -229,6 +234,14 @@ def _seed_prediction_store(case_dir: Path, rows: list[tuple[str, int | None]]) -
 def test_the_identity_filter_applies_only_when_the_store_spans_generations(
     tmp_path: Path, rows: list[tuple[str, int | None]], expected: int, why: str
 ) -> None:
+    # 中文说明
+    # 如果存储中只有一代记录，查询就无从跨代筛选。
+    #
+    # 这项筛选是为了防止回测把按不同标识规则拟合的模型放在一起比较。
+    # 如果无条件应用筛选，凡是所有记录都早于该字段的注册库，查询结果都会为空。
+    # 所有预填数据的测试夹具和每位读者已有的运行日志都属于这种情况：三个
+    # 案例研究的 CI 作业原先都能通过，后来却在建模阶段之后的回测中报出
+    # “未找到预测结果”，任何读者得到的也都会是这个结果。
     """A store holding one generation is not something a query can select across.
 
     The filter exists to stop a backtest comparing models fitted under different identity

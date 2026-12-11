@@ -1,3 +1,10 @@
+# 中文说明
+# 九个 ``01_feasibility_analysis`` 笔记本共用的诊断函数。
+#
+# 这里的每个辅助函数都回答本阶段对每个案例研究提出的一个问题，
+# 所用方法也适用于面板数据。数据加载、绘图和结果解读仍由笔记本负责。
+# 有些统计量要正确计算，所需代码就会超出单个单元格的合理长度，
+# 这些计算放在这里。
 """Diagnostics shared by the nine ``01_feasibility_analysis`` notebooks.
 
 Each helper here answers a question the stage asks of every case study, in a form
@@ -15,6 +22,34 @@ __all__ = ["cross_sectional_persistence", "exceedance_curve", "fold_timeline", "
 
 
 def fold_timeline(ax, splits: list[dict], *, holdout: tuple[str, str]) -> None:
+    # 中文说明
+    # 根据调用方已有的边界，在 ``ax`` 上绘制前向滚动验证的各折。
+    #
+    # :func:`ml4t.diagnostic.visualization.cv_plots.plot_cv_folds` 接受一个划分器，
+    # 并用它重新划分传入的时间轴，因此图中展示的是第二次计算的结果，
+    # 可能与笔记本报告的划分不一致。在一条截断至最后一个验证日期的时间轴上，
+    # 两者就差了十一天。本函数直接绘制已有的边界，
+    # 因此图中各折与实际划分始终一致。
+    #
+    # 参数
+    # ----------
+    # splits
+    #     由 ``utils.cv_splits.generate_cv_splits`` 返回，每折包含 ``fold``、
+    #     ``train_start``、``train_end``、``val_start``、``val_end``。
+    #     按划分器返回的顺序传入即可。绘图时，最早的一折排在首行，
+    #     使各行按时间顺序向前推进。``train_end`` 与
+    #     ``val_start`` 之间是清除间隔，图中也按此标出。
+    #
+    #     每行使用划分器给出的 ``fold`` 作为标签。划分器按时间先后为各折编号，
+    #     因此各行的编号随时间递增。后续每个阶段都在表中显示同一编号，
+    #     并以它为键。如果按行的位置重新编号，图中的“第 0 折”
+    #     就会与案例研究其余部分报告的“第 0 折”对应不同的划分。
+    #
+    #     调用方在文字说明中应根据自己拿到的划分确定编号方向，不宜照搬此处的表述。
+    #     在 `ml4t-diagnostic` 0.1.4 之前，这句话把方向写反了，
+    #     所有沿用这段文档字符串措辞的笔记本也都把方向写反了。
+    # holdout
+    #     留出集的起止日期，其范围以各折后方的底色标出。
     """Draw walk-forward folds on ``ax`` from the boundaries a caller already has.
 
     :func:`ml4t.diagnostic.visualization.cv_plots.plot_cv_folds` takes a splitter and
@@ -91,6 +126,66 @@ def panel_acf(
     min_obs: int = 30,
     period_col: str | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 分别计算面板序列中各实体的自相关，再跨实体汇总。
+    #
+    # 如果把堆叠起来的面板当作单一序列计算自相关函数（ACF），
+    # 每当一个实体的最后一条观测与下一个实体的首条观测相接时，
+    # 计算就会混入横截面上的依赖关系。本函数分别计算每个实体的 ACF，
+    # 返回各滞后阶数上的跨实体均值，以及各实体曲线在该阶数上的第 10 和第 90 百分位数，
+    # 并提供两个参考量，供解读曲线时使用。
+    #
+    # 对单个实体采用的估计方法与
+    # :func:`ml4t.diagnostic.evaluation.autocorrelation.compute_acf` 相同，
+    # ``tests/test_feasibility_helpers.py`` 检验两者在无缺口序列上的结果是否一致。
+    # 这里直接计算，是因为库中的估计器无法妥善处理缺口：
+    # ``missing="drop"`` 会把缺口合拢，
+    # ``missing="conservative"`` 虽保留缺口，却会按缺口造成的观测对损失比例
+    # 缩减每个系数。在一个缺失 20% 时期的面板上，后一种处理方式
+    # 把本为 0.60 的一阶自相关估成了 0.48。
+    #
+    # 参数
+    # ----------
+    # frame
+    #     长格式面板，每个实体每期一行，数据频率已与要考察的
+    #     自相关频率一致。
+    # entity_col, value_col
+    #     实体标识符，以及要与自身历史值计算相关性的序列。
+    # max_lags
+    #     返回的最高滞后阶数。观测数少于 ``max_lags + 1`` 的
+    #     实体会被跳过。
+    # min_obs
+    #     一个实体要参与曲线计算所需的最少观测数。
+    # period_col
+    #     整数时期索引，按给定频率每期递增一步，在单个实体内唯一。
+    #     只要实体可能缺少某一期，就应提供此索引。这样，每个实体的序列
+    #     都会排在各自连续的时期网格上，计算自相关时保留原有缺口，
+    #     因此曲线在滞后 *k* 阶处配对的是相隔 *k* 期的观测。
+    #     缺少此索引时，各行被视为连续时期，跨过缺失时期的观测对
+    #     就会被计入过短的滞后阶数。在 ``us_equities_panel`` 的开发窗口内，
+    #     每一万对观测中有一对因此被归错阶数。在日内面板上，
+    #     或当所考察的量仅在部分时期有定义时，这一比例要高得多。
+    #
+    # 返回值
+    # -------
+    # pl.DataFrame
+    #     包含以下列：``lag``、``acf``、``acf_p10``、``acf_p90``、``band``、``pooled_se``、
+    #     ``n_entities``、``obs_per_entity``、``n_dropped``。
+    #
+    #     ``band`` 为 ``1.96 / sqrt(T)``，其中 ``T`` 为各实体序列的平均长度。
+    #     它是 *单个* 实体自相关曲线的白噪声参考界限，适用于日频面板，
+    #     在日内面板上却没有参考价值：为了避免跨交易时段合并观测，
+    #     每个实体只包含几十个观测值，画出的参考带比估计值的幅度还宽。
+    #     ``pooled_se`` 是图中所绘统计量本身（即跨实体均值）的标准误，
+    #     在日内面板上仍然适用。
+    #     ``obs_per_entity`` 是计算参考带所用的实体序列平均长度。
+    #
+    #     ``n_entities`` **按滞后阶数分别统计**。观测稀疏的实体在滞后
+    #     1 阶时可能有观测对，在滞后 12 阶时却没有。只要在某一阶有观测对，
+    #     该实体就参与该阶的计算，不会从整条曲线中剔除。如果计数随阶数变化，
+    #     就表明各阶均值所依据的实体集合不同，这一列能反映这种变化。
+    #     ``n_dropped`` 统计在所有滞后阶数上都未参与计算的实体数。
+    #     常数序列就属于这种情况，因为其自相关没有定义。
     """Within-entity autocorrelation of a panel series, pooled across entities.
 
     A single-series ACF over a stacked panel measures dependence across the
@@ -160,9 +255,9 @@ def panel_acf(
         if observed < max(min_obs, max_lags + 1):
             continue
         curve = _lag_exact_acf(series, max_lags)
-        # A zero-variance entity has nothing to report at any lag. Pooling it with a
-        # plain mean would propagate its NaN to every lag and draw the figure empty
-        # with nothing raised; one firm in 10,587 did exactly that.
+        # 方差为零的实体在任何滞后阶数上都没有可报告的自相关值。若用简单平均汇总，
+        # 该实体的 NaN 就会传播到每一阶，使整张图一片空白，却不引发任何异常。
+        # 在 10,587 家公司中，就有一家公司造成了这种情况。
         if not np.any(np.isfinite(curve[1:])):
             dropped += 1
             continue
@@ -202,6 +297,18 @@ def panel_acf(
 
 
 def _lag_exact_acf(series: np.ndarray, max_lags: int) -> np.ndarray:
+    # 中文说明
+    # 计算单个序列的自相关，按观测所在的时期位置配对，而非按行配对。
+    #
+    # ``series`` 每期对应一个元素，实体在该期没有观测值时用 NaN 表示。
+    # 在每个滞后阶数上，只对实际存在的观测对求和，再除以这些观测对的数量，
+    # 因此缺口只会使涉及缺失值的观测对无法参与计算，其余观测对不受影响。
+    # 用 ``(T - lag) / T`` 作衰减因子，再除以整个序列的方差，
+    # 也是 ``statsmodels`` 的做法，因此对于无缺口的序列，本函数与
+    # :func:`ml4t.diagnostic.evaluation.autocorrelation.compute_acf`
+    # 给出的结果一致。
+    #
+    # 常数序列的自相关没有定义，返回值全部为 NaN。
     """Autocorrelation of one series, pairing observations by position, not by row.
 
     ``series`` is laid out one element per period, NaN where the entity has none.
@@ -243,6 +350,11 @@ def _entity_series(
     value_col: str,
     period_col: str | None,
 ) -> np.ndarray:
+    # 中文说明
+    # 返回单个实体的观测值，有时期索引时按该实体自身的连续时期网格排列。
+    #
+    # 未提供 ``period_col`` 时，各行被视为连续时期，空值会被删除，
+    # 从而合拢缺口。提供该索引时，缺失时期的空位会保留。
     """One entity's values, on its own dense period grid when it has one.
 
     Without ``period_col`` the rows are taken as consecutive and nulls are dropped,
@@ -258,8 +370,8 @@ def _entity_series(
 
     grid = np.full(int(periods[-1] - periods[0]) + 1, np.nan)
     grid[periods - periods[0]] = values
-    # Trim to the observed span: a leading or trailing hole carries no pair, and
-    # leaving it in would lengthen T and taper every coefficient for nothing.
+    # 将序列裁至首末观测值之间：首尾缺口不参与任何配对，
+    # 保留它们只会拉长 T，使每个系数都受到不必要的衰减。
     observed = np.flatnonzero(~np.isnan(grid))
     if observed.size == 0:
         return np.empty(0)
@@ -275,6 +387,36 @@ def cross_sectional_persistence(
     max_lags: int,
     min_entities: int = 20,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 衡量经过给定期数后，各实体之间的相对排序保留了多少。
+    #
+    # 本函数与 :func:`panel_acf` 配套，适用于在实体间轮动、
+    # 而非按单个实体的序列交易的策略。``panel_acf`` 考察实体能否维持自身的水平，
+    # 为此需要连续的序列，因此一个实体若停止报价一周，就完全无法参与计算。
+    # 当成分实体发生更替时，统计量便只涵盖那些与进出成分名单的实体
+    # 最不相似的实体。本函数在每一期内按 ``value_col`` 排名，
+    # 再对两期都出现的实体，计算本期排名与 ``lag`` 期后排名的相关性。
+    # 这正是策略为调仓付出成本时所关心的量，
+    # 没有任何实体会被完全排除在计算之外。
+    #
+    # 参数
+    # ----------
+    # frame
+    #     长格式面板，每个实体每期一行，数据频率与重新排名的频率一致。
+    #     对于定期重新排名的策略，各期对应其决策日期。
+    # time_col, entity_col, value_col
+    #     时期、实体标识符，以及用作排序依据的量。
+    # max_lags
+    #     返回的最高滞后阶数，以 ``time_col`` 的时期为单位。
+    # min_entities
+    #     两个时期要参与计算，至少需要共有的实体数。
+    #
+    # 返回值
+    # -------
+    # pl.DataFrame
+    #     包含以下列：``lag``、``rho``、``rho_p10``、``rho_p90``、``band``、``n_pairs``。
+    #     ``band`` 是相关性参考界限：当共有实体数等于其中位数时，
+    #     两个互不相关的排序所得的相关系数每二十次会有一次超出这一界限。
     """How much of an ordering across entities survives a given number of periods.
 
     The companion to :func:`panel_acf`, for a strategy that trades a rotation rather
@@ -332,8 +474,8 @@ def cross_sectional_persistence(
             order = sorted(shared)
             left = np.array([first[e] for e in order])
             right = np.array([second[e] for e in order])
-            # Re-rank inside the overlap: a rank taken over the whole period is not a
-            # rank over the entities the two periods share.
+            # 在共有实体中重新排名：一个实体在某期全部实体中的名次，
+            # 与它在两期共有实体中的名次并不等同。
             left = np.argsort(np.argsort(left))
             right = np.argsort(np.argsort(right))
             correlations.append(float(np.corrcoef(left, right)[0, 1]))
@@ -360,6 +502,17 @@ def cross_sectional_persistence(
 
 
 def exceedance_curve(values: np.ndarray, n_points: int = 400) -> tuple[np.ndarray, np.ndarray]:
+    # 中文说明
+    # 返回各幅度值，以及 ``values`` 中超过每个幅度值的比例。
+    #
+    # 这是 ``|return|`` 的生存函数，抽取其中的 ``n_points`` 个分位点，
+    # 使数百万行的面板也能绘成一条曲线，而不会密集成一片栅格。
+    # 对照成本线，即可读出变动幅度足以覆盖往返交易成本的比例。
+    #
+    # 返回值
+    # -------
+    # 由 ndarray 组成的元组
+    #     按升序排列的幅度值，以及样本中大于或等于各幅度值的比例。
     """Magnitudes and the fraction of ``values`` that exceeds each of them.
 
     The survival function of ``|return|``, thinned to ``n_points`` quantiles so a

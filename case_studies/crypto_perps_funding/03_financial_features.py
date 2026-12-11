@@ -973,7 +973,7 @@ print(f"{len(set(clusters.values()))} redundancy clusters at the cut drawn in F5
 
 # %%
 LEADING_BUDGET = max(w for family in W.values() for w in family.values())
-# 显示文字：期初允许缺失 `{LEADING_BUDGET}` 个周期 = 空值规则等待填满的最长回溯窗口；未达到这一要求时，若符合条件的永续合约少于 `{MIN_CROSS_SECTION}` 份，所有合约都会丢弃该期
+# 显示文字：期初允许缺失 `{LEADING_BUDGET}` 个周期，等于空值规则要求填满的最长回溯窗口。某期符合条件的永续合约少于 `{MIN_CROSS_SECTION}` 份时，所有合约都剔除该期。
 print(
     f"leading budget {LEADING_BUDGET} periods = the longest trailing window the null policy "
     f"waits for; below that, fewer than {MIN_CROSS_SECTION} perpetuals are eligible and the "

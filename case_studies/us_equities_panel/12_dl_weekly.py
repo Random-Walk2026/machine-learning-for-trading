@@ -449,8 +449,7 @@ _preset = _declared[NBEATS_CONFIG_NAME]
 darts_configs = [
     {
         **_preset,
-        # 本笔记本的参数控制运行层面的设置。决定模型本身的所有要素，包括架构、目标模式、预测长度、采样节奏和模块形状，均来自
-        # from the preset untouched.
+        # 这里设置的是本笔记本参数控制的运行级参数值。决定模型本身的各项设置，包括架构、目标模式、预测长度、采样频率和模块形状，均原样沿用预设配置。
         "n_epochs": N_EPOCHS,
         "batch_size": BATCH_SIZE,
         "checkpoint_interval": 5,

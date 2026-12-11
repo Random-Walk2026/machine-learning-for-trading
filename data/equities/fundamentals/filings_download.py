@@ -1,4 +1,45 @@
 #!/usr/bin/env python3
+# 中文说明
+# 从 EDGAR 下载 SEC 申报文件（10-Q、10-K、8-K）并提取文本。
+#
+# 此下载器统一处理 ML4T 使用的所有 SEC 申报类型。三种表格的数据
+# 均按**同一套标准字段结构**写入。读者可通过
+# ``load_sec_filings(form_type=...)`` 选择所需的表格类型。各类表格提取的文本如下：
+#
+#   - 10-Q：管理层讨论与分析（MD&A）章节（第 I 部分第 2 项）— 结构化的季度叙述
+#   - 10-K：与供应商相关的节选或文档中部的文本 — 提供年度背景
+#   - 8-K：  简短节选（前 8000 个字符）— 记录单项公司事件
+#
+# 使用 edgartools 访问 EDGAR。SEC/EDGAR 数据属于公有领域。
+#
+# 用法：
+#     # 下载标普 500 成分股的 10-Q MD&A（完整生产运行耗时 ~4-5 小时）
+#     python filings_download.py --form 10-Q --universe sp500 --years 2017-2021
+#
+#     # 下载标普 100 成分股的 10-K + 8-K
+#     python filings_download.py --form 10-K --universe sp100 --years 2020-2025
+#     python filings_download.py --form 8-K --universe sp100 --years 2020-2025
+#
+#     # 快速测试
+#     python filings_download.py --form 10-K --universe sp100 --sample 5
+#     python filings_download.py --form 10-Q --universe sp500 --sample 20
+#
+# 输出（在 $ML4T_DATA_PATH/equities/fundamentals/ 下先按表格类型分目录）：
+#     {form}/{universe}/reference/all_{form}_filings.parquet
+#
+# 标准字段结构（10-K、10-Q、8-K 完全相同）：
+#     symbol        str    — 股票代码（标识实体的标准列）
+#     cik           str    — SEC CIK，左侧补零至 10 位
+#     form          str    — 表格的确切名称（"10-K", "10-Q", "8-K", "8-K/A", ...）
+#     filing_date   Date   — 申报日期（反映当时实际可获取信息的时点）
+#     period_end    Date?  — 财务报告期末日期（8-K 可为空）
+#     accession_no  str    — SEC 申报编号（XXXXXXXXXX-XX-XXXXXX）
+#     company_name  str
+#     year          int    — 取自 filing_date.year（为方便使用而保留）
+#     text          str    — 提取的正文
+#     text_length   int
+#
+# 加载函数：``data.load_sec_filings(form_type, universe, ...)``。
 """
 Download SEC filings (10-Q, 10-K, 8-K) from EDGAR and extract text.
 
@@ -50,11 +91,11 @@ import sys
 import time
 from pathlib import Path
 
-# Importing utils loads .env into os.environ, which is where EDGAR_IDENTITY lives.
+# 导入 utils 时会将 .env 中的变量加载到 os.environ 中，EDGAR_IDENTITY 就存放在这里。
 from utils.downloading import atomic_write_parquet, print_section, resolve_data_dir
 
 # ---------------------------------------------------------------------------
-# Symbol universes
+# 股票池
 # ---------------------------------------------------------------------------
 
 SP100_TICKERS = sorted(
@@ -165,6 +206,8 @@ SP100_TICKERS = sorted(
 
 
 def get_universe_symbols(universe: str, data_path: Path) -> list[str]:
+    # 中文说明
+    # 根据股票池标识符获取股票代码列表。
     """Resolve symbol list for a universe identifier."""
     if universe == "sp100":
         return SP100_TICKERS
@@ -176,8 +219,10 @@ def get_universe_symbols(universe: str, data_path: Path) -> list[str]:
         if bars_path.exists():
             df = pl.read_parquet(bars_path, columns=["symbol"])
             symbols = sorted(df["symbol"].unique().to_list())
+            # 显示文字：已从 AlgoSeek 日线数据中加载 `{len(symbols)}` 个股票代码
             print(f"Loaded {len(symbols)} symbols from AlgoSeek daily bars")
             return symbols
+        # 显示文字：警告：未找到 AlgoSeek 数据，改用标普 100 成分股
         print("WARNING: AlgoSeek data not found, using S&P 100 as fallback")
         return SP100_TICKERS
 
@@ -185,7 +230,7 @@ def get_universe_symbols(universe: str, data_path: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Text extraction (form-specific)
+# 文本提取（按表格类型）
 # ---------------------------------------------------------------------------
 
 MDA_START_PATTERNS = [
@@ -196,6 +241,8 @@ MDA_END_PATTERNS = [r"^\s*ITEM\s*3\b", r"^\s*Item\s*3\b"]
 
 
 def clean_text(text: str) -> str:
+    # 中文说明
+    # 清洗提取的文本，同时保留分段。
     """Clean extracted text while preserving paragraph breaks."""
     if not text:
         return ""
@@ -212,6 +259,8 @@ def clean_text(text: str) -> str:
 
 
 def extract_10q_mda(text: str) -> str | None:
+    # 中文说明
+    # 从 10-Q 申报文本中提取 MD&A 章节。
     """Extract MD&A section from 10-Q filing text."""
     if not text or len(text) < 500:
         return None
@@ -235,6 +284,8 @@ def extract_10q_mda(text: str) -> str | None:
 
 
 def extract_10k_excerpt(text: str) -> str:
+    # 中文说明
+    # 从 10-K 中提取与供应商相关的段落，找不到时则截取文档中部的文本。
     """Extract supplier-related section from 10-K, or mid-document fallback."""
     supplier_idx = text.lower().find("supplier")
     if supplier_idx > 0:
@@ -246,11 +297,15 @@ def extract_10k_excerpt(text: str) -> str:
 
 
 def extract_8k_excerpt(text: str) -> str:
+    # 中文说明
+    # 取 8-K 申报文本的前 8000 个字符。
     """First 8000 chars of 8-K filing text."""
     return text[:8000] if len(text) > 8000 else text
 
 
 def get_filing_text(filing) -> str:
+    # 中文说明
+    # 获取申报文本，必要时从 HTML 中提取。
     """Get filing text, with HTML fallback."""
     try:
         text = filing.text()
@@ -273,7 +328,7 @@ def get_filing_text(filing) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Download logic
+# 下载逻辑
 # ---------------------------------------------------------------------------
 
 
@@ -285,6 +340,8 @@ def download_filings(
     max_filings: int = 0,
     verbose: bool = False,
 ) -> list[dict]:
+    # 中文说明
+    # 下载单个股票代码对应的申报文件。返回一个列表，每条记录用一个字典表示。
     """Download filings for one symbol. Returns list of record dicts."""
     from edgar import Company
 
@@ -293,6 +350,7 @@ def download_filings(
         company = Company(symbol)
     except Exception as e:
         if verbose:
+            # 显示文字：`{symbol}`：公司查询失败 - `{e}`
             print(f"  {symbol}: Company lookup failed - {e}")
         return records
 
@@ -311,7 +369,7 @@ def download_filings(
         if max_filings > 0 and count >= max_filings:
             break
 
-        # Check per-filing cache
+        # 检查该份申报文件的缓存
         if cache_dir:
             cache_path = (
                 cache_dir / symbol / f"{year}_{filing.accession_no.replace('-', '')[:12]}.parquet"
@@ -329,9 +387,9 @@ def download_filings(
             if not text:
                 continue
 
-            # Form-specific extraction — all three forms produce the SAME schema:
-            #   symbol, cik, form, filing_date, period_end, accession_no,
-            #   company_name, year, text, text_length
+            # 按表格类型提取文本 — 三种表格生成的记录具有完全相同的字段结构：
+            # symbol, cik, form, filing_date, period_end, accession_no,
+            # company_name, year, text, text_length
             if form_type == "10-Q":
                 extracted = extract_10q_mda(text)
                 if not extracted:
@@ -360,7 +418,7 @@ def download_filings(
             records.append(record)
             count += 1
 
-            # Cache individual filing
+            # 单独缓存这份申报文件
             if cache_dir:
                 import polars as pl
 
@@ -376,6 +434,7 @@ def download_filings(
 
         except Exception as e:
             if verbose:
+                # 显示文字：`{symbol}` (`{filing.filing_date}`)：提取失败 - `{e}`
                 print(f"  {symbol} ({filing.filing_date}): extraction failed - {e}")
             time.sleep(0.15)
 
@@ -383,7 +442,7 @@ def download_filings(
 
 
 # ---------------------------------------------------------------------------
-# Progress / checkpoint
+# 进度 / 检查点
 # ---------------------------------------------------------------------------
 
 
@@ -400,7 +459,7 @@ def save_progress(path: Path, progress: dict):
 
 
 # ---------------------------------------------------------------------------
-# CLI
+# 命令行接口
 # ---------------------------------------------------------------------------
 
 
@@ -435,14 +494,14 @@ def main():
     parser.add_argument("--no-cache", action="store_true", help="Disable per-filing cache")
     args = parser.parse_args()
 
-    # Parse year range
+    # 解析年份范围
     if "-" in args.years:
         start_year, end_year = map(int, args.years.split("-"))
     else:
         start_year = end_year = int(args.years)
     years = list(range(start_year, end_year + 1))
 
-    # Resolve paths (form-first layout: equities/fundamentals/{form}/{universe}/…)
+    # 解析路径（先按表格类型分目录：equities/fundamentals/{form}/{universe}/…）
     data_path = resolve_data_dir(args.data_path)
     sec_dir = data_path / "equities" / "fundamentals"
     sec_dir.mkdir(parents=True, exist_ok=True)
@@ -450,7 +509,7 @@ def main():
     form_slug = args.form.lower().replace("-", "")
     form_dir = sec_dir / form_slug / args.universe
     form_dir.mkdir(parents=True, exist_ok=True)
-    # Unified output path — same canonical schema across all three forms.
+    # 统一输出路径 — 三种表格均使用同一套标准字段结构。
     reference_dir = form_dir / "reference"
     reference_dir.mkdir(parents=True, exist_ok=True)
     output_file = reference_dir / f"all_{form_slug}_filings.parquet"
@@ -460,10 +519,10 @@ def main():
         cache_dir.mkdir(parents=True, exist_ok=True)
 
     # 0 = all filings in the year window; matches user expectation of
-    # "SP100 download" meaning every SP100 filing, not a per-symbol cap.
+    # “下载 SP100”意味着下载所有 SP100 申报文件，不对单只股票的申报文件数量设限。
     max_filings = args.max_filings
 
-    # Get symbols
+    # 获取股票代码
     symbols = get_universe_symbols(args.universe, data_path)
     if args.sample > 0:
         symbols = symbols[: args.sample]
@@ -471,6 +530,7 @@ def main():
     print_section(f"SEC {args.form} DOWNLOAD ({args.universe.upper()})")
     print()
     print(f"Symbols:    {len(symbols)}")
+    # 显示文字：年份：      `{start_year}`-`{end_year}`
     print(f"Years:      {start_year}-{end_year}")
     print(f"Output:     {output_file}")
     if cache_dir:
@@ -478,20 +538,28 @@ def main():
     print()
 
     if args.dry_run:
+        # 显示文字：[模拟运行] 未创建任何文件
         print("[DRY RUN] No files created")
         return
 
-    # Init edgartools. The SEC requires a real User-Agent on every request and
-    # attributes the traffic to whoever it names, so this is the reader's own
-    # identity rather than a hardcoded one.
+    # 初始化 edgartools。SEC 要求每个请求都携带真实的 User-Agent，
+    # 并将请求流量归到其中具名的人名下，因此这里使用读者本人的
+    # 身份信息，而非在代码中写死的身份信息。
     try:
         from edgar import set_identity
     except ImportError:
+        # 显示文字：错误：未安装 edgartools。请运行：uv sync
         print("ERROR: edgartools not installed. Run: uv sync")
         sys.exit(1)
 
     identity = os.environ.get("EDGAR_IDENTITY", "").strip()
     if not identity:
+        # 显示文字：错误：尚未设置 EDGAR_IDENTITY。SEC 要求每个 EDGAR 请求都携带真实的 User-Agent
+        # （你的姓名和电子邮箱），并会拦截使用占位邮箱地址的请求。
+        # 访问 EDGAR 免费且无需账号。请将你本人的姓名和电子邮箱
+        # 填入仓库根目录下 .env 文件的 EDGAR_IDENTITY= 一行，
+        #         EDGAR_IDENTITY=Jane Doe jane@example.org
+        # 也可以在当前 shell 中导出该变量后再重新运行。
         print(
             "ERROR: EDGAR_IDENTITY is not set. The SEC requires a real User-Agent\n"
             "(your name and email) on every EDGAR request and blocks placeholder\n"
@@ -503,23 +571,25 @@ def main():
         sys.exit(1)
     set_identity(identity)
 
-    # Resume
+    # 断点续传
     if args.resume:
         progress = load_progress(progress_file)
         completed = set(progress["completed"])
         all_records = progress["records"]
         remaining = [s for s in symbols if s not in completed]
+        # 显示文字：继续下载：已完成 `{len(completed)}` 个，剩余 `{len(remaining)}` 个
         print(f"Resuming: {len(completed)} done, {len(remaining)} remaining")
     else:
         completed = set()
         all_records = []
         remaining = symbols
 
-    # Download
+    # 下载
     t0 = time.time()
     for i, symbol in enumerate(remaining):
         elapsed = time.time() - t0
         rate = (i + 1) / max(elapsed, 1) * 3600
+        # 显示文字：[`{i + 1}`/`{len(remaining)}`] `{symbol:6s}`（`{len(all_records):,}` 份申报文件，`{rate:.0f}` 个股票代码/小时）
         print(
             f"[{i + 1}/{len(remaining)}] {symbol:6s} ({len(all_records):,} filings, {rate:.0f} sym/hr)"
         )
@@ -541,10 +611,11 @@ def main():
             save_progress(progress_file, {"completed": list(completed), "records": all_records})
 
     if not all_records:
+        # 显示文字：未提取到任何申报文件
         print("No filings extracted")
         sys.exit(1)
 
-    # Save
+    # 保存
     import polars as pl
 
     df = pl.DataFrame(all_records)
@@ -552,10 +623,11 @@ def main():
         df = df.with_columns(pl.col("filing_date").cast(pl.Utf8).str.to_date())
     if "period_end" in df.columns:
         df = df.with_columns(pl.col("period_end").cast(pl.Utf8).str.to_date(strict=False))
-    # Dedup: cache-replay + main-loop append can both write the same filing.
+    # 去重：从缓存恢复记录和在主循环中追加记录时，可能会重复写入同一份申报文件。
     pre_dedup = df.height
     df = df.unique(subset=["symbol", "accession_no"], keep="first")
     if df.height < pre_dedup:
+        # 显示文字：已按 (symbol, accession_no) 去除 `{pre_dedup - df.height}` 行重复记录
         print(f"Deduped {pre_dedup - df.height} duplicate (symbol, accession_no) rows")
     df = df.sort(["symbol", "filing_date"])
     atomic_write_parquet(df, output_file)
@@ -567,7 +639,9 @@ def main():
     print_section("COMPLETE")
     print(f"Filings: {len(df):,}")
     print(f"Symbols: {df['symbol'].n_unique()}")
+    # 显示文字：输出：  `{output_file}`（`{output_file.stat().st_size / 1024 / 1024:.1f}` MB）
     print(f"Output:  {output_file} ({output_file.stat().st_size / 1024 / 1024:.1f} MB)")
+    # 显示文字：耗时：    `{elapsed / 60:.1f}` 分钟
     print(f"Time:    {elapsed / 60:.1f} min")
 
 

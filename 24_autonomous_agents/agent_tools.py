@@ -285,7 +285,7 @@ class ToolExecution:
 
     tool_name: str
     args: dict[str, Any]
-    status: str  # 成功、出错、已阻止
+    status: str  # success（成功）、error（出错）、blocked（已阻止）
     duration_ms: float
     result_preview: str = ""
     provenance: dict[str, str] = field(default_factory=dict)

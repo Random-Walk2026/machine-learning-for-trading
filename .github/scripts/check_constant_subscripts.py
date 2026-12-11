@@ -1,4 +1,30 @@
 #!/usr/bin/env python3
+# 中文说明
+# 用一个整数常量作下标，访问由另一个常量构建的容器。
+#
+# 程序按 `STATE_COUNTS = [2, 3, 4]` 中的值填充 `fitted_models`，再用 `N_STATES = 2` 通过
+# `fitted_models[N_STATES]` 读回结果，但代码中没有任何地方检查两个常量是否相符。只要改动其中一个——
+# 笔记本本就鼓励读者这样做，有些甚至让读者直接在 papermill 的 `parameters` 单元格里修改——
+# 笔记本下次运行时就会抛出 `KeyError`。ruff、格式化工具、
+# `py_compile`、文本检查工具和 AST 审计都会通过，`tests/overrides.yaml`
+# 也不会改变这两个常量的值，因此在有人运行笔记本之前，CI 会一直显示通过。
+#
+# 只有加上限定条件，才能判定这类问题。限定条件本身就是规则：把一个**模块级
+# 整数**常量直接用作**单独的位置下标**，访问本模块
+# 根据常量构建的容器。两个条件都必不可少。去掉整数
+# 这一条件，就会把读者从不修改的字典中的字符串键也纳入检查。那是另一类故障，
+# 修复方法也不同。去掉“由本模块构建的容器”这一条件，扫描的命中数会从 6
+# 增至 18。多出的十二处都是用 `idx = 0` 通过 `array[idx]` 访问数据框，
+# 而数据框的长度由数据决定，根本没有另一个常量可以与之冲突。
+#
+# 要消除某处的告警，需要一条由解释器执行的防护语句：`assert N in CONTAINER` 或
+# `if N not in CONTAINER: raise`。从一个常量推导出另一个常量并不能消除告警，
+# 在 papermill 笔记本中这样修复也是错的。参数注入发生在带标记的单元格执行*之后*，所以
+# 即使覆盖了 `SIZES`，在该单元格内计算的 `HEADLINE = SIZES[1]` 仍会保留默认值。
+# 原本会明确抛出的 `KeyError` 就这样变成了一个悄然出现在报告中的主要结果，
+# 而它所依据的配置从未运行过。
+#
+# 仅使用标准库，不执行被检查代码中的导入语句。`--selftest` 验证每条规则在该触发时触发，在不该触发时不触发。
 """An int constant subscripting a container built from a second constant.
 
 `STATE_COUNTS = [2, 3, 4]` fills `fitted_models`, `N_STATES = 2` reads it back as
@@ -34,20 +60,22 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# A jupytext percent notebook is ordinary Python: the cell markers are comments, so the
-# whole file parses and cell boundaries are irrelevant to this rule. Module level here
-# means the module body, which is where every notebook constant lives.
+# jupytext 的百分号格式笔记本就是普通的 Python 代码：单元格标记是注释，因此
+# 整个文件可以作为一个整体解析，单元格边界与这条规则无关。这里的“模块级”
+# 指模块主体，笔记本中的所有常量都定义在这里。
 
 
 @dataclass
 class Container:
+    # 中文说明
+    # 一个模块级名称，其容器允许使用哪些下标由本模块确定。
     """A module-level name whose admissible subscripts this module fixes."""
 
     name: str
     line: int
     keys: frozenset[int]
     kind: str  # "mapping" | "sequence"
-    built_from: str | None = None  # the second constant, when built in a loop
+    built_from: str | None = None  # 在循环中构建容器时所用的另一个常量
 
     def admits(self, key: int) -> bool:
         if self.kind == "sequence":
@@ -81,15 +109,17 @@ class Finding:
 
 @dataclass
 class Module:
-    int_consts: dict[str, tuple[int, int]] = field(default_factory=dict)  # name -> (value, line)
+    int_consts: dict[str, tuple[int, int]] = field(default_factory=dict)  # 名称 -> (值, 行号)
     int_seqs: dict[str, tuple[list[int], int]] = field(default_factory=dict)
     row_lists: dict[str, dict[str, tuple[list[int], str]]] = field(default_factory=dict)
     keyed_by: dict[str, tuple[int, str]] = field(default_factory=dict)
     containers: dict[str, Container] = field(default_factory=dict)
-    guarded: set[tuple[str, str]] = field(default_factory=set)  # (const, container)
+    guarded: set[tuple[str, str]] = field(default_factory=set)  # (常量, 容器)
 
 
 def _int_literal(node: ast.expr) -> int | None:
+    # 中文说明
+    # 返回节点求值所得的整数，否则返回 None。这里不把布尔值视为整数。
     """The int a node evaluates to, or None. Booleans are not integers here."""
     if (
         isinstance(node, ast.Constant)
@@ -97,7 +127,7 @@ def _int_literal(node: ast.expr) -> int | None:
         and not isinstance(node.value, bool)
     ):
         return node.value
-    # `-1` parses as UnaryOp(USub, Constant(1)).
+    # `-1` 会被解析为 UnaryOp(USub, Constant(1))。
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
         inner = _int_literal(node.operand)
         return None if inner is None else -inner
@@ -105,6 +135,8 @@ def _int_literal(node: ast.expr) -> int | None:
 
 
 def _int_elements(node: ast.expr) -> list[int] | None:
+    # 中文说明
+    # 返回容器表达式中各元素构成的整数列表。如果有任何元素不是整数字面量，则返回 None。
     """The int list a display evaluates to, or None if any element is not an int literal."""
     if not isinstance(node, (ast.List, ast.Tuple, ast.Set)):
         return None
@@ -124,6 +156,11 @@ def _single_name(targets: list[ast.expr]) -> str | None:
 
 
 def _collect_bindings(body: list[ast.stmt], mod: Module) -> None:
+    # 中文说明
+    # 按源码顺序收集模块级常量和用这些常量构建的容器。
+    #
+    # 顺序很重要：对于由循环填充的容器，必须先遇到循环所遍历的列表，
+    # 才能识别该容器。这与解释器的执行顺序一致。
     """Module-level constants and the containers built from them, in source order.
 
     Order matters: a container filled by a loop is only recognised once the list it loops
@@ -141,7 +178,7 @@ def _collect_bindings(body: list[ast.stmt], mod: Module) -> None:
                 mod.int_consts[name] = (literal, stmt.lineno)
                 continue
             elements = _int_elements(value)
-            if elements:  # an empty display declares nothing; it is a container awaiting a fill
+            if elements:  # 空的容器表达式没有声明任何元素，它只是一个有待填充的容器
                 mod.int_seqs[name] = (elements, stmt.lineno)
                 mod.containers[name] = Container(
                     name, stmt.lineno, frozenset(range(len(elements))), "sequence"
@@ -173,7 +210,7 @@ def _collect_bindings(body: list[ast.stmt], mod: Module) -> None:
                         "mapping",  # type: ignore[arg-type]
                     )
                 elif not value.keys:
-                    # An empty dict is a container waiting for a loop to fill it.
+                    # 空字典是一个等待循环填充的容器。
                     mod.containers[name] = Container(name, stmt.lineno, frozenset(), "mapping")
             elif isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
                 if value.func.id == "dict" and not value.args and not value.keywords:
@@ -186,6 +223,13 @@ def _collect_bindings(body: list[ast.stmt], mod: Module) -> None:
 
 
 def _learn_keyed_factory(func: ast.FunctionDef, mod: Module) -> None:
+    # 中文说明
+    # 识别这样一种函数：它遍历自己的某个参数，在循环中填充字典，然后返回该字典。
+    #
+    # `fit_gmm_grid(x, n_components_list)` 正是这样做的，因此 `gmm_grid` 的键就是
+    # 传给函数的列表中的各个值。`gmm_grid[N_REGIMES_SELECTED]` 与直接在原处编写
+    # 循环存在同样的耦合，只是填充操作隔了一层函数调用。当初发现这类问题的扫描恰恰因此
+    # 漏掉了这一例，所以值得追踪这层间接调用。
     """A function that fills a dict in a loop over one of its parameters and returns it.
 
     `fit_gmm_grid(x, n_components_list)` does exactly that, so `gmm_grid`'s keys are the
@@ -223,6 +267,8 @@ def _learn_keyed_factory(func: ast.FunctionDef, mod: Module) -> None:
 
 
 def _keyed_call(value: ast.expr, mod: Module) -> tuple[list[int], str] | None:
+    # 中文说明
+    # `gmm_grid = fit_gmm_grid(x, N_REGIMES_GRID)` -> 键取自 `N_REGIMES_GRID`。
     """`gmm_grid = fit_gmm_grid(x, N_REGIMES_GRID)` -> the keys of `N_REGIMES_GRID`."""
     if not isinstance(value, ast.Call) or not isinstance(value.func, ast.Name):
         return None
@@ -242,6 +288,13 @@ def _keyed_call(value: ast.expr, mod: Module) -> tuple[list[int], str] | None:
 
 
 def _indexed_frame(value: ast.expr, mod: Module) -> tuple[list[int], str] | None:
+    # 中文说明
+    # `pd.DataFrame(rows).set_index("block_size")`，其中 `rows` 保存了循环变量的值。
+    #
+    # 这样，数据框的索引就恰好是循环所遍历的常量列表，因此
+    # `frame.loc[CONST]` 与 `dict[CONST]` 存在同样的耦合，只是采用了 pandas 的写法。
+    # 读者实际可能触发的问题正是这种形式，因此只匹配
+    # `Name[Name]` 的规则会报告两处较轻的问题，却漏掉严重的那一处。
     """`pd.DataFrame(rows).set_index("block_size")` where `rows` carried the loop variable.
 
     The index of the frame is then exactly the constant list the loop ran over, so
@@ -272,6 +325,8 @@ def _indexed_frame(value: ast.expr, mod: Module) -> tuple[list[int], str] | None
 
 
 def _learn_row_append(loop: ast.For, mod: Module) -> None:
+    # 中文说明
+    # 根据 `for n in SIZES: rows.append({"block_size": n, ...})` 记录哪一列保存了 n 的值。
     """`for n in SIZES: rows.append({"block_size": n, ...})` records which column carries n."""
     if not isinstance(loop.target, ast.Name):
         return
@@ -302,6 +357,8 @@ def _learn_row_append(loop: ast.For, mod: Module) -> None:
 
 
 def _learn_loop_fill(loop: ast.For, mod: Module) -> None:
+    # 中文说明
+    # `for n in STATE_COUNTS: fitted[n] = ...` 将 STATE_COUNTS 中的各个值用作 `fitted` 的键。
     """`for n in STATE_COUNTS: fitted[n] = ...` gives `fitted` the keys of STATE_COUNTS."""
     if not isinstance(loop.target, ast.Name):
         return
@@ -331,6 +388,12 @@ def _learn_loop_fill(loop: ast.For, mod: Module) -> None:
 
 
 def _collect_guards(tree: ast.Module, mod: Module) -> None:
+    # 中文说明
+    # 防护语句由解释器执行，一旦发现不一致，就会明确报错。
+    #
+    # 只识别以下两种形式：`assert CONST in CONTAINER` 和
+    # `if CONST not in CONTAINER: raise ...`。检查常量是否在*源*列表中，与检查它是否在该列表填充的容器中
+    # 同样有效，因为这两种写法断言的是同一件事。
     """A guard is a statement the interpreter runs that fails loudly on disagreement.
 
     Two shapes, and only these two: `assert CONST in CONTAINER` and
@@ -348,7 +411,7 @@ def _collect_guards(tree: ast.Module, mod: Module) -> None:
             return
         left, right = comparison.left, comparison.comparators[0]
         if isinstance(right, ast.Attribute) and right.attr == "index":
-            right = right.value  # `CONST in frame.index` guards `frame.loc[CONST]`
+            right = right.value  # `CONST in frame.index` 为 `frame.loc[CONST]` 提供下标检查
         if not isinstance(left, ast.Name) or not isinstance(right, ast.Name):
             return
         for container_name, names in aliases.items():
@@ -365,6 +428,13 @@ def _collect_guards(tree: ast.Module, mod: Module) -> None:
 
 
 def parameters_cell_span(src: str) -> tuple[int, int] | None:
+    # 中文说明
+    # 如果文件中有 papermill 的 `parameters` 单元格，返回其起止行号，行号从 1 开始。
+    #
+    # 单元格标记是注释，无法从 AST 得知其位置，因此需要逐行扫描。
+    # 这个范围只决定问题的严重程度，不影响是否报告该位置：在参数注入所在的单元格内，
+    # 派生绑定会导致错误悄然发生，而把同一绑定放在注入点之后，
+    # 它就只是多余的。
     """The 1-based line range of the papermill `parameters` cell, if the file has one.
 
     Cell markers are comments, so this is a scan over lines rather than anything the AST
@@ -387,6 +457,14 @@ def parameters_cell_span(src: str) -> tuple[int, int] | None:
 def _derived_parameters(
     body: list[ast.stmt], mod: Module, span: tuple[int, int] | None
 ) -> list[ast.stmt]:
+    # 中文说明
+    # 模块级赋值 `NAME = SEQ[<int literal>]`，其中 SEQ 是本模块声明的常量列表。
+    #
+    # 读者看到 `unchecked-subscript` 告警后，很容易想到这种修复方法，
+    # 但在 papermill 笔记本中，它比原来的耦合问题更糟。参数注入
+    # 发生在带标记的单元格执行之后，因此即使覆盖了列表，在该单元格内推导出的主要结果参数
+    # 仍会保留默认值。原本会中止运行的 `KeyError` 就这样变成了一个悄然出现在报告中的数值，
+    # 而它所依据的配置从未运行过。
     """Module-level `NAME = SEQ[<int literal>]` where SEQ is a constant list this module declares.
 
     This is the fix a reader reaches for after reading an `unchecked-subscript` finding,
@@ -418,7 +496,7 @@ def _derived_parameters(
 def check_source(path: Path, src: str) -> list[Finding]:
     try:
         tree = ast.parse(src)
-    except SyntaxError as exc:  # a file that will not parse is a different problem
+    except SyntaxError as exc:  # 文件无法解析属于另一类问题
         return [Finding(path, exc.lineno or 0, "?", 0, "?", f"does not parse: {exc.msg}")]
 
     mod = Module()
@@ -808,6 +886,9 @@ row = TABLE[PICK]
 
 
 def selftest() -> int:
+    # 中文说明
+    # 每条规则都必须验证两种情况：该触发时会触发，不该触发时不会触发。如果用例全都预期不命中，
+    # 即使检查始终不报问题也能通过，这样的测试什么也证明不了。
     """Every rule must be shown firing AND not firing. A check with only no-hit evidence
     cannot fail, which is evidence of nothing."""
     failures = 0
@@ -815,6 +896,7 @@ def selftest() -> int:
         got = check_source(Path("<selftest>"), src)
         if len(got) != expected:
             failures += 1
+            # 显示文字：失败 `{label}`：预期报告 `{expected}` 处问题，实际报告 `{len(got)}` 处
             print(f"FAIL {label}: expected {expected} finding(s), got {len(got)}")
             for finding in got:
                 print(f"      {finding}")
@@ -822,11 +904,17 @@ def selftest() -> int:
             print(f"ok   {label}")
     fired = sum(1 for _, src, n in CASES if n)
     clean = len(CASES) - fired
+    # 显示文字：共 `{len(CASES)}` 个用例：`{fired}` 个必须触发规则，`{clean}` 个不得触发规则，`{failures}` 个测试失败
     print(f"\n{len(CASES)} cases: {fired} that must fire, {clean} that must not, {failures} failed")
     return 1 if failures else 0
 
 
 def notebook_sources(roots: list[Path]) -> list[Path]:
+    # 中文说明
+    # 仅收集配对笔记本的所有源文件。
+    #
+    # jupytext 文件头表明 `.py` 文件是笔记本。跳过名称以点开头的目录：
+    # 仅 `.venv` 就有数万个文件，其中没有一个是笔记本。
     """Every paired notebook source, and nothing else.
 
     A jupytext header is what makes a `.py` a notebook. Dot-directories are skipped:
@@ -868,12 +956,13 @@ def main() -> int:
         findings += check(path)
 
     for finding in findings:
-        try:  # a path under the repo reads better relative; one outside it stays absolute
+        try:  # 仓库内的路径用相对路径更易读，仓库外的路径保留为绝对路径
             finding.path = finding.path.resolve().relative_to(repo)
         except ValueError:
             pass
         print(finding)
     if findings:
+        # 显示文字：有 `{len(findings)}` 处使用常量作下标，却没有检查两个常量是否相符
         print(
             f"\n{len(findings)} constant subscript(s) with nothing checking the two constants agree"
         )

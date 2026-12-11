@@ -460,7 +460,7 @@ print(f"BM25 index built: {len(bm25.vocab)} unique terms")
 
 # 测试查询
 test_result = bm25.retrieve("AAPL revenue Q4 2023", top_k=3)
-# 显示文字：BM25 测试查询：'AAPL 2023 年 Q4 营收'
+# 显示文字：BM25 测试查询：'AAPL revenue Q4 2023'
 print("\nBM25 test query: 'AAPL revenue Q4 2023'")
 for r in test_result:
     # 显示文字：`{r['rank']}`. `{r['doc_id']}`（得分：`{r['score']:.3f}`）
@@ -557,7 +557,7 @@ semantic = SemanticRetriever(documents)
 
 # 测试查询
 test_result = semantic.retrieve("What are the main risks facing the company?", top_k=3)
-# 显示文字：语义检索测试查询：'公司面临哪些主要风险？'
+# 显示文字：语义检索测试查询：'What are the main risks facing the company?'
 print("\nSemantic test query: 'What are the main risks facing the company?'")
 for r in test_result:
     # 显示文字：`{r['rank']}`. `{r['doc_id']}`（得分：`{r['score']:.3f}`）
@@ -702,7 +702,7 @@ hybrid = HybridRetriever(bm25, semantic)
 
 # 测试查询：预计两种方法都能发挥作用
 test_result = hybrid.retrieve("Apple supply chain concentration Asia", top_k=3)
-# 显示文字：混合检索测试查询：'苹果 供应链 集中度 亚洲'
+# 显示文字：混合检索测试查询：'Apple supply chain concentration Asia'
 print("\nHybrid test query: 'Apple supply chain concentration Asia'")
 for r in test_result:
     # 显示文字：`{r['rank']}`. `{r['doc_id']}`（得分：`{r['score']:.4f}`）
@@ -878,7 +878,7 @@ two_stage = TwoStageRetriever(hybrid, reranker, n_candidates=RERANK_CANDIDATES)
 
 # 生产流程的截取方式：对 50 个候选结果重排序，保留前 FINAL_TOP_K 个文本块。
 test_result = two_stage.retrieve("Apple supply chain concentration Asia", top_k=FINAL_TOP_K)
-# 显示文字：两阶段检索测试查询：'苹果 供应链 集中度 亚洲'
+# 显示文字：两阶段检索测试查询：'Apple supply chain concentration Asia'
 print("\nTwo-stage test query: 'Apple supply chain concentration Asia'")
 # 显示文字：（重排序候选池大小=`{RERANK_CANDIDATES}`，最终保留数量=`{FINAL_TOP_K}`）
 print(f"(rerank pool={RERANK_CANDIDATES}, final cut={FINAL_TOP_K})")

@@ -1,4 +1,16 @@
 #!/usr/bin/env python3
+# 中文说明
+# 如果受 Git 跟踪的任何路径无法在 Windows 上创建，检查就会失败。
+#
+# Windows 上的 Git 会拒绝检出带有 NTFS 保留字符的路径。因此，只要一个文件名不合法，整个仓库就无法在该平台正常克隆并检出。下面的文件就曾触发这个问题：
+#
+#     data/factors/aqr/source/ESG_efficient_frontier_portfolios_vF.xlsx?sc_lang=en
+#
+# 读者在问题 #433 中报告了故障。AQR 下载工具把 URL 的查询字符串 `?sc_lang=en` 也写进了文件名，导致所有 Windows 读者看到下面的错误，完全无法检出工作树：
+#
+#     error: invalid path 'data/factors/aqr/source/ESG_..._vF.xlsx?sc_lang=en'
+#
+# 对 `git ls-files` 的结果进行静态检查，无须导入项目模块、联网或读取数据。
 """Fail if any tracked path cannot exist on Windows.
 
 Git on Windows refuses to check out a path containing a character NTFS reserves,
@@ -24,11 +36,10 @@ import subprocess
 import sys
 from collections import defaultdict
 
-# Characters NTFS reserves. Backslash and forward slash are omitted: git already
-# uses `/` as the separator and rejects `\` in tracked names.
+# NTFS 保留的字符。此处省略反斜杠和正斜杠，因为 Git 已用 `/` 作为路径分隔符，并拒绝文件名中的 `\`。
 RESERVED_CHARS = set('<>:"|?*') | {chr(c) for c in range(32)}
 
-# Device names, reserved with or without an extension, in any case.
+# 保留设备名，无论是否带扩展名，也无论字母大小写。
 RESERVED_NAMES = (
     {"CON", "PRN", "AUX", "NUL"}
     | {f"COM{i}" for i in range(1, 10)}
@@ -49,6 +60,8 @@ def tracked_paths() -> list[str]:
 
 
 def check(paths: list[str]) -> list[str]:
+    # 中文说明
+    # 每条不合规路径返回一行易读的失败原因。
     """Return one human-readable failure line per offending path."""
     failures: list[str] = []
     lowered: dict[str, list[str]] = defaultdict(list)
@@ -62,16 +75,15 @@ def check(paths: list[str]) -> list[str]:
                 shown = ", ".join(repr(c) for c in bad)
                 failures.append(f"{path}\n    reserved character(s) on Windows: {shown}")
 
-            # `NUL.txt` is as reserved as `NUL`; the stem is what matters.
+            # `NUL.txt` 和 `NUL` 都是保留名称，判断依据是扩展名前的主名。
             if segment.split(".")[0].upper() in RESERVED_NAMES:
                 failures.append(f"{path}\n    reserved device name on Windows: {segment!r}")
 
-            # Windows silently strips these, so the checked-out name would differ.
+            # Windows 会自动剥除这些尾随字符，实际检出的名称因而会变。
             if segment != segment.rstrip(" .") and segment not in (".", ".."):
                 failures.append(f"{path}\n    trailing space or dot: {segment!r}")
 
-    # Windows filesystems are case-insensitive: two paths differing only in case
-    # collide on checkout and one silently overwrites the other.
+    # Windows 文件系统不区分大小写。仅字母大小写不同的两条路径会在检出时发生冲突，其中一个文件会被另一个悄然覆盖。
     for group in lowered.values():
         if len(group) > 1:
             failures.append(
@@ -94,6 +106,7 @@ def main() -> int:
         )
         return 1
 
+    # 显示文字：检查通过：受 Git 跟踪的所有路径在 Windows 上均合法。
     print("OK: all tracked paths are valid on Windows.")
     return 0
 

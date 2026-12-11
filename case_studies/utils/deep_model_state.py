@@ -101,6 +101,8 @@ def write_deep_checkpoint(
     preprocessing: Mapping[str, Any],
     metadata: Mapping[str, Any],
 ) -> Path:
+    # 中文说明
+    # 写入一个保存模型拟合状态的不可变检查点及其摘要伴随文件。
     """Write one immutable fitted checkpoint and its digest sidecar."""
     path = Path(path)
     sidecar = checkpoint_sidecar(path)
@@ -148,6 +150,8 @@ def write_deep_checkpoint(
 
 
 def load_deep_checkpoint(path: Path) -> dict[str, Any]:
+    # 中文说明
+    # 只有通过用于验证不可变性的摘要校验后，才加载检查点。
     """Load a checkpoint only after its immutable digest contract passes."""
     path = Path(path)
     sidecar = checkpoint_sidecar(path)
@@ -167,6 +171,8 @@ def restore_deep_model(
     path: Path,
     factory: Callable[[str, Mapping[str, Any]], nn.Module],
 ) -> tuple[nn.Module, dict[str, Any], dict[str, Any]]:
+    # 中文说明
+    # 重建已拟合的模型，并返回其预处理信息和元数据。
     """Rebuild a fitted model and return its preprocessing and metadata."""
     payload = load_deep_checkpoint(path)
     model = factory(payload["architecture"], payload["model_kwargs"])
@@ -182,6 +188,11 @@ def restore_deep_model(
 def _deep_checkpoint_defect(
     path: Path, *, config_name: str, architecture: str | None
 ) -> str | None:
+    # 中文说明
+    # 返回此检查点无法用作模型拟合状态的原因，若可用则返回 None。
+    #
+    # 下方对检查点集合的严格校验和逐折报告都调用此函数来判定单个检查点是否可用，
+    # 因此恢复运行时绝不会接受提升步骤会拒绝的文件。
     """Why this one checkpoint is not usable fitted state, or None when it is.
 
     Both the strict population check and the per-fold report below decide a single
@@ -218,6 +229,8 @@ def validate_deep_checkpoint_population(
     checkpoints: list[int] | tuple[int, ...],
     architecture: str | None = None,
 ) -> tuple[Path, ...]:
+    # 中文说明
+    # 要求保存模型拟合状态的检查点集合与单次请求声明的集合完全一致。
     """Require the exact fitted-state population declared by one request."""
     expected = tuple(
         deep_checkpoint_path(root, config_name, fold, checkpoint)
@@ -250,6 +263,13 @@ def complete_deep_checkpoint_folds(
     checkpoints: list[int] | tuple[int, ...],
     architecture: str | None = None,
 ) -> tuple[int, ...]:
+    # 中文说明
+    # 返回 `root` 下已声明且已包含全部声明检查点的折。
+    #
+    # 此函数仅报告结果，目录树不完整时也不会抛出异常。只有一折中所有已声明的检查点
+    # 都通过与 `validate_deep_checkpoint_population` 完全相同的校验，
+    # 该折才会计入结果，因此这里列出的折都会被提升步骤接受。如果运行中断时某一折
+    # 只写了一部分，结果中就不会列出该折，重新拟合该折会覆盖已有内容。
     """Declared folds under `root` that already hold every declared checkpoint.
 
     This reports; it never raises on a partial tree. A fold counts only when all of

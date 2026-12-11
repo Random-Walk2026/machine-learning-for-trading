@@ -117,7 +117,7 @@ PROB_SHORT_THRESHOLD = (
 NOTIONAL_PER_LEG_USD = 100.0  # 每个品种的模拟交易名义金额
 SUBMIT_PAPER_ORDERS = False  # 仅显式启用时提交；发布结果采用空运行
 MIN_OKX_LIVE_COVERAGE = 0.75
-MAX_FUNDING_AGE_HOURS = 8.0  # 资金费率每 8h 结算；最多容许错过一次结算
+MAX_FUNDING_AGE_HOURS = 8.0  # 资金费用每 8h 结算一次，最多允许错过一次结算。
 
 # %% [markdown]
 # <a id="1-setup-and-venue-connections"></a>
@@ -136,7 +136,7 @@ RUNS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 # %% [markdown]
-# 部署请求的品种固定为研究案例中使用的十九个永续合约。交易场所可能下架品种，因此循环会明确记录当前可用的子集并检查覆盖率，不会悄悄更换研究资产池。
+# 部署时请求的品种固定为研究案例使用的十九个永续合约。交易场所可能下架某个合约，因此部署循环会记录当前可用的合约子集，只有其覆盖率达到最低要求才会继续。这样，个别合约下架也不会悄然改变研究资产池。
 
 
 # %%
@@ -162,7 +162,7 @@ CASE_STUDY_UNIVERSE = [
     "XRPUSDT",
 ]
 
-# 将案例研究中的永续合约代码映射至 OKX 工具 ID
+# 从案例研究中的永续合约代码到 OKX 合约 ID 的映射
 OKX_INSTRUMENT = {sym: f"{sym[:-4]}-USDT-SWAP" for sym in CASE_STUDY_UNIVERSE}
 
 
@@ -809,7 +809,7 @@ if coverage < MIN_OKX_LIVE_COVERAGE:
 
 
 # %% [markdown]
-# 接受实时面板前，必须核对原始、已确认、已解析及聚合后的记录数。
+# 只有原始、已确认、已解析和聚合各阶段的记录数都能对得上，才可接受实时面板。
 
 
 # %%
@@ -881,13 +881,13 @@ if not live_frames:
 
 # %%
 live_prices = pl.concat(live_frames).sort(["symbol", "timestamp"])
-# 显示文字：实时 K 线：`{live_prices['symbol'].n_unique()}` 个永续合约共 `{live_prices.shape}` 根
+# 显示文字：实时 K 线数据表的形状为 `{live_prices.shape}`，涵盖 `{live_prices['symbol'].n_unique()}` 个永续合约。
 print(f"Live bars: {live_prices.shape} across {live_prices['symbol'].n_unique()} perps")
 
 live_funding = pl.DataFrame()
 if live_funding_frames:
     live_funding = pl.concat(live_funding_frames).sort(["symbol", "timestamp"])
-    # 显示文字：实时资金费率：`{live_funding['symbol'].n_unique()}` 个永续合约共 `{live_funding.shape}` 条
+    # 显示文字：实时资金费率数据表的形状为 `{live_funding.shape}`，涵盖 `{live_funding['symbol'].n_unique()}` 个永续合约。
     print(f"Live funding: {live_funding.shape} across {live_funding['symbol'].n_unique()} perps")
 
 
@@ -1057,7 +1057,7 @@ for intent in ["short", "flat", "long"]:
         orientation="h",
         marker_color=intent_colors[intent],
     )
-# 显示文字：交易意图取决于各类概率，而不单取决于方向概率差的大小
+# 显示文字：交易意图由类别概率决定，方向概率差的大小不参与判定
 # 显示文字：P(up) 减去 P(down)
 # 显示文字：永续合约
 fig.update_layout(
@@ -1082,9 +1082,9 @@ show_plotly_with_alt(
 # %% [markdown]
 # <a id="6-trade-alpaca-paper-crypto"></a>
 #
-# ## 6. 交易：Alpaca 加密资产模拟账户
+# ## 6. 交易：在 Alpaca 模拟账户中交易加密资产
 #
-# 将交易意图映射到 Alpaca 模拟账户的十一个美元报价现货交易对。其余八个无对应品种的永续合约仅记录信号。Alpaca 交易的是以 *USD* 报价的*现货*，原研究则交易以 *USDT* 报价且带有资金费率收益的*永续合约*。因此这一步是在实际经纪商会话中演练订单语义，不能忠实复现资金费率策略的损益。演示有意保留两类执行差异：现货与永续不同，Alpaca 上没有资金费率现金流；USD 与 USDT 也不同，模拟账户自动获得 USD 而不会自动获得 USDT，操作员手工转入 USDT 前，USDT 交易对的订单会因余额不足而失败。
+# 对于十一个以美元报价的现货交易对，将交易意图转换为 Alpaca 加密资产模拟订单。其余八个没有对应交易对的永续合约仅记录信号。Alpaca 交易的是以 *USD* 报价的*现货*，而策略研究使用的是以 *USDT* 报价的*永续合约*，其损益包含资金费用的收付。因此，模拟执行环节用于演练策略与经纪商的对接，检验订单在真实经纪商会话中如何处理，无法忠实复现资金费率策略的损益。这里有意保留了两项差异。第一项涉及现货与永续合约：Alpaca 的现货交易没有资金费用收付。第二项涉及 USD 与 USDT：模拟账户会自动获得 USD，但不会自动获得 USDT。在操作员手动存入 USDT 之前，USDT 交易对的订单会因余额不足而失败。
 
 # %%
 print("\n" + "=" * 70)

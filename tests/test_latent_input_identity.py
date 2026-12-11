@@ -1,3 +1,5 @@
+# 中文说明
+# 训练输入标识与按哈希值区分的潜在因子产物的回归测试。
 """Training-input identity and hash-scoped latent artifact regressions."""
 
 from pathlib import Path

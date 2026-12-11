@@ -39,11 +39,7 @@ from tests.test_research_contract_catalog import _resolved_spec
 from tests.test_research_registry import _training_spec
 from utils.paths import REPO_ROOT
 
-# `_restore_output_root` is deliberately NOT defined here. An autouse fixture of that name
-# in a test module shadows the one in `tests/conftest.py` for every test in the module, and
-# the copy that used to sit here popped ML4T_OUTPUT_DIR unconditionally. The session-scoped
-# `seeded_output_dir` installs that variable exactly once, so the pop removed it for the rest
-# of the worker. The conftest fixture restores the session value instead.
+# 此处有意不定义 `_restore_output_root`。测试模块中同名的自动夹具会为模块的全部测试覆盖 `tests/conftest.py` 中的夹具。原本这里的副本会无条件移除 ML4T_OUTPUT_DIR，而会话级 `seeded_output_dir` 只设置它一次，所以后续整个工作进程都会失去该变量。conftest 中的夹具会恢复会话值。
 
 
 def _study(tmp_path: Path) -> Study:
@@ -447,6 +443,10 @@ def test_reader_plan_accepts_flat_family_spec(tmp_path: Path) -> None:
 
 
 def test_model_request_catalog_rejects_each_unknown_requested_config(seeded_output_dir) -> None:
+    # 中文说明
+    # `seeded_output_dir` 将训练菜单放入重定向后的根目录。
+    #
+    # `model_request_catalog` 通过在 ML4T_OUTPUT_DIR 下解析的 `get_case_study_dir` 读取 `config/training/<label>.yaml`。若无夹具，会在检查未知配置名之前就因菜单缺失抛出 `ConfigError`。此前只有当上一测试碰巧留下指向已预置目录的变量时，测试才能检测预期行为。
     """`seeded_output_dir` is what puts the training menus under the redirected root.
 
     `model_request_catalog` reads `config/training/<label>.yaml` through
@@ -587,6 +587,10 @@ def test_visible_requests_snapshot_complete_canonical_backtests(
 
 
 def test_an_empty_config_selection_is_blamed_on_the_caller_not_the_family() -> None:
+    # 中文说明
+    # `config_names=[]` 会过滤掉全部行，与模型族的菜单无关。
+    #
+    # 调用者在代码中传入 `config_names`，从不通过参数单元格传入，因此空列表不能沿用 `labels` 的“空表示全部”语义。这是传参错误；若报告“no declared requests for 'linear'”，读者会误以为训练菜单缺少其实已经存在的行。
     """`config_names=[]` filters every row out, and the family's menu is not why.
 
     The caller passes `config_names` in code, never from a parameters cell, so an empty list
@@ -602,6 +606,8 @@ def test_an_empty_config_selection_is_blamed_on_the_caller_not_the_family() -> N
 
 
 def test_candidate_set_stage_outside_the_funnel_is_refused() -> None:
+    # 中文说明
+    # 流程没有定义的阶段不能作为新命名空间写入登记库。
     """A stage the funnel does not define never reaches the registry as a new namespace."""
     for stage in research_workflow.CANDIDATE_SET_STAGES:
         assert research_workflow.candidate_set_name(stage, "fwd_ret_21d").startswith("cme_futures-")
@@ -623,6 +629,8 @@ _LATENT_SHAPE = [
 
 
 def _member(name: str, feature_artifacts):
+    # 中文说明
+    # 构造测试替身，仅提供比较特征产物所读取的内容。
     """A stand-in carrying only what the feature-artifact comparison reads."""
     return SimpleNamespace(
         hash=name,
@@ -631,6 +639,8 @@ def _member(name: str, feature_artifacts):
 
 
 def test_the_two_feature_artifact_recording_shapes_normalize_to_one_reading() -> None:
+    # 中文说明
+    # 潜在因子适配器以另一种形式写入相同摘要，比较应识别这两种表示相等。
     """The latent adapter writes the same digests differently; the comparison sees through it."""
     tabular = research_workflow._feature_artifact_digests(_member("t", _TABULAR_SHAPE))
     latent = research_workflow._feature_artifact_digests(_member("l", _LATENT_SHAPE))
@@ -640,25 +650,28 @@ def test_the_two_feature_artifact_recording_shapes_normalize_to_one_reading() ->
         "label": "bb" * 32,
         "model_based": "cc" * 32,
     }
-    # `setup` is a config digest the latent adapter records and the others do not. It is not a
-    # feature input, so it must not enter the comparison and make the two shapes disagree.
+    # `setup` 是仅潜在因子适配器记录的配置摘要，并非特征输入，不应使两种表示在比较时显得不同。
     assert "setup" not in latent
 
 
 def test_a_member_reading_a_different_feature_build_is_refused() -> None:
+    # 中文说明
+    # 规范化后，真正的输入差异仍须触发保护检查。
     """The guard the normalization preserves still fails on a real difference in inputs."""
     stale = {**_TABULAR_SHAPE, "financial": {"sha256": "ee" * 32, "size": 75849052}}
     with pytest.raises(ValueError, match=r"different feature artifacts: \['financial'\]"):
         research_workflow._require_agreeing_feature_artifacts(
             [_member("current", _TABULAR_SHAPE), _member("stale", stale)]
         )
-    # Agreement across the two shapes is not an error.
+    # 两种表示一致时不应报错。
     research_workflow._require_agreeing_feature_artifacts(
         [_member("t", _TABULAR_SHAPE), _member("l", _LATENT_SHAPE)]
     )
 
 
 def test_a_member_recording_no_digest_for_a_role_is_refused() -> None:
+    # 中文说明
+    # 一方为某个角色记录了摘要，另一方没记录时不能视为一致。
     """A role recorded without a digest cannot pass as agreeing with one that has it."""
     blank = {**_TABULAR_SHAPE, "model_based": {"size": 26132109}}
     with pytest.raises(ValueError, match="records no digest for 'model_based'"):
@@ -666,6 +679,8 @@ def test_a_member_recording_no_digest_for_a_role_is_refused() -> None:
 
 
 def test_a_member_reading_an_extra_feature_artifact_is_refused() -> None:
+    # 中文说明
+    # 可以剔除配置摘要，但额外的特征输入属于真实差异。
     """An extra feature input is a real difference, unlike the config digest that is dropped."""
     extra = {**_TABULAR_SHAPE, "sentiment": {"sha256": "ff" * 32, "size": 10}}
     with pytest.raises(ValueError, match=r"different feature artifacts: \['sentiment'\]"):
@@ -675,6 +690,8 @@ def test_a_member_reading_an_extra_feature_artifact_is_refused() -> None:
 
 
 def test_a_role_recorded_as_a_bare_digest_string_normalizes_too() -> None:
+    # 中文说明
+    # 部分结果直接用摘要代表角色，而不另包一层映射。
     """Some results record a role as the digest itself rather than a mapping."""
     assert research_workflow._feature_artifact_digests(
         _member("bare", {"financial": "features-a"})
@@ -684,14 +701,14 @@ def test_a_role_recorded_as_a_bare_digest_string_normalizes_too() -> None:
 def _labelled_prediction(
     study: Study, *, label: str, alpha: float, execution_tier: str = "canonical"
 ):
+    # 中文说明
+    # 发布一组验证预测，使其训练标识包含给定预测跨度。
     """Publish one validation prediction whose training identity carries the given horizon."""
     spec = _resolved_spec(alpha=alpha)
     spec["label"] = label
     spec["execution_tier"] = execution_tier
     if execution_tier == "preview":
-        # A preview spec has to identity-cover its reductions, or `register_training` refuses
-        # it: a preview that does not say what it narrowed is indistinguishable from a
-        # canonical run.
+        # 预览规格的标识必须涵盖所作的缩减，否则 `register_training` 会拒绝，此时无法分辨预览与正式运行。
         spec["computation"]["preview_reductions"] = {"max_symbols": 2}
     computation = spec.get("computation", spec)
     computation["label_artifact"] = f"{label}-artifact"
@@ -717,6 +734,8 @@ def _labelled_prediction(
 
 
 def _labelled_execution(study: Study, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
+    # 中文说明
+    # 为每个收益周期运行一次正式回测，按标签返回哈希。
     """Run one canonical backtest per return horizon and return their hashes by label."""
     prices = _product_prices()
     path = FuturesPricePath(
@@ -763,6 +782,10 @@ def _labelled_execution(study: Study, monkeypatch: pytest.MonkeyPatch) -> dict[s
 def test_a_union_that_adds_nothing_still_resolves_under_the_union_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 各登记库均应能解析流程中的并集名称，包括成员数很少的登记库。
+    #
+    # `pre-overlay` 是 `signal` 与 `allocation` 的并集。若配置阶段未登记信号阶段之外的新成员，并集的成员和标识均与 `signal` 相同。即便如此两个名称都代表流程中的一个步骤，`stage_backtest_results(stage="pre-overlay")` 会按并集名称读取；并集若没绑定该名称，整个流程就会在下个阶段中断。
     """The funnel's union names have to resolve on every registry, not only on wide ones.
 
     `pre-overlay` is the union of `signal` and `allocation`. Where the allocation stage
@@ -848,6 +871,8 @@ def test_selection_catalog_rejects_a_candidate_the_catalog_does_not_describe(
 
 
 def _pca_catalog() -> pl.DataFrame:
+    # 中文说明
+    # 下面的包装器测试实际执行的唯一声明配置。
     """The one declared configuration the wrapper tests below execute."""
     return pl.DataFrame(
         {"family": ["latent_factors"], "label": ["fwd_ret_5d"], "config_name": ["pca"]}
@@ -871,6 +896,10 @@ def _pca_request():
 def test_official_model_catalog_forwards_the_population_it_supersedes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # 中文说明
+    # supersedes 值必须传入快照，而非只传到接口边界。
+    #
+    # 它属于计算哈希的快照。若运行时丢了它，登记的集合将与操作者要求的不同，而登记库事后仍可能表面自洽。
     """The supersedes value must reach the snapshot, not stop at the boundary.
 
     It is inside the hashed snapshot, so a run that drops it silently registers a
@@ -920,6 +949,8 @@ def test_official_model_catalog_forwards_the_population_it_supersedes(
 def test_official_model_catalog_defaults_to_superseding_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # 中文说明
+    # 首次发布须传 None，population.py 拒绝无法匹配的 supersedes。
     """A first population must pass None: population.py rejects a supersedes it cannot match."""
     seen: dict[str, object] = {}
 
@@ -950,6 +981,10 @@ def test_official_model_catalog_defaults_to_superseding_nothing(
 def test_a_partial_resolved_set_cannot_snapshot_the_catalog_population(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # 中文说明
+    # `resolved_requests` 用于避免重复解析，不应缩减候选集合。
+    #
+    # `require_complete` 只将集合与刚声明的成员比对，无法识别部分成员缺失。过去只解析半个目录也能以正式目录名称冻结快照、报告完整，使所有遗漏配置都退出本应覆盖它们的比较。
     """`resolved_requests` avoids resolving twice; it does not narrow the population.
 
     `require_complete` cannot catch a partial set: it measures the population against the
@@ -980,6 +1015,10 @@ def test_a_partial_resolved_set_cannot_snapshot_the_catalog_population(
 
 
 def _multifold_frames(n_days: int = 60) -> tuple[pl.DataFrame, pl.DataFrame]:
+    # 中文说明
+    # 在一个品种对上建立两折，使折之间确实有边界。
+    #
+    # 单折夹具完全无法检验状态转换规则：`fold_boundary="liquidate"` 只在一折结束、下一折开始时产生操作。若 `fold_id` 始终相同，规则没有效果，类型化与直接路径实际计算完全相同。真实运行有五折。
     """Two folds over one product pair, so a fold BOUNDARY exists.
 
     The single-fold fixture cannot exercise the state-transition policy at all:
@@ -1018,6 +1057,14 @@ def _multifold_frames(n_days: int = 60) -> tuple[pl.DataFrame, pl.DataFrame]:
 
 
 def test_product_decision_equivalence_holds_across_a_fold_boundary(tmp_path: Path) -> None:
+    # 中文说明
+    # 跨过折边界时，类型化路径必须与直接路径一致。
+    #
+    # 复现单折等价测试无法触及的真实数据问题：将类型化路径应用于生成的正式预测，会抛出
+    #
+    #     ValueError: state-transition sequencing requires same-bar engine execution
+    #
+    # 因为 publish_product_weights 声明 fold_boundary="liquidate"，而 cme_futures 的执行顺序是 weekly_friday_close -> monday_open。延迟成交无法履行边界清仓声明，引擎因此拒绝，避免头寸越过原应清仓的边界。
     """The typed path must equal the direct path when a fold boundary is crossed.
 
     Reproduces a real-data failure the single-fold equivalence test cannot reach:
@@ -1048,8 +1095,7 @@ def test_product_decision_equivalence_holds_across_a_fold_boundary(tmp_path: Pat
     decision = publish_product_weights(
         prediction, prices=prices, signal=signal, allocation=allocation
     )
-    # The 7d cadence thins the weight grid, so a short fixture can drop the boundary
-    # entirely: at 8 days the weights carry fold 1 only and the policy is a no-op again.
+    # 7d 频率使权重网格变稀，夹具太短可能完全丢掉边界。例如只覆盖 8 天时权重仅含第 1 折，规则又会失效。
     assert decision.load().get_column("fold").n_unique() > 1, (
         "the WEIGHTS must cross the boundary, not merely the predictions"
     )
@@ -1069,6 +1115,12 @@ def test_product_decision_equivalence_holds_across_a_fold_boundary(tmp_path: Pat
 
 
 def test_all_labels_is_read_from_the_sweep_declaration_and_not_restated() -> None:
+    # 中文说明
+    # `ALL_LABELS` 必须直接使用 `setup.yaml` 的扫描顺序，不得再维护一份副本。
+    #
+    # 所有 CME 建模与策略笔记本均通过这个常量读取标签。它原本是声明旁边另写的字面元组，两者没有检查；若向 `labels.variants` 添加变体，十二本笔记本仍会拟合旧标签集，每个集合都少一个标签。各笔记本的完整性检查只覆盖自己请求的标签，因而仍会通过。
+    #
+    # 测试直接读取 YAML，不调用同一辅助函数。这样即使把常量改回字面值，一旦声明改变也会报错。
     """`ALL_LABELS` must be `setup.yaml`'s sweep, in its order, not a copy of it.
 
     Every CME modelling and strategy notebook reaches its labels through this one
@@ -1092,6 +1144,10 @@ def test_all_labels_is_read_from_the_sweep_declaration_and_not_restated() -> Non
 
 
 def test_every_declared_label_has_a_training_menu_for_every_family_requested() -> None:
+    # 中文说明
+    # 若扫描中的某标签没有某模型族的菜单条目，该族就不会在这个标签上拟合任何东西。
+    #
+    # `model_request_catalog` 按标签查询 `load_configs`。若某标签遗漏一个族，请求目录仍会覆盖另一标签，但发布集合恰好缺少该标签。两个周期目前声明相同的模型族菜单，此测试确保以后差异能被发现。
     """A label in the sweep with no menu entry for a family fits nothing for that family.
 
     `model_request_catalog` asks `load_configs` per label, so a family the menu omits on
@@ -1120,6 +1176,12 @@ def test_every_declared_label_has_a_training_menu_for_every_family_requested() -
 
 
 def test_every_declared_model_population_is_published_by_a_notebook() -> None:
+    # 中文说明
+    # 约定只可列出确有笔记本实际登记的候选集合。
+    #
+    # `12_model_analysis` 与 `13_backtest` 用 `OfficialPopulation.one` 解析 `MODEL_POPULATION_NAMES` 的每个条目，不存在的名称会报错。若声明了一个从未写入的名称，两个笔记本都会在干净登记库中停止，而且问题到运行时才暴露。线性与 GBM 条目曾三次以此方式与其生产者脱节。
+    #
+    # 必须读字面名称，因为它是生产与消费两端的整个约定，而此前每次偏离的恰是该字面值。
     """The contract must name only populations a notebook actually registers.
 
     `12_model_analysis` and `13_backtest` resolve every entry of
@@ -1139,8 +1201,7 @@ def test_every_declared_model_population_is_published_by_a_notebook() -> None:
         name
         for notebook in notebooks
         for name in re.findall(
-            # `population_name="..."` in a call, and `population_name = POPULATION_NAME or "..."`
-            # at module level, which is how 06 and 07 leave the name overridable.
+            # 匹配调用内的 `population_name="..."` 以及模块级的 `population_name = POPULATION_NAME or "..."`，后者是 06 和 07 允许覆盖名称的方式。
             r'population_name\s*=\s*(?:POPULATION_NAME\s+or\s+)?"([^"]+)"',
             notebook.read_text(),
         )
@@ -1159,6 +1220,10 @@ def _population(study: Study, name: str, member: str, supersedes: str | None = N
 
 
 def test_declared_supersedes_is_dropped_where_the_population_does_not_exist(tmp_path: Path):
+    # 中文说明
+    # 06_linear 和 07_gbm 声明了真实的 supersedes 哈希，首次运行不能传入该值。
+    #
+    # 哈希是参数单元格中的字面值，使运行已提交的 .py 时能复现已登记集合。`run_log/` 不随仓库分发，所以读者首次正式运行时登记库为空，该运行将生成第一代。`OfficialPopulation.create` 在拟合开始前便会拒绝声称取代某个旧代的第一代。
     """06_linear and 07_gbm declare a real supersedes hash; a first run must not pass it.
 
     The hash is a literal in the parameter cell so that running the committed .py
@@ -1174,8 +1239,7 @@ def test_declared_supersedes_is_dropped_where_the_population_does_not_exist(tmp_
     resolved = population_supersedes(study, name=name, declared=declared)
     assert resolved is None
 
-    # The resolution is what makes the reader's run possible: the declared value is
-    # refused outright, and what the notebook actually passes is accepted.
+    # 解析步骤使读者能够运行：直接传声明值会被拒绝，经解析后笔记本实际传入的值则被接受。
     prediction = _prediction(study)
     with pytest.raises(ValueError, match="first population version cannot supersede"):
         _population(study, name, prediction, supersedes=declared)
@@ -1183,6 +1247,8 @@ def test_declared_supersedes_is_dropped_where_the_population_does_not_exist(tmp_
 
 
 def test_declared_supersedes_is_passed_through_once_a_generation_exists(tmp_path: Path):
+    # 中文说明
+    # 若此名称已有快照，适用的已声明哈希必须传到登记库。
     """Where the name already has a snapshot, the declared hash must reach the registry."""
     study = _study(tmp_path)
     name = "cme_futures-linear-validation-v1"
@@ -1197,6 +1263,12 @@ def test_declared_supersedes_is_passed_through_once_a_generation_exists(tmp_path
 
 
 def test_a_reader_can_run_the_same_notebook_twice_on_a_clean_clone(tmp_path: Path):
+    # 中文说明
+    # 下列是读者实际经历、但上面两个测试未覆盖的顺序。
+    #
+    # 上述两个测试分别预置所需的登记库状态，只解析一次。实际读者会在同一登记库连续运行两次已提交笔记本，两次发布相同成员。若规则仅问“名称下是否有任意一代”，第二次就会出错：运行 1 写入的快照自身 supersedes 为 None，运行 2 因已有一代而传入所声明的哈希；登记库要求的是运行 1 写下的哈希，与参数单元格所列不同，故拒绝。
+    #
+    # fx_pairs 会话在其笔记本的相同构造中报告过这一问题。
     """The sequence a reader actually performs, which the two tests above miss.
 
     Each of those seeds the registry to the state it wants and resolves once. A reader
@@ -1221,8 +1293,7 @@ def test_a_reader_can_run_the_same_notebook_twice_on_a_clean_clone(tmp_path: Pat
     )
     assert first.supersedes is None
 
-    # Re-running the notebook unchanged recomputes the same members, so the second run
-    # must resolve to the same snapshot rather than trying to supersede one.
+    # 原样重跑会得到相同成员，因此第二次运行应解析到原快照，不能尝试再取代它。
     second = _population(
         study,
         name,
@@ -1234,6 +1305,10 @@ def test_a_reader_can_run_the_same_notebook_twice_on_a_clean_clone(tmp_path: Pat
 
 
 def test_a_disagreeing_supersedes_is_left_for_the_registry_to_refuse(tmp_path: Path):
+    # 中文说明
+    # 解析过程不能擅自把错误哈希修成正确哈希。
+    #
+    # 若哈希既不是现行的一代，也不是该代取代的前序，就不能描述登记库的当前状态，故不传入。但成员已变化的集合仍必须由登记库拒绝，并在错误消息中指明所需快照。
     """The resolution must not second-guess a wrong hash into a right one.
 
     A hash that names neither the generation in force nor the one it supersedes describes
@@ -1253,6 +1328,10 @@ def test_a_disagreeing_supersedes_is_left_for_the_registry_to_refuse(tmp_path: P
 
 
 def test_an_author_declaring_the_generation_in_force_publishes_the_next_one(tmp_path: Path):
+    # 中文说明
+    # 通过取代旧代，才能将参数修正后的重拟合登记为新版本。
+    #
+    # `cme_futures-gbm-validation-v1` 含三代，各次运行都声明自己取代的链端。若仅在当前链端已经取代所声明哈希时才允许传入，就会为解决读者第二次运行的问题而阻止作者正式发布。因此当前链端自己的哈希也必须可以解析。
     """Superseding is how a refit under a corrected parameter reaches the record.
 
     `cme_futures-gbm-validation-v1` holds three generations, each written by a run that
@@ -1271,12 +1350,15 @@ def test_an_author_declaring_the_generation_in_force_publishes_the_next_one(tmp_
     assert second.supersedes == first.hash
     assert OfficialPopulation.one(study, name=name).hash == second.hash
 
-    # And the run that reproduces that tip declares the same hash, now matched by the
-    # other condition, so the committed notebook keeps resolving to the published record.
+    # 复现该链端的运行仍声明相同哈希，此时由另一条件匹配，使已提交的笔记本能持续复现发布记录。
     assert population_supersedes(study, name=name, declared=first.hash) == first.hash
 
 
 def test_a_narrowed_run_under_its_own_population_name_drops_the_builtin_hash(tmp_path: Path):
+    # 中文说明
+    # 笔记本说明了如何用调用者自选的名称发布缩减运行。
+    #
+    # 无论内置默认值是什么，该名称的首次发布都是独立的第一代，因此不能继承默认的前序声明。
     """The notebooks document publishing a narrowed run under a caller-chosen name.
 
     That name is its own first generation whatever the built-in default says, so the
@@ -1289,6 +1371,12 @@ def test_a_narrowed_run_under_its_own_population_name_drops_the_builtin_hash(tmp
 
 
 def test_preview_never_carries_a_supersedes_hash(tmp_path: Path):
+    # 中文说明
+    # 预览运行即使能查到已声明哈希，也不能提交它。
+    #
+    # 这是普通测试容易漏掉的场景。只有当案例的生成目录是真实目录时，`open_study` 才为预览设置独立根目录。维护者工作树用符号链接指向共享产物，`create_experiment` 无法复制，因此 `open_study` 原地读取；`root` 仍是正式案例目录，只有*写入*才重定向到工作区。`population_supersedes` 读取 `study.root`，从而能隔着链接找到正式一代并取回真实哈希。`run_model_population` 拒绝带有这类哈希的预览，导致首次拟合前就停止。只有维护者受影响，CI 的普通检出没有这种链接。
+    #
+    # 因此，笔记本在正式层级之外应主动不传入声明。测试实际搭建含符号链接的目录；若手工让预览使用隔离目录，则笔记本正确与否测试都可能通过，第一版测试正是这样失去了检验作用。
     """A preview must not offer the declared hash, and the reason is not that it cannot see it.
 
     This is the shape that matters, and the obvious test misses it. `open_study` gives a preview
@@ -1329,21 +1417,14 @@ def test_preview_never_carries_a_supersedes_hash(tmp_path: Path):
         workspace=tmp_path / "preview-workspace",
         release_root=release_root,
     )
-    # The premise. If open_study ever gives a symlinked preview its own root, this test stops
-    # describing the situation the notebooks guard against and must be revisited rather than
-    # deleted.
+    # 测试前提：若 open_study 以后也为符号链接形式的预览提供独立根目录，本测试便不再描述笔记本所防情形，应重新审视其设计。
     assert preview.root == case_dir
     assert (preview.root / "run_log").is_symlink()
 
-    # What the helper does on its own. Until #637 it read the registry before the tier, found
-    # the canonical generation through the symlinks above and offered the hash - the defect this
-    # test was written against. #637 decides the tier first, so the library now withholds here
-    # on its own and the notebooks' `supersedes_declaration` is a second line rather than the
-    # only one. Asserted, not deleted: it is the guarantee the symlinked layout exists to check.
+    # 检查辅助函数本身的行为。在 #637 之前，它先读登记库再检查层级，因此会沿上述链接发现正式一代并提供哈希。#637 改为先确定层级，库现在会自行不传哈希；笔记本的 `supersedes_declaration` 成为第二道保护。仍需断言此行为，因为这正是搭建符号链接布局要核验的保证。
     assert population_supersedes(preview, name=name, declared=first.hash) is None
 
-    # What the notebooks pass. Both call `supersedes_declaration` with their own tier, so the
-    # composition below is the expression they evaluate, not a restatement of it.
+    # 检查笔记本实际传的内容。两本都用各自的层级调用 `supersedes_declaration`，下面的组合正是它们实际求值的表达式。
     assert supersedes_declaration("preview", first.hash) is None
     assert (
         population_supersedes(
@@ -1352,14 +1433,10 @@ def test_preview_never_carries_a_supersedes_hash(tmp_path: Path):
         is None
     )
 
-    # And the canonical tier still reaches the registry, so this cannot be satisfied by a
-    # declaration that is withheld everywhere.
+    # 正式层级仍应访问登记库，避免一种在所有层级都不传声明的实现也能通过。
     #
-    # No `activate` call is needed to separate this from the preview above. #637 read the tier
-    # from `ML4T_OUTPUT_DIR` alone, which `activate` stamps process-globally, so opening the
-    # preview withheld the canonical half too and this test had to restamp between the two.
-    # #639 passes the study to `_preview_is_active` and compares the stamp's parent against
-    # that study's `output_root`, so the halves no longer collide.
+    # 无须额外调用 `activate` 来与上述预览区分。在 #637 中只从 `ML4T_OUTPUT_DIR` 读取层级，`activate` 会在进程级全局标记它，因此打开预览也抑制了正式层测试，只能在两次之间重新标记。
+    # #639 将研究对象传给 `_preview_is_active`，并用对象自身的 `output_root` 与标记的父目录比较，两种情况不再冲突。
     assert supersedes_declaration("canonical", first.hash) == first.hash
     assert (
         population_supersedes(
@@ -1370,6 +1447,12 @@ def test_preview_never_carries_a_supersedes_hash(tmp_path: Path):
 
 
 def test_sdf_checkpoints_chosen_on_validation_never_reach_the_selection_pool() -> None:
+    # 中文说明
+    # 四个拟合状态别名必须排除在 13_backtest 的可选范围之外。
+    #
+    # 随机折现因子在两个训练阶段各保留按验证划分选出的两个检查点：验证损失最低、验证夏普比率最高。下游同样按验证期夏普比率排名，把这些状态当作普通成员发布，就会让一个检查点在选择它的同一批数据上赢得竞赛。
+    #
+    # 与库命名的检查点对照验证排除项。`_sdf_checkpoint_label` 将两个阶段映射到同一整数轴上，因此发布值的正负号仅为编码细节。
     """The four fitted-state aliases are excluded from what 13_backtest can select.
 
     The stochastic discount factor keeps four checkpoints the library picked by reading the
@@ -1428,6 +1511,10 @@ def test_sdf_checkpoints_chosen_on_validation_never_reach_the_selection_pool() -
 def test_a_preview_request_backtests_its_own_preview_prediction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 决策产物必须遵循所属预测的层级。
+    #
+    # `publish_product_weights` 此前总是传入 `canonical=True`，而 `DecisionArtifact.publish` 使用 `include_preview=not canonical` 解析谱系（research/decisions.py:192）。这会只在正式登记库查找预览预测，导致回测尚未执行，就因自身输入出现 `Unknown result hash` 而发布失败。CI 中所有预测都是预览，结果 cme_futures 的 13 至 17 号笔记本每次 CI 都失败。
     """The decision artifact must follow its prediction's tier rather than assert canonical.
 
     `publish_product_weights` was called with a hardcoded `canonical=True`, and
@@ -1489,6 +1576,8 @@ def test_a_preview_request_backtests_its_own_preview_prediction(
 def test_a_preview_run_is_refused_an_official_population(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 预览下提供正式集合名称必须报错，防止发布预览快照。
     """Naming a population under preview must fail rather than publish a preview snapshot."""
     prices = _product_prices()
     path = FuturesPricePath(
@@ -1533,6 +1622,12 @@ def test_a_preview_run_is_refused_an_official_population(
 def test_the_preview_prediction_cap_is_per_label_not_global(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 每个声明的标签分别获得不超过上限的份额，测试调用笔记本实际使用的代码。
+    #
+    # 此测试过去在测试体内重写表达式，用整体 head 对照分组 head，只检验了 Polars 语义。即使 `13_backtest` 退回一次全局 `.head(...)` 也能通过。如今直接调用笔记本所用的 `preview_prediction_candidates`。
+    #
+    # 夹具针对辅助函数自身判空捕捉不到的情况。某标签完全被挤掉会当场报错，难发现的是仍非空但少于应得份额。若 `fwd_ret_21d` 有一组预测、`fwd_ret_5d` 有三组，上限为二，表会先排 `fwd_ret_21d`（`"2" < "5"`），整体只取前二就会给它们各一行；两者均非空，但 `fwd_ret_5d` 悄悄少于配给的两行。需要核对各标签计数。
     """Each declared label gets up to the cap, through the code the notebook actually calls.
 
     The previous version of this test rebuilt the expression inside the test and compared a
@@ -1564,6 +1659,8 @@ def test_the_preview_prediction_cap_is_per_label_not_global(
 def test_preview_prediction_selection_refuses_a_label_it_found_nothing_for(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 已声明标签若没有预览预测，应给出标签名，不能静默丢弃。
     """A declared label with no preview predictions is named, not silently dropped."""
     study = _study(tmp_path)
     study.activate("preview")
@@ -1578,6 +1675,14 @@ def test_preview_prediction_selection_refuses_a_label_it_found_nothing_for(
 def test_wrapper_stamps_the_tier_it_was_opened_for_and_the_notebook_that_opened_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
+    # 中文说明
+    # 案例自带的 `open_study` 应标记与库中 `open_study` 相同的字段。
+    #
+    # `research_workflow.open_study` 重新实现了库的构造过程，因此可能偏离。它曾漏掉库在每个构造位置都会设置的两个字段。
+    #
+    # `execution_tier` 缺失可能使错误结果被发布。`OfficialPopulation.create` 读取这一字段拒绝预览成员（`research/population.py:90`）。研究对象若没建立该字段，不论实际如何打开都报告 `canonical`，所以通过此包装器发布的预览没有触发拒绝。`entry_point` 则记录训练运行由哪本笔记本写入，漏掉后 CME 的全部 186 行均为 NULL（#930）。
+    #
+    # 两个层级通过各自路径构建，因此两者都要断言；只修复一条路径无法证明另一条也正确。
     """The case study's own `open_study` must stamp what the library `open_study` stamps.
 
     `research_workflow.open_study` restates the library's construction rather than calling it,

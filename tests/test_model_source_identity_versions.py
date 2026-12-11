@@ -1,3 +1,5 @@
+# 中文说明
+# 为过去通过源文件哈希标识实现的模型族声明具有语义的实现版本号。
 """Semantic implementation versions for model families that used to hash source files."""
 
 # ruff: noqa: E402  # pytest.importorskip must run before the torch-backed imports
@@ -15,29 +17,14 @@ from case_studies.utils.latent_factors import adapter as latent_adapter
 from case_studies.utils.registry import training_hash_from_spec
 
 PINNED_SEQUENCE_RUNNER = 1
-# 2 since #767 (174154ad) corrected where the sequence path fills a missing feature. 3 since
-# #857: sequence windows are laid out on the panel's expected periods instead of on a symbol's
-# own row order, an absent period keeps its cell and is described by two declared features, and
-# eligibility became two measured bounds where it had been an undeclared zero tolerance. Both the
-# contents of a window and the set of windows changed. The pin moves with the version
-# deliberately: it exists to make a bump a decision someone writes down, not to prevent one.
+# #767 (174154ad) 修正了序列处理流程中填补缺失特征的位置，版本号自此为 2。自 #857 起，版本号为 3：序列窗口按面板预期的时间周期排列，不再按各标的自身的数据行顺序排列；缺失的周期保留其位置，并由两个已声明的特征描述；窗口是否合格改由两个可度量的界限判定，取代了此前未明确声明的零容忍规则。窗口的内容和窗口集合都发生了变化。测试中锁定的版本号有意随实现版本更新，目的是让每次升级都成为需要明确记录的决定，而非阻止升级。
 PINNED_SEQUENCE_PREPARATION = 3
 PINNED_SEQUENCE_STATE = 1
-# Both 2 since the TabM ensemble was corrected: the class that shipped averaged its member
-# heads inside `forward`, which is a linear map of a linear map, so k members collapsed to one
-# effective head and no member was distinguished by the fit. The faithful model puts per-member
-# rank-one adapters in every linear layer and optimises the mean of the k member losses, so every
-# TabM fit is a different computation and the state layout differs too. Fits made under the
-# collapsed implementation cannot be migrated and are re-run.
+# TabM 集成模型修正后，两个版本号均为 2。原先发布的类在 `forward` 中对各成员输出头的结果取平均，相当于对线性映射再做一次线性映射，因此 k 个成员等效于一个输出头，拟合过程无法区分任何成员。忠实于原设计的模型在每个线性层中为各成员分别设置秩一适配器，并优化 k 个成员损失的平均值。因此，每次 TabM 拟合执行的计算都与原先不同，状态布局也发生了变化。原先输出头合并为一个的实现所产生的拟合结果无法迁移，需重新拟合。
 PINNED_TABM_RUNNER = 2
 PINNED_TABM_STATE = 2
 PINNED_LATENT_ADAPTER = 1
-# 1 -> 2 on 2026-09-10: the block-permutation refutation compares HAC t-statistics rather
-# than raw effects. Permuting the treatment frees it from the
-# controls, so var(T_res) inflates and every placebo effect is shrunk toward zero by
-# arithmetic - the permutation distribution was narrower than the null it stood for, and
-# the bias ran one way, toward "Passes". refutation_p is a registered value, so the change
-# has to move the identity; causal rows have no migration path and refit.
+# 2026-09-10，版本号 1 -> 2：分块置换反驳检验改为比较 HAC t 统计量，而非原始效应估计值。置换处理变量会打破它与控制变量的关联，使 var(T_res) 增大，单从计算上就会把每个安慰剂效应都压向零。因此，原先的置换分布比它所代表的零假设分布更窄，偏差只朝一个方向，即偏向“通过”。refutation_p 是登记在册的值，因此这项变更必须改变运行标识。因果模型记录没有迁移途径，需重新拟合。
 PINNED_CAUSAL_RUNNER = 2
 
 
@@ -69,8 +56,7 @@ def test_sequence_identity_is_declared_and_architecture_scoped() -> None:
         {"library": "darts", "params": {"architecture": "tsmixer"}}
     )
 
-    # Literals, not the pins above: the duplication is the guard. A bump has to be written
-    # down in both places, so it cannot ride along with an unrelated edit to one of them.
+    # 这里直接写出字面值，不引用上面锁定的版本号：重复写出本身就是保护机制。升级时必须同时修改两处，因此单独编辑其中一处的无关改动无法顺带升级版本。
     assert nlinear == {
         "sequence_runner": 1,
         "sequence_preparation": 3,
@@ -98,10 +84,7 @@ def test_tabm_identity_is_declared() -> None:
     }
 
 
-# `sae` is at 2, not 1: `run_sae_fold_with_library` omitted `batch_size` and the library read the
-# absent value as one full-panel batch, so results fitted before that fix are a different
-# computation. The declared versions live in `case_studies/utils/latent_factors/versions.py`, which
-# both the resolved and the legacy registration paths read, and this pins what they claim.
+# `sae` 的版本号是 2 而非 1：`run_sae_fold_with_library` 遗漏了 `batch_size`，库在缺少该值时会把整个面板作为一个批次，因此修复前的拟合结果来自不同的计算。版本号声明在 `case_studies/utils/latent_factors/versions.py` 中，使用已解析规格的注册流程和旧版注册流程都会读取这个文件。这项测试锁定两条流程所声明的版本号。
 PINNED_LATENT_MODELS = {"pca": 1, "ipca": 1, "cae": 1, "sae": 2, "sdf": 1}
 
 

@@ -1,3 +1,11 @@
+# 中文说明
+# 每份配置目录都注明各配置拟合的模型。
+#
+# 在所有案例研究已发布的配置目录中，每一行 GBM 和 TabM 配置的 `model_class` 都是空白。25 个 LightGBM 预设中有 0 个声明了该字段，4 个 TabM 预设中也有 0 个，而 11 个岭回归预设中有 11 个都声明了它。`CATALOG_COLUMNS` 要求包含这一列，因此笔记本展示目录时，读者看到的是空字段。
+#
+# 每个预设声明的值，就是运行时记入 `computation.model.class` 的字符串。测试直接从运行器读取该值，避免在这里重复写一遍。这样，目录和注册表指向同一对象。如果运行器更改了记录的值，测试就会失败，直到预设也相应更新。
+#
+# 这些测试与 `test_research_configs.py` 分开存放，因为它们要从 `case_studies.utils.gbm` 和 `case_studies.utils.tabular_dl` 导入这些常量，而这两个模块在模块作用域就会用到 torch 和 lightgbm。该文件在 `test-unit` 中运行，其中两个库都没有安装。
 """Every configuration catalog names the model it fits.
 
 `model_class` was blank on every GBM and every TabM row of every published catalog, in
@@ -42,6 +50,10 @@ _TABULAR_DL_CASE_STUDIES = tuple(
 
 @pytest.mark.parametrize("case_study", _GBM_CASE_STUDIES)
 def test_every_gbm_configuration_names_the_model_the_run_records(case_study: str) -> None:
+    # 中文说明
+    # 目录和注册表必须指向同一对象。
+    #
+    # 在每个案例研究中，每一行 GBM 配置的 `model_class` 都是空白。因此，已发布的配置表显示的是空列，而对于表中描述的运行，`computation.model.class` 记录的却是 ``lightgbm.Booster``。直接从运行器读取常量，而不在这里重复写出字符串，才能让两者保持关联。如果运行器更改了记录的值，这项测试就会失败，直到预设也相应更新。
     """The catalog and the registry must name the same object.
 
     `model_class` was blank on every GBM row in every case study, so a published configuration
@@ -67,6 +79,10 @@ def test_every_tabm_configuration_names_the_model_the_run_records(case_study: st
 
 
 def test_the_tabular_dl_family_fits_two_models_and_the_catalog_separates_them() -> None:
+    # 中文说明
+    # `model_class` 能区分 `tabular_dl` 内部的不同模型，因此修复办法是声明该字段，而不是删除这一列。
+    #
+    # `tabpfn` 属于同一模型族，但该预设使用另一种模型进行拟合。`_run_tabpfn_fold` 会构建一个 `TabPFNRegressor`，而 `_resolve_tabm_config` 在标准执行路径上拒绝该预设，正是因为它不是 TabM。目前没有训练菜单声明这个预设，因此这一列留空就掩盖了目录中其他字段都无法体现的差异。
     """`model_class` carries a real distinction inside `tabular_dl`, which is why declaring it
     is the fix and dropping the column is not.
 
@@ -88,6 +104,12 @@ def test_the_tabular_dl_family_fits_two_models_and_the_catalog_separates_them() 
 
 
 def test_declaring_the_model_class_moves_no_training_identity() -> None:
+    # 中文说明
+    # 目录中的这一列用于向读者说明模型，并不决定实际拟合的模型。
+    #
+    # `computation` 整体参与哈希计算，因此只要有一个新键进入其中，所有注册表里已登记的每一条 GBM 和 TabM 记录都会获得新的标识，涉及的运行分别有 268 次和 54 次。两个运行器都只从预设中读取一组固定字段，两组字段都不含 `model_class`，因此这 268 次和 54 次运行都保留原标识。
+    #
+    # 这项测试防范的是字段放错层级，而非取值错误。预设中 `params` 下的所有内容都会传给估计器。`gbm.py` 将 `dict(config["params"])` 直接传给 `lgb.train`，`tabular_dl.py` 则将其展开到 `computation.model.params` 中。因此，如果将 `model_class` 的声明下移一层，既会改变标识，也会把它作为未知参数传给 LightGBM。
     """A catalog column is a statement to the reader, not a declaration of what was fitted.
 
     `computation` is hashed whole, so a key that reached it would reprice every registered GBM

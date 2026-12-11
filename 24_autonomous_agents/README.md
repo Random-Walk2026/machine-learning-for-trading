@@ -23,18 +23,18 @@
 
 <a id="241-from-prediction-functions-to-agentic-workflows"></a>
 
-### 24.1 从预测函数到智能体流程
+### 24.1 从预测函数到智能体工作流程
 
-大语言模型改变了量化研究工作的结构（Korinek，2025）。传统流程通过固定变换，将工程化特征映射到输出：模型接收特征向量，给出预测。**智能体流程增加了自适应环节**，可以查阅证据、判断还缺什么信息、调用工具补充资料，并在输出前更新持久状态。
+大语言模型改变了量化工作的结构（Korinek，2025）。传统流程通过固定变换将工程化特征映射到输出：模型接收特征向量，返回预测。**智能体流程增加了一个自适应层**，可以检查证据、判断还缺哪些信息、调用工具检索这些信息，并在生成输出前更新持久状态。
 
-- [`01_react_reasoning`](01_react_reasoning.ipynb) - 重放已录制的 ReAct 会话，展示服务提供方的选择、范围受限的搜索及原始消息轨迹。用合成数据进行的流程测试均明确标注。
-- [`02_tool_contracts`](02_tool_contracts.ipynb) - 用带标识的合成搜索样例，演示具有类型约束的工具模式、参数验证、来源记录和对返回域名的筛选。
-- [`03_state_and_memory`](03_state_and_memory.ipynb) - 用有明确标记的教学样例，演示显式状态、检查点的保存与恢复，以及覆盖率、新鲜度和一致性检查。
-- [`04_research_agent`](04_research_agent.ipynb) - 只有预测概率有限、保留了证据且理由附有引用时才接纳结果。缺乏支持时拒答，发生故障时保留部分运行轨迹。
-- [`05_aggregation_math`](05_aggregation_math.ipynb) - 用有标识的数学样例演示预测汇总、线性 Neyman 方法与对数赔率极端化，以及在留出数据上拟合 Platt 校准。
-- [`08_forecasting_pipeline`](08_forecasting_pipeline.ipynb) - 将已接纳智能体的预测平均、可选辩论、附有引用且置信度高的主管更新，以及固定的 AIA 对数赔率修正串联起来。10 月新录制的记录保留了围绕一项尚未揭晓的问题真实发生的模型与工具调用。
-- [`09_evaluation_and_governance`](09_evaluation_and_governance.ipynb) - 保存并恢复历史题组，对十道题中的八道评分，并区分正当评分与诊断指标。演示留出拟合、覆盖、受限搜索策略及若干注入检测测试。
-- [`10_framework_comparison`](10_framework_comparison.ipynb) - 在共用阶段上运行原生 Python 与 LangGraph，包括一次合成拒答测试。CrewAI 只展示配置，未声称实际执行，也未报告运行时间。
+- [`01_react_reasoning`](01_react_reasoning.ipynb) - 重放已录制的 ReAct 会话，展示服务提供方的选择、范围受限的搜索和原始消息轨迹。合成流程测试均有明确标记。
+- [`02_tool_contracts`](02_tool_contracts.ipynb) - 使用明确标记的合成搜索样例，演示带类型约束的工具模式、参数验证、来源追溯，以及如何按域名筛选返回结果。
+- [`03_state_and_memory`](03_state_and_memory.ipynb) - 使用明确标记的教学样例，演示显式状态、检查点的保存与恢复，以及针对覆盖度、时效性和一致性设置的放行条件。
+- [`04_research_agent`](04_research_agent.ipynb) - 只有在证据已留存且预测理由附有引用时，才接纳取值有限的预测概率。证据不足时不作预测，运行失败时保留已有轨迹。
+- [`05_aggregation_math`](05_aggregation_math.ipynb) - 使用明确标记的数学样例，演示预测聚合、两种概率极端化方法（线性 Neyman 极端化和对数赔率极端化），以及如何在留出数据上拟合 Platt 校准模型。
+- [`08_forecasting_pipeline`](08_forecasting_pipeline.ipynb) - 将对获接纳的智能体预测取平均、可选辩论、监督智能体附有引用的高置信度更新，以及固定的 AIA 对数赔率修正串联起来。10 月新录制的运行保留了针对一个尚未揭晓的问题实际发生的模型与工具调用。
+- [`09_evaluation_and_governance`](09_evaluation_and_governance.ipynb) - 保存并恢复一组历史问题，对十道题中的八道评分，并区分正当评分与诊断指标。演示留出拟合、覆盖度、范围受限的搜索策略及若干注入检测测试。
+- [`10_framework_comparison`](10_framework_comparison.ipynb) - 使用原生 Python 和 LangGraph 分别执行相同的流程阶段，包括一次合成的拒答测试。CrewAI 仅展示配置，未声称已实际运行，也未报告运行时长。
 
 <a id="242-cognitive-architectures--how-agents-reason"></a>
 
@@ -80,14 +80,14 @@
 
 ### 24.7 多智能体预测系统
 
-*§24.6* 建立了单智能体研究基准。本节将其扩展为多智能体预测架构，兼顾概率质量、可追溯性及可复现评估。综合项目实现的是预测系统，不负责自主交易；设计借鉴 AIA Forecaster 与 AlphaAgents。
+*§24.6* 建立了单智能体研究基准。本节将其扩展为多智能体预测架构，以提高概率预测的质量、支持追溯并使评估可复现。综合项目构建的是预测系统，不承担自主交易引擎的职能。其设计借鉴了 AIA Forecaster 和 AlphaAgents。
 
-- [`05_aggregation_math`](05_aggregation_math.ipynb) - 用有标识的数学样例演示预测汇总、线性 Neyman 方法与对数赔率极端化，以及在留出数据上拟合 Platt 校准。
-- [`06_multi_agent_research`](06_multi_agent_research.ipynb) - 重放并行研究智能体的运行，比较结果对聚合方式的敏感度。答案一致或分歧，都不足以证明信息独立或预测准确。
-- [`07_adversarial_debate`](07_adversarial_debate.ipynb) - 重放看多与看空双方的辩论，跟踪双方概率之差，并演示共识检测。估计值有所改变，本身不能证明预测得到改善。
-- [`08_forecasting_pipeline`](08_forecasting_pipeline.ipynb) - 将已接纳智能体的预测平均、可选辩论、附有引用且置信度高的主管更新，以及固定的 AIA 对数赔率修正串联起来。10 月新录制的记录保留了围绕一项尚未揭晓的问题真实发生的模型与工具调用。
-- [`09_evaluation_and_governance`](09_evaluation_and_governance.ipynb) - 保存并恢复历史题组，对十道题中的八道评分，并区分正当评分与诊断指标。演示留出拟合、覆盖、受限搜索策略及若干注入检测测试。
-- [`10_framework_comparison`](10_framework_comparison.ipynb) - 在共用阶段上运行原生 Python 与 LangGraph，包括一次合成拒答测试。CrewAI 只展示配置，未声称实际执行，也未报告运行时间。
+- [`05_aggregation_math`](05_aggregation_math.ipynb) - 使用明确标记的数学样例，演示预测聚合、两种概率极端化方法（线性 Neyman 极端化和对数赔率极端化），以及如何在留出数据上拟合 Platt 校准模型。
+- [`06_multi_agent_research`](06_multi_agent_research.ipynb) - 重放并行研究智能体的运行，比较结果对聚合方式的敏感性。各智能体意见一致或存在分歧，都不足以证明它们提供了独立信息，也不足以证明预测准确。
+- [`07_adversarial_debate`](07_adversarial_debate.ipynb) - 重放看多与看空双方的辩论，跟踪双方概率估计之差，并演示如何检测共识。估计值发生变化，本身不能证明预测有所改善。
+- [`08_forecasting_pipeline`](08_forecasting_pipeline.ipynb) - 将对获接纳的智能体预测取平均、可选辩论、监督智能体附有引用的高置信度更新，以及固定的 AIA 对数赔率修正串联起来。10 月新录制的运行保留了针对一个尚未揭晓的问题实际发生的模型与工具调用。
+- [`09_evaluation_and_governance`](09_evaluation_and_governance.ipynb) - 保存并恢复一组历史问题，对十道题中的八道评分，并区分正当评分与诊断指标。演示留出拟合、覆盖度、范围受限的搜索策略及若干注入检测测试。
+- [`10_framework_comparison`](10_framework_comparison.ipynb) - 使用原生 Python 和 LangGraph 分别执行相同的流程阶段，包括一次合成的拒答测试。CrewAI 仅展示配置，未声称已实际运行，也未报告运行时长。
 
 <a id="248-the-ml4t-research-agent"></a>
 

@@ -1,4 +1,26 @@
 #!/usr/bin/env python3
+# 中文说明
+# 下载 IEX HIST 行情数据，用于市场微观结构分析。
+#
+# IEX 按 T+1 免费提供历史行情数据，滚动保留最近 12 个月的数据。
+# 无需 API 密钥，注明来源即可免费使用数据。
+#
+# 可用行情类型：
+# - TOPS：最优一档行情（最优买价和卖价）- 文件较小，仅适用于最优买卖报价（BBO）分析
+# - DEEP：订单簿深度行情 - 包含所有价位的深度数据，是重建限价订单簿（LOB）所必需的
+#
+# 文件大小：流动性高的交易日约为 5-10 GB/天，成交量低的交易日约为 150-500 MB
+#
+# 用法：
+#     python iex_hist.py --list                    # 列出可用日期
+#     python iex_hist.py --smallest                # 下载最小的可用文件
+#     python iex_hist.py --date 20241220           # 下载指定日期的数据
+#     python iex_hist.py --date 20241220 --deep    # 下载 DEEP 行情（完整深度）
+#
+# 来源声明（必需）：
+#     数据由 IEX 免费提供。访问或使用 IEX 历史数据，
+#     即表示您同意《IEX 历史数据使用条款》：
+#     https://www.iexexchange.io/legal/hist-data-terms
 """
 Download IEX HIST market data for microstructure analysis.
 
@@ -38,12 +60,12 @@ from utils.downloading import (
     resolve_data_dir,
 )
 
-# IEX HIST API endpoint (discovered via browser inspection)
-# Note: This undocumented endpoint may change. If it fails, download manually from:
+# IEX HIST API 端点（通过浏览器开发者工具发现）
+# 注意：此端点未在文档中公开，可能会变更。如果端点失效，请从以下地址手动下载：
 # https://iextrading.com/trading/market-data/#hist-download
 HIST_API_URL = "https://iextrading.com/api/1.0/hist"
 
-# Required headers to access the API
+# 访问 API 所需的请求头
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
     "Referer": "https://iextrading.com/trading/market-data/",
@@ -51,6 +73,12 @@ HEADERS = {
 
 
 def get_available_dates() -> dict:
+    # 中文说明
+    # 获取所有可用 HIST 文件的目录。
+    #
+    # 返回值
+    # -------
+    # 将日期字符串映射到可用行情类型列表的字典
     """
     Fetch the catalog of all available HIST files.
 
@@ -64,6 +92,19 @@ def get_available_dates() -> dict:
 
 
 def find_smallest_file(feed: str = "TOPS", max_size_mb: int = 500) -> dict | None:
+    # 中文说明
+    # 查找最小的可用文件以供测试。
+    #
+    # 参数
+    # ----------
+    # feed : str
+    #     'TOPS' 或 'DEEP'
+    # max_size_mb : int
+    #     文件大小上限，单位为 MB
+    #
+    # 返回值
+    # -------
+    # 包含 date、size_mb 和 link 的字典；如果找不到合适的文件，则返回 None
     """
     Find the smallest available file for testing.
 
@@ -85,7 +126,7 @@ def find_smallest_file(feed: str = "TOPS", max_size_mb: int = 500) -> dict | Non
         for entry in entries:
             if entry["feed"] == feed:
                 size_mb = int(entry["size"]) / 1e6
-                if 50 < size_mb < max_size_mb:  # Skip empty/tiny files
+                if 50 < size_mb < max_size_mb:  # 跳过空文件和极小的文件
                     candidates.append({"date": date, "size_mb": size_mb})
 
     if not candidates:
@@ -101,6 +142,25 @@ def download_hist_file(
     force: bool = False,
     dry_run: bool = False,
 ) -> Path | None:
+    # 中文说明
+    # 下载指定日期的 IEX HIST pcap 文件。
+    #
+    # 参数
+    # ----------
+    # date : str
+    #     YYYYMMDD 格式的日期
+    # feed : str
+    #     'DEEP' 表示完整深度行情，'TOPS' 表示最优一档行情（文件较小）
+    # data_dir : Path
+    #     保存下载文件的目录
+    # force : bool
+    #     即使文件已存在也重新下载
+    # dry_run : bool
+    #     仅显示将要下载的内容，不实际下载
+    #
+    # 返回值
+    # -------
+    # 已下载文件的路径；如果 dry_run 为真，则返回 None
     """
     Download IEX HIST pcap file for a given date.
 
@@ -125,42 +185,50 @@ def download_hist_file(
     if feed not in ["TOPS", "DEEP"]:
         raise ValueError("feed must be 'TOPS' or 'DEEP'")
 
-    # Fetch catalog to get download link
+    # 获取文件目录以取得下载链接
     catalog = get_available_dates()
 
     if date not in catalog:
         available = sorted(catalog.keys())
+        # 显示文字：错误：`{date}` 没有可用数据
         print(f"ERROR: No data available for {date}")
+        # 显示文字：可用日期范围：`{available[0]}` 至 `{available[-1]}`
         print(f"Available date range: {available[0]} to {available[-1]}")
         sys.exit(1)
 
-    # Find matching feed entry
+    # 查找与行情类型匹配的条目
     entries = catalog[date]
     target = next((e for e in entries if e["feed"] == feed), None)
 
     if not target:
         available = [e["feed"] for e in entries]
+        # 显示文字：错误：`{date}` 没有 `{feed}` 行情。可用行情类型：`{available}`
         print(f"ERROR: No {feed} feed for {date}. Available: {available}")
         sys.exit(1)
 
-    # Construct local filename
+    # 构造本地文件名
     filename = f"{date}_IEXTP1_{feed}{target['version']}.pcap.gz"
     local_path = data_dir / filename
 
     size_mb = int(target["size"]) / 1e6
 
     if local_path.exists() and not force:
+        # 显示文字：文件已存在：`{local_path}`
         print(f"File already exists: {local_path}")
+        # 显示文字：使用 --force 重新下载
         print("Use --force to re-download")
         return local_path
 
     if dry_run:
+        # 显示文字：拟下载的文件：`{filename}`
         print(f"Would download: {filename}")
+        # 显示文字：大小：`{size_mb:.0f}` MB
         print(f"  Size: {size_mb:.0f} MB")
         print(f"  Destination: {local_path}")
         return None
 
-    # Download with progress
+    # 下载文件并显示进度
+    # 显示文字：正在下载 `{date}` 的 `{feed}` 行情（`{size_mb:.0f}` MB）...
     print(f"Downloading {feed} for {date} ({size_mb:.0f} MB)...")
 
     response = requests.get(target["link"], headers=HEADERS, stream=True, timeout=300)
@@ -176,8 +244,10 @@ def download_hist_file(
                 downloaded += len(chunk)
                 if total_size:
                     pct = downloaded / total_size * 100
+                    # 显示文字：进度：`{downloaded / 1000000.0:.1f}`MB（`{pct:.0f}`%）
                     print(f"\r  Progress: {downloaded / 1e6:.1f}MB ({pct:.0f}%)", end="")
 
+    # 显示文字：已保存至：`{local_path}`
     print(f"\n  Saved to: {local_path}")
     return local_path
 
@@ -217,66 +287,76 @@ def main():
 
     print_section("IEX HIST DATA DOWNLOAD")
     print()
+    # 显示文字：来源：IEX 交易所（免费）
     print("Source: IEX Exchange (Free)")
     print("URL: https://iextrading.com/trading/market-data/")
     print()
+    # 显示文字：来源声明：数据由 IEX 免费提供。
     print("Attribution: Data provided for free by IEX.")
     print("Terms: https://www.iexexchange.io/legal/hist-data-terms")
     print()
 
-    # Determine feed type
+    # 确定行情类型
     feed = "DEEP" if args.deep else "TOPS"
     print(f"Feed: {feed}")
 
     if args.dry_run:
         print_dry_run_notice()
 
-    # List available dates
+    # 列出可用日期
     if args.list:
         print("\nFetching catalog...")
         catalog = get_available_dates()
         dates = sorted(catalog.keys())
 
+        # 显示文字：可用日期数：`{len(dates)}`
         print(f"\nAvailable dates: {len(dates)}")
+        # 显示文字：范围：`{dates[0]}` 至 `{dates[-1]}`
         print(f"Range: {dates[0]} to {dates[-1]}")
         print()
 
-        # Show recent dates with sizes
+        # 显示最近的日期及对应的文件大小
+        # 显示文字：最近的文件：
         print("Recent files:")
         for date in dates[-10:]:
             entries = catalog[date]
             for entry in entries:
                 size_mb = int(entry["size"]) / 1e6
+                # 显示文字：`{date}` `{entry['feed']:4s}` 版本 `{entry['version']}` - `{size_mb:,.0f}` MB
                 print(f"  {date} {entry['feed']:4s} v{entry['version']} - {size_mb:,.0f} MB")
 
         return
 
-    # Find smallest file
+    # 查找最小的文件
     if args.smallest:
+        # 显示文字：正在查找最小的 `{feed}` 文件（上限为 `{args.max_size_mb}` MB）...
         print(f"\nFinding smallest {feed} file (max {args.max_size_mb} MB)...")
         smallest = find_smallest_file(feed, args.max_size_mb)
 
         if not smallest:
+            # 显示文字：错误：未找到小于 `{args.max_size_mb}` MB 的 `{feed}` 文件
             print(f"ERROR: No {feed} files found under {args.max_size_mb} MB")
             sys.exit(1)
 
+        # 显示文字：已找到：`{smallest['date']}`（`{smallest['size_mb']:.0f}` MB）
         print(f"Found: {smallest['date']} ({smallest['size_mb']:.0f} MB)")
         args.date = smallest["date"]
 
-    # Download specific date
+    # 下载指定日期的数据
     if not args.date:
+        # 显示文字：错误：请指定 --date、--smallest 或 --list
         print("\nERROR: Specify --date, --smallest, or --list")
         parser.print_help()
         sys.exit(1)
 
-    # Resolve data directory
+    # 解析数据目录路径
     data_path = resolve_data_dir(args.data_path)
     output_dir = data_path / "equities" / "market" / "microstructure" / "iex" / feed.lower()
     output_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"Output: {output_dir}")
 
-    # Download
+    # 下载
     result = download_hist_file(
         date=args.date,
         feed=feed,
@@ -295,9 +375,13 @@ def main():
             }
         )
 
+        # 显示文字：后续步骤：
         print("\nNext steps:")
+        # 显示文字：1. 使用 iex_parser 库解析 pcap 文件
         print("  1. Parse the pcap file using iex_parser library")
+        # 显示文字：2. 参见第 3 章的笔记本：iex_lob_reconstruction
         print("  2. See Chapter 3 notebook: iex_lob_reconstruction")
+        # 显示文字：3. 使用 data 中的 load_iex_hist()
         print("  3. Use load_iex_hist() from data")
 
 

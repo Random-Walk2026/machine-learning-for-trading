@@ -1,3 +1,9 @@
+# 中文说明
+# 留出集笔记本中的 REPLACE_HOLDOUT 开关用于授权删除已登记的结果。
+#
+# Papermill 将原始参数（`-r`，在 nb-run 中写作 `NAME=value`）作为字符串注入。对于带类型的参数
+# （`-p`，在 nb-run 中写作 `NAME:=value`），只要写法与 `True`/`False` 不完全一致，也会作为字符串注入。
+# 这两种字符串在布尔判断中都为真，因此 `not REPLACE_HOLDOUT` 曾将 "False" 解读为授权。
 """The holdout notebooks' REPLACE_HOLDOUT switch authorizes deleting registered results.
 
 Papermill injects a raw parameter (`-r`, nb-run's `NAME=value`) as a string, and a typed one
@@ -15,6 +21,8 @@ from case_studies.utils.notebook_contracts import require_bool_parameter
 
 
 def _injected(value: object) -> object:
+    # 中文说明
+    # 按笔记本的执行方式，运行 papermill 为该值写出的参数单元格。
     """Execute the parameters cell papermill writes for this value, as the notebook would."""
     namespace: dict[str, object] = {}
     exec(PythonTranslator.codify({"REPLACE_HOLDOUT": value}), namespace)
@@ -29,7 +37,7 @@ def _injected(value: object) -> object:
     ],
 )
 def test_a_string_false_is_refused_rather_than_read_as_authorization(injected: object) -> None:
-    assert injected  # the defect: a truthy string reaching `not REPLACE_HOLDOUT`
+    assert injected  # 缺陷在于传入 `not REPLACE_HOLDOUT` 的字符串在布尔判断中为真
     with pytest.raises(TypeError, match="REPLACE_HOLDOUT must be True or False"):
         require_bool_parameter("REPLACE_HOLDOUT", injected)
 

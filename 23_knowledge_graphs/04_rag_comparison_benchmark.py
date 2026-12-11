@@ -644,7 +644,7 @@ add_message_title(
     "Support recall by question kind, against the oracle ceiling",
     subtitle="Benchmark questions over the latest disclosed positions at the cutoff",
 )
-# 显示文字：两幅上下排列的图共享横轴上的三类问题。上图柱形表示向量检索的平均证据召回率，均明显低于代表关系查询参照的水平虚线一。三类问题的柱高不同，没有一根到达虚线。下图成对比较每个问题的平均检索 token 数，在每种类别中，结构化记录的柱高均约为自然语言记录的四分之一。两根柱实际包含的内容不同：一边为 5 或 6 条匹配记录、每行四字段，另一边为排名前十条的六字段句子。
+# 显示文字：两幅图上下排列，横轴共用三类问题。上图的柱形表示向量检索的平均支持证据召回率。召回率为 1 处的水平虚线表示关系查询参照的召回率。三类问题的柱高各不相同，均明显低于虚线。下图用成对的柱形表示每个问题的平均检索 token 数。在每一类问题中，结构化记录的柱高都约为自然语言记录的四分之一。每对柱形对应的返回内容不同：结构化检索返回匹配的 5 或 6 行，每行有四个字段；向量检索返回排名前十的记录，每行用一句话表述六个字段。
 show_with_alt(
     fig,
     "Two stacked panels sharing three question-kind categories on the horizontal axis. Top: "

@@ -1,3 +1,5 @@
+# 中文说明
+# 在按日期组织的横截面数据上构建随机贴现因子网络。
 """Stochastic discount factor network on dated cross-sections."""
 
 from __future__ import annotations
@@ -12,9 +14,7 @@ from case_studies.utils.latent_factors.library_bridge import run_sdf_fold_with_l
 SDFOutputMode = Literal["weights", "expected_returns", "beta_network"]
 
 
-# Bumped when a change to this module would change a fitted SDF result. It enters
-# every sdf training identity through `adapter._source_identity`, which declares behaviour
-# rather than hashing these bytes - see that function for why.
+# 若修改本模块会改变拟合出的 SDF 结果，就递增此版本号。`adapter._source_identity` 将它纳入每次 sdf 训练的标识。该函数通过显式声明行为版本来识别变化，具体原因请参阅函数说明，其中解释了为何不直接对源文件字节计算哈希。
 
 
 def run_sdf_fold(
@@ -50,6 +50,8 @@ def run_sdf_fold(
     device: str = "cpu",
     artifact_dir: Path | None = None,
 ) -> tuple[dict[int, np.ndarray], dict[str, Any]]:
+    # 中文说明
+    # 训练 SDF 网络，输出各检查点的预测。
     """Train the SDF network and emit checkpoint predictions."""
     del n_factors, log_fn
     return run_sdf_fold_with_library(

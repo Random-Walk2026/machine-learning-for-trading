@@ -1,3 +1,35 @@
+# 中文说明
+# 各折数据只准备一次，供所有模型族共享。
+#
+# 准备一折数据的开销很大，却与随后要用这折数据拟合的模型无关。
+# 按滚动前推窗口切片、用该折自己的特征值替换基于模型生成的特征列、
+# 删除标签缺失的行，以及对训练行进行子采样，这些操作都只取决于
+# 案例研究、标签、划分集合、特征列表和采样比例。只要这五项相同，
+# 任何模型族的任何配置所需的数组都完全相同。
+#
+# 在引入本模块之前，各模型族都各自实现了这套流程，每种配置都要重新执行一遍。
+# 在 ``etfs`` 上，加载连接后的数据集耗时 1.9s，准备八折数据耗时 10.1s。
+# 仅线性模型的笔记本就把这项耗时 10.1s 的工作重复了二十八次，每种配置一次，
+# 输出却完全相同。各模型族的区别只在于随后如何处理数组：线性模型填补缺失值，
+# 并将数据标准化为 float64 数组；梯度提升模型将数组转换为 float32，并把缺失值
+# 交给 LightGBM 处理。这部分的开销很小。
+#
+# 因此，准备工作分为两部分。:func:`prepare_raw_folds` 只执行一次开销较大且与模型族无关的
+# 部分，并缓存其结果。下面的适配器 :func:`standardized_fold` 和 :func:`gbm_fold`
+# 在此基础上完成开销较小、因模型族而异的部分。
+#
+# 数值计算方式在这里统一确定，不由调用方决定。在执行任何归约运算前，先将数组转换为 C 连续布局，
+# 因为即使对同一组值求和，内存布局不同，结果的最低几位也会不同。
+# 仅这一点就使旧实现中的 polars 和 pandas 两条路径算出的标准化设计矩阵相差
+# 1.4e-11。这个差异足以改变一个由数据推导出的超参数，
+# 使同一次训练产生两个不同的标识。
+#
+# ``FOLD_PREPARATION_VERSION`` 声明本模块的行为版本。如果这里的改动会改变拟合结果，
+# 就应递增版本号。训练标识采用该版本号，取代本文件字节内容的哈希值。
+# 这样，重构、日志和注释的改动不会使已登记的结果失效，而准备行为的实质性变化会使其失效。
+# ``tests/test_folds.py`` 固定了准备所得数组的预期摘要，准备结果一变，测试就会失败。
+# 这样便能通过测试落实版本约定，
+# 无需单靠人记得更新版本号。
 """Fold preparation, done once and shared by every model family.
 
 Preparing a fold is expensive and has nothing to do with the model that will be fitted on it.
@@ -64,32 +96,32 @@ __all__ = [
     "training_labels_for_split",
 ]
 
-# Declared behaviour of the preparation below. See the module docstring.
+# 声明下方准备流程的行为版本。参见模块文档字符串。
 FOLD_PREPARATION_VERSION = 1
 
-# Declared behaviour of :func:`standardized_fold`. Families that standardise record this string.
+# 声明 :func:`standardized_fold` 的行为。执行标准化的模型族会记录此字符串。
 PREPROCESSING_ID = "median-imputer-standard-scaler/v1"
 
 _CACHE_ENV = "ML4T_FOLD_CACHE"
 _DISABLE_ENV = "ML4T_FOLD_CACHE_DISABLED"
 
-# Prepared fold sets held for the life of the process, addressed by :func:`fold_cache_key`.
+# 在进程生命周期内保留准备好的折集合，通过 :func:`fold_cache_key` 寻址。
 #
-# This is what makes preparation cost once per notebook rather than once per configuration, and
-# it does so for every caller rather than only the one that was restructured to share a load.
-# Two entries: a notebook works through one label at a time, and holding more than the current
-# and previous fold set would cost gigabytes to serve a lookup nothing performs.
+# 这样，每个笔记本只需承担一次准备开销，无需按配置重复准备。所有调用方都能受益，
+# 并非只有先前为共享一次加载结果而重构的那个调用方才能受益。
+# 只保留两个条目：笔记本每次处理一个标签，除了当前和上一组折，
+# 再多保留一组就要耗费数 GB 内存，却没有调用方会查询它。
 _MEMO_LIMIT = 2
 _RAW_MEMO: dict[str, list[RawFold]] = {}
 _STANDARDIZED_MEMO: dict[str, list[dict[str, Any]]] = {}
 _GBM_MEMO: dict[str, list[dict[str, Any]]] = {}
 
-# A held fold set costs rows x features x 8 bytes per fold, which the case studies do not agree
-# on within an order of magnitude: eight etfs folds are 0.9 GB, us_equities_panel's are 24.5 GB
-# and nasdaq100_microstructure's 44.1 GB, against 125 GB of machine shared by up to three
-# notebooks. So holding the set is a policy, not a default. Above this budget nothing is held and
-# each fold is prepared, used and released in turn, which is what the runner's fold-major loop
-# does anyway; below it the whole set is shared and no configuration rebuilds one.
+# 在内存中保留一组折，每折需要行数 x 特征数 x 8 字节。不同案例研究的内存用量
+# 相差超过一个数量级：etfs 的八折占 0.9 GB，us_equities_panel 的八折占 24.5 GB，
+# nasdaq100_microstructure 的八折占 44.1 GB，而机器的 125 GB 内存最多由三个
+# 笔记本共享。因此，是否保留整组折由策略决定，并非默认保留。超出预算时不缓存任何折，
+# 而是逐折准备、使用和释放，这也是运行器以折为外层循环时原有的处理方式。
+# 低于预算时则共享整组折，各配置都无需重建任何一折。
 _MEMO_BUDGET_ENV = "ML4T_FOLD_MEMO_BUDGET_BYTES"
 _DEFAULT_MEMO_BUDGET = 8 * 1024**3
 
@@ -102,19 +134,23 @@ def _memoize(store: dict[str, Any], key: str, value: Any) -> Any:
 
 
 def clear_memo() -> None:
+    # 中文说明
+    # 清除进程中的所有折集合。用于测试，也用于在切换标签时释放内存。
     """Drop every in-process fold set. For tests, and for freeing memory between labels."""
     _RAW_MEMO.clear()
     _STANDARDIZED_MEMO.clear()
     _GBM_MEMO.clear()
 
 
-# Folds actually built from the dataset, as opposed to served from the memo or read from disk.
-# A runner reports this so its diagnostics say how much preparation work a run did rather than
-# how many times it asked for a fold, which are no longer the same number.
+# 统计实际从数据集构建的折数，不计从进程内缓存获取或从磁盘读取的折。
+# 运行器报告这个数值，使诊断信息反映本次运行实际完成的准备工作量，而非
+# 请求折的次数。这两个数现在可能不同。
 _BUILT = 0
 
 
 def folds_built() -> int:
+    # 中文说明
+    # 本进程已从数据集准备的折数。
     """How many folds this process has prepared from the dataset."""
     return _BUILT
 
@@ -125,6 +161,16 @@ def memo_budget_bytes() -> int:
 
 
 def fold_set_bytes(mds: Any, splits: Sequence[dict[str, Any]]) -> int:
+    # 中文说明
+    # 在构建这组折之前，估算保留整组折所需内存的上限。
+    #
+    # 每折的训练行都是数据集的子集，因此按数据集的全部行数估算每折的用量会偏高。
+    # 据此决定是否保留数据比较稳妥，估算开销也足够小，
+    # 可以在第一折构建之前完成。
+    #
+    # 按声明的特征精度估算。对于声明 `features.storage_dtype: float32` 的案例研究，
+    # 一律按八字节计算曾使估算值翻倍，超出了预算，导致进程内缓存被禁用，
+    # 而整组折只准备一次原本正是为了通过这一缓存复用。
     """An upper bound on what holding this fold set would cost, before building it.
 
     Each fold's training rows are a subset of the dataset, so the full height per fold is an
@@ -141,17 +187,25 @@ def fold_set_bytes(mds: Any, splits: Sequence[dict[str, Any]]) -> int:
 
 
 def holds_in_memory(mds: Any, splits: Sequence[dict[str, Any]]) -> bool:
+    # 中文说明
+    # 是否可以在内存中保留这一大小的折集合以供复用。
     """Whether a fold set this size may be held for reuse."""
     return fold_set_bytes(mds, splits) <= memo_budget_bytes()
 
 
 # ---------------------------------------------------------------------------
-# The prepared fold
+# 准备好的单折数据
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class RawFold:
+    # 中文说明
+    # 滚动前推的一折数据，已切片并清洗，尚未针对具体模型进行变换。
+    #
+    # ``X_train`` 和 ``X_val`` 保留缺失值。缺失值应由无法处理它们的模型族
+    # 自行填补，不应在准备阶段填补。LightGBM 会让 NaN 沿专门的分支下行，
+    # 若提前填补，它收到的就会是一个它并不需要的中位数。
     """One walk-forward fold, sliced and cleaned but not yet transformed for a model.
 
     ``X_train`` and ``X_val`` keep their missing values. Imputation belongs to the family that
@@ -179,7 +233,7 @@ class RawFold:
 
 
 # ---------------------------------------------------------------------------
-# Cache addressing
+# 缓存寻址
 # ---------------------------------------------------------------------------
 
 
@@ -199,6 +253,17 @@ def fold_cache_key(
     seed: int,
     design_dtype: str = "float64",
 ) -> str:
+    # 中文说明
+    # 根据准备流程实际依赖的全部输入，为准备好的折集合确定缓存地址。
+    #
+    # 这里有意排除了模型、模型族及其超参数。只要这些准备输入相同，两种配置就必须
+    # 共享数组，这正是这样设计的目的。
+    #
+    # 设计矩阵的浮点类型也是地址的一部分。若不包含该类型，案例研究切换精度后，
+    # 就会读回以另一种精度写入的缓存，按未声明的精度拟合，
+    # 而且不会报错。只有类型不是 ``float64`` 时才将其写入地址，因此，
+    # 未声明精度的八个案例研究仍沿用原地址。
+    # ``FOLD_PREPARATION_VERSION`` 仍是主动使所有这些地址一并失效的唯一途径。
     """Address a prepared fold set by everything preparation actually depends on.
 
     The model, its family and its hyperparameters are deliberately absent: two configurations that
@@ -245,9 +310,9 @@ def _fold_key(
     try:
         lineage = mds.input_lineage
     except (AttributeError, ValueError):
-        # A dataset assembled by hand rather than loaded carries no lineage. It still addresses
-        # a fold set within this process; it just cannot be told apart from another one built
-        # the same way, so it never reaches disk.
+        # 手动组装而非加载的数据集不带数据来源记录。仍可在本进程内定位它的折集合，
+        # 只是无法将其与另一个按同样方式构建的数据集区分开，
+        # 因此不会把这组折写入磁盘。
         lineage = None
     return fold_cache_key(
         case_study=getattr(mds, "case_study_id", ""),
@@ -274,6 +339,8 @@ def _cache_root(case_study: str) -> Path | None:
 
 
 def clear_fold_cache(case_study: str) -> int:
+    # 中文说明
+    # 删除 *case_study* 的所有已缓存折集合。返回删除的集合数。
     """Delete every cached fold set for *case_study*. Returns the number removed."""
     root = _cache_root(case_study)
     if root is None or not root.exists():
@@ -289,7 +356,7 @@ def clear_fold_cache(case_study: str) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Cache persistence
+# 缓存持久化
 # ---------------------------------------------------------------------------
 
 
@@ -304,6 +371,13 @@ def _fold_paths(directory: Path, fold_id: int) -> dict[str, Path]:
 
 
 def _write_cache(directory: Path, key: str, folds: list[RawFold]) -> None:
+    # 中文说明
+    # 持久化准备好的折集合，要么保存整组，要么一折也不保存。
+    #
+    # 只有设计矩阵使用 ``npz`` 格式。标签、时间戳和实体标识符各有其数据类型，
+    # 例如整数类别、带时区的时间戳和字符串形式的证券代码。列式格式可以在写入后
+    # 原样读回这些类型，而不启用 pickle 就根本无法重新加载
+    # NumPy 对象数组。
     """Persist a prepared fold set, completed set or nothing.
 
     Only the design matrices go through ``npz``. Labels, timestamps and entity identifiers carry
@@ -317,6 +391,8 @@ def _write_cache(directory: Path, key: str, folds: list[RawFold]) -> None:
 
 
 def _open_staging(directory: Path) -> Path:
+    # 中文说明
+    # 用于写入一组折的空暂存目录。
     """A clean partial directory to write a fold set into."""
     import shutil
 
@@ -328,6 +404,12 @@ def _open_staging(directory: Path) -> Path:
 
 
 def _write_fold(staging: Path, raw: RawFold) -> dict[str, int]:
+    # 中文说明
+    # 持久化一折数据，仅返回清单中需要记录的该折信息。
+    #
+    # 返回计数而非折本身，使流式写入器可以每写完一折就释放它。
+    # 如果根据折列表构建清单，就会一直在内存中保留整组折，直到最后一折
+    # 写入完毕。这里要避免的正是这项开销。
     """Persist one fold and return only what the manifest needs to record about it.
 
     Returning the counts rather than the fold is what lets a streaming writer forget each fold
@@ -356,11 +438,17 @@ def _close_staging(staging: Path, directory: Path, key: str, records: list[dict[
         "n_val": {str(record["fold"]): record["n_val"] for record in records},
     }
     (staging / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True))
-    # Rename last: a reader either sees a complete fold set or no directory at all.
+    # 最后才重命名目录，这样读取方要么看到完整的折集合，要么根本看不到该目录。
     staging.rename(directory)
 
 
 def _cached_fold_ids(directory: Path) -> list[int] | None:
+    # 中文说明
+    # 返回完整缓存条目中的折标识符；如果条目不可用，则返回 ``None``。
+    #
+    # 读取任何一折之前先检查所有路径，因此即便调用方逐折读取，也能保证
+    # 要么全部可读，要么一折也不返回。写入不完整的条目一开始就会被拒绝，
+    # 不会等到部分折已经交给调用方才发现问题。
     """The fold ids a complete cache entry holds, or ``None`` if it is unusable.
 
     Every path is checked before any fold is read, so a caller that reads them one at a time
@@ -408,7 +496,7 @@ def _read_cache(directory: Path) -> list[RawFold] | None:
 
 
 # ---------------------------------------------------------------------------
-# Preparation
+# 数据准备
 # ---------------------------------------------------------------------------
 
 
@@ -428,6 +516,13 @@ def _boundary(dtype: pl.DataType, value: Any) -> pl.Expr:
 
 
 def _contiguous(array: np.ndarray, dtype: Any = np.float64) -> np.ndarray:
+    # 中文说明
+    # 固定数据类型和内存布局，使对这些值的归约结果不依赖数组的构建路径。
+    #
+    # NumPy 的成对求和按内存顺序遍历数组，因此对同一组值求均值和标准差时，
+    # C 连续副本与 F 连续副本所得结果的最低几位会有差异。
+    # 在这里固定布局，可使下游根据数据推导出的超参数
+    # 不受数组具体构建方式的影响。
     """Fix dtype and memory layout so a reduction over these values is path-independent.
 
     numpy's pairwise summation walks the array in memory order, so the mean and standard
@@ -439,6 +534,14 @@ def _contiguous(array: np.ndarray, dtype: Any = np.float64) -> np.ndarray:
 
 
 def split_frames(mds: Any, split: dict[str, Any]) -> tuple[pl.DataFrame, pl.DataFrame]:
+    # 中文说明
+    # 一折中的训练行和验证行，此时尚未将任何数据转换为数组。
+    #
+    # 每折包含哪些行，只在这里定义。凡是需要确定这些行的地方，无论是构建设计矩阵、
+    # 提取标签，还是根据标签推导超参数，都通过这里选行。
+    # 如果分别实现两套选行逻辑，两者一致也只是碰巧。GBM 运行器过去会用 pandas
+    # 自行重选训练行来推导 Huber 阈值。起初它选出的行与这里一致，
+    # 后来两者出现了偏差，导致同一个声明的配置有了两个训练标识。
     """The training and validation rows of one fold, before anything is turned into an array.
 
     This is the single definition of which rows a fold contains. Anything that needs to know
@@ -501,6 +604,37 @@ def split_frames(mds: Any, split: dict[str, Any]) -> tuple[pl.DataFrame, pl.Data
 
 
 def fold_seed(seed: int, fold_id: int) -> int:
+    # 中文说明
+    # 在一个滚动前推窗口上拟合时使用的随机种子。
+    #
+    # 在这里，折的*索引*参与拟合计算，并非仅用于标记拟合结果。共有六处按这种方式推导
+    # 随机种子，全部使用这一定义，使种子与折索引的依赖关系只在一处维护，
+    # 避免六处实现逐渐产生偏差：
+    #
+    # * ``tabular_dl.py`` - 每次运行的每一折
+    # * ``latent_factors/cv.py`` - 每次运行的每一折
+    # * ``deep_learning.py`` - 每次运行的每一折
+    # * ``darts_forecasting.py`` - 每次运行的每一折，该值除了用于进程全局随机数生成器，
+    #   还会传给模型自身的 ``random_state``
+    # * ``gbm.py`` 和下方的 ``_subsample_index`` - 仅当 ``0.0 < train_sample_frac < 1.0`` 时
+    #
+    # **因此，给折重新编号意味着必须重新拟合，不能只改标签**。这一点适用于 `tabular_dl`、
+    # `latent_factors`、`deep_learning`、`darts_forecasting` 以及任何对训练行进行子采样的运行。
+    # ``ml4t-diagnostic`` 0.1.4 就做过这样的编号调整：它按时间先后输出窗口，
+    # 使第 0 折从最近的窗口变成最早的窗口。这六处都不会在任何产物中留下相应记录，
+    # 因为折编号对种子的贡献在使用后便被丢弃。因此，如果迁移时只给已存储的结果改标签，
+    # 这些结果就会被归入一套新编号，而按这套编号重新运行时使用的种子会有所不同。
+    # 注册表于是会为新的训练标识返回旧产物，
+    # 整个过程都无法察觉这一错配。
+    #
+    # 改用窗口边界推导种子，就能使重新编号不再改变计算结果，这是合理的设计。
+    # 但它也会改变每个案例研究中上述所有模型族的拟合值，
+    # 因此这一取舍已于
+    # 2026-09-06 被否决。目前保留了这一依赖关系，并对其加以记录和检查：
+    # ``tests/test_fold_seed_coupling.py`` 固定了种子的推导方式，
+    # ``utils/cv_splits.py::_assert_chronological`` 则会拒绝未从最早窗口开始
+    # 编号的折集合。这两项检查就是为了发现有人改动其中任何一项，
+    # 却未声明要重新拟合这些模型族的情况。参见 #1056。
     """The seed one walk-forward window is fitted under.
 
     A fold's *index* is an input to the fit here, not a label on it. Six sites derive a
@@ -536,10 +670,12 @@ def fold_seed(seed: int, fold_id: int) -> int:
 
 
 def _subsample_index(n_rows: int, fold_id: int, train_sample_frac: float, seed: int) -> np.ndarray:
+    # 中文说明
+    # 确定子采样运行保留哪些训练行。选行规则只定义一次，使所有调用方保留相同的行。
     """Which training rows a reduced run keeps. One definition, so every caller keeps the same."""
     keep = max(1, int(n_rows * train_sample_frac))
-    # Which rows a reduced run keeps depends on the fold's number, so renumbering the
-    # windows resamples them. See `fold_seed`.
+    # 子采样运行保留哪些行取决于折编号，因此给窗口重新编号会导致
+    # 重新采样。参见 `fold_seed`。
     rng = np.random.default_rng(fold_seed(seed, fold_id))
     return np.sort(rng.choice(n_rows, size=keep, replace=False))
 
@@ -551,6 +687,11 @@ def training_labels_for_split(
     train_sample_frac: float = 1.0,
     seed: int | None = None,
 ) -> np.ndarray:
+    # 中文说明
+    # 无需构建设计矩阵，即可取得一折在拟合时实际使用的全部训练标签。
+    #
+    # 用于根据标签推导超参数，目前用到的是 Huber 阈值。如果为了读取标签而把所有特征
+    # 加载到内存中，就会为了计算一个标准差而占用数 GB 内存。
     """The exact training labels one fold will be fitted on, without building its design matrix.
 
     For hyperparameters derived from the labels - Huber's threshold is the one in use - where
@@ -577,6 +718,15 @@ def prepare_raw_folds(
     seed: int | None = None,
     use_cache: bool = True,
 ) -> list[RawFold]:
+    # 中文说明
+    # 对 *splits* 中的每一折切片，替换该折的时序特征，清洗数据并进行子采样。
+    #
+    # 准备过程与模型族无关，结果会被缓存。如果声明的任何一折在准备后为空，就抛出异常。
+    # 悄然缺少一折会改变结果的含义，这种情况绝不能被忽略。
+    #
+    # 本函数将 :func:`iter_raw_folds` 的输出收集到列表中，因此必然会在内存中保留整组折。
+    # 如果调用方每次只处理一折，用完即释放，就应直接调用生成器，
+    # 这样才能限制处理大型面板数据时的内存峰值。
     """Slice, temporal-replace, clean and subsample every fold in *splits*.
 
     Family-independent and cached. Raises if any declared fold comes out empty: a silently
@@ -609,6 +759,22 @@ def iter_raw_folds(
     seed: int | None = None,
     use_cache: bool = True,
 ):
+    # 中文说明
+    # 每准备好一折就将其产出，一次只保留一折。
+    #
+    # 准备过程与 :func:`prepare_raw_folds` 相同，后者只是将这里的输出收集到列表中。
+    #
+    # 为什么使用生成器？每个模型族在变换原始折时，都会再生成一份完整的设计矩阵：
+    # 线性模型族生成标准化矩阵，GBM 生成 float32 矩阵。这两类使用方原本就会在
+    # 转换完一折后释放该原始折。这只能限制*转换后*保留的内存，无法降低峰值，
+    # 因为在第一次转换之前，整组原始折就已构建完毕。
+    # 2026-08-18 在 us_equities_panel 07_gbm 上实测：数据集占 20.10 GB，float64 原始折集合占 31.03 GB，
+    # 内存峰值为 52.56 GB，待折集合只剩 15.52 GB 的 float32 版本时，内存用量稳定在 35.56 GB。
+    # 逐折向使用方提供数据，就无需在峰值时保留整组原始折。
+    #
+    # 磁盘缓存也逐折写入暂存目录，直到清单写入后才重命名目录，因此即便运行中断，
+    # 后续运行也不会读到不完整的折集合。如果提前停止使用生成器，暂存目录会保留下来，
+    # 下次写入时会将其删除。
     """Yield each prepared fold as it is built, holding one at a time.
 
     The same preparation as :func:`prepare_raw_folds`, which is this collected into a list.
@@ -639,8 +805,8 @@ def iter_raw_folds(
         return
 
     case_study = getattr(mds, "case_study_id", "")
-    # No case study means no addressable location for the artefact and no way to invalidate it,
-    # so such a dataset is prepared in memory only.
+    # 没有指定案例研究，就无法确定产物的存放位置，也无法使其失效，
+    # 因此这类数据集只在内存中准备。
     directory = None
     if use_cache and case_study:
         root = _cache_root(case_study)
@@ -649,12 +815,12 @@ def iter_raw_folds(
     if directory is not None and directory.exists():
         cached_ids = _cached_fold_ids(directory)
         if cached_ids is not None and len(cached_ids) == len(splits):
-            # Read one at a time for the same reason they are built one at a time.
+            # 逐折读取，原因与逐折构建相同。
             for fold_id in cached_ids:
                 yield _read_fold(directory, fold_id)
             return
-        # An entry written by an older layout, or left incomplete, is repaired rather than
-        # left to make every future run miss the cache silently.
+        # 修复按旧布局写入或未写完整的条目，以免后续每次运行都在
+        # 没有任何提示的情况下无法命中缓存。
         stale = True
 
     dataset: pl.DataFrame = mds.dataset
@@ -673,9 +839,9 @@ def iter_raw_folds(
     )
     id_cols = [column for column in dataset.columns if column in ID_COLS]
 
-    # The case study says what precision its design matrices are built in. Pinning float64
-    # here regardless meant a case study that declares float32 paid for the wide form and then
-    # cast back down: on nasdaq100_microstructure that is 2.9 GB per fold built to be halved.
+    # 构建设计矩阵所用的精度由案例研究指定。过去在这里一律使用 float64，
+    # 导致声明 float32 的案例研究先为较宽的表示分配内存，随后又转回较低精度。
+    # 在 nasdaq100_microstructure 上，这意味着每折都要先构建占 2.9 GB 的矩阵，再把它缩小一半。
     design_dtype = (
         np.float32 if getattr(mds, "feature_dtype", "float64") == "float32" else np.float64
     )
@@ -690,31 +856,31 @@ def iter_raw_folds(
                 shutil.rmtree(directory)
             staging = _open_staging(directory)
         except OSError:
-            # A cache that cannot be written is not a reason to fail a run.
+            # 缓存无法写入时，运行仍应继续。
             staging = None
 
     for split in splits:
         fold_id = int(split["fold"])
         train_df, val_df = split_frames(mds, split)
 
-        # Only the design matrix has its dtype pinned. A classification label is integral and
-        # coercing it to float would change what the family is asked to fit.
+        # 只有设计矩阵的数据类型是固定的。分类标签是整数，
+        # 将其强制转换为浮点数会改变要求模型族拟合的目标。
         #
-        # `order="c"` is asked for rather than fixed afterwards. polars defaults to Fortran
-        # order, so `_contiguous` was allocating a second full design matrix and holding both
-        # until the F-order original fell out of scope: measured on a 4,000,000 x 88 float32
-        # frame, 2.63 GB of transient for a 1.31 GB matrix against 1.31 GB asking polars for
-        # the layout directly. The values are bit-identical either way - checked against
-        # float32 with nulls, float64, and mixed-precision frames cast both ways - so this is
-        # not a preparation change and `FOLD_PREPARATION_VERSION` does not move.
+        # 直接指定 `order="c"`，无需事后调整。polars 默认采用 Fortran 顺序，
+        # 因此过去 `_contiguous` 会再分配一份完整的设计矩阵，两份矩阵同时驻留内存，
+        # 直到 F 顺序的原矩阵离开作用域。在一个 4,000,000 x 88 的 float32 数据帧上实测，
+        # 生成一个 1.31 GB 的矩阵会临时占用 2.63 GB，而直接向 polars 指定布局只需
+        # 1.31 GB。两种方式所得的值逐位相同，已用含空值的 float32 数据帧、float64 数据帧
+        # 以及分别按两种方式转换的混合精度数据帧验证。因此，准备行为没有改变，
+        # `FOLD_PREPARATION_VERSION` 无需递增。
         X_train = _contiguous(train_df.select(feature_names).to_numpy(order="c"), design_dtype)
         X_val = _contiguous(val_df.select(feature_names).to_numpy(order="c"), design_dtype)
         y_train = np.ascontiguousarray(train_df[label_col].to_numpy())
         y_val = np.ascontiguousarray(val_df[label_col].to_numpy())
         y_eval = np.ascontiguousarray(val_df[eval_label_col].to_numpy()) if eval_label_col else None
 
-        # Subsample training rows only. Validation is never sampled: out-of-sample IC is always
-        # computed on the full slice, so the reduction changes cost and not what is measured.
+        # 只对训练行进行子采样。验证行从不采样：样本外 IC 始终在完整的验证切片上计算，
+        # 因此缩减训练数据只会改变开销，不会改变衡量的内容。
         if train_sample_frac < 1.0:
             index = _subsample_index(X_train.shape[0], fold_id, train_sample_frac, seed)
             X_train = _contiguous(X_train[index], design_dtype)
@@ -738,8 +904,8 @@ def iter_raw_folds(
                 records.append(_write_fold(staging, raw))
             except OSError:
                 staging = None
-        # Every local naming the fold's arrays is dropped before yielding, so a consumer that
-        # holds nothing leaves one fold alive rather than two.
+        # 在产出该折之前，先删除所有引用该折数组的局部变量。这样，如果使用方不保留已处理的折，
+        # 内存中就只会留有一折，而不会同时留有两折。
         del X_train, y_train, X_val, y_val, y_eval, train_df, val_df
         yield raw
         del raw
@@ -759,6 +925,12 @@ def prepare_standardized_folds(
     seed: int | None = None,
     use_cache: bool = True,
 ) -> list[dict[str, Any]]:
+    # 中文说明
+    # 返回已填补缺失值并完成标准化的各折数据，供需要这种形式的模型族使用。
+    #
+    # 每组折在进程内只保留一份。执行标准化的模型族，其每种配置使用的都是
+    # 相同的数组。这样既正确又节省开销：变换只取决于训练行，与模型无关，
+    # 按配置重复计算只会增加结果不一致的可能。
     """Prepared folds, imputed and standardised, for the families that need that form.
 
     Held in process once per fold set. Every configuration of a standardising family sees the
@@ -773,11 +945,11 @@ def prepare_standardized_folds(
     if key in _STANDARDIZED_MEMO:
         return _STANDARDIZED_MEMO[key]
     may_hold = holds_in_memory(mds, splits)
-    # The standardised arrays are a second full copy of the design matrix, and on the large
-    # panels one copy runs to tens of gigabytes. Taking the raw folds from the generator means
-    # one is alive at a time on the way in as well as on the way out - `prepare_raw_folds` would
-    # build the whole raw set first, and that set was the larger half of the peak.
-    # The memo entry goes first, or it keeps the raw list alive through the loop.
+    # 标准化数组是设计矩阵的第二份完整副本，对于大型面板数据，一份副本就可占用数十 GB。
+    # 从生成器逐折取得原始数据，使得从接收到处理完毕，一次都只需保留一个原始折。
+    # 如果使用 `prepare_raw_folds`，就会先构建整组原始折，
+    # 而在内存峰值时，整组原始折占了较大的那部分。
+    # 先删除进程内缓存条目，否则它会让原始折列表在整个循环期间一直驻留内存。
     _RAW_MEMO.pop(key, None)
     standardized = [
         standardized_fold(raw)
@@ -796,6 +968,17 @@ def prepare_gbm_folds_from_mds(
     seed: int | None = None,
     use_cache: bool = True,
 ) -> list[dict[str, Any]]:
+    # 中文说明
+    # 在共享的原始折准备结果上，将各折的设计矩阵转换为 LightGBM 的原生精度。
+    #
+    # 开销较大的部分包括切片、替换时序特征、清洗和子采样，由
+    # :func:`prepare_raw_folds` 完成。执行标准化的模型族也使用同一函数，因此无论拟合
+    # 多少个模型族，每个案例研究都只承担一次这部分开销。GBM 专用的部分由 :func:`gbm_fold`
+    # 完成，只需转换类型。
+    #
+    # 只有整组折能放入进程内缓存预算时才会保留它。对于折集合达到数十 GB 的面板数据，
+    # 这限制了以折为外层循环时的内存用量：超过预算时不予缓存，
+    # 构建下一折时即可释放上一折。
     """Prepared folds cast to LightGBM's native precision, off the shared raw preparation.
 
     The expensive half - slicing, temporal replacement, cleaning, subsampling - is
@@ -817,13 +1000,13 @@ def prepare_gbm_folds_from_mds(
     may_hold = holds_in_memory(mds, splits)
     task_type = getattr(mds, "task_type", "regression")
     class_values = getattr(mds, "class_values", None)
-    # float32 is a second copy of the design matrix, so raw folds are taken one at a time and
-    # dropped as they are cast. Taking them from the generator is what bounds the PEAK rather
-    # than only what is held afterwards: `prepare_raw_folds` built every fold before the first
-    # cast, so the whole raw set sat beside the growing cast set. Measured on us_equities_panel
-    # 07_gbm, 2026-08-18, under the old arrangement: a 20.10 GB dataset, a 31.03 GB float64 raw
-    # set, a 52.56 GB peak, settling to 35.56 GB once only the 15.52 GB float32 set remained.
-    # The memo entry goes first, or it keeps the raw list alive through the loop.
+    # float32 矩阵是设计矩阵的第二份副本，因此每次只取一个原始折，
+    # 转换后就将其释放。从生成器逐折取数据，才能限制内存峰值，而不只是限制转换后
+    # 保留的内存。过去 `prepare_raw_folds` 会在第一次转换前构建好每一折，
+    # 因此整组原始折会与不断增大的已转换折集合同时驻留内存。在 us_equities_panel
+    # 07_gbm 上，2026-08-18 对旧方案的实测结果为：数据集占 20.10 GB，float64 原始折集合占 31.03 GB，
+    # 内存峰值为 52.56 GB，待折集合只剩 15.52 GB 的 float32 版本时，内存用量稳定在 35.56 GB。
+    # 先删除进程内缓存条目，否则它会让原始折列表在整个循环期间一直驻留内存。
     _RAW_MEMO.pop(key, None)
     cast = [
         gbm_fold(raw, task_type=task_type, class_values=class_values)
@@ -835,11 +1018,16 @@ def prepare_gbm_folds_from_mds(
 
 
 # ---------------------------------------------------------------------------
-# Family adapters - the cheap half
+# 模型族适配器 - 开销较小的部分
 # ---------------------------------------------------------------------------
 
 
 def standardized_fold(raw: RawFold) -> dict[str, Any]:
+    # 中文说明
+    # 为无法处理缺失值的模型族用中位数填补缺失值，并进行标准化。
+    #
+    # 此处理方式声明为 :data:`PREPROCESSING_ID`。填补器和标准化器仅在训练行上拟合，
+    # 再应用于验证行，因此拟合过程不会使用任何验证数据的统计量。
     """Median-impute and standardise, for families that cannot take a missing value.
 
     Declared as :data:`PREPROCESSING_ID`. The imputer and the scaler are fitted on the training
@@ -850,15 +1038,15 @@ def standardized_fold(raw: RawFold) -> dict[str, Any]:
     from sklearn.preprocessing import StandardScaler
 
     preprocessor = make_pipeline(SimpleImputer(strategy="median"), StandardScaler())
-    # The standardised matrix keeps the precision the raw fold was built in. Pinning float64
-    # here upcast a single-precision design matrix straight back, so a case study that declared
-    # float32 paid the precision loss and still carried the wide array through the fit.
+    # 标准化矩阵保留构建原始折时使用的精度。过去在这里固定使用 float64，
+    # 会立即把单精度设计矩阵转回双精度，导致声明 float32 的案例研究
+    # 既损失了精度，又不得不在整个拟合过程中保留占用更多内存的数组。
     design_dtype = raw.X_train.dtype if raw.X_train.dtype == np.float32 else np.float64
     X_train = _contiguous(preprocessor.fit_transform(raw.X_train), design_dtype)
     X_val = _contiguous(preprocessor.transform(raw.X_val), design_dtype)
-    # SimpleImputer drops a feature that is entirely missing across the training rows, so the
-    # design matrix silently narrows while the recorded feature list still claims the full set.
-    # A result fitted on different columns than it declares is worse than a failed run.
+    # 如果某个特征在所有训练行中都缺失，SimpleImputer 会将它删除。这样一来，
+    # 设计矩阵悄然减少了一列，记录的特征列表却仍包含全部特征。
+    # 如果拟合实际使用的列与结果中声明的列不同，后果比运行失败更糟。
     if X_train.shape[1] != raw.X_train.shape[1]:
         raise ValueError(
             f"fold {raw.fold}: imputation dropped "
@@ -866,8 +1054,8 @@ def standardized_fold(raw: RawFold) -> dict[str, Any]:
             "missing in this fold's training rows; the declared feature list no longer "
             "describes the design matrix"
         )
-    # A column that is constant or entirely missing in training scales to a non-finite value.
-    # Zero is the standardised mean, so substituting it keeps the column present and inert.
+    # 如果某列在训练数据中取值恒定或全部缺失，缩放后就会得到非有限值。
+    # 标准化后的均值为零，用零替换非有限值，既能保留该列，又能使其不起作用。
     X_train = np.nan_to_num(X_train, nan=0.0, posinf=0.0, neginf=0.0)
     X_val = np.nan_to_num(X_val, nan=0.0, posinf=0.0, neginf=0.0)
     return {
@@ -893,6 +1081,19 @@ def gbm_fold(
     task_type: str = "regression",
     class_values: Sequence[Any] | None = None,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 转换为 LightGBM 的原生精度，并保留缺失值。
+    #
+    # 不填补缺失值，也不缩放：提升树根据特征值的次序进行分裂，而标准化不会改变
+    # 这一次序。树会让缺失值沿专门的分支下行，若用中位数填补，
+    # 就会用一个人为构造的观测值代替缺失值。
+    #
+    # 只转换设计矩阵。标签保留为 float64，这是与先前被替换的 pandas 折准备流程
+    # 不同之处。LightGBM 无论如何都会将标签转换为自身使用的精度，
+    # 因此两种方式的拟合结果完全相同（实测平方误差损失和 Huber 损失的结果差异
+    # 均为零）。而 ``y_eval`` 是计算 IC 时使用的目标，执行标准化的模型族
+    # 将其保留为 float64。如果在这里转换它，GBM 和线性模型的 IC 就会以略有差异的方式
+    # 衡量同一个量。
     """Cast to LightGBM's native precision and leave missing values in place.
 
     No imputation and no scaling: a boosted tree splits on the ordering of a feature, which
@@ -921,13 +1122,13 @@ def gbm_fold(
         "n_val": raw.n_val,
     }
     if task_type == "classification" and class_values:
-        # LightGBM requires contiguous 0-indexed classes; the original values stay in y_*.
+        # LightGBM 要求类别从 0 开始连续编号，原始值保留在 y_* 中。
         lookup = {value: index for index, value in enumerate(class_values)}
         fold["y_train_lgb"] = np.array([lookup[value] for value in raw.y_train], dtype=np.int32)
         fold["y_val_lgb"] = np.array([lookup[value] for value in raw.y_val], dtype=np.int32)
     else:
-        # Always present, so the caller passes fold["y_train_lgb"] to the booster without asking
-        # what the task is. For a regression there is nothing to remap and it is the label itself.
+        # 该字段始终存在，因此调用方可以直接将 fold["y_train_lgb"] 传给提升模型，
+        # 无需判断任务类型。回归任务不需要重新映射，该字段的值就是标签本身。
         fold["y_train_lgb"] = raw.y_train
         fold["y_val_lgb"] = raw.y_val
     return fold

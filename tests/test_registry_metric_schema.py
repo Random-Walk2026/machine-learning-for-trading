@@ -1,3 +1,16 @@
+# 中文说明
+# 指标表的结构不得取决于此前写入了哪些数据。
+#
+# ``_upsert_wide_metrics`` 首次遇到未知指标名时会添加一列。
+# 这使案例能够登记自己的辅助指标，也导致不同注册库的表结构出现差异：
+# 从未登记过回测的注册库中，``backtest_metrics`` 有 22 列，登记过回测的则有 37 列。
+# 每个读取置信带的笔记本都会抛出以下错误：
+#
+#     OperationalError: no such column: m.sharpe_ci95_lo
+#
+# 出错的恰恰是重置后刚创建的注册库，而重建正是从这里开始的。
+# 现在，打开注册库时就会声明指标生成程序输出的全部列。如果生成程序新增了声明未覆盖的键，
+# 这些测试就会失败。
 """A metric table's shape must not depend on what has been written into it.
 
 ``_upsert_wide_metrics`` adds a column the first time it sees a metric name it does not know.
@@ -49,6 +62,8 @@ class TestAnEmptyRegistryHasItsFullShape:
         assert band in _columns(registry, table)
 
     def test_the_query_that_failed_on_a_reset_registry_runs(self, registry):
+        # 中文说明
+        # 在空注册库上执行与每个 NN_backtest 笔记本中查询领先者时结构相同的查询。
         """The shape of the leader query in every NN_backtest notebook, against an empty registry."""
         registry.execute(
             """
@@ -72,6 +87,8 @@ class TestAnEmptyRegistryHasItsFullShape:
 
 
 class TestTheDeclarationCoversWhatTheProducersEmit:
+    # 中文说明
+    # 声明复制了指标生成程序输出的键，没有这项测试，声明即使过时也不会被发现。
     """The declaration is a copy of a producer's keys, so it goes stale silently without this."""
 
     def test_backtest_uncertainty_keys_are_all_declared(self, registry):
@@ -90,6 +107,8 @@ class TestTheDeclarationCoversWhatTheProducersEmit:
             )
 
     def test_the_ic_and_auc_blocks_are_all_declared(self, registry):
+        # 中文说明
+        # 从源码中读取这些键，因为实际生成它们需要一组拟合后得到的预测。
         """Read the keys out of the source, because producing them needs a fitted prediction set."""
         import ast
         import inspect
@@ -114,11 +133,13 @@ class TestTheDeclarationCoversWhatTheProducersEmit:
 
 
 def test_an_unknown_metric_is_still_added_on_write(registry):
+    # 中文说明
+    # 保留自动添加列的功能，因为案例自有的辅助指标不在任何声明中。
     """The auto-add stays: a case study's own aux metric is not part of any declaration."""
     from case_studies.utils.registry.store import _upsert_wide_metrics
 
-    # What is under test is the ALTER, not referential integrity; building the run -> prediction
-    # -> training chain a real insert needs would test the fixtures instead.
+    # 这里测试的是 ALTER 操作，而非引用完整性。如果构建实际插入操作所需的 run -> prediction
+    # -> training 链，测到的反而是测试夹具。
     registry.execute("PRAGMA foreign_keys=OFF")
     _upsert_wide_metrics(
         registry, "backtest_metrics", {"backtest_hash": "bt1"}, {"cumulative_hedge_cost": 12.5}

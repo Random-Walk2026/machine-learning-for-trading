@@ -1,3 +1,12 @@
+# 中文说明
+# case_studies/utils/registry/specs.py 的测试。
+#
+# 哈希计算的确定性至关重要。注册表按内容寻址，
+# 因此哈希计算中的任何细微变化（键的顺序、分隔符的选择、随机种子的处理方式）
+# 都会在不报错的情况下生成重复的运行记录，并破坏沿袭关系。
+#
+# 这些测试逐字节固定哈希输出，确保即使重新排版
+# canonical_json 或 compute_hash，已有运行的地址也不会改变。
 """Tests for case_studies/utils/registry/specs.py.
 
 Hashing determinism is load-bearing: the registry is a content-addressed
@@ -33,7 +42,7 @@ from case_studies.utils.registry.specs import (
 )
 
 # -----------------------------------------------------------------------------
-# canonical_json — deterministic serialization
+# canonical_json — 确定性序列化
 # -----------------------------------------------------------------------------
 
 
@@ -49,6 +58,9 @@ def test_canonical_json_uses_compact_separators() -> None:
 
 
 def test_canonical_json_stringifies_unserializable_via_default() -> None:
+    # 中文说明
+    # Path、Enum 或类似 datetime 的字段由 `default=str` 兜底处理，
+    # 因此规约不会因这些字段而序列化失败。
     """Path/Enum/datetime-like fields fall through `default=str` so a spec
     never fails serialization."""
     from pathlib import Path
@@ -65,13 +77,13 @@ def test_canonical_json_is_deterministic_across_nested_structures() -> None:
     first = canonical_json(spec)
     second = canonical_json(spec)
     assert first == second
-    # Keys are sorted at every level
+    # 每一层的键都按序排列
     assert first.index('"a":') < first.index('"b":')
     assert first.index('"y":') < first.index('"z":')
 
 
 # -----------------------------------------------------------------------------
-# compute_hash — sha256 truncation invariant
+# compute_hash — sha256 截断不变量
 # -----------------------------------------------------------------------------
 
 
@@ -131,6 +143,8 @@ def test_training_hash_differs_when_label_changes() -> None:
 
 
 def test_training_hash_invariant_under_key_order() -> None:
+    # 中文说明
+    # 调用方代码可以按任意顺序构建规约字典，哈希值都必须相同。
     """Client code may build the spec dict in arbitrary order; hash must be stable."""
     spec_a = {"family": "gbm", "label": "fwd_ret_21d", "seed": 42}
     spec_b = {"seed": 42, "label": "fwd_ret_21d", "family": "gbm"}
@@ -138,11 +152,13 @@ def test_training_hash_invariant_under_key_order() -> None:
 
 
 # -----------------------------------------------------------------------------
-# Spec validation
+# 规约验证
 # -----------------------------------------------------------------------------
 
 
 def test_validate_spec_missing_seed_injects_default(caplog) -> None:
+    # 中文说明
+    # 如果仅缺少随机种子，就发出警告并填入 DEFAULT_SEED。
     """Missing-seed-only case: warn and inject DEFAULT_SEED."""
     with caplog.at_level("WARNING"):
         enriched = _validate_spec({"family": "gbm", "label": "fwd_ret_5d"})
@@ -152,15 +168,17 @@ def test_validate_spec_missing_seed_injects_default(caplog) -> None:
 
 
 def test_validate_spec_missing_multiple_fields_raises() -> None:
+    # 中文说明
+    # 除仅缺少随机种子外，缺少任何其他必填字段都会报错并终止。
     """Anything beyond a missing seed is a hard error."""
     with pytest.raises(ValueError, match="missing required fields"):
-        _validate_spec({"family": "gbm"})  # missing label + seed
+        _validate_spec({"family": "gbm"})  # 缺少 label + seed
 
 
 def test_validate_spec_does_not_mutate_original() -> None:
     original = {"family": "gbm", "label": "x"}
     enriched = _validate_spec(original)
-    assert "seed" not in original  # original untouched
+    assert "seed" not in original  # 原字典未被修改
     assert enriched["seed"] == DEFAULT_SEED
 
 
@@ -171,13 +189,13 @@ def test_validate_spec_does_not_mutate_original() -> None:
 
 def test_prediction_hash_combines_training_hash_checkpoint_split() -> None:
     h = prediction_hash_from_parts("abc123", 100, "val")
-    # Reconstruct exact content and compare to the public API
+    # 精确重建用于计算哈希的内容，将所得哈希值与公共 API 的返回值比较
     assert h == compute_hash("abc123|100|val")
 
 
 def test_prediction_hash_none_checkpoint_becomes_final() -> None:
     h_none = prediction_hash_from_parts("abc", None, "val")
-    h_final_str = prediction_hash_from_parts("abc", None, "val")  # Same call
+    h_final_str = prediction_hash_from_parts("abc", None, "val")  # 相同的调用
     assert h_none == compute_hash("abc|final|val")
     assert h_none == h_final_str
 
@@ -253,16 +271,16 @@ def test_backtest_hash_normalizes_default_long_only_direction() -> None:
 
 
 # -----------------------------------------------------------------------------
-# A config key written at its engine default is the absence of the key
+# 将配置键写为引擎默认值等同于省略该键
 # -----------------------------------------------------------------------------
 
 _CORPUS_SPEC = Path(__file__).parent / "data" / "backtest_spec_post_0_1_6.json"
 
-# The row this spec was read from, and the hash the same configuration carried
-# before the engine's serializer started writing the three keys down. Both sides
-# are registered in sp500_equity_option_analytics with identical sha256 on all
-# six artifacts; `metadata.preset_path` is the only other difference and is
-# stripped by _HASH_EXCLUDED_METADATA.
+# 该规约的来源记录，以及引擎序列化器开始写入这三个键之前
+# 同一配置使用的哈希值。变更前后的记录都已登记在
+# sp500_equity_option_analytics 中，两边的六个产物各自对应的 sha256 均一致。
+# 唯一的其他差异是 `metadata.preset_path`，
+# _HASH_EXCLUDED_METADATA 会将其剔除。
 _CORPUS_PREDICTION_HASH = "8fff36062ce7"
 _CORPUS_HASH_BEFORE_SERIALIZER_CHANGE = "c8212eda3bca"
 _CORPUS_HASH_AS_REGISTERED_AFTER = "a25e075fd6c1"
@@ -273,6 +291,8 @@ def _corpus_spec() -> dict:
 
 
 def _without_elided_keys(spec: dict) -> dict:
+    # 中文说明
+    # 与 0.1.6 之前的序列化器写出的规约相同，其中没有这些键。
     """The same spec as the pre-0.1.6 serializer wrote it: keys simply absent."""
     stripped = copy.deepcopy(spec)
     for (section, key), _default in _DEFAULT_ELIDED_CONFIG_KEYS:
@@ -281,6 +301,19 @@ def _without_elided_keys(spec: dict) -> dict:
 
 
 class TestAConfigKeyAtItsEngineDefaultDoesNotReKeyTheCorpus:
+    # 中文说明
+    # ml4t-backtest 0.1.6 开始写入三个默认值，导致整批记录的标识发生变化。
+    #
+    # `to_dict` 总会按数据类的默认值写出 `account.lock_notional_update_mode`、`feed.vwap_col` 和
+    # `position_sizing.share_rounding`，而
+    # `from_dict` 在读回时也使用相同的默认值，因此省略键和显式写入默认值这两种
+    # 规约会生成相同的引擎配置。这三个键都参与哈希计算，因此下次遍历已登记的案例时，
+    # 注册表中已有的回测又被写入了第二个 `backtest_hash`。
+    # `sp500_equity_option_analytics` 中由此产生了 2,491 组重复记录，
+    # 每组两边的六个产物各自对应的 sha256 均一致。
+    #
+    # 测试夹具采用一份真实的已登记规约，因此下面的第一个测试就是回归测试。
+    # 任何导致已登记地址发生变化的改动都会使测试失败。
     """ml4t-backtest 0.1.6 began writing three defaults down, and that re-keyed the corpus.
 
     `to_dict` emits `account.lock_notional_update_mode`, `feed.vwap_col` and
@@ -318,6 +351,8 @@ class TestAConfigKeyAtItsEngineDefaultDoesNotReKeyTheCorpus:
     def test_a_non_default_value_keeps_its_own_identity(
         self, section: str, key: str, value: str
     ) -> None:
+        # 中文说明
+        # 少了对非默认值的这部分检查，就无法区分仅省略默认值与直接删除整个键这两种行为。
         """Without this half the elision is indistinguishable from dropping the key."""
         changed = _corpus_spec()
         changed["backtest_config"][section][key] = value
@@ -332,6 +367,13 @@ class TestAConfigKeyAtItsEngineDefaultDoesNotReKeyTheCorpus:
         ) != backtest_hash_from_parts(_CORPUS_PREDICTION_HASH, _without_elided_keys(changed))
 
     def test_an_unlisted_key_is_hashed_even_at_its_default(self) -> None:
+        # 中文说明
+        # 这条规则逐项列出可省略的键，并非“删除所有取默认值的键”。
+        #
+        # 2026-09-18 对九个标准注册表中全部 27,152 个已登记回测的实测表明，
+        # 如果省略所有取引擎默认值的键，能复现原哈希值的回测数为**零**，
+        # 因为存储的规约是完整的序列化结果，且大多数键都取默认值。
+        # 推广这条规范化规则会改变所有回测记录的标识。
         """The rule is an enumeration, not "drop every key that holds a default".
 
         Measured 2026-09-18 over all 27,152 registered backtests in the nine canonical
@@ -349,6 +391,13 @@ class TestAConfigKeyAtItsEngineDefaultDoesNotReKeyTheCorpus:
         )
 
     def test_the_registered_post_change_address_is_not_recomputable(self) -> None:
+        # 中文说明
+        # 按新写法登记的记录已无法重新算出原先登记的哈希值，这是有意为之。
+        #
+        # 恢复变更前的标识可以防止下次遍历时注册表的记录数再次翻倍，
+        # 代价是七个注册表中共有 11,036 条记录的哈希值
+        # 无法再通过计算复现。其中 4,410 条在恢复后的标识下有对应的重复记录，
+        # 其余记录需要在注册表一侧重新映射。
         """The rows written under the new spelling no longer recompute - by design.
 
         Restoring the pre-change identity is what stops the next sweep from doubling a
@@ -364,6 +413,13 @@ class TestAConfigKeyAtItsEngineDefaultDoesNotReKeyTheCorpus:
 
 class TestTheElidedDefaultsAreTheEnginesOwn:
     def test_each_recorded_default_is_what_the_engine_writes(self) -> None:
+        # 中文说明
+        # 只要引擎中的默认值发生变化，这里的测试就必须失败，以免两种配置被悄然合并。
+        #
+        # 这些值保存在本仓库中，无需在计算哈希时从引擎读取，
+        # 因此已登记运行的地址只取决于规约和此处的源码。如果
+        # ml4t-backtest 更改其中一个默认值，旧规约省略相应的键就不再代表
+        # 这里记录的值，此时必须重新审视相应条目，不能直接沿用。
         """A default that moves in the engine must fail here, not merge two configs silently.
 
         The values live in this repo rather than being read from the engine at hash time so
@@ -391,16 +447,22 @@ class TestTheElidedDefaultsAreTheEnginesOwn:
         ],
     )
     def test_default_comparison_does_not_coerce(self, value, default, expected: bool) -> None:
+        # 中文说明
+        # 在 Python 中，`False == 0` 成立，因此不能将规约中的 0 解读为默认值 False。
         """`False == 0` in Python, so a spec carrying 0 must not read as the default False."""
         assert _is_engine_default(value, default) is expected
 
 
 # -----------------------------------------------------------------------------
-# Regression pin — the exact hash for a canonical spec
+# 回归测试基准 — 标准规约的确切哈希值
 # -----------------------------------------------------------------------------
 
 
 def test_training_hash_regression_pin_for_canonical_spec() -> None:
+    # 中文说明
+    # 固定最小有效规约的确切哈希值。更改此值
+    # 会使注册表中的所有现有条目失效，因此任何变更都应通过
+    # 明确的迁移完成，不能因重构而意外发生。
     """Pin the exact hash of a minimal valid spec. Changing this value
     invalidates every existing registry entry — so any change should be an
     explicit migration, not an accidental refactor."""

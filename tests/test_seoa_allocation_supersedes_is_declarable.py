@@ -1,3 +1,17 @@
+# 中文说明
+# 笔记本若对参数重新赋值，它就失去了参数的作用，而冻结机制需要用到这个参数。
+#
+# `15_portfolio_management` 发布正式的配置成员集合。如果成员发生变化，`OfficialPopulation.create` 会拒绝创建集合，除非调用方指明新集合取代哪个快照。运行时通过 `SUPERSEDES_ALLOCATION_POPULATIONS` 指定该快照。
+#
+# 在 2026-09-18 之前，这个映射在普通单元格中赋值，而非在 `parameters` 单元格中赋值。Papermill 紧接在 `parameters` 单元格之后注入覆盖值，因此代码中提交的字面量赋值随后才执行，在 `population_supersedes` 读取之前就覆盖了注入值。一次扩大范围的私有运行按要求准确传入了声明，却仍被拒绝，仿佛什么都没传：
+#
+#     ValueError: a changed population named
+#     'sp500_equity_option_analytics-allocation-fwd_ret_5d-fe0f6ceeb71c'
+#     must explicitly supersedes b718079501e6
+#
+# 受同一冻结规则约束的另外两个笔记本都将它作为真正的参数：`cme_futures` 使用 `SUPERSEDES_ALLOCATION_POPULATION`，`crypto_perps_funding` 使用 `SUPERSEDES_ALLOCATION`。因此，只有这个笔记本无法从源码外部满足冻结规则。
+#
+# 测试锁定了两项要求。该名称必须声明为参数，此后不得在模块级对任何参数重新赋值，因为正是这种重新赋值悄无声息地使参数声明失去了作用。
 """A parameter the notebook re-assigns is not a parameter, and the freeze needs this one.
 
 `15_portfolio_management` publishes an official allocation population, and
@@ -40,6 +54,8 @@ def _source() -> str:
 
 
 def _parameters_cell_bounds(source: str) -> tuple[int, int]:
+    # 中文说明
+    # 带有 `parameters` 标签的单元格正文的行号范围 [start, end)，行号从 1 开始。
     """1-indexed [start, end) line numbers of the `parameters`-tagged cell's body."""
     lines = source.splitlines()
     start = None
@@ -55,6 +71,8 @@ def _parameters_cell_bounds(source: str) -> tuple[int, int]:
 
 
 def _module_level_assignments(source: str) -> list[tuple[str, int]]:
+    # 中文说明
+    # 每个模块级绑定对应的 (name, lineno)，包括带类型注解的绑定。
     """(name, lineno) for every module-level binding, including annotated ones."""
     names: list[tuple[str, int]] = []
     for node in ast.parse(source).body:
@@ -81,6 +99,10 @@ def test_the_allocation_supersedes_map_is_a_papermill_parameter() -> None:
 
 
 def test_no_parameter_is_reassigned_after_the_parameters_cell() -> None:
+    # 中文说明
+    # 同一缺陷的一般形式，也正是它未被察觉的原因。
+    #
+    # 注入的覆盖值紧接在参数单元格之后写入。此后在模块级重新绑定同名变量，都会丢弃这个值，而且不会有任何提示。
     """The general form of the same defect, which is what made it invisible.
 
     An injected override is written just after the parameters cell. Any later module-level

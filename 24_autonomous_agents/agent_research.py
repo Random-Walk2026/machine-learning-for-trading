@@ -158,7 +158,7 @@ def extract_confidence(action: dict) -> float:
 
 def extract_sentiment(p_yes: float) -> Sentiment:
     # 中文说明
-    # 根据概率推断看多或看空的倾向。
+    # 根据概率推断智能体对 YES 结果的倾向。
     """Infer sentiment from probability."""
     if p_yes > 0.8:
         return Sentiment.STRONGLY_BULLISH

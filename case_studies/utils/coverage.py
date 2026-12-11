@@ -1,3 +1,20 @@
+# 中文说明
+# 以声明的验证集划分为基准，检查绝对覆盖情况。
+#
+# 在引入本模块之前，流水线已有三项覆盖检查，都是将一个结果与*同组结果*进行比较：``full_coverage_prediction_sql`` 保留 ``ic_n_days`` 等于同一 ``(split, family, label)`` 组内最大值的行；周期计数将一次回测的观测数与另一次回测的观测数进行比较；``rank_returns_on_common_support`` 则取两个结果所覆盖周期的交集。相对检查发现不了对所有同组结果影响相同的故障。如果某一折已经过时、验证边界没有对齐，或回测上游的连接操作丢掉了整个窗口，所有候选结果都会缺少相同的交易时段，彼此仍然一致，三项检查也就全部通过。
+#
+# 本模块改以**声明**为比较基准：折的边界取自 ``setup.yaml``，边界内的交易时段取自标签文件中实际存在的记录。这是绝对基准，因此即使所有同组结果都犯了同样的错，检查也会失败。
+#
+# 以下三个条件必须全部满足：
+#
+# 1. 实际出现的折与声明的折完全一致，且每一折的时间戳都落在该折
+#    声明的窗口内；
+# 2. 声明的每一折中，每个交易时段都至少有一个预测；
+# 3. 声明的各折覆盖整个声明窗口。
+#
+# **无法执行的检查绝不能显示为已通过。** 这里的每个入口函数在声明或标签文件不可用时都会抛出异常，而不会返回空报告。2026-08-23 实际观察到了另一种做法的后果：一次注册表查询在文件缺失时返回 ``[]``，使“写到了别处”和“什么也没写”产生了相同的查询结果，基于该结果的断言因此整整一天都报错了故障原因。
+#
+# 覆盖完整与是否交易是两回事。一个月内始终空仓的配置器可以覆盖完整且没有任何头寸；空仓日的收益观测值为零，仍应计入观测。一个几乎不交易的策略是否值得报告，是另一个需要单独回答的问题。
 """Absolute coverage checks against the declared validation geometry.
 
 The pipeline already had three coverage guards before this module, and all three
@@ -68,11 +85,15 @@ _SCORE_ALIASES = ("prediction", "y_score", "y_pred", "score", "signal", "weight"
 
 
 class CoverageError(RuntimeError):
+    # 中文说明
+    # 覆盖不完整或根本无法评估覆盖情况时抛出此异常。
     """Raised when coverage is incomplete, or when it cannot be evaluated at all."""
 
 
 @dataclass(frozen=True)
 class CoverageGap:
+    # 中文说明
+    # 实际观测到的交易时段与声明不符的一种情形。
     """One way the observed sessions depart from the declared ones."""
 
     kind: str
@@ -121,6 +142,25 @@ def absent_calendar_sessions(
     calendar: str,
     known_absent: Iterable[date] = (),
 ) -> list[date]:
+    # 中文说明
+    # 在 *session_dates* 的首末日期之间，交易所实际开市、但未列入 *session_dates*，也未在 *known_absent* 中声明缺失的交易时段。
+    #
+    # 面板通常按相反的方向检查：逐一核对面板中的日期，确认交易所当天是否开市，并将落在休市日的记录作为异常成交记录剔除。这种检查方向发现不了这里的问题。如果交易所实际开市，而存档中没有当天的任何记录，就没有可供检查的行，因此不会抛出异常，所有查询都会成功，但整整一天的数据行就这样消失了。之所以发现 `us_equities_panel` 缺了一个交易时段，是因为对一个无关数量的两次计数恰好相差一；这类缺陷只有靠这样的不一致才会自行显现。
+    #
+    # 这个问题之所以重要，是因为下游的每个滚动窗口都按顺序读取输入，并把相邻元素视为相邻交易时段。方差递推、分数阶差分卷积和滚动平均都会把跨越缺失交易时段的价格变化当作一天的变动。
+    #
+    # *known_absent* 用于声明已知缺失，而非屏蔽检查：调用方列出已确认在上游缺失的交易时段，函数会返回其余所有缺失时段，供调用方据此拒绝该面板。
+    #
+    # 如果某个日期按交易日历映射到的结算日就是当天，就将其算作交易时段。这既是 :meth:`TradingCalendar.get_sessions` 采用的规则，也是过滤异常成交记录时采用的规则，因此两个方向的检查对交易时段的认定必然一致。对这段时间内的每个自然日应用该规则，就能列出交易所实际开市的所有时段，而不只是对存档中碰巧存在的日期进行分类。
+    #
+    # 参数：
+    #     session_dates: 面板的交易时段索引。顺序和重复项均不影响结果。
+    #     calendar: 交易所日历名称，由 ``config/setup.yaml`` 中的 ``evaluation.calendar``
+    #         指定。
+    #     known_absent: 已确认在上游缺失的交易时段。
+    #
+    # 返回值：
+    #     未声明的缺失交易时段，按时间从早到晚排列。面板完整时为空。
     """Sessions the exchange held between the first and last of *session_dates*, that are not
     in *session_dates* and are not declared in *known_absent*.
 
@@ -172,6 +212,14 @@ def assert_sessions_complete(
     known_absent: Iterable[date] = (),
     source: str,
 ) -> list[date]:
+    # 中文说明
+    # 如果索引中缺少交易所实际开市的某个时段，且该缺失未经声明，则拒绝该索引。
+    #
+    # 此函数负责对 :func:`absent_calendar_sessions` 发现的缺口执行拒绝操作。这样，解释缺口为何重要的消息只需编写一次，无须复制到每个构建索引的笔记本中。
+    #
+    # 返回落在该索引自身时间范围内、已声明缺失的交易时段，供调用方打印它明确允许的缺失项。如果调用方不允许任何缺失，则得到空列表。
+    #
+    # :raises CoverageError: 存在 *known_absent* 未列出的缺失交易时段时抛出。
     """Refuse a session index missing a session the exchange held and nobody declared.
 
     The refusing half of :func:`absent_calendar_sessions`, so the message that explains why a
@@ -212,6 +260,10 @@ def _as_date(value) -> date:
 
 
 def _normalize_time(series: pl.Series) -> pl.Series:
+    # 中文说明
+    # 将时间列转换为比较双方共用的表示形式。
+    #
+    # 本仓库中，声明与数据框的时间表示确实不同：``crypto_perps_funding/labels/fwd_ret_8h.parquet`` 使用 ``Datetime('ms', 'UTC')``，预测诊断数据使用 ``Datetime('ms', None)``，而 ``backtest_loaders.normalize_prediction_columns`` 会在数据框进入回测前移除时区，并将 ``Date`` 转换为 ``Datetime``。带时区的值与不带时区的值永远不相等，因此直接比较原始对象会把正确的预测集报告为 100% 缺失。这里沿用 ``backtest_loaders.py`` 的做法，无须另设一套约定，检查行为也就与流水线自身一致。
     """Put a time column into the one representation both sides are compared in.
 
     The declaration and the frame genuinely disagree in this repo:
@@ -249,6 +301,10 @@ _FOLD_ALIASES = ("fold_id", "fold")
 
 
 def _resolve_fold_column(columns: list[str], fold_column) -> str | None:
+    # 中文说明
+    # 按流水线使用的两种名称查找折编号列。
+    #
+    # 线性模型和 GBM 的处理流程写入的列名是 ``fold``（见 ``prediction_folds/fold_*.parquet``，``deep_learning.py`` 在发布时也会将 ``fold_id`` 重命名为 ``fold``），直到数据进入回测时，``backtest_loaders`` 才将其改回 ``fold_id``。因此，只查找 ``fold_id`` 曾导致一半产物在生成端悄无声息地跳过条件 (1)，而文档字符串恰恰要求调用方在生成端执行检查。本模块原本就是为了防止“无法执行的检查显示为已通过”，这个问题却出现在模块自身。
     """Find the fold column under either name the pipeline uses.
 
     The linear and GBM path writes ``fold`` (``prediction_folds/fold_*.parquet``,
@@ -285,6 +341,8 @@ def _label_artifact(case_study: str, label: str, case_dir: Path | None) -> Path:
 def _declared_windows(
     case_study: str, label: str, split: str
 ) -> list[tuple[int | None, date, date]]:
+    # 中文说明
+    # ``split`` 中为各折声明的窗口，按时间从早到晚排列。
     """The declared per-fold windows for ``split``, oldest first."""
     from case_studies.utils.cv_window import canonical_window, fold_boundaries
 
@@ -307,6 +365,8 @@ def _declared_windows(
 
 
 def _session_axis(case_study: str, label: str, case_dir: Path | None) -> pl.Series:
+    # 中文说明
+    # 该案例研究能够作出预测的所有时间戳，按时间从早到晚排列。
     """Every timestamp the case study could have predicted, oldest first."""
     path = _label_artifact(case_study, label, case_dir)
     columns = pl.scan_parquet(path).collect_schema().names()
@@ -332,6 +392,10 @@ def _session_axis(case_study: str, label: str, case_dir: Path | None) -> pl.Seri
 
 
 def _sealed(case_study: str, label: str, axis: pl.Series) -> pl.Series:
+    # 中文说明
+    # 根据结果期限，剔除验证集中需要与留出集隔离的交易时段。
+    #
+    # 声明的 ``val_end`` 是一个日历日期，而隔离范围由标签自身的结果期限决定，该期限可能短于一天。因此，对于每 8 小时观测一次的案例研究，最后一折会在一天之内结束，按日期划定的窗口最多会多声明一个采样间隔。这里直接调用折生成器使用的 ``_purge_holdout_touching_validation``，无须重新推导规则。这样，预期范围与实际生成的折天然一致，无须另行实现来保证一致。
     """Drop the sessions the outcome-horizon seal removes from validation.
 
     The declared ``val_end`` is a calendar date and the seal is sized in the label's own
@@ -359,10 +423,7 @@ def _sealed(case_study: str, label: str, axis: pl.Series) -> pl.Series:
     horizon = resolve_label_horizon(case_study, label, setup)
     if not horizon:
         return axis
-    # generate_cv_splits maps the calendar id and normalizes the buffer before calling
-    # the purge function; passing the raw values here would take a different branch of it
-    # for a 24/7 case study with an NdD-shaped horizon, and the expectation would then
-    # disagree with the folds it claims to agree with by construction.
+    # generate_cv_splits 在调用清除函数前会映射日历标识并对缓冲期做规范化处理。对于采用 24/7 日历且期限格式为 NdD 的案例研究，如果在这里传入原始值，清除函数就会走另一条分支，计算出的预期范围也就无法像所声称的那样与生成的各折天然一致。
     calendar = _map_calendar_id(resolve_market_semantics(case_study, setup).get("calendar"))
 
     stamps = pd.DatetimeIndex(axis.to_list())
@@ -384,6 +445,16 @@ def declared_sessions(
     case_dir: Path | None = None,
     decision_axis: pl.Series | None = None,
 ) -> dict[int | None, list]:
+    # 中文说明
+    # 每个已声明的折所包含的交易时段，以折编号为键（留出集的键为 ``None``）。
+    #
+    # 交易时段是按案例研究自身的采样频率，在标签文件中存在且标签非空的时间戳。时间轴取自案例研究实际用于交易的数据，而非合成日历，因此同一套方法无须修改，就能用于日频股票、每 8 小时采样的永续合约，以及使用分钟线的市场微观结构研究。
+    #
+    # ``decision_axis`` 将时间轴限制为模型实际能够作出决策的时点。如果特征面板的时间覆盖范围小于标签文件，调用方就必须传入此参数。只要输入数据源中断，两者就会不一致：只凭价格就能计算远期收益率，因此它仍然存在，但依赖中断数据源的所有特征都会缺失，导致标签文件声明了一些任何模型都不具备预测条件的交易时段。``crypto_perps_funding`` 就有两处这样的缺口：溢价指数数据源从 2021-08-27 起中断了 57 天；精简的 CI 面板从 2022-11-02 起又缺少 31 天，而完整的标的范围可以用另一份合约覆盖这段时间。如果不限制时间轴，检查就会因为模型未在缺乏输入的时点作出预测而将其报告为覆盖不完整。
+    #
+    # 该参数只会缩小范围：标签文件中没有的时间戳，即使出现在面板中，也不会被算作交易时段。
+    #
+    # 当 ``split='validation'`` 时，会先将时间轴与留出集隔离，因此最后一折无须预测结果落入留出集的交易时段。
     """Sessions each declared fold contains, keyed by fold id (``None`` for holdout).
 
     A session is a timestamp that exists in the label artifact with a non-null label, at
@@ -433,6 +504,12 @@ def declared_sessions(
 def _reject_label_mismatch(
     frame: pl.DataFrame, *, case_study: str, label: str, split: str, source: str
 ) -> None:
+    # 中文说明
+    # 拒绝使用与生成数据框时不同的标签来检查该数据框。
+    #
+    # 声明时间轴的范围由标签自身的结果期限决定。因此，如果传入案例研究的主标签，却提交某个标签变体的预测，就会出现一个很小、看似合理但完全虚假的缺口。在 ``crypto_perps_funding`` 中实测，8 小时标签声明了 2,189 个验证时段，24 小时标签则声明了 2,187 个，因为在 24 小时期限下，2023-12-31 00:00 所作决策的结果要到留出期内才会实现，因此该时点被剔除。所以，用 8 小时标签检查 24 小时产物，恰好会报出两个缺失时段，尽管数据本身没有问题。
+    #
+    # 仅凭时间戳，只能识别一个方向上的不匹配：声明的期限较短时，观测数据框中的时点构成声明时点的真子集，这里的任何条件都无法将其与真实缺口区分开。因此，数据框自身有 ``label`` 列时，就用该列识别不匹配；没有该列时，则静默跳过这项检查，不在缺乏依据时作出断言。
     """Refuse to check a frame against a label it was not produced under.
 
     The declared axis is sized by the label's own outcome horizon, so passing the
@@ -489,11 +566,7 @@ def _coverage(
         case_study, label, split=split, case_dir=case_dir, decision_axis=decision_axis
     )
     if folds is not None:
-        # A reduced run fits the folds it declared and no others, so measuring it against all of
-        # them reports a gap that is the reduction itself. Narrowing here rather than in the
-        # caller keeps every condition below comparing against a declaration: the windows are
-        # still setup.yaml's, and a fold present in the frame but outside the subset is still
-        # refused as undeclared.
+        # 缩小范围的运行只拟合它声明的折，如果按全部折来衡量，就会把范围缩小本身报告为缺口。在这里而非调用方缩小范围，可以让以下每个条件都继续以声明为基准：窗口仍取自 setup.yaml，数据框中出现但不属于该子集的折，仍会因未经声明而被拒绝。
         keep = {int(fold) for fold in folds}
         if not keep:
             raise CoverageError(
@@ -523,7 +596,7 @@ def _coverage(
 
     gaps: list[CoverageGap] = []
 
-    # (1) The folds present are the folds declared.
+    # (1) 实际出现的折与声明的折完全一致。
     if resolved_fold and split != "holdout":
         declared_ids = {fold for fold, _, _ in windows if fold is not None}
         present_ids = set(frame.get_column(resolved_fold).unique().to_list())
@@ -565,9 +638,7 @@ def _coverage(
                     )
                 )
 
-    # (2) Every session inside a declared fold carries at least one row. On the prediction
-    #     path `check_prediction_coverage` has already dropped rows with no score, so a row
-    #     there is a prediction; a backtest input frame is not required to carry one.
+    # (2) 声明的每一折中，每个交易时段都至少有一行数据。在预测流程中，`check_prediction_coverage` 已剔除没有评分的行，因此其中每一行都代表一个预测；回测输入数据框则无须包含预测。
     expected_total = 0
     for fold, sessions in expected.items():
         expected_total += len(sessions)
@@ -583,7 +654,7 @@ def _coverage(
                 )
             )
 
-    # (3) The declared folds account for the whole declared window.
+    # (3) 声明的各折覆盖整个声明窗口。
     if split != "holdout" and len(windows) > 1:
         for (_, _, end), (next_fold, next_start, _) in zip(windows, windows[1:]):
             if next_start <= end:
@@ -605,11 +676,7 @@ def _coverage(
                     )
                 )
 
-    # (4) Nothing observed outside every declared window. Condition (1) covers this per
-    # fold, but only where a fold column exists and only for validation; without this a
-    # holdout frame carrying validation or post-holdout sessions reports complete, and
-    # observed_sessions counts rows the declaration never asked for, so the summary can
-    # read "N of N" while the frame carries extras.
+    # (4) 每个观测时点都必须落在某个已声明的窗口内。条件 (1) 会逐折检查这一点，但仅适用于存在折编号列的验证集。如果没有这项检查，即使留出集数据框含有验证期或留出期之后的交易时段，也会被报告为完整；observed_sessions 还会将声明从未要求的数据行计入，因此即便数据框有多余的记录，摘要也可能显示“N 个中有 N 个”。
     declared_all = {session for sessions in expected.values() for session in sessions}
     extras = sorted(observed_set - declared_all)
     if extras:
@@ -643,6 +710,10 @@ def _sessions_between(
     case_dir: Path | None,
     decision_axis: pl.Series | None = None,
 ) -> list:
+    # 中文说明
+    # 取标签文件自身时间轴上介于两个日期之间的交易时段，不含两端日期。
+    #
+    # ``decision_axis`` 对这些时段和各折预期时段的限制方式相同，原因也相同：如果数据源在两折之间中断，标签文件仍会包含一些任何模型都无法作出决策的时段。若检查将这些时段报告为未被任何折覆盖，就把数据源的问题误当成了折划分的问题。
     """Sessions strictly between two dates, from the label artifact's own axis.
 
     ``decision_axis`` narrows it the same way it narrows the per-fold expectation, and for the
@@ -660,6 +731,12 @@ def _sessions_between(
 
 
 def _scored_rows(frame: pl.DataFrame, *, case_study: str, label: str, split: str) -> pl.DataFrame:
+    # 中文说明
+    # 在预测数据框中只保留实际有评分的行。
+    #
+    # 只要某个交易时段有对应的数据行，``_coverage`` 就将其计为已观测。在预测流程中，这不符合本模块的约定：过去，即使数据框根本没有评分列，或所有评分均为空，也会被视为包含一整套实际上从未作出的决策。
+    #
+    # 除了空值，还需考虑其他情况。NaN 和无穷值虽然非空，却无法用于有效排名，因此只含这些值的交易时段与只含空值的时段一样，都没有任何决策。``_is_finite`` 采用的判定标准与 IC 序列已使用的标准相同；对于非浮点列，只需判断值是否非空。
     """Restrict a prediction frame to the rows that actually carry a score.
 
     ``_coverage`` counts a session as observed when a row exists for it. On the
@@ -700,6 +777,12 @@ def check_prediction_coverage(
     decision_axis: pl.Series | None = None,
     folds: Sequence[int] | None = None,
 ) -> CoverageReport:
+    # 中文说明
+    # 断言预测集覆盖声明的验证集划分。
+    #
+    # 在生成预测的位置调用此函数，且应在任何下游环节读取预测之前调用。设置 ``raise_on_gap=False`` 会返回报告，供笔记本在因检查失败而停止前先显示报告。
+    #
+    # 这里按模块文档字符串的表述解释条件 (2)：每个交易时段都要有一个**预测**，仅有一行数据还不够。数据框必须包含评分列，并且要在检查覆盖范围前剔除评分为空的行。因此，即使数据框中每个声明的交易时段都有时间戳，只要没有可用评分，就会报告缺口，而不会报告 ``complete``。这项要求放在此处而非 ``_coverage`` 中，是因为 ``check_backtest_input_coverage`` 也使用该辅助函数，而回测输入数据框无须包含评分列。
     """Assert a prediction set covers the declared validation geometry.
 
     Call this where the predictions are produced, before anything downstream reads
@@ -742,6 +825,10 @@ def check_backtest_input_coverage(
     raise_on_gap: bool = True,
     decision_axis: pl.Series | None = None,
 ) -> CoverageReport:
+    # 中文说明
+    # 断言即将送入回测的数据框仍覆盖声明的范围。
+    #
+    # 此检查独立于 ``check_prediction_coverage``，因为完整的预测集在送入回测的途中可能变得不完整。在 ``crypto_perps_funding`` 中实际观察到，与保形预测区间宽度做内连接时，整整一折被悄然丢弃，因为 ``backtest_runner`` 会丢弃不支持的*时间戳*，只有遇到不支持的*标的代码*时才会抛出异常（``backtest_runner.py:2239``）。检查输出也发现不了这个问题：由于空仓日的收益观测值为零，回测仍报告了完整的收益率序列。
     """Assert the frame a backtest is about to consume still covers the declaration.
 
     Separate from ``check_prediction_coverage`` because a complete prediction set can
@@ -768,27 +855,14 @@ def check_backtest_input_coverage(
 
 
 # ---------------------------------------------------------------------------
-# The cross-section, which the session checks above cannot see
+# 上述交易时段检查无法检验的横截面
 # ---------------------------------------------------------------------------
 #
-# Conditions (1)-(3) at the top of this module are all about the time axis: which
-# folds, which sessions inside them, and whether the folds span the window. A family
-# that scores every session for half the symbols satisfies all three. That is not a
-# hypothetical - `case_studies/utils/sequence_dataset.py:215` drops a symbol from a
-# fold outright when it holds fewer than `lookback + 1` bars, and `:233` drops every
-# endpoint whose preceding window straddles a period gap. Measured on 2026-09-07, the
-# `deep_learning` family never scores 258 of 529 symbols in
-# `sp500_equity_option_analytics` and 288 of 522 in `sp500_options`, while its session
-# coverage is complete and every peer guard agrees with it.
+# 本模块开头的条件 (1)-(3) 都针对时间轴：有哪些折、各折内有哪些交易时段，以及各折是否覆盖整个窗口。一个模型族即使只对一半标的评分，只要这些标的在每个时段都有评分，就能满足全部三个条件。这种情况确实发生过：如果某个标的在一折内的 K 线数少于 `lookback + 1`，`case_studies/utils/sequence_dataset.py:215` 就会将它直接从该折中剔除，而 `:233` 会剔除前置窗口跨越时段缺口的每个端点。2026-09-07 实测，`deep_learning` 模型族在 `sp500_equity_option_analytics` 的 529 个标的中有 258 个从未评分，在 `sp500_options` 的 522 个标的中有 288 个从未评分，但其交易时段覆盖完整，与同组结果比较的所有检查也都认定其一致。
 #
-# What makes it invisible rather than merely wrong: `expected_prediction_keys` in the
-# training identity records what the model *declared* it would deliver, and the
-# completeness machinery checks delivery against that declaration. A family that
-# narrows the universe narrows its own declaration in the same step, so it is complete
-# by its own account and is then ranked against families that were not narrowed.
+# 这个错误之所以没有被发现，是因为训练标识中的 `expected_prediction_keys` 记录了模型*声明*要交付的内容，而完整性检查以这份声明为基准核对实际交付结果。一个模型族在缩小标的范围的同时也缩小了自己的声明范围，因而按自身的标准来看覆盖完整，随后又与那些没有缩小范围的模型族一起参与排名。
 #
-# The declaration this compares against is the label instead: every entity carrying a
-# non-null label at a declared session is owed a prediction.
+# 这里改以标签所声明的范围为比较基准：在每个声明的交易时段，凡是标签非空的实体，都应有一个对应的预测。
 
 _ENTITY_ALIASES = ("symbol", "product", "asset", "ticker", "pair", "instrument")
 
@@ -805,6 +879,12 @@ def _entity_column(columns: list[str], *, where: str) -> str:
 
 @dataclass(frozen=True)
 class CrossSectionReport:
+    # 中文说明
+    # 衡量结果实际覆盖了所声明的 ``(entity, session)`` 网格中的多少组合。
+    #
+    # 这里使用两个分母，因为一个模型族没有交付任何预测，与它没有收到任何输入，会产生同样的缺口，却是两种不同的故障。``expected`` 是标签声明的组合数。``achievable`` 是其中调用方的输入面板实际覆盖的组合数；未提供面板时，其值为 ``None``。
+    #
+    # 在 ``sp500_equity_option_analytics`` 中实测，声明的 248,460 个组合中有 53,712 个（21.6%）虽有标签，却在 ``features/financial.parquet`` 中没有对应行。每个模型族都恰好缺少这些组合，因此，如果检查只用标签声明的组合数作分母，五个模型族都会因自身并未造成的缺口而被拒绝。真正值得关注的是 ``deep_learning`` 自身额外缺少的 68,564 个组合和 ``latent_factors`` 自身额外缺少的 16,979 个组合，却只得到了与不可避免的基础缺口相同的权重。
     """How much of the declared ``(entity, session)`` grid a result actually carries.
 
     Two denominators, because a family that delivered nothing and a family that was
@@ -835,11 +915,15 @@ class CrossSectionReport:
 
     @property
     def coverage(self) -> float:
+        # 中文说明
+        # 实际交付的组合占标签所声明组合的比例。标签声明的总数如实反映了应覆盖的范围，也是报告采用的分母。
         """Share of what the label declares. The honest denominator, and the reported one."""
         return self.delivered / self.expected if self.expected else 0.0
 
     @property
     def achievable_coverage(self) -> float | None:
+        # 中文说明
+        # 输入面板实际提供的组合中已交付预测的比例；未提供面板时为 ``None``。
         """Share of what the input panel actually offered, or ``None`` if none was given."""
         if self.achievable is None:
             return None
@@ -847,6 +931,10 @@ class CrossSectionReport:
 
     @property
     def accountable_coverage(self) -> float:
+        # 中文说明
+        # 检查应以模型自身造成的缺口为拒绝依据，输入数据的缺口不应归责于模型。
+        #
+        # 未提供面板时回退到 :attr:`coverage`，因此，即使调用方无法指明可实现的组合集合，也仍须按标签声明的范围接受检查。
         """What a gate should refuse on: the model's own shortfall, not its input's.
 
         Falls back to :attr:`coverage` when no panel was supplied, so a caller that
@@ -896,35 +984,21 @@ class CrossSectionReport:
             )
 
 
-# One process asks for the same cross-section once per prediction set it checks, and the
-# answer depends only on the case study, the label, the split and the registry directory -
-# never on the member being checked. `undercovered_prediction_members` walks every member in
-# force, so nasdaq100_microstructure rebuilt an identical 9.6M-row frame 784 times: measured
-# 5.9 s each against a 0.14 s parquet read and 1.3 s of joins, which is 4,600 s of the 8,608 s
-# that function spends before a sweep starts. Keyed on the resolved directory rather than the
-# passed one so `None` and an explicit path share an entry.
+# 同一进程每检查一个预测集，都会请求一次相同的横截面，而结果只取决于案例研究、标签、数据划分和注册表目录，与被检查的成员无关。`undercovered_prediction_members` 会遍历每个当前生效的成员，因此 nasdaq100_microstructure 曾将同一个含 9.6M 行的数据框重建了 784 次：实测每次重建耗时 5.9 s，读取 parquet 文件耗时 0.14 s，连接操作耗时 1.3 s。该函数在一轮扫描开始前共耗时 8,608 s，其中重建就占了 4,600 s。缓存以解析后的目录为键，而不直接使用传入的目录参数，这样 `None` 和指向该目录的显式路径就能共用一个条目。
 #
-# Only the `decision_axis is None` calls are cached: a Series is not hashable, and a caller
-# narrowing the axis is asking a different question per call. The entry is the frame itself,
-# which is safe because every consumer filters, joins or selects, and each of those returns a
-# new frame. The label artifact is written by an earlier stage and not during a run, so there
-# is no invalidation to do inside one process; `declared_cross_section.cache_clear()` exists
-# for a test that writes one.
+# 只缓存满足 `decision_axis is None` 的调用：Series 不可哈希，而且调用方一旦缩小时间轴，每次调用所查询的范围就可能不同。缓存条目保存数据框本身。这样做是安全的，因为使用它的各处都只做过滤、连接或列选择，而这些操作都会返回新的数据框。标签文件已由前面的阶段写入，运行期间不会改写，因此同一进程内无须让缓存失效；`declared_cross_section.cache_clear()` 是为会写入标签文件的测试准备的。
 _CROSS_SECTION_CACHE: dict[tuple[str, str, str, str], pl.DataFrame] = {}
 
 
-# The input panel's distinct `(entity, session)` keys, keyed on `id(input_panel)` in
-# `check_prediction_cross_section` below and holding a reference to that frame so the id
-# cannot be recycled while the entry lives. Declared here so one call drops both memos.
+# 缓存输入面板中互不重复的 `(entity, session)` 键。下方的 `check_prediction_cross_section` 以 `id(input_panel)` 为缓存键，条目中还保留对该数据框的引用，确保条目存在期间该 id 不会被复用。在此处声明缓存，以便一次调用即可清空两份缓存。
 #
-# Deliberately not keyed on the case study, label, split or folds: what it holds is a property
-# of the panel alone. An entry that depended on the declared cross-section would have to name
-# everything that narrows it, and that list can only be as complete as somebody's memory - see
-# the comment at the use site.
+# 这里有意不把案例研究、标签、数据划分或折用作缓存键，因为缓存的内容只取决于面板本身。如果条目依赖声明的横截面，就必须列出所有会缩小该横截面的因素，而这份清单能否完整，全靠人能否记全。参见使用处的注释。
 _PANEL_KEYS_CACHE: dict[int, tuple[pl.DataFrame, pl.DataFrame]] = {}
 
 
 def _clear_cross_section_cache() -> None:
+    # 中文说明
+    # 清空两份缓存，供在同一进程内重写标签文件的测试使用。
     """Drop both memos. For a test that rewrites a label artifact inside one process."""
     _CROSS_SECTION_CACHE.clear()
     _PANEL_KEYS_CACHE.clear()
@@ -938,6 +1012,12 @@ def declared_cross_section(
     case_dir: Path | None = None,
     decision_axis: pl.Series | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 案例研究应为之提供预测的每个 ``(fold, entity, session)`` 组合。
+    #
+    # 交易时段取自 ``declared_sessions``，因此这里直接沿用留出集隔离规则、折边界，以及 ``decision_axis`` 对时间轴施加的任何限制，无须重新推导。实体取自标签文件在这些交易时段的记录：标签非空的实体，就是模型具备条件对其排名的实体。
+    #
+    # 返回的列为 ``fold``、``entity`` 和 ``session``。实体列需要统一命名，因为两侧的列名不同：``cme_futures`` 的标签以 ``product`` 为键，预测面板则以 ``symbol`` 为键，按原列名比较会把每一行都报告为缺失。
     """Every ``(fold, entity, session)`` the case study owes a prediction for.
 
     The sessions come from ``declared_sessions``, so the seal, the fold boundaries and
@@ -1008,6 +1088,18 @@ def check_prediction_cross_section(
     eligible_entities: Mapping[int, Collection[str]] | None = None,
     minimum: float | None = None,
 ) -> CrossSectionReport:
+    # 中文说明
+    # 以标签声明的 ``(entity, session)`` 网格为基准，衡量预测集的覆盖情况。
+    #
+    # ``input_panel`` 是该阶段拟合时使用的数据框，可以是特征面板，也可以是合并后的设计矩阵。提供该数据框后，就能将缺口分为从上游继承的部分和该阶段自身造成的部分，随后用 ``minimum`` 检查后者对应的覆盖率。只要数据框包含实体列和时间列即可，函数仅读取其中不重复的键。
+    #
+    # 覆盖率低于 ``minimum`` 时会抛出异常。默认情况下，函数返回报告，由调用方判断，因为仅凭这个数值无法区分合理的缺口（如预热窗口，或某个模型族确实无法交易的一组标的）与缺陷造成的缺口。
+    #
+    # 一个实体在所有折中都缺失，与另一个实体仅在最初几周缺失，会产生相同的百分比，却属于不同的故障，因此分别报告 ``never_scored`` 和 ``partially_scored``。
+    #
+    # ``eligible_entities`` 将每一折的*标的*轴限制为本次运行的面板构建器会接纳的实体。上文缩小折范围时，有意保留了面板的标的范围，因为如果模型族在实际运行的折内丢失了标的，这些缺失仍应归责于它。这条原则仍然适用。它只遗漏了一种情况：如果构建器在拟合开始前就排除了某个实体，模型就从未收到过该标的，也谈不上丢失它；将其计为模型的缺失，就是按模型不可能达到的总量来考核它。目前只有 ``latent_factors/pca`` 属于这种情况（``latent_factors.panel.PERSISTENT_PANEL_MODELS``）。接纳的实体集合来自 ``eligible_persistent_entities``，即构建器自身调用的同一个函数，因此两处的结果不会偏离。对于已接纳的实体，仍要求覆盖全部交易时段，所以只要某个成员对其包含的实体漏掉一个时段，检查仍会失败。
+    #
+    # ``folds`` 表示本次运行被要求生成预测的折，不能从案例研究本身推导出来：``declared_sessions`` 从配置中读取折窗口，而无论实际运行使用了哪些折，配置都会列出全部已配置的折。这样一来，只拟合了部分折的运行也要为从未要求它生成预测的折负责；无论实际覆盖多完整，显示的覆盖率都是已拟合折数与已配置折数之比。传入本次运行声明的折，就只在这些折内衡量缺口；标的范围不变，因此模型族在实际运行的折内丢失的标的仍会计入其缺口。
     """Measure a prediction set against the ``(entity, session)`` grid the label declares.
 
     ``input_panel`` is the frame the stage was fitted on - a feature panel, a merged
@@ -1091,36 +1183,26 @@ def check_prediction_cross_section(
 
     achievable = delivered_achievable = None
     if input_panel is not None:
-        # `offered` is the panel's distinct `(entity, session)` keys. A caller walking every
-        # member in force rebuilds it once per member: 1.26 s to unique a 16.9M-row panel,
-        # measured on nasdaq100_microstructure, against 0.14 s to read the member's own
-        # predictions. So it is memoized, and `reachable` - `want` narrowed to it - is not.
+        # `offered` 是面板中互不重复的 `(entity, session)` 键。调用方遍历所有当前生效的成员时，会为每个成员重建一次这个键集：在 nasdaq100_microstructure 上实测，对含 16.9M 行的面板去重耗时 1.26 s，而读取成员自身的预测只需 0.14 s。因此缓存 `offered`，但不缓存 `reachable`，后者是将 `want` 限定在这些键之内得到的结果。
         #
-        # **The memo holds what cannot depend on a narrowing.** `offered` is a function of
-        # `input_panel` and nothing else. The previous version memoized `reachable`, which is
-        # derived from `want`, against a key that enumerated `want`'s inputs by hand; a
-        # narrowing parameter absent from that list read an entry built on the wider axis and
-        # reported the member against a denominator the call had just removed - right code,
-        # wrong number, nothing raised. `eligible_entities` hit exactly that, and the list
-        # could only ever be as complete as somebody's memory of what `want` depends on. Keyed
-        # on the panel alone, no parameter anyone adds later can make this entry stale.
+        # **缓存只保存不受范围缩减影响的内容。** `offered` 仅取决于 `input_panel`。旧版本缓存的是从 `want` 派生的 `reachable`，缓存键靠手动枚举 `want` 的输入构成。如果清单漏掉了某个缩小范围的参数，调用就会读到按更大范围构建的缓存条目，仍用本次调用刚刚排除的范围作分母来评估成员。代码逻辑正确，算出的数值却错了，也没有抛出异常。`eligible_entities` 遇到的正是这个问题，而这份清单是否完整，全靠人能否记全 `want` 的所有依赖。只以面板为键，今后无论谁添加什么参数，都不会导致这个缓存条目过时。
         #
-        # The join is paid per member instead: 1.07 s, measured the same way. That is the
-        # price of the property, and it is charged against the members the caller can act on
-        # rather than every published member - see `prediction_members_in_force`'s
-        # `candidates`, which is what makes it affordable.
+        # 连接操作则要对每个成员执行一次，用同样的方法测得每次耗时 1.07 s。这是保证缓存条目不会失效的代价，
+        # 但只有调用方能处理的成员才会产生这笔开销，无须为每个已发布的成员都付出这笔代价。
+        # 参见 `prediction_members_in_force` 的
+        # `candidates`，正是它限定了成员范围，使这笔开销可以承受。
         #
-        # The key holds `id(input_panel)` and the entry holds a reference to that frame, so
-        # the id cannot be recycled onto a different panel while the entry is live - an id is
-        # unique among live objects and this keeps the object live.
+        # 缓存键保存 `id(input_panel)`，缓存条目持有对该数据帧的引用，因此只要条目仍然存在，
+        # 这个 id 就不会被另一个面板复用。存活对象的 id 彼此唯一，
+        # 而这条引用使该对象保持存活。
         cached = _PANEL_KEYS_CACHE.get(id(input_panel))
         if cached is not None and cached[0] is input_panel:
             offered = cached[1]
         else:
-            # `feature_panel_keys` hands back the canonical two columns already; a caller
-            # passing a raw panel gets them resolved. Without this branch the canonical
-            # shape is the one shape that fails, because "entity" is not among the source
-            # names a panel is allowed to use.
+            # `feature_panel_keys` 返回的已经是两个标准列；如果调用方传入原始面板，
+            # 则会从中识别这两列。没有这个分支，标准格式反而是唯一会导致检查失败的格式，
+            # 因为 "entity" 不在面板允许使用的原始
+            # 列名之中。
             if {"entity", "session"} <= set(input_panel.columns):
                 panel_entity, panel_time = "entity", "session"
             else:
@@ -1173,16 +1255,44 @@ def check_prediction_cross_section(
     return report
 
 
-#: Share of the achievable cross-section a prediction set must carry to be backtested.
-#: A model that scores 98% of what it was handed has a warm-up or a holiday; one that
-#: scores two thirds has dropped a universe, and ranking it against a complete peer
-#: compares two different experiments. Measured 2026-09-08 across the seven case
-#: studies: linear, gbm and tabular_dl deliver 100% everywhere, so this refuses nothing
-#: that is whole and is not a threshold tuned to admit a known-bad family.
+# : 预测集要进入回测，必须覆盖的可预测横截面比例。
+# : 模型对收到的数据中 98% 给出了评分，缺口来自预热期或休市日；如果只对
+# : 三分之二给出了评分，说明模型漏掉了一整组标的。将它与覆盖完整的同类模型一起排名，
+# : 相当于比较两个不同的实验。2026-09-08 对七个案例的实测结果显示，
+# : linear、gbm 和 tabular_dl 在每个案例中都达到 100%，因此该阈值不会排除任何
+# : 覆盖完整的结果，也没有为了让已知有缺陷的模型族通过而调整过。
 BACKTEST_COVERAGE_MINIMUM = 0.98
 
 
 def feature_panel_keys(case_dir: Path | str) -> pl.DataFrame | None:
+    # 中文说明
+    # 案例的建模面板提供给模型的所有 ``(entity, session)`` 组合。
+    #
+    # 这些组合决定了各模型族共同的覆盖上限：如果某个组合有标签却没有对应的特征行，
+    # 任何模型都无法给它评分。把这种缺口归到模型头上，会掩盖哪些模型族漏掉了
+    # 实际收到的数据行。如果案例没有
+    # ``features/financial.parquet``，则返回 ``None``，此时调用方只能以标签为基准
+    # 衡量覆盖率。
+    #
+    # **只使用金融特征面板，不对 ``features/`` 下的各面板取交集。**
+    # ``load_modeling_dataset`` 构建数据集时扫描 ``features/financial.parquet``，
+    # 以它为左表，与 ``features/model_based.parquet`` 做左连接（见 ``utils/modeling.py`` 中的
+    # 两处 ``how="left"`` 连接）。因此，无论模型衍生特征面板中有没有对应行，金融特征面板中的键
+    # 都会保留。没有对应行时，模型衍生特征列取空值，各模型族都会填补这些空值。
+    # 这些行属于数据集，每个模型族都需要为它们评分。
+    #
+    # 因此，对两个面板取交集会剔除模型实际收到的键，而且这些键会从分母中扣除：
+    # 如果某个模型族漏掉的恰好是
+    # ``model_based`` 缺少的那些行，其覆盖率就会显示为完整。以下是 2026-09-09 对已登记面板的实测结果，
+    # 最后一列表示取交集时剔除的键占金融特征面板全部键的比例：
+    #
+    #     案例                            金融特征    model_based   交集           剔除比例
+    #     sp500_equity_option_analytics     481,184       480,938        378,789      21.28%
+    #     crypto_perps_funding               99,877        98,741         92,125       7.76%
+    #     etfs                              404,500       470,662        404,500       0.00%
+    #
+    # 要查出哪些模型族只对横截面的三分之二给出了评分，就不能用一个比模型族实际收到的
+    # 标的范围小 21% 的范围来衡量覆盖率。
     """The ``(entity, session)`` pairs the case study's modeling panel offers a model.
 
     This is the ceiling the model families share: a pair carrying a label but no feature

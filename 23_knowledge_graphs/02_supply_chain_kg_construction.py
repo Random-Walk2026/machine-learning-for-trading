@@ -1132,7 +1132,7 @@ RESET_STATEMENTS = (
     "MATCH (:Company)-[r:HAS_SUPPLIER|COMPETES_WITH|HAS_CUSTOMER]->() DELETE r",
     # 本章中每个名称对应一个节点：在执行任何按 :Entity 合并的操作前，先将 08 或本笔记本早期版本写入的公司节点纳入 :Entity。
     "MATCH (n:Company) WHERE NOT n:Entity SET n:Entity",
-    # 旧版本按角色标签匹配节点，它创建的角色节点现在已无法匹配。
+    # 旧版本按角色标签匹配节点。清除旧的供应链关系后，现行加载流程不会再用到那些只有角色标签、没有 `:Entity` 标签的旧节点。
     "MATCH (n:Supplier) WHERE NOT n:Entity DETACH DELETE n",
     "MATCH (n:Customer) WHERE NOT n:Entity DETACH DELETE n",
     # 加载时会重新添加角色标签；如果保留过时的标签，它会在对应的边删除后继续存在。
@@ -2278,7 +2278,7 @@ print("\nReady for Graph RAG integration (03_graph_rag_qa.py)")
 #    两种方法都无法将二者关联起来。
 #
 # 3. **批量加载将写图与关系抽取分开**：UNWIND 按关系类别分批写入。
-#    本次运行分别报告两个阶段的耗时，
+#    本次运行分别报告两个阶段的执行情况，
 #    不将单一图规模下的结果视为衡量扩展性的基准。
 #
 # 4. **共同供应商很少，其数量本身就是分析结果**：抽取出的供应商几乎都只由一家公司提及。

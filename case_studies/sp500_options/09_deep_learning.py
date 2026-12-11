@@ -107,7 +107,7 @@ resolved_model_plan(all_resolved)
 #
 # ## 执行 NLinear
 #
-# NLinear 与其他序列配置共用防止窗口越过验证间隔的构造、折边界、拟合状态持久化、中断恢复及合格键的精确核验。
+# NLinear 与其他序列配置采用相同的序列构造方法，避免窗口跨越时间序列中的间断。它们也使用相同的折边界，以及相同的拟合状态持久化、重启和合格键精确核验机制。
 
 # %%
 nlinear_resolved = tuple(

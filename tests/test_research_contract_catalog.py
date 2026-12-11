@@ -332,6 +332,10 @@ def test_catalog_reads_legacy_rows_without_claiming_current_contract(tmp_path: P
 
 
 def test_catalog_says_which_sibling_a_regression_auc_was_scored_against(tmp_path: Path) -> None:
+    # 中文说明
+    # 回归行的 AUC 用已声明的配套方向标签评分。
+    #
+    # 如果不显示 ``direction_label``，读者就会把没有类别的回归行上的 AUC 误读成分类路径计算的 AUC，两者含义不同。
     """A regression row's AUC is scored against a declared direction label, not its own classes.
 
     Without ``direction_label`` the column reads as the classification path's AUC on a row that
@@ -343,8 +347,7 @@ def test_catalog_says_which_sibling_a_regression_auc_was_scored_against(tmp_path
     unscored = _publish(study.root, spec=_resolved_spec(alpha=2))
 
     with sqlite3.connect(study.root / "run_log" / "registry.db") as db:
-        # The metric writer adds this column the first time a regression AUC is recorded, the
-        # same way it adds any other metric name it has not seen.
+        # 首次记录回归 AUC 时，指标写入器会像处理其他新指标名称一样增加该列。
         db.execute("ALTER TABLE prediction_metrics ADD COLUMN direction_label TEXT")
         for prediction_hash, direction in ((scored, "fwd_dir_21d"), (unscored, None)):
             db.execute(
@@ -362,6 +365,12 @@ def test_catalog_says_which_sibling_a_regression_auc_was_scored_against(tmp_path
 def test_prediction_rows_at_reads_the_case_dir_it_is_given_not_the_activated_root(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 准入筛选应读取与调用方相同的登记库，且不得改变根目录。
+    #
+    # ``nasdaq100_microstructure/14_backtest`` 调用 ``open_study(case_study)`` 查找完整预测。不指定工作区会走正式重建路径，``activate()`` 将 ``ML4T_OUTPUT_DIR`` 改指发布版案例。随后保护逻辑在另一登记库筛选本笔记本的预测，连接丢失全部行，原本正常的集合被误判为不合格；此后的解析（包括 ``run_backtest(register=True)`` 的写入位置）也都跟随新激活的根目录。
+    #
+    # 两个登记库有不同的记录，由参数决定读取哪一个。
     """An admissibility filter must read the registry its caller read, and move no root.
 
     ``nasdaq100_microstructure/14_backtest`` asked ``open_study(case_study)`` which of its
@@ -391,16 +400,16 @@ def test_prediction_rows_at_reads_the_case_dir_it_is_given_not_the_activated_roo
     rows = prediction_rows_at(study.root)
     assert rows.filter(pl.col("complete"))["prediction_hash"].to_list() == [in_workspace]
 
-    # The contrast that makes the helper necessary: reading through a study activates a root,
-    # and the one the caller resolved against is not the one left standing. Which root it
-    # leaves is the study's business - a read-only one now names its own rather than clearing
-    # the variable - and the point here is that a caller cannot rely on either, which is why
-    # `prediction_rows_at` takes the directory instead of a study.
+    # 该辅助函数不可少，因为通过研究对象读取会激活某个根目录，调用方此前解析所用的根目录可能被替换。研究对象有权决定留下哪个根目录，只读对象现在指定其自身的目录，不再清除环境变量。调用方不能依赖任一种行为，所以 `prediction_rows_at` 接收目录。
     Study.open("etfs", release_root=release).predictions.table()
     assert os.environ.get("ML4T_OUTPUT_DIR") != str(workspace)
 
 
 class TestASingleRootStudyReadsALiveRegistry:
+    # 中文说明
+    # `Study.at` 指向的目录仍可写入，无法保证不可变。
+    #
+    # `immutable=1` 告诉 SQLite 文件打开期间不会改变，因而可绕过锁及 WAL 恢复。签出的发布目录满足条件；`Study.at` 可指向仍在填充的夹具、输出目录，或另一本笔记本正在登记结果的目录，这些场合并不满足。错误承诺会造成读不到行，却不报错。
     """`Study.at` names a directory that can still be written, so it cannot promise immutability.
 
     `immutable=1` lets SQLite skip locking and WAL recovery on the promise that the file will
@@ -411,6 +420,10 @@ class TestASingleRootStudyReadsALiveRegistry:
     """
 
     def test_it_sees_a_row_a_concurrent_writer_has_committed(self, tmp_path: Path) -> None:
+        # 中文说明
+        # 写入已提交，但记录仍只在 WAL 中，正是 `immutable=1` 漏掉记录的情形。
+        #
+        # 只有当提交还在 `-wal` 文件中时，错误的不可变承诺才让它不可见。`immutable=1` 使 SQLite 认为无需查日志，直接从主库读到提交前的数据。关闭写入连接会触发 WAL 检查点并合并记录，所以先发布再关闭的测试无论有无缺陷都能通过。这里保持写入连接打开，模拟另一本笔记本向当前正读取的目录登记结果。
         """The write is committed and still in the WAL, which is where `immutable=1` loses it.
 
         A commit becomes invisible under a false immutability promise only while it lives in
@@ -456,6 +469,8 @@ class TestASingleRootStudyReadsALiveRegistry:
             writer.close()
 
     def test_a_released_root_is_still_read_immutably(self, tmp_path: Path) -> None:
+        # 中文说明
+        # 在不可变条件成立处保留该优化。
         """The optimisation stays where its promise is true, so this is not a blanket removal."""
         release = _seed_release(tmp_path)
         study = Study.open("etfs", release_root=release)

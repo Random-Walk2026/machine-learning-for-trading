@@ -796,7 +796,7 @@ for name, color in COLOR_BY_STRATEGY.items():
             pointpos=0,
         )
     )
-# 显示文字：逐回合实施差额，每个点评估一个回合
+# 显示文字：逐回合实施差额，每个点代表一个评估回合
 # 显示文字：实施差额（占到达时名义金额的基点数）
 # 显示文字：策略
 fig.update_layout(

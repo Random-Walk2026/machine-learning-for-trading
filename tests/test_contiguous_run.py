@@ -1,3 +1,7 @@
+# 中文说明
+# `contiguous_run` 在每个缺失时间步的位置将同一实体的数据行分段。
+#
+# 对一个实体的数据行做移位或滚动窗口计算时，计数单位是行。只有当该实体在每个交易时段（或每根价格柱）都有一行记录时，行数才等于交易时段数（或价格柱数）。因此，如果面板因停牌、数据供应商服务中断或交易所将证券代码重新分配给另一家公司而出现缺口，所有跨越缺口的窗口都会在不知不觉中覆盖更长的时间。按实体*和*实体内的连续段共同划定窗口，原本会跨越缺口的窗口就会在缺口之后重新开始。
 """`contiguous_run` splits an entity's rows wherever a step is missing.
 
 A shift or a rolling window over an entity's rows counts rows. It counts sessions (or bars)
@@ -17,7 +21,7 @@ from case_studies.utils.feature_engineering import contiguous_run
 
 
 def _sessions() -> pl.DataFrame:
-    # A trades sessions 0-5; B trades 0-1, misses 2-3, trades 4-6 and misses nothing after.
+    # A 在交易时段 0-5 均有交易；B 在 0-1 有交易，缺席 2-3，在 4-6 又有交易，此后没有再缺席。
     return pl.DataFrame(
         {
             "symbol": ["A"] * 6 + ["B"] * 5,
@@ -51,7 +55,7 @@ def test_a_return_over_the_run_is_null_across_the_gap() -> None:
         (pl.col("price") / pl.col("price").shift(1).over("symbol", "run") - 1).alias("ret")
     )
     b = ret.filter(pl.col("symbol") == "B")
-    # Session 4 follows session 1: the 90% jump is two missing sessions, not one day's move.
+    # 交易时段 1 之后的下一条记录来自时段 4：这 90% 的跳涨跨过了两个缺失的交易时段，并非单日涨幅。
     assert b.filter(pl.col("session") == 4)["ret"].item() is None
     assert b.filter(pl.col("session") == 5)["ret"].item() == 42 / 40 - 1
 

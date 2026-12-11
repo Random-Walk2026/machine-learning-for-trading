@@ -14,28 +14,29 @@
 # ---
 
 # %% [markdown]
-# # Vector RAG vs Graph RAG: Real Holdings Benchmark
+# <a id="vector-rag-vs-graph-rag-real-holdings-benchmark"></a>
 #
-# **Chapter 23: Knowledge Graphs for Financial AI**
+# # 向量 RAG 与图 RAG：真实持仓检索基准
 #
-# **Docker image**: `ml4t-gpu`
+# **第 23 章：金融人工智能中的知识图谱**
 #
-# This notebook benchmarks graph retrieval against embedding-based retrieval on
-# the real 13F holdings corpus used throughout Chapter 23.
+# **Docker 镜像**：`ml4t-gpu`
 #
-# **Learning Objectives**:
-# - Build a benchmark from real institutional holdings rather than synthetic prompts
-# - Compare graph retrieval and vector retrieval on direct lookup and multi-entity questions
-# - Measure support recall and retrieval-token budgets on the same corpus
+# 本篇使用第 23 章贯穿全章的真实 13F 持仓语料，对比图检索与基于嵌入的检索。
 #
-# **Book Reference**: Chapter 23, Section 23.3 (Deterministic relational reasoning with graph RAG)
+# **学习目标**：
+# - 根据真实机构持仓构建基准，避免使用虚构的提示词
+# - 在直接查询和多实体问题上比较图检索与向量检索
+# - 使用同一语料衡量支持证据召回率与检索上下文的 token 预算
 #
-# **Prerequisites**: The 13F artifacts written by
-# `data/equities/positioning/13f_download.py` (run that first if missing).
-# This notebook requires `sentence-transformers` for the vector baseline
-# and does not simulate outcomes.
+# **教材对应内容**：第 23 章第 23.3 节（通过图 RAG 实现确定性关系推理）
+#
+# **先修内容**：需要以下笔记本写出的 13F 结果文件：
+# `data/equities/positioning/13f_download.py`（文件缺失时请先运行它）。向量基准需要 `sentence-transformers`，所有结果均从实际检索取得。
 
 # %%
+# 中文说明
+# 在真实 13F 持仓数据上比较结构化检索与嵌入检索。
 """Compare structured and embedding retrieval on real 13F holdings."""
 
 from __future__ import annotations
@@ -72,7 +73,9 @@ EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 BENCHMARK_CUTOFF = "2026-02-17"
 
 # %% [markdown]
-# ## 1. Load Real Holdings Data
+# <a id="1-load-real-holdings-data"></a>
+#
+# ## 1. 加载真实持仓数据
 
 # %%
 holdings_df = load_institutional_holdings_13f()
@@ -87,20 +90,20 @@ required_columns = {
 }
 assert required_columns <= set(holdings_df.columns)
 assert holdings_df.filter(pl.any_horizontal(pl.col(list(required_columns)).is_null())).is_empty()
+# 显示文字：从 13F 加载器读取 `{len(holdings_df)}` 行原始持仓数据
 print(f"Loaded {len(holdings_df)} raw holdings rows from the 13F loader")
 holdings_df = holdings_df.with_columns(
     pl.col(["company_name", "issuer"]).str.replace_all(r"\s+", " ").str.strip_chars()
 )
 
 # %% [markdown]
-# ### Point-in-Time Position Snapshot
+# <a id="point-in-time-position-snapshot"></a>
 #
-# Collapse all eligible filings to the latest disclosed row for each
-# institution-security pair at the fixed benchmark cutoff.
+# ### 指定时点的持仓快照
 #
-# The source retains the legacy field name `value_thousands`, but post-2022 SEC
-# filings report these position values in dollars. Document text therefore
-# preserves the value at scale factor 1 and labels it in dollars.
+# 按固定的基准截止时间筛选合资格申报，对每个机构与证券组合仅保留最新披露的记录。
+#
+# 数据源保留了旧字段名 `value_thousands`，但 2022 年之后的 SEC 申报以美元报告这些持仓市值。因此文档文本保留原数值，缩放因子为 1，并标明单位为美元。
 
 # %%
 documents_df = (
@@ -131,9 +134,11 @@ assert documents_df["filing_date"].max().isoformat() <= BENCHMARK_CUTOFF
 snapshot_row_count = len(documents_df)
 
 # %% [markdown]
-# ### Benchmark Universe
+# <a id="benchmark-universe"></a>
 #
-# Rank stocks only after collapsing the corpus to one position per institution-stock pair.
+# ### 基准评测的证券范围
+#
+# 先将语料整理为每个机构－股票组合一条持仓记录，再对股票排名。
 
 
 # %%
@@ -151,17 +156,23 @@ top_institutions = (
     .sort("total_value", descending=True)
 )
 
+# 显示文字：基准截止时间：`{BENCHMARK_CUTOFF}`
 print(f"Benchmark cutoff: {BENCHMARK_CUTOFF}")
+# 显示文字：基准语料行数：`{len(documents_df)}` 条最新机构－股票持仓
 print(f"Benchmark corpus rows: {len(documents_df)} latest institution-stock positions")
 print(f"Institutions: {documents_df['company_name'].n_unique()}")
 print(f"Stocks: {documents_df['issuer'].n_unique()}")
 
 # %% [markdown]
-# ## 2. Benchmark Question Set
+# <a id="2-benchmark-question-set"></a>
+#
+# ## 2. 基准问题集
 
 
 # %%
 class QueryKind(Enum):
+    # 中文说明
+    # RAG 对比基准中的问题类型。
     """Types of benchmark questions for RAG comparison."""
 
     HOLDERS = "holders"
@@ -170,12 +181,16 @@ class QueryKind(Enum):
 
 
 # %% [markdown]
-# ### Benchmark Question Contract
+# <a id="benchmark-question-contract"></a>
+#
+# ### 基准问题的数据约定
 
 
 # %%
 @dataclass
 class BenchmarkQuestion:
+    # 中文说明
+    # 一条基准问题，以及回答它所需的预期支持文档。
     """A single benchmark question with expected support documents."""
 
     text: str
@@ -187,14 +202,17 @@ class BenchmarkQuestion:
 
 
 # %% [markdown]
-# ### Question Generators
+# <a id="question-generators"></a>
 #
-# Build benchmark questions from the real holdings data, recording the expected
-# support document IDs for recall measurement.
+# ### 问题生成器
+#
+# 根据真实持仓数据生成基准问题，并记录应当召回的支持文档 ID，以便衡量召回率。
 
 
 # %%
 def make_holders_question(issuer: str) -> BenchmarkQuestion:
+    # 中文说明
+    # 构建“谁持有这只股票？”的问题，并给出预期支持记录。
     """Build a 'who holds this stock?' question with expected support rows."""
     support = (
         documents_df.filter(pl.col("issuer") == issuer)
@@ -211,11 +229,15 @@ def make_holders_question(issuer: str) -> BenchmarkQuestion:
 
 
 # %% [markdown]
-# #### Institution-Holdings Questions
+# <a id="institution-holdings-questions"></a>
+#
+# #### 机构持仓问题
 
 
 # %%
 def make_holdings_question(institution: str) -> BenchmarkQuestion:
+    # 中文说明
+    # 构建“这家机构持有哪些证券？”的问题，并给出预期支持记录。
     """Build a 'what does this institution hold?' question with expected support rows."""
     support = (
         documents_df.filter(pl.col("company_name") == institution)
@@ -232,11 +254,15 @@ def make_holdings_question(institution: str) -> BenchmarkQuestion:
 
 
 # %% [markdown]
-# #### Co-Ownership Questions
+# <a id="co-ownership-questions"></a>
+#
+# #### 共同持仓问题
 
 
 # %%
 def make_coowners_question(issuer_1: str, issuer_2: str) -> BenchmarkQuestion:
+    # 中文说明
+    # 构建“谁同时持有这两只股票？”的问题，并给出预期支持记录。
     """Build a 'who holds both stocks?' question with expected support rows."""
     holders_1 = set(
         documents_df.filter(pl.col("issuer") == issuer_1)["company_name"].unique().to_list()
@@ -274,23 +300,23 @@ benchmark_questions.extend(
     for institution in top_institutions["company_name"].head(3).to_list()
 )
 
+# 显示文字：基准问题数：`{len(benchmark_questions)}`
 print(f"Benchmark questions: {len(benchmark_questions)}")
 for question in benchmark_questions:
     print("-", question.text)
 
 # %% [markdown]
-# ## 3. Graph Retrieval
+# <a id="3-graph-retrieval"></a>
 #
-# Graph retrieval here is a deterministic, oracle-style structured lookup: it
-# resolves each question with the same relational predicates that define the gold
-# support set, so it returns exact rows by construction. It is the structured-
-# database baseline, not a model competing with vector search under semantic
-# ambiguity. The comparison isolates what an explicit relational representation
-# buys over embedding similarity, not which model is "smarter".
+# ## 3. 图检索
+#
+# 这里的图检索是确定性的结构化查询，相当于一个已知正确答案的参照（oracle）。它用定义标准支持证据集的同一组关系谓词回答每个问题，按构造必然返回精确匹配的记录。因此它是结构化数据库基准，并未作为一个需要克服语义歧义的模型同向量搜索竞争。这一比较考察显式关系表示相比嵌入相似度能带来什么，而非哪种模型“更聪明”。
 
 
 # %%
 def graph_retrieve(question: BenchmarkQuestion) -> list[str]:
+    # 中文说明
+    # 使用结构化持仓筛选条件返回精确匹配的支持记录。
     """Return exact support rows using structured holdings filters."""
     if question.kind == QueryKind.HOLDERS:
         rows = (
@@ -325,18 +351,17 @@ def graph_retrieve(question: BenchmarkQuestion) -> list[str]:
 
 
 # %% [markdown]
-# ### Graph Token Budget
+# <a id="graph-token-budget"></a>
 #
-# Estimate the token cost of a structured-row response by concatenating the
-# four selected fields with separators and applying the same rough
-# words-per-token multiplier the vector side uses. Counting both budgets the
-# same way is all that buys: the two payloads still differ in how many rows
-# they carry and which fields each row spells out, and section 6 separates
-# those from the formatting. Neither figure is a tokenizer count.
+# ### 图检索的 token 预算
+#
+# 将选定的四个字段用分隔符连接，再使用与向量检索相同的粗略词数换算因子，估计结构化记录响应的 token 成本。统一的是估算方法。两种检索返回的行数仍不同，而且每行写出的字段也不同，第 6 节将前两项差异与格式差异分开讨论。两个数字都不是分词器精确计数。
 
 
 # %%
 def graph_token_budget(doc_ids: list[str]) -> int:
+    # 中文说明
+    # 估计结构化图记录的 token 预算。
     """Estimate the token budget for structured graph rows."""
     if not doc_ids:
         return 0
@@ -350,12 +375,15 @@ def graph_token_budget(doc_ids: list[str]) -> int:
 
 
 # %% [markdown]
-# ## 4. Vector Retrieval
+# <a id="4-vector-retrieval"></a>
+#
+# ## 4. 向量检索
 
 # %%
 assert torch.cuda.is_available(), "Production embedding inference requires CUDA"
 encoder = SentenceTransformer(EMBEDDING_MODEL, device="cuda")
 assert encoder.device.type == "cuda"
+# 显示文字：嵌入计算设备：`{encoder.device}`（`{torch.cuda.get_device_name(0)}`）
 print(f"Embedding device: {encoder.device} ({torch.cuda.get_device_name(0)})")
 document_texts = documents_df["document_text"].to_list()
 document_ids = documents_df["doc_id"].to_list()
@@ -367,11 +395,15 @@ document_embeddings = encoder.encode(
 
 
 # %% [markdown]
-# ### Embedding-Similarity Retrieval
+# <a id="embedding-similarity-retrieval"></a>
+#
+# ### 按嵌入相似度检索
 
 
 # %%
 def vector_retrieve(question: BenchmarkQuestion, top_k: int = TOP_K_VECTOR) -> list[str]:
+    # 中文说明
+    # 用嵌入相似度检索最接近问题的持仓记录。
     """Retrieve the closest holdings rows by embedding similarity."""
     query_embedding = encoder.encode([question.text], normalize_embeddings=True)[0]
     scores = document_embeddings @ query_embedding
@@ -380,16 +412,17 @@ def vector_retrieve(question: BenchmarkQuestion, top_k: int = TOP_K_VECTOR) -> l
 
 
 # %% [markdown]
-# ### Vector Token Budget
+# <a id="vector-token-budget"></a>
 #
-# The vector payload uses the retrieved prose statements, whereas the graph
-# payload uses compact structured fields. Both estimates use the same rough
-# words-to-token multiplier. The difference therefore includes representation
-# format and is not a tokenizer-measured inference-cost comparison.
+# ### 向量检索的 token 预算
+#
+# 向量检索返回用自然语言表述的持仓记录，图检索返回紧凑的结构化字段。两边用同一粗略因子将词数换算为 token。因此差值包含表示格式的影响，不能解读为使用分词器实测的推理成本差。
 
 
 # %%
 def vector_token_budget(doc_ids: list[str]) -> int:
+    # 中文说明
+    # 根据检索到的自由文本持仓记录估计 token 预算。
     """Estimate token budget from retrieved free-text holdings rows."""
     if not doc_ids:
         return 0
@@ -398,7 +431,9 @@ def vector_token_budget(doc_ids: list[str]) -> int:
 
 
 # %% [markdown]
-# ## 5. Run Benchmark
+# <a id="5-run-benchmark"></a>
+#
+# ## 5. 运行基准测试
 
 # %%
 rows: list[dict[str, object]] = []
@@ -456,6 +491,7 @@ by_kind = (
     .sort(["kind", "system"])
 )
 
+# 显示文字：逐问题检查检索结果：
 print("Per-question retrieval audit:")
 results.select(
     "question",
@@ -467,27 +503,16 @@ results.select(
 )
 
 # %% [markdown]
-# Support recall measures whether each method retrieves the rows used to define
-# an answer as of the benchmark cutoff. The structured lookup is an oracle built
-# from those same predicates, so its perfect recall is a construction property,
-# not an estimated model advantage.
+# 支持证据召回率衡量检索器能否找回在基准截止时点用来定义答案的记录。结构化查询与标准证据集使用相同谓词，因此其完全召回来自构造，不能视为实测模型优势。
 
 # %% [markdown]
-# ## 6. Headline metrics, and how to read them
+# <a id="6-headline-metrics-and-how-to-read-them"></a>
 #
-# One of these two numbers is a measurement and the other is an assertion. The
-# oracle's recall is 1 because its predicates are the ones that built the gold
-# set, so the "delta" between the systems is just one minus the vector arm's
-# recall wearing a comparative label. The vector figure is the only estimated
-# quantity here.
+# ## 6. 核心指标及其解读
 #
-# The token figures are each retriever's actual context budget, and three
-# things separate them. The relational side returns the 5 or 6 rows the
-# predicate matched while the vector side always returns `TOP_K_VECTOR` = 10,
-# so the count alone roughly halves it. Each relational row spells out four fields
-# and each prose row six, adding `shares` and `cusip`. Only what is left after
-# those two is formatting. The per-row figure below removes the count; the
-# field difference stays in it.
+# 这两个数字中，一个是测量值，另一个是按定义应当成立的断言。结构化参照的谓词就是生成标准集的谓词，所以其召回率为 1。所谓系统间“差值”仅是用一减去向量检索召回率换个名字，只有向量一侧的结果需要估计。
+#
+# token 数值对应两个检索器各自实际返回内容的上下文预算，其中有三项差异。关系查询返回谓词匹配的 5 或 6 条记录，向量检索始终返回 `TOP_K_VECTOR` = 10 条，光是数量差异就足以让预算近乎减半。关系查询每行写四个字段，自然语言描述每行涉及六个字段，多了 `shares` 和 `cusip`。减去前两类影响，剩下的才是格式。下文按行计算可剔除数量差异，但仍包含字段差异。
 
 # %%
 graph_summary = summary.filter(pl.col("system") == "graph").row(0, named=True)
@@ -501,18 +526,24 @@ graph_per_row = graph_summary["avg_retrieval_tokens"] / graph_summary["avg_retri
 vector_per_row = vector_summary["avg_retrieval_tokens"] / vector_summary["avg_retrieved_docs"]
 per_row_reduction = 1.0 - (graph_per_row / vector_per_row)
 
+# 显示文字：真实数据对照
 print("\nReal-data comparison")
+# 显示文字：关系查询参照的支持证据召回率：`{graph_summary['avg_support_recall']:.2%}`（按构造确定）
 print(
     f"Relational oracle support recall: {graph_summary['avg_support_recall']:.2%} (by construction)"
 )
+# 显示文字：向量检索的支持证据召回率：`{vector_summary['avg_support_recall']:.2%}`
 print(f"Vector support recall:            {vector_summary['avg_support_recall']:.2%}")
+# 显示文字：差值 `{recall_delta:.2%}` 只是一减去向量检索结果，并无额外含义
 print(f"  the difference, {recall_delta:.2%}, is one minus the vector figure and nothing more")
+# 显示文字：上下文预算：`{graph_summary['avg_retrieved_docs']:.1f}` 条结构化记录共 `{graph_summary['avg_retrieval_tokens']:.0f}` 个 token，对照 `{vector_summary['avg_retrieved_docs']:.1f}` 条自然语言记录的 `{vector_summary['avg_retrieval_tokens']:.0f}` 个 token（减少 `{token_reduction:.0%}`）
 print(
     f"Context budget: {graph_summary['avg_retrieval_tokens']:.0f} tokens over "
     f"{graph_summary['avg_retrieved_docs']:.1f} structured rows against "
     f"{vector_summary['avg_retrieval_tokens']:.0f} over "
     f"{vector_summary['avg_retrieved_docs']:.1f} prose rows ({token_reduction:.0%} fewer)"
 )
+# 显示文字：每条召回记录分别为 `{graph_per_row:.0f}` 和 `{vector_per_row:.0f}` 个 token（减少 `{per_row_reduction:.0%}`），对应四个结构化字段与含六个字段的句子
 print(
     f"  per retrieved row: {graph_per_row:.0f} against {vector_per_row:.0f} tokens "
     f"({per_row_reduction:.0%} fewer), which is the four structured fields against the "
@@ -520,11 +551,11 @@ print(
 )
 
 # %% [markdown]
-# ### Retrieval Comparison by Query Type
+# <a id="retrieval-comparison-by-query-type"></a>
 #
-# Compare both support recall and estimated context by question type. The
-# structured arm is an oracle baseline because its predicates define the gold
-# support rows.
+# ### 按查询类型比较检索效果
+#
+# 按问题类型同时比较支持证据召回率与估计的上下文预算。由于标准支持记录由同一组谓词定义，结构化方法是已知正确答案的参照。
 
 # %%
 query_kinds = ["holders", "co_owners", "holdings"]
@@ -557,17 +588,18 @@ vector_tokens = [
 ]
 
 # %% [markdown]
-# #### Render Support and Context Panels
+# <a id="render-support-and-context-panels"></a>
+#
+# #### 绘制证据召回与上下文面板
 
 # %% [markdown]
-# The oracle's recall is drawn as a reference line rather than as a series. It
-# is flat at 1 for every question kind and cannot be otherwise, so a bar for it
-# would put an assertion beside a measurement and invite the reader to compare
-# their heights.
+# 将结构化参照的召回率画成参考线。各问题类型下它都固定为 1，无法取其他值。若画成柱形，会将定义性断言与测量值并排，诱使读者比较柱高。
 
 # %%
 fig, axes = plt.subplots(2, 1, figsize=FIGSIZE["dual_v"], constrained_layout=True)
+# 显示文字：向量检索
 axes[0].bar(x, vector_recalls, width * 1.4, label="Vector retrieval", color=COLORS["amber"])
+# 显示文字：关系查询参照（按构造为 1）
 axes[0].axhline(
     graph_summary["avg_support_recall"],
     color=COLORS["blue"],
@@ -576,10 +608,12 @@ axes[0].axhline(
     label="Relational oracle (1 by construction)",
 )
 axes[0].set_xticks(x, kind_labels)
+# 显示文字：平均支持证据召回率
 axes[0].set_ylabel("Average support recall")
 axes[0].set_ylim(0, 1.15)
 axes[0].legend(frameon=False, ncol=2, loc="upper center")
 
+# 显示文字：结构化记录（匹配 5-6 行）
 axes[1].bar(
     x - width / 2,
     graph_tokens,
@@ -587,6 +621,7 @@ axes[1].bar(
     color=COLORS["blue"],
     label="Structured rows (5-6 matched)",
 )
+# 显示文字：自然语言记录（前 `{TOP_K_VECTOR}` 条）
 axes[1].bar(
     x + width / 2,
     vector_tokens,
@@ -595,16 +630,21 @@ axes[1].bar(
     label=f"Prose rows (top {TOP_K_VECTOR})",
 )
 axes[1].set_xticks(x, kind_labels)
+# 显示文字：平均检索 token 数
 axes[1].set_ylabel("Average retrieval tokens")
+# 显示文字：按各检索器实际返回内容估计的每个问题上下文预算
 axes[1].set_title("Context budget per question, over each retriever's own payload", loc="left")
 axes[1].set_ylim(0, max(vector_tokens) * 1.35)
 axes[1].legend(frameon=False, ncol=2, loc="upper center")
 
+# 显示文字：各类问题的支持证据召回率与理论上限
+# 显示文字：以截止时点最新披露的持仓为基础生成的基准问题
 add_message_title(
     axes[0],
     "Support recall by question kind, against the oracle ceiling",
     subtitle="Benchmark questions over the latest disclosed positions at the cutoff",
 )
+# 显示文字：两幅上下排列的图共享横轴上的三类问题。上图柱形表示向量检索的平均证据召回率，均明显低于代表关系查询参照的水平虚线一。三类问题的柱高不同，没有一根到达虚线。下图成对比较每个问题的平均检索 token 数，在每种类别中，结构化记录的柱高均约为自然语言记录的四分之一。两根柱实际包含的内容不同：一边为 5 或 6 条匹配记录、每行四字段，另一边为排名前十条的六字段句子。
 show_with_alt(
     fig,
     "Two stacked panels sharing three question-kind categories on the horizontal axis. Top: "
@@ -617,7 +657,9 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ### Machine-Readable Completion Record
+# <a id="machine-readable-completion-record"></a>
+#
+# ### 机器可读的完成记录
 
 # %%
 completion_record = {
@@ -639,45 +681,22 @@ completion_record = {
 print("COMPLETION_RECORD=" + json.dumps(completion_record, sort_keys=True))
 
 # %% [markdown]
-# The structured lookup reaches perfect recall because the benchmark support is
-# defined by its own predicates - the assertion above enforces it, so a change
-# that broke the identity would stop the notebook rather than quietly produce a
-# comparison. The embedding baseline is the contrast worth having, and seven
-# generated questions over ten institutions do not establish production
-# accuracy or cost.
+# 结构化检索达到完全召回，是因为基准所需证据由它自己的谓词定义。上方断言强制检查这一点；若变更破坏了这种恒等关系，笔记本会停止，避免悄然给出失真的比较。真正需要衡量的是嵌入基准的表现，但基于十家机构生成的七个问题，无法确立实际生产环境中的准确度或成本。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Only one arm of this benchmark is measured.** The relational side runs
-#    the predicates that defined the gold support set, so its recall is 1 for
-#    every question and would be whatever those predicates returned. What the
-#    run estimates is how much of that support an embedding retriever recovers
-#    from prose descriptions of the same rows. Read the vector column; the
-#    difference between the columns adds nothing to it.
+# ## 要点回顾
 #
-# 2. **The oracle is still the right baseline to draw.** It is what an explicit
-#    relational representation gives you for free, and its value here is that it
-#    fixes the ceiling rather than that it ranks above anything. A benchmark with two
-#    estimated arms would be a different and more expensive notebook.
+# 1. **这项基准中只有一侧接受了实测。** 关系查询运行定义标准支持集的同一组谓词，因此每道问题的召回率均为 1，其结果完全由谓词定义。实际估计的是嵌入检索器能从相同记录的自然语言描述中找回多少证据。看向量那一列即可；两列之差没有提供额外信息。
 #
-# 3. **The token difference is three differences.** The relational side returns
-#    the rows its predicate matched, 5 or 6 of them; the vector side always
-#    returns ten, because a similarity ranking has no notion of when to stop.
-#    Each relational row is `institution | issuer | value | date` and each prose
-#    row spells out `shares` and `cusip` as well. The count roughly halves the
-#    budget on its own; the per-row figure printed above carries the extra
-#    fields together with the sentence scaffolding around them, which this
-#    notebook does not separate. None of the three is a measurement of
-#    retriever efficiency, and neither figure is a tokenizer count.
+# 2. **结构化参照仍然值得画出。** 这是显式关系表示天然能提供的结果，它的价值在于确定上限。若两种方法都需要估计，将是另一项成本更高的实验。
 #
-# 4. **Where the vector arm loses is worth reading per question kind**, and the
-#    per-question audit above is where to read it: one holder question is
-#    recovered completely and another is missed completely, which says more
-#    about how the issuer is named in the corpus than about question difficulty.
+# 3. **token 数之差包含三重差异。** 关系一侧只返回谓词匹配的 5 或 6 行；向量一侧一律返回十行，因为单靠相似度排序没有何时停止的标准。每行关系记录为 `institution | issuer | value | date`，而每行自然语言记录还包含 `shares` 与 `cusip`。单是行数差异，预算就大致减半。上方的逐行数字仍同时含有额外字段和组织成句子的文字，本篇未将两者拆开。这三项都无法直接度量检索器的效率，两侧的数字也都不是分词器计数。
 #
-# 5. **Seven questions over ten institutions.** Enough to show the shape of the
-#    failure, not enough to size it.
+# 4. **向量检索在哪类问题上漏检，值得按问题类型细看。** 详见上方的逐题检查。一道持有人问题完全召回，另一道却完全漏掉，这更能反映发行人在语料中如何被命名，而非问题本身的难度。
 #
-# **Next**: [`03_graph_rag_qa`](03_graph_rag_qa.ipynb) puts a read-only
-# text-to-Cypher layer over these lookups.
+# 5. **十家机构、七个问题。** 足以展示失败的形态，还不足以估计失败有多常见。
+#
+# **下一篇**：[`03_graph_rag_qa`](03_graph_rag_qa.ipynb) 将在这些查询上叠加只读的
+# 自然语言转 Cypher 查询层。

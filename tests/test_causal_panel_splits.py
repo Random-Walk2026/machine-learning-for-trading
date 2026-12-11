@@ -61,6 +61,8 @@ def test_monthly_label_buffer_is_one_monthly_decision_group() -> None:
 
 
 def test_observation_step_measures_the_grid_and_ignores_session_gaps() -> None:
+    # 中文说明
+    # 相邻观测时间差的众数就是 K 线周期，隔夜和周末的间隔属于离群值。
     """The mode is the bar size; overnight and weekend gaps are outliers."""
     session_one = pd.date_range("2021-01-04 09:30", periods=390, freq="1min")
     session_two = pd.date_range("2021-01-05 09:30", periods=390, freq="1min")
@@ -78,6 +80,8 @@ def test_observation_step_reads_a_polars_frame() -> None:
 
 
 def test_embargo_counts_label_horizons_on_the_observed_grid() -> None:
+    # 中文说明
+    # 在每分钟观测一次的面板中，15 分钟标签需要隔离 15 个周期，而非一个周期。
     """A 15-minute label on a one-minute panel embargoes 15 periods, not one."""
     assert embargo_from_buffer("15min", observed_step=pd.Timedelta("1min")) == 15
     assert embargo_from_buffer("15min", observed_step="15min") == 1
@@ -86,6 +90,12 @@ def test_embargo_counts_label_horizons_on_the_observed_grid() -> None:
 
 
 def test_embargo_without_an_observed_step_assumes_a_bar_size() -> None:
+    # 中文说明
+    # 回退计算的误差倍数取决于假定 K 线周期与实际 K 线周期之比。
+    #
+    # 本测试明确的是计算所用的假设，并不认可结果总是正确：无论面板以何种频率记录，
+    # "15min" 都会被换算成一个周期。在 15 分钟网格上结果正确，
+    # 在一分钟网格上则只有正确值的十五分之一。
     """The fallback is wrong by the ratio between the assumed bar and the real one.
 
     It pins the assumption rather than blessing the answer: "15min" resolves to
@@ -98,6 +108,8 @@ def test_embargo_without_an_observed_step_assumes_a_bar_size() -> None:
 
 
 def test_embargo_rejects_a_month_buffer_against_an_observation_step() -> None:
+    # 中文说明
+    # 一个月的时长不固定，因此不能用它除以 K 线周期来换算周期数。
     """A month has no fixed length, so it cannot be divided by a bar size."""
     assert embargo_from_buffer("1M", periods_per_year=12) == 1
     try:
@@ -109,6 +121,8 @@ def test_embargo_rejects_a_month_buffer_against_an_observation_step() -> None:
 
 
 def test_embargo_rounds_a_partial_period_up() -> None:
+    # 中文说明
+    # 只留半个周期起不到隔离作用，因为标签值仍要到该周期内才能确定。
     """Half a period of gap is not a gap; the label still resolves inside it."""
     assert embargo_from_buffer("10min", observed_step=pd.Timedelta("4min")) == 3
 
@@ -163,6 +177,8 @@ def test_panel_cross_fitting_residualizes_complete_dates() -> None:
 
 
 def test_panel_block_permutation_preserves_each_entity_history() -> None:
+    # 中文说明
+    # 处理变量的取值只在各实体自身的历史序列内移动，绝不跨实体移动。
     """Treatment moves within an entity's own history and never across entities."""
     dates = np.concatenate([np.arange(1, 13), np.arange(1, 13)])
     units = np.array(["a"] * 12 + ["b"] * 12)
@@ -184,6 +200,12 @@ def test_panel_block_permutation_preserves_each_entity_history() -> None:
 
 
 def test_a_segment_too_short_for_two_blocks_is_left_intact() -> None:
+    # 中文说明
+    # 该片段保持原序，因为随机打乱它会破坏分块所保留的依赖关系。
+    #
+    # 面板中可能只有某个实体的序列长度不足两个块，而其他实体的序列足够长，
+    # 所以应逐段处理这种情况，无须报错。如果每个片段都不足两个块，
+    # `_assert_placebo_permutation_possible` 会检测到这一情况。
     """It is not shuffled: shuffling destroys the dependence the blocks preserve.
 
     One entity in a panel can be shorter than two blocks while the others are not,
@@ -210,6 +232,9 @@ def test_a_segment_too_short_for_two_blocks_is_left_intact() -> None:
 
 
 def test_a_weekend_is_not_a_gap_in_a_daily_series() -> None:
+    # 中文说明
+    # 本测试针对的缺陷是：每逢 diff != cadence 就切分，会把日频序列按周切成每段五行，
+    # 每段都容不下两个大小具有实际意义的块。
     """The defect this pins: splitting at every diff != cadence cut a daily series
     into five-row weeks, none of which could hold two blocks of a useful size."""
     dates = pd.bdate_range("2024-01-01", periods=30).to_numpy()
@@ -225,11 +250,14 @@ def test_a_weekend_is_not_a_gap_in_a_daily_series() -> None:
 
     assert sorted(permuted) == sorted(treatment)
     assert not np.array_equal(permuted, treatment)
-    # Whole weeks moved: four of every five steps stay contiguous.
+    # 数据按整周移动，因此每五个步长中有四个仍然连续。
     assert np.sum(np.diff(permuted) == 1.0) >= 30 - 30 // 5 - 1
 
 
 def test_a_real_hole_in_the_series_is_still_a_gap() -> None:
+    # 中文说明
+    # 相隔六个采样周期，超过了四个采样周期的容许间隔，因此两段观测序列
+    # 各自独立置换，没有任何观测值跨段移动。
     """Six cadences apart is past the four-cadence tolerance, so the two runs of
     observations are permuted independently and nothing crosses between them."""
     dates = np.array(
@@ -320,6 +348,8 @@ def test_dml_comparisons_use_the_observed_second_stage_sample_and_folds() -> Non
 
 
 def _two_entity_panel(n_dates: int, seed: int = 19) -> pd.DataFrame:
+    # 中文说明
+    # 一个可供 DML 进行残差化处理的小型日频平衡面板。
     """A small balanced daily panel that DML can residualize."""
     rng = np.random.default_rng(seed)
     dates = np.repeat(pd.date_range("2020-01-01", periods=n_dates, freq="B"), 2)
@@ -337,6 +367,9 @@ def _two_entity_panel(n_dates: int, seed: int = 19) -> pd.DataFrame:
 
 
 def test_a_block_longer_than_every_contiguous_run_fails_the_refutation() -> None:
+    # 中文说明
+    # 短片段的处理依赖这项检查：如果没有任何片段能容纳两个块，
+    # 那么每次安慰剂抽样得到的都恰好是观测到的处理变量，p = 1 只是假象。
     """The guard the short-segment path depends on: if no segment can hold two
     blocks, every placebo IS the observed treatment and p = 1 is an artefact."""
     frame = _two_entity_panel(n_dates=100)
@@ -364,6 +397,11 @@ def test_a_block_longer_than_every_contiguous_run_fails_the_refutation() -> None
 
 
 def test_one_identity_draw_does_not_abort_a_permutable_series() -> None:
+    # 中文说明
+    # `rng.permutation` 有时会随机返回恒等置换，只有两个块时，这一概率是二分之一。
+    # 只要有一次抽样未改变顺序就报错，会中止数据结构本无问题的运行，
+    # 错误消息还会对数据作出不实判断。只有每次抽样都保持原样才应中止，
+    # 仅有某次抽样保持原样并不足以触发这一条件。
     """`rng.permutation` returns the identity by chance - one time in two at two
     blocks. Failing on a single unchanged draw aborts runs that are structurally
     fine, with a message asserting something false about the data. The condition is
@@ -399,13 +437,17 @@ def test_one_identity_draw_does_not_abort_a_permutable_series() -> None:
     finally:
         causal._placebo_moved_mask = real_moved_mask
 
-    # Without a draw that came back unchanged the run says nothing about the guard:
-    # it would pass under the per-draw abort this replaces.
+    # 如果没有一次抽样保持原样，这次运行就检验不了上述中止条件：
+    # 即使沿用原先遇到一次未变就中止的逻辑，测试也会通过。
     assert 0 < unchanged < n_placebo, f"{unchanged} of {n_placebo} draws were the identity"
     assert result["refutation"]["n_successful"] >= 10
 
 
 def test_the_placebo_guard_sees_through_missing_treatment_values() -> None:
+    # 中文说明
+    # 只要两个数组中任一个在某个位置上含有 NaN，`np.array_equal` 就判定两者不同。
+    # 因此，对于未经解析器的 drop_nulls() 处理且含有 NaN 的数据框，直接比较原始数组
+    # 会把每次恒等置换都误报为实际改变了顺序的置换。
     """`np.array_equal` calls two arrays different wherever either holds a NaN, so
     comparing raw would report every identity draw as a real permutation on any
     frame the resolver's drop_nulls() never touched."""
@@ -417,6 +459,9 @@ def test_the_placebo_guard_sees_through_missing_treatment_values() -> None:
 
 
 def test_an_explicit_gap_tolerance_moves_the_boundary() -> None:
+    # 中文说明
+    # 默认容许间隔为四个采样周期，足以跨过周末。调用方可以传入自己的容许间隔，
+    # 决定序列从何处起不再视为连续。
     """The default clears a weekend at four cadences. A caller that passes its own
     tolerance decides where a series stops being contiguous."""
     dates = pd.bdate_range("2024-01-01", periods=20).to_numpy()
@@ -443,6 +488,8 @@ def test_an_explicit_gap_tolerance_moves_the_boundary() -> None:
 
 
 def _panel_of(spec: dict[str, pd.DatetimeIndex], seed: int = 11) -> pd.DataFrame:
+    # 中文说明
+    # 一个面板，其中各实体的决策时点分别按给定值设置。
     """A panel whose entities carry the given decision times."""
     rng = np.random.default_rng(seed)
     frames = []
@@ -481,14 +528,20 @@ def _refute(frame: pd.DataFrame, **kwargs):
 
 
 def test_the_block_remainder_is_not_reported_as_a_frozen_series() -> None:
+    # 中文说明
+    # 如果片段长度不是块大小的整数倍，每次抽样时，末尾不足一块的余行都会留在原位。
+    # 这是分块置换本身的性质，与数据无关：无论怎样调整容许间隔，都消除不了这些余行，
+    # 为了消除它们而缩小块也不妥。若将这些余行计为冻结行，几乎每次实际运行都会触发警告，
+    # 因为解析器会传入采样周期，各实体的序列因而被切成多个片段，每段都会留下余行。
+    # 这样的警告会让作者误判原因。
     """Every segment whose length is not a multiple of the block size leaves a trailing
     remainder in place, on every draw. That is a property of block permutation, not of
     the data: no gap tolerance can remove it and shrinking the block size to chase it is
     the wrong response. Counting it as frozen fires the warning on essentially every
     real run - the resolver passes a cadence, so entities split into several segments
     and each contributes a remainder - and tells the author a false cause."""
-    # 105 rows is five whole blocks and a remainder of five; 55 is two and a remainder
-    # of fifteen. Neither segment is short: both hold at least two blocks.
+    # 105 行可分成五个完整块，余五行；55 行可分成两个完整块，余十五行。
+    # 这两个片段都不算短，因为每段都至少能容纳两个块。
     early = pd.bdate_range("2020-01-01", periods=105)
     late = pd.bdate_range("2020-08-01", periods=55)
     dates = early.append(late)
@@ -505,6 +558,15 @@ def test_the_block_remainder_is_not_reported_as_a_frozen_series() -> None:
 
 
 def test_a_partly_frozen_panel_reports_how_much_never_moved() -> None:
+    # 中文说明
+    # 如果某个实体的序列短到容不下两个块，就会原样返回。这样处理该实体是正确的，
+    # 但除非专门度量，否则从结果中看不出来。每次安慰剂抽样中，这些行都保留观测值，
+    # 使安慰剂效应集中在观测效应附近，并将 p 值拉向 1，得出一个看似有实测依据的“失败”判定。
+    # 由于面板中的大部分数据确实发生了移动，
+    # 检查所有抽样是否均保持原样的保护逻辑不会触发。
+    #
+    # 这里特意让较长实体的序列长度不是块大小的整数倍，使行始终不动的两种原因同时出现，
+    # 以便测试确认这两种情况是分别计数的。
     """A unit too short to hold two blocks is returned intact, which is right for that
     unit and invisible in the result unless it is measured. Those rows sit at their
     observed values in every placebo, so the placebo effects cluster on the observed
@@ -525,13 +587,18 @@ def test_a_partly_frozen_panel_reports_how_much_never_moved() -> None:
         result = _refute(frame, block_size=20)
 
     refutation = result["refutation"]
-    # Ten SHORT rows cannot hold two blocks; five LONG rows are the block remainder.
+    # SHORT 的十行容不下两个块，LONG 的五行则是分块后的余行。
     assert refutation["placebo_frozen_fraction"] == pytest.approx(10 / 215, abs=1e-9)
     assert refutation["placebo_remainder_fraction"] == pytest.approx(5 / 215, abs=1e-9)
     assert 0 < refutation["placebo_moved_fraction"] < 1
 
 
 def test_movement_accounting_does_not_treat_a_shifted_null_as_a_moved_panel() -> None:
+    # 中文说明
+    # `_placebo_moved_mask` 判断的是“这两个序列是否完全相同”，所以只要空值位置不一致，
+    # 它就会将每一行都计为已移动。如果复用这一判断来统计移动比例，
+    # 一旦某次抽样改变了一个缺失值的位置，就会把一个几乎没动的面板
+    # 报告为所有行都发生了置换。
     """`_placebo_moved_mask` answers "are these the same series at all", so a
     disagreement in null positions makes every row count as moved. Reusing that for the
     movement accounting would report a panel that barely moved as fully permuted the
@@ -544,6 +611,18 @@ def test_movement_accounting_does_not_treat_a_shifted_null_as_a_moved_panel() ->
 
 
 def test_a_zero_length_buffer_is_zero_periods_in_every_unit() -> None:
+    # 中文说明
+    # 如果标签值在该行自身的时间戳就已确定，其声明的缓冲时长为零。
+    #
+    # 两个分支原先都处理错了，但原因不同。按单位换算的回退逻辑会以该数值为除数，
+    # 而且会预先计算各单位的结果，因此无论指定哪个单位都会引发 `ZeroDivisionError`，
+    # 包括 `D`；如果能执行到 `D` 对应的分支，它本会原样返回零。
+    # `observed_step` 分支将下限设为一个周期，对短于一根 K 线的正缓冲时长来说是正确的，
+    # 但对零时长来说就凭空引入了间隔。两个分支处理的是同一项声明，
+    # 结果必须一致。
+    #
+    # `us_firm_characteristics` 中的 `labels.horizons` 声明为 `0D`，因为该版本
+    # 按每行收益实际取得的月份为该行标注日期。
     """A label that resolves on its own row's timestamp declares a zero buffer.
 
     Both branches got it wrong, in different ways. The per-unit fallback divides by
@@ -562,6 +641,12 @@ def test_a_zero_length_buffer_is_zero_periods_in_every_unit() -> None:
 
 
 def test_entity_sorted_groups_are_refused_rather_than_split() -> None:
+    # 中文说明
+    # 在优先按实体排序的数据框中，每换一个实体，日期就会重新开始。
+    #
+    # 接受这种顺序会把同一决策时点分到两折中。`03_econml_dml` 按实体优先的顺序构造
+    # 时间安慰剂检验的数据框，因为必须在每个证券代码内部取超前值，
+    # 而在拟合之前还必须恢复按日期排序。
     """An entity-major frame restarts its dates at every entity boundary.
 
     Accepting it would put one decision time in two folds. `03_econml_dml` builds its
@@ -575,6 +660,17 @@ def test_entity_sorted_groups_are_refused_rather_than_split() -> None:
 
 
 def test_panel_walk_forward_rejects_fewer_decision_times_than_folds() -> None:
+    # 中文说明
+    # 如果面板的时间长度不足以划分指定的折数，就必须引发异常，不能返回空折。
+    #
+    # 只要面板中的完整决策时点数少于折数，`fold_size = len(ordered_groups) // (n_folds + 1)` 就等于 0，
+    # 此时每个训练切片和测试切片都为空。下游处理无法将这种情况与折过小区分开来：
+    # 每一折都会被跳过，基于零个观测值的估计结果为 NaN，却仍会打印完整摘要。
+    # 在 `us_firm_characteristics/09_causal_dml` 上将行数上限设为 10,000 时，
+    # 实际有 8,180 行、4 个决策月份、5 折，`4 // 6 == 0`。
+    #
+    # 调用方按行数检查最小样本量，而 8,180 远超 `(5 + 1) * 50`，所以这项检查发现不了问题。
+    # 原因在于面板的横截面很宽：区区几个决策时点就能包含数千行。
     """A panel too short for its fold count must raise, not return empty folds.
 
     `fold_size = len(ordered_groups) // (n_folds + 1)` is 0 whenever the panel holds
@@ -595,6 +691,10 @@ def test_panel_walk_forward_rejects_fewer_decision_times_than_folds() -> None:
 
 
 def test_panel_walk_forward_accepts_exactly_enough_decision_times() -> None:
+    # 中文说明
+    # 从相反方向检验：决策时点数恰好为 n_folds + 1 时达到下限，应当通过。
+    #
+    # 没有这项测试，一律拒绝所有输入的规则也能通过上面的保护条件测试。
     """The negative direction: n_folds + 1 decision times is the boundary and passes.
 
     Without this, the guard above is satisfied by any rule that rejects everything.
@@ -608,6 +708,8 @@ def test_panel_walk_forward_accepts_exactly_enough_decision_times() -> None:
 
 
 def test_row_walk_forward_rejects_fewer_rows_than_folds() -> None:
+    # 中文说明
+    # 不分组的处理路径也会出现同样的退化情形，而它前面没有针对面板的保护性检查。
     """Same degeneracy on the ungrouped path, which has no panel guard in front of it."""
     with pytest.raises(ValueError, match="at least 6 rows"):
         _walk_forward_indices(n_rows=4, n_folds=5, embargo=0, groups=None)

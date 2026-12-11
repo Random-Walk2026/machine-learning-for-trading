@@ -14,65 +14,42 @@
 # ---
 
 # %% [markdown]
-# # US equities panel: rules that close a position early
+# <a id="us-equities-panel-rules-that-close-a-position-early"></a>
 #
-# The two notebooks before this one decided which stocks to hold and how much to put in each. Both
-# hold every position from one rebalancing date to the next, whatever it does in between. A **risk
-# overlay** is a rule that can close a position before then.
+# # 美国股票面板：提前平仓的规则
 #
-# Three kinds are declared, and they differ in what they watch:
+# 前两本笔记本决定了持有哪些股票，以及每只股票投入多少钱。两者从一个调仓日持有到下一个调仓日，无论期间发生什么。**叠加风控规则**则可以在下次调仓前提前平仓。
 #
-# - A **stop loss** closes a position that has lost more than a fixed fraction from where it was
-#   opened. It watches the loss from entry.
-# - A **trailing stop** closes a position that has fallen more than a fixed fraction from its own
-#   best level. It watches the give-back, so a position that rose and then reversed is closed even
-#   while it is still ahead of entry.
-# - A **time exit** closes a position after a fixed number of bars whatever it has done. It watches
-#   nothing about the price, which makes it the control: it tests whether the holding period itself
-#   was the problem, separately from any threshold.
+# 这里声明三类规则，差别在于观察的对象：
 #
-# **An overlay only ever removes.** It cannot enter a position the strategy did not take, so it
-# can only cut a loss short or cut a gain short, and which of the two it does more of is exactly
-# what the sweep measures. Fourteen controls are declared across the three kinds, each kind swept
-# from its tightest declared threshold to its loosest, so the sweep says how the effect moves with
-# the threshold rather than whether one chosen threshold helped.
+# - **固定止损**在持仓相对开仓时的亏损超过某个固定比例时平仓。它关注相对于入场水平的亏损。
+# - **跟踪止损**在持仓收益相对持仓以来的最佳水平回吐超过某个固定比例时平仓。它观察的是回吐幅度，因此即使持仓相对入场时仍然盈利，只要先上涨再回落足够多，也会平仓。
+# - **定时退出**在持有指定数量的行情条后平仓，无论持仓表现如何。它完全不看价格，因此可作对照，用来单独检验问题是否出在持有期本身，而与任何价格阈值无关。
 #
-# **The thing to check first is whether the overlays changed anything at all.** A control that
-# never fires returns the unprotected book unchanged in every digit, and so does a control that was
-# declared in one shape and read by the engine in another. One result cannot tell those apart: both
-# produce a row identical to the book it was laid on. Fourteen different rules, spanning the
-# tightest declared stop to the longest declared time exit, all declining to act on one book and
-# agreeing to the last digit would be the second and not the first, and it would read on the page
-# as a finding about risk control.
+# **叠加规则只能把持仓移出组合。** 对于原策略没有建立的头寸，它无法主动开仓，所以可能提前截断亏损，也可能提前截断盈利；哪种作用占主导，正是本次扫描要衡量的问题。三类规则共有十四项设置，每一类都从其声明的最紧阈值扫到最宽阈值，因此可以观察效果如何随阈值变化，而不仅是某个选定阈值是否有用。
 #
-# So the results section compares each overlay against the strategy it was laid on rather than
-# reporting its performance alone. **A difference proves the control acted; matching statistics
-# prove nothing about whether it fired** - a stop can close a position the next rebalance would
-# have closed anyway and leave both numbers where they were. Matching across *every* declared
-# setting is a reason to confirm the controls reach the engine, not a conclusion.
+# **首先要检查叠加规则到底有没有改变任何结果。** 从不触发的规则会使未经保护组合的各位数字原封不动；规则声明的格式若与引擎读取时所需的格式不一致，也会如此。仅凭一项结果无法区分两者，因为都会产生与原策略完全相同的一行。如果十四种规则从最紧的止损到最长的定时退出，在同一个组合上全都毫无动作，而且数字分毫不差，就应怀疑后面这种接入问题，可它在结果页上却很容易被误读为一条风控结论。
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# 因此结果部分分别将每个叠加规则与其所施加的原策略比较，避免孤立地报告业绩。**有差异能证明规则采取过行动；统计值相同却不能证明它有没有触发。** 止损可能只是提前平掉下一次调仓本就会平掉的持仓，两个统计量仍可能不动。如果*所有*声明的设置都产生相同结果，就应查明规则是否传到了引擎，尚不能下结论。
 #
-# - Describe what each of the three kinds of overlay watches, and say which one is the control and
-#   why.
-# - Say why an overlay can only remove, and what that implies about how it can change a return
-#   distribution.
-# - Say what a result matching its unprotected baseline on two summary statistics does and does
-#   not establish about whether a control fired, and what evidence would settle it.
-# - Say why a threshold sweep is more informative than a single chosen threshold.
+# **学习目标。** 完成本笔记本后，你将能够：
 #
-# **Book reference**: Chapter 19, Sections 19.3 to 19.6.
+# - 说明三类叠加规则分别观察什么，并解释哪一种可作对照以及原因。
+# - 说明叠加规则为什么只能移除持仓，以及这对它改变收益分布的方式有何影响。
+# - 说明结果的两项汇总指标均与未经保护的基准相同时，可以就规则是否触发得出哪些判断、哪些仍无法判断，以及什么证据能解决这个问题。
+# - 说明为什么扫描多个阈值比只考察一个选定阈值信息更多。
 #
-# **Prerequisites**: [`16_backtest`](16_backtest.ipynb) and
-# [`17_portfolio_management`](17_portfolio_management.ipynb) have frozen the baseline and
-# allocation sets this notebook draws from.
+# **书中对应内容**：第 19 章，第 19.3 至 19.6 节。
 #
-# **What it writes**: one validation backtest per fixed configuration and declared control, in
-# `run_log/registry.db`, frozen as one named risk-overlay set per label, plus the union of the
-# three stages as the population validation selection is made over.
-# [`19_costs`](19_costs.ipynb) then charges the chosen strategy for trading.
+# **前置条件**：[`16_backtest`](16_backtest.ipynb) 和
+# [`17_portfolio_management`](17_portfolio_management.ipynb) 已经冻结本笔记本将使用的基准集合与资产配置集合。
+#
+# **写入内容**：对每个固定配置和每个已声明的风控设置各运行一次验证回测，结果写入
+# `run_log/registry.db`，按标签分别冻结为具名的叠加风控集合。此外还会保存三个阶段的并集，作为依据验证集表现进行选择的总体。[`19_costs`](19_costs.ipynb) 随后向选中的策略计收交易成本。
 
 # %%
+# 中文说明
+# 生成叠加风控回测，并冻结美国股票案例的正式验证集。
 """Generate risk overlays and freeze the official US-equities validation set."""
 
 import json
@@ -114,34 +91,25 @@ EXECUTION_TIER = "canonical"
 POPULATION_NAME = ""
 SUPERSEDES_POPULATION = ""
 SUPERSEDES_SETS: dict = {}
-# Empty means this run writes to the case study's own store, which is what canonical
-# production execution wants. Any other value routes the run's writes there instead, at
-# either tier, and is how a rehearsal at full scale is compared against the published
-# result without being able to damage it.
+# 留空表示把本次运行的结果写入案例自身的存储，这也是正式生产运行应当采用的位置。无论哪个运行层级，只要填写其他值，写入就会转向指定位置。这样可以全规模演练并与已发布结果比较，同时避免损坏已发布结果。
 WORKSPACE = ""
 PREVIEW_LABELS = []
 PREVIEW_MAX_SOURCE_ROWS = 0
 PREVIEW_MAX_RISK_CONTROLS = 0
-# How many parents per label the overlay grid sits on. `None` reads
-# `backtest.sweep.top_n_predictions.risk_overlay`, which this case study declares as 1. The
-# declaration was read unconditionally until 2026-09-20 and no parameter was bound, so a
-# launcher could not move the width and only an edit to the private config copy reached it,
-# which is the shape the four notebooks that do bind it were built to avoid.
+# 指定每个标签要在几个基础策略上运行叠加风控网格。`None` 表示读取 `backtest.sweep.top_n_predictions.risk_overlay`，本案例声明为 1。直到 2026-09-20，程序都无条件读取这个声明，且没有绑定相应参数，启动器因而无法改变筛选宽度，只能编辑私有配置副本。其他四本绑定了该参数的笔记本正是为了避免这种用法。
 TOP_N_COMBOS = None
 MAX_SYMBOLS = 0
 
 # %% [markdown]
-# ## 2. The strategies an overlay may be laid on
+# <a id="2-the-strategies-an-overlay-may-be-laid-on"></a>
 #
-# The baseline and allocation sets, opened and checked complete. Both stages are eligible: an
-# overlay is a rule about when to close a position, and it applies whether the position was sized
-# equally or by an allocator.
+# ## 2. 哪些策略可以叠加风控规则
+#
+# 打开基准和资产配置集合并检查其完整性。两个阶段都可入选：叠加规则决定何时平仓，无论持仓采用等权还是由某种方法配置资金，它都适用。
 
 # %%
 declared_set_names = [*BASELINE_SET_NAMES, *ALLOCATION_SET_NAMES]
-# Both tiers resolve the study through `open_study`. It reads the labels and features in place and
-# redirects only writes, so a preview run scores the same inputs a canonical one does and cannot
-# publish over it.
+# 两个层级都通过 `open_study` 定位案例。它就地读取标签和特征，只将写入重定向，所以预览与正式运行在相同输入上评分，预览不会覆盖正式结果。
 workspace_override = os.environ.get("ML4T_OUTPUT_DIR") or WORKSPACE
 if EXECUTION_TIER == "canonical":
     if PREVIEW_LABELS or PREVIEW_MAX_SOURCE_ROWS or PREVIEW_MAX_RISK_CONTROLS or MAX_SYMBOLS:
@@ -172,10 +140,11 @@ else:
     raise ValueError(f"Unsupported execution tier: {EXECUTION_TIER!r}")
 
 # %% [markdown]
-# ## 3. Which rows can carry an overlay
+# <a id="3-which-rows-can-carry-an-overlay"></a>
 #
-# Complete, validation-split, and produced under this run's tier, with a finite Sharpe. A row
-# failing any of those is refused rather than dropped.
+# ## 3. 哪些记录可以承载叠加规则
+#
+# 记录必须完整，属于验证数据划分，由本次运行所选层级生成，并且夏普比率为有限值。任何一项不符，就明确报错，避免静默删行。
 
 # %%
 backtest_catalog = study.backtests.table(include_preview=True)
@@ -212,23 +181,16 @@ if eligible.is_empty() or not ineligible.is_empty():
     raise ValueError("Risk overlays require complete finite selection-eligible validation rows")
 
 # %% [markdown]
-# ## 4. Fixing the strategy the overlays are applied to
+# <a id="4-fixing-the-strategy-the-overlays-are-applied-to"></a>
 #
-# One configuration per label, taken on validation Sharpe across both earlier stages. Everything
-# identifying the strategy is then held - the model, the checkpoint, the signal, the sizing - so
-# every row below differs from every other only in the overlay laid on it.
+# ## 4. 固定接受叠加规则的策略
 #
-# **Sweeping overlays across several strategies at once would confound the two.** A table in which
-# both the strategy and the control vary cannot say whether a difference came from the rule or from
-# the book it was applied to.
+# 每个标签依据前两个阶段所有策略的验证集夏普比率选取一个配置。随后固定模型、检查点、信号和仓位配置等所有策略要素，因此下文各行之间仅有叠加的风控规则不同。
+#
+# **同时在多种不同策略上扫描风控规则，会让两方面的作用混在一起。** 如果表中策略和风控设置都在变化，就无法判断差异是来自规则，还是来自应用规则的组合。
 #
 #
-# **Prices are cached by label and warmup, not once per label.** A strategy's identity digests the
-# price frame it was handed, and the allocator underneath each overlay needs a different amount of
-# history before it can decide anything - none for the ones reading only the predictions, a
-# volatility window for the per-stock ones, a longer lookback for the ones estimating a covariance
-# matrix. So each member has to receive the frame its own warmup implies, and the cache key is
-# what keeps that true while loading each distinct frame once.
+# **按标签与预热长度的组合缓存价格。** 策略标识包含传入价格数据框的摘要，而各叠加规则所依赖的资产配置方法需要不同长度的历史才能首次决策：只看预测的方法无需预热，逐只股票处理的方法需要一个波动率窗口，估计协方差矩阵的方法需要更长的回看期。因此每个成员都必须收到与自身预热要求相符的价格序列，上述缓存键能保证这一点，同时让每份不同的数据只载入一次。
 
 # %% tags=["results"]
 _price_cache: dict[tuple[str, int], object] = {}
@@ -278,21 +240,15 @@ selected_sources.select(
 )
 
 # %% [markdown]
-# ## 5. The controls, and the check that they bound
+# <a id="5-the-controls-and-the-check-that-they-bound"></a>
 #
-# Fourteen declared controls across the three kinds, planned as one backtest each against the fixed
-# strategy.
+# ## 5. 风控规则及其接入检查
 #
-# **Whether the overlays changed anything is checked after execution**, in the section that reports
-# results: each one against the strategy it was laid on, on the trade count and the Sharpe. A
-# difference establishes that the control acted. Matching values establish only that those two
-# statistics did not move, and leave every other outcome undetermined.
+# 三类风控共有十四项已声明的设置，每项各安排一次回测，与固定的策略对照。
 #
-# `SUPERSEDES_POPULATION` and `SUPERSEDES_SETS` name the generation this run replaces. A population
-# and a candidate set are both immutable, so a re-run that admits different members has to say
-# which snapshot it supersedes or the registry refuses the write. Both default to empty, which is
-# right for a first run and for a reader's clean clone; `population_supersedes` and
-# `candidate_set_supersedes` withhold a declared hash wherever offering it would be refused.
+# **在执行完毕后检查叠加规则是否改变了结果。** 在报告结果的章节里，将每项规则的交易笔数与夏普比率分别同原策略比较。任一有差异即可证明规则采取过行动。两项相同则仅能说明这两个统计量未变，其他结果如何仍未知。
+#
+# `SUPERSEDES_POPULATION` 和 `SUPERSEDES_SETS` 指明本次运行将替代哪一版结果。总体和候选集合都不可更改，因此重跑时若纳入不同成员，就须说明取代的是哪个快照，否则登记系统会拒绝写入。两者默认均为空，适用于首轮运行和读者全新克隆后的环境。若提交已声明的哈希值会遭拒绝，`population_supersedes` 和 `candidate_set_supersedes` 就不提供它。
 
 # %%
 risk_requests = []
@@ -391,9 +347,7 @@ for label in selected_sources.get_column("label").unique().sort().to_list():
         for risk_request in risk_requests:
             prices = prices_for(
                 label,
-                # The source's allocation lives in its spec_json, not as a catalog column, so
-                # source_row.get("allocation") is always None and would silently warm up 0 bars
-                # for every allocation-stage source.
+                # 来源策略的资产配置记录在其 spec_json 中，目录里没有独立的配置列。因此 source_row.get("allocation") 总是返回 None，若据此处理，所有来源于配置阶段的策略都会在没有提示的情况下只预热 0 根行情条。
                 strategy_warmup_periods(json.loads(source_row["spec_json"])),
             )
             request, row = plan_risk_member(label, prices, risk_request, source_row)
@@ -423,9 +377,11 @@ if EXECUTION_TIER == "canonical":
 planned_population
 
 # %% [markdown]
-# ## 6. Running them
+# <a id="6-running-them"></a>
 #
-# Independent per control, so a failure costs that control and leaves the rest usable.
+# ## 6. 运行回测
+#
+# 每项规则独立运行，某一项失败只影响它本身，其余结果仍可使用。
 
 # %%
 execution_rows = []
@@ -505,20 +461,15 @@ if official_population is not None:
 execution_diagnostics
 
 # %% [markdown]
-# ## 7. Naming the overlay sets, and the population selection is made over
+# <a id="7-naming-the-overlay-sets-and-the-population-selection-is-made-over"></a>
 #
-# One frozen risk-overlay set per label, plus the union of all three stages - baseline, allocation
-# and overlay - as the population validation selection is made over.
+# ## 7. 为叠加风控集合命名，并确定筛选总体
 #
-# **The union is the point.** A strategy may legitimately come from any of the three stages, so
-# ranking only the last of them would exclude an un-overlaid book that was better than every
-# overlaid one. [`19_costs`](19_costs.ipynb) derives its pool from the same stage sequence for the
-# same reason.
+# 每个标签各冻结一个叠加风控集合，再将基准、资产配置和叠加风控三个阶段取并集，作为依据验证集进行选择的总体。
 #
-# **The freeze is also the comparability check.** Nothing is declared comparable, so
-# `CandidateSet.create` requires every field of the protocol to be identical across the members:
-# two rows that measured their Sharpe on different folds are not two rankings of one thing, and
-# this is what refuses to freeze them together.
+# **取并集正是目的所在。** 三个阶段都可能产生合格策略。如果只给最后一个阶段排名，就可能排除一个优于所有风控版本的无叠加策略。[`19_costs`](19_costs.ipynb) 出于同样的理由，从相同的阶段序列构造候选池。
+#
+# **冻结也是可比性检查。** 这里没有另行声明哪些差异仍可视为可比，因此 `CandidateSet.create` 要求各成员的评估协议逐字段一致。如果两行的夏普比率来自不同验证折，就不能拿这两行给同一对象排序，这项检查会阻止它们被一起冻结。
 
 # %%
 post_sweep_catalog = study.backtests.table(include_preview=True)
@@ -534,14 +485,7 @@ if (
 ):
     raise RuntimeError("The risk catalog is incomplete or mis-staged")
 
-# The rows this sweep just published carry two spec leaves that no signal or allocation row has,
-# `strategy.risk.name` and `strategy.risk.position_rules`, and `study.backtests.table()` derives
-# its columns from the specs present in the registry. So `backtest_catalog`, read before the sweep,
-# is two columns narrower than the read above, and concatenating a frame from each raises
-# ShapeError on any run where the risk stage starts empty - which is every first run. Re-deriving
-# the selection-eligible rows from this read puts both sides of that concatenation on one schema by
-# construction. A `how="diagonal"` concat would also pass, by filling the two columns with nulls,
-# and would keep passing silently the next time the schemas diverge for a reason that matters.
+# 本次扫描刚发布的记录中，有两个任何信号或配置阶段的记录都没有的末级字段：`strategy.risk.name` 和 `strategy.risk.position_rules`。`study.backtests.table()` 会根据登记系统现有的规格生成列，所以扫描前读取的 `backtest_catalog` 比上面重新读取的结果少两列。若分别取这两次读取的数据框拼接，只要风险阶段起初为空（首次运行总是如此），就会引发 ShapeError。用本次读取结果重新导出符合选择条件的记录，便能使拼接的两侧天然具有相同的结构。使用 `how="diagonal"` 也可以通过，因为它会把这两列补成空值；但将来若两侧因为某个真正重要的原因发生结构分歧，它也会继续悄无声息地通过。
 eligible_post_sweep = post_sweep_catalog.filter(
     pl.col("backtest_hash").is_in(eligible.get_column("backtest_hash"))
 )
@@ -549,38 +493,19 @@ if eligible_post_sweep.height != eligible.height:
     raise RuntimeError("The post-sweep catalog lost a declared strategy member")
 
 # %% [markdown]
-# **Did the control fire, and did anything move?** Those are two questions and the catalog answers
-# both.
+# **规则是否触发？指标是否发生变化？** 这是两个不同的问题，目录都能回答。
 #
-# `risk_triggers` counts how many times the installed control acted during the backtest, recorded
-# by the engine as it installs each rule. Its three states are what separate the cases nothing else
-# on this page can tell apart:
+# `risk_triggers` 记录回测中已安装的规则实际采取行动的次数。这是引擎为每个安装的规则登记的计数。它有三种状态，可以区分本页其他信息无法分辨的情况：
 #
-# - **A positive count** is a control that fired. Whether that changed anything measurable is the
-#   second question below.
-# - **Zero** is a control that was installed and never reached its threshold. That is a result:
-#   a wide stop on a book that never drew down that far has nothing to do.
-# - **Null** is no control installed at all - the engine records a count for every rule it builds,
-#   so a null where a control was declared means the declaration did not reach the engine.
+# - **正数**表示规则触发过。是否因此产生可测量的变化，是下面要回答的第二个问题。
+# - **零**表示规则已安装，却一直没有达到阈值。这本身就是一个结果：如果组合回撤从未达到宽松止损的幅度，止损自然无需动作。
+# - **空值**说明压根没有安装规则。引擎会给它创建的每条规则登记计数，所以若已声明规则却读到空值，意味着该声明没有传到引擎。
 #
-# Reading it is what this stage owes, because a sweep of fourteen settings that all report the same
-# numbers is a finding about risk control if they were installed and a defect in the wiring if they
-# were not.
+# 本阶段必须读取这个计数。如果十四项设置全都报告相同数字，在已安装的情况下，这可以是一项风控研究结果；如果根本没有安装，则是接入缺陷。
 #
-# The second question is whether the numbers moved, and each result is compared against the
-# strategy it was laid on across the two axes the catalog carries: the trade count and the Sharpe.
-# A row that differs on either acted; a row identical on both moved neither of those two
-# statistics, which is weaker than "changed nothing", because two different return paths can share
-# a Sharpe and a trade count while differing in total return or in drawdown. It is weaker still
-# than "never fired" - a stop can close a position the next rebalance would have closed anyway,
-# replacing one exit with an earlier one and leaving the count where it was - and that is exactly
-# the gap the trigger count fills.
+# 第二个问题是指标有没有变。将每项结果与它所基于的策略按目录提供的两个维度比较，即交易笔数和夏普比率。任一指标有差异，说明规则采取过行动；两项都相同，仅能说明这两项统计量没有变化，不能扩大为“什么都没变”。不同的收益路径可以有相同的夏普比率和交易笔数，却有不同的总收益或回撤。它尤其不能证明“从未触发”：止损可以提前替代下一次调仓本要执行的平仓，而交易笔数不变。触发次数正好补上这个证据缺口。
 #
-# **So the movement check has three outcomes, not two.** A row is CHANGED when either comparison is
-# true, because one difference is enough to establish the control acted. It is UNCHANGED only when
-# both are false and both were comparable. Anything else is UNKNOWN: a comparison that could not be
-# made is not evidence of sameness, and collapsing it into one would manufacture the signature this
-# check exists to detect.
+# **所以变化检查有三种结果。** 只要任一比较为真，就标记为 CHANGED，因为一个差异就足以证明规则有动作。只有两项都可比较且比较结果都为假时，才标记为 UNCHANGED。其余一律为 UNKNOWN。无法比较并非相同的证据，把它们合并就会人为制造本检查原本要识别的异常现象。
 
 # %% tags=["results"]
 overlay_effect = (
@@ -600,9 +525,7 @@ overlay_effect = (
         how="left",
     )
     .with_columns(
-        # Null on either side is unknown rather than unmoved: a source whose trade count was never
-        # registered cannot answer the question, and reading it as "did not move" would
-        # manufacture the very signature this check exists to detect.
+        # 任一侧为空，结果就应是未知。如果来源策略从未登记交易笔数，它就无法回答交易笔数有没有变化；解读为“未变”会人为制造这项检查本来要识别的异常现象。
         trades_moved=pl.when(pl.col("num_trades").is_null() | pl.col("source_num_trades").is_null())
         .then(None)
         .otherwise(pl.col("num_trades") != pl.col("source_num_trades")),
@@ -631,6 +554,7 @@ _comparable_both = (
 _unchanged = _comparable_both & ~_changed
 n_changed, n_unchanged = int(_changed.sum()), int(_unchanged.sum())
 n_unknown = overlay_effect.height - n_changed - n_unchanged
+# 显示文字：共 `{overlay_effect.height}` 个叠加风控结果，其中 `{n_changed}` 个与原策略不同，`{n_unchanged}` 个的两项比较指标都与原策略相同，`{n_unknown}` 个无法完整比较。
 print(
     f"{n_changed} of {overlay_effect.height} overlay results differ from the strategy they were "
     f"laid on; {n_unchanged} match it on both compared statistics; {n_unknown} could not be "
@@ -640,13 +564,12 @@ _triggers = overlay_effect.get_column("risk_triggers")
 n_fired = int((_triggers.fill_null(0) > 0).sum())
 n_silent = int((_triggers == 0).sum())
 n_uninstalled = int(_triggers.is_null().sum())
+# 显示文字：共 `{overlay_effect.height}` 项规则，其中 `{n_fired}` 项至少触发过一次，`{n_silent}` 项已安装但从未达到阈值，`{n_uninstalled}` 项根本没有安装规则。
 print(
     f"{n_fired} of {overlay_effect.height} controls fired at least once; {n_silent} were installed "
     f"and never reached their threshold; {n_uninstalled} installed no rule at all"
 )
-# The engine records a count for every rule it builds, so a row that declared a control and
-# registered no count is one whose declaration never reached it. That is the failure C17 names,
-# and it is the only one of the three states that is not a result.
+# 引擎会为它创建的每个规则登记计数。若一行声明了规则却没有登记计数，就意味着该声明从未传到引擎。这是 C17 指明的故障，也是三种状态中唯一不能作为研究结果报告的状态。
 if n_uninstalled:
     raise RuntimeError(
         f"{n_uninstalled} of {overlay_effect.height} overlay results registered no trigger count, "
@@ -654,6 +577,7 @@ if n_uninstalled:
         "did not run"
     )
 if n_unchanged and not n_changed and not n_unknown:
+    # 显示文字：所有声明的规则都没有改变交易笔数或夏普比率。组合平稳时确实可能两项指标都不动，规则根本没有被引擎安装时也会如此。因此，无论倾向于哪一种解释，都应先确认规则已传到引擎。
     print(
         "  No declared control moved either the trade count or the Sharpe. Neither statistic "
         "moving is possible on a calm book, and is also what a control the engine never installed "
@@ -677,9 +601,7 @@ if EXECUTION_TIER == "canonical":
             {"label": label, "set_name": result_set.name, "members": len(result_set.members)}
         )
 
-        # The selection pool this label's holdout is chosen from: its baseline and allocation
-        # members plus the risk overlays just published. No contract - one label means one
-        # label_artifact, and every other protocol field being required-constant is the guard.
+        # 该标签选择留出期策略时使用的候选池，包括它的基准与配置阶段成员，以及刚发布的叠加风控结果。此处没有单独的合同：一个标签意味着一个 label_artifact，其他所有协议字段都要求保持一致，以此作为把关。
         validation_candidates = pl.concat(
             [
                 eligible_post_sweep.filter(pl.col("label") == label),
@@ -717,34 +639,22 @@ compatible_sets = pl.DataFrame(
 compatible_sets
 
 # %% [markdown]
-# ### What the threshold does
+# <a id="what-the-threshold-does"></a>
 #
-# The sweep's argument is that a single chosen threshold says almost nothing, and the frame above
-# does not show a shape. Each line below traces one label's Sharpe as one kind of control is
-# loosened: the stop losses along their loss-from-entry threshold, the trailing stops along their
-# give-back threshold, and the time exits along their holding-period cap.
+# ### 阈值起什么作用
 #
-# The dashed reference in each panel is the unprotected strategy the overlays were laid on, which
-# is what any of these lines has to beat. The loosest declared setting is not that reference: a 20
-# per cent trailing stop is a loose control, not the absence of one.
+# 进行扫描的出发点是，单个选定阈值说明不了多少问题，而上面的数据框也看不出曲线形状。下图每条线描绘一个标签在某类规则逐渐放宽时的夏普比率：固定止损沿着相对入场水平的亏损阈值变化，跟踪止损沿着盈利回吐阈值变化，定时退出则沿着持有期上限变化。
 #
-# The shapes mean different things. A line that rises all the way to the loosest setting and stays
-# below the reference is a control this book paid for and got nothing from. One with an interior
-# peak has found a threshold this sample liked, which is a much weaker claim than it looks - one
-# sample, one strategy per label, and no correction for having looked at fourteen. A flat line
-# means the measured Sharpe did not move across the declared settings, which is weaker than it
-# sounds in two directions: two different thresholds can produce the same exits, and two different
-# return paths can share a Sharpe. It is not evidence that the controls never fired; the
-# `risk_triggers` column above is what settles that, and it is read there rather than inferred
-# from the shape of any line here.
+# 各面板的虚线基准是叠加规则所依附的未经保护策略，曲线须超过它，才能说明规则有益。声明的最宽松设置仍不等于这个基准，例如 20% 的跟踪止损虽然宽松，但它依然会管控头寸。
+#
+# 曲线形状各有其含义。如果曲线一直上升到最宽松设置，却始终位于基准之下，那么组合为这项规则付出了代价却没得到好处。如果峰值在中间，说明这个样本偏好某一阈值，但证据远没有表面上那么强：这里只有一个样本，每个标签只有一个策略，而且考察过十四项设置却没有做多重比较校正。如果曲线水平，则测得的夏普比率在已声明的设置间未变。这个结论在两方面都很有限：不同阈值可以触发相同平仓，不同的收益路径也可以具有相同的夏普比率。它并不能证明规则从未触发，必须读取上面的 `risk_triggers` 列才能确定，不能从图中任一曲线的形状反推。
 
 # %%
 control_axes = {
     control["name"]: (control["type"], float(control.get("threshold", control.get("bars"))))
     for control in get_position_risk_controls(CASE_STUDY_ID)
 }
-# One source per label is asserted rather than assumed: `top_n` comes from the sweep
-# configuration, and a label with two sources needs two reference lines.
+# 代码明确检查每个标签是否只有一个来源：`top_n` 取自扫描配置，而含两个来源的标签就需要两条基准线。
 _sources_per_label = selected_sources.group_by("label").len()
 if (_sources_per_label.get_column("len") != 1).any():
     raise ValueError(
@@ -775,7 +685,7 @@ axis_names = {
     "trailing_stop": "Give-back from peak",
     "time_exit": "Bars held",
 }
-# `ml4t_palette` returns a list of that many colours, so it is called once and indexed.
+# `ml4t_palette` 返回一个含指定数量颜色的列表，因此只调用一次，再按索引选取颜色。
 palette = ml4t_palette(len(sweep_labels), categorical=True)
 
 fig, axes = plt.subplots(1, len(kinds), figsize=(4.2 * len(kinds), 4), sharey=True)
@@ -803,8 +713,11 @@ for ax, kind in zip(axes, kinds, strict=True):
             )
     zero_line(ax)
     ax.set_xlabel(axis_names.get(kind, kind))
+# 显示文字：验证集夏普比率
 axes[0].set_ylabel("Validation Sharpe")
 axes[-1].legend(fontsize=8, frameon=False)
+# 显示文字：各项风控阈值与验证集夏普比率
+# 显示文字：各项风控自身阈值与验证集夏普比率的关系；每个标签一条线，虚线为未经保护的策略
 add_message_title(
     axes[0],
     "Validation Sharpe against each risk control's threshold",
@@ -813,8 +726,7 @@ add_message_title(
         "unprotected strategy dashed"
     ),
 )
-# The alt text counts rather than asserts: whether any line turns over is the question the sweep
-# exists to answer, and a panel described as peaking when it does not is a claim the data refutes.
+# 替代文本依据实际计数。曲线是否先升后降，正是扫描要回答的问题；如果图中没有峰值却被说成见顶，这种描述就会被数据推翻。
 _peaks = (
     sweep.group_by("kind", "label")
     .agg(
@@ -833,6 +745,7 @@ _above = sum(
     if row["label"] in unprotected and row["best"] > unprotected[row["label"]]
 )
 _pairs = sweep.select("kind", "label").unique().height
+# 显示文字：并排的折线图，每种规则各占一个面板，共用表示夏普比率的纵轴。每个面板以该规则自身的阈值为横轴，每个标签各有一条曲线和一条水平虚线，后者表示其未经保护的原策略，零值也以虚线表示。底层数据表明，`{_peaks.height}` 条标签与规则类别的组合曲线中有 `{_n_interior}` 条在介于最紧与最宽阈值之间的设置上取得最高夏普比率；`{_pairs}` 条曲线中有 `{_above}` 条曾在至少一项设置上超过其未经保护的基准。
 show_with_alt(
     fig,
     "Line charts side by side, one panel per kind of control, sharing a vertical Sharpe axis. "
@@ -845,43 +758,21 @@ show_with_alt(
 )
 
 # %% [markdown]
-# `22_strategy_analysis.py` reopens one of these per-label sets -
-# `us-equities-<label>-validation-strategies-v1` - and applies the one official rule: highest
-# validation backtest Sharpe with the backtest hash as deterministic tie-break, within that label.
-# The holdout follows from that selection with nothing in between: retrain the selected
-# configuration on everything up to the holdout start, predict the holdout window, and run the
-# same backtest configuration on those predictions.
+# `22_strategy_analysis.py` 重新打开按标签冻结的集合之一，即 `us-equities-<label>-validation-strategies-v1`，并在该标签内执行唯一的正式规则：选验证回测夏普比率最高者，若并列，用回测哈希值以确定性的方式打破平局。随后直接进入留出期：将选定配置在留出期开始前的全部数据上重新训练，预测留出窗口，再对这些预测运行相同的回测配置。
 
 # %% [markdown]
-# ## What to notice
+# <a id="what-to-notice"></a>
 #
-# **Check that the overlays moved something before reading what they did.** A result matching the
-# unprotected book on both compared statistics has not been shown to change anything, and matching
-# across every declared setting is a reason to check that the controls reached the engine rather
-# than a finding about risk control. The two compared columns do not settle it on their own; the
-# `risk_triggers` count does, and a row that declared a control and installed none stops the
-# notebook rather than being reported as a result. A row installed and never triggered is a
-# result: it says the threshold was never reached on this book.
+# ## 解读要点
 #
-# **An overlay can only remove, so it reshapes a return distribution rather than shifting it.** It
-# truncates the left tail by closing losing positions early and truncates the right by closing
-# profitable ones early,
-# and which effect dominates is a property of how the strategy's returns actually arrive. A book
-# whose gains come from a few positions running a long way is one an early exit hurts.
+# **先查叠加规则是否改变了指标，再解读影响。** 若两项指标都与未经保护组合相同，就还没有证据表明指标发生了变化；如果所有设置都相同，就应检查规则是否传到引擎，暂不能形成风控结论。两列比较指标本身不能确定规则是否触发，`risk_triggers` 的计数可以。某行若声明规则却没有安装，笔记本会停止执行，避免将其当成结果报告。安装成功但从未触发则是一个真正的结果，说明这个组合从未达到阈值。
 #
-# **A threshold sweep says more than a chosen threshold, and it needs the unprotected book beside
-# it.** A control that helps at one setting and hurts either side of it has found a feature of
-# this sample rather than a property of the strategy. One that improves as it loosens is heading
-# toward the unprotected book without reaching it - the loosest declared setting is still a
-# control - so what says the overlay was not worth having is the reference line, not the trend.
+# **叠加规则只能移除持仓，因此它改变收益分布的形状。** 提前平掉亏损持仓会截断左尾，提前平掉盈利持仓会截断右尾。哪个效应更强，取决于策略的实际收益是怎样产生的。如果组合的大部分收益来自少数一路走高的持仓，提前退出就会伤害它。
 #
-# **The time exit is the control worth reading first.** It watches no price, so where it moves the
-# result as much as a stop does, what the stops were doing was shortening the holding period rather
-# than responding to losses.
+# **阈值扫描比单个选定阈值更有信息量，且须有未经保护组合作为参照。** 如果某一设置有益，而在其两侧都有害，找到的更可能是本样本的特点，尚不足以认定为策略本身的性质。如果随着规则放宽，表现越来越好，它是在趋近未经保护的组合，却还没有到达，因为最宽松设置依然是一项约束。因此要判断叠加规则是否得不偿失，得看基准线，单凭趋势无法判断。
 #
-# **Known limitations.** Overlays are evaluated on one fixed configuration per label, so nothing
-# here says whether the same control would help a different strategy. The controls act on bar
-# closes, so an intra-bar breach is not seen. And this remains gross of costs, while an overlay
-# that fires often adds trades - which is charged in [`19_costs`](19_costs.ipynb).
+# **定时退出是最值得先看的对照。** 它完全不看价格。如果它对结果的影响与止损差不多，这里的止损实际发挥的作用就是缩短持有期，而非针对亏损本身作出反应。
 #
-# **Next**: [`19_costs`](19_costs.ipynb) asks how much friction the chosen strategy absorbs.
+# **已知局限。** 每个标签只在一个固定配置上评估叠加规则，因此无法由此推出同一规则能否改善另一种策略。规则只在行情条收盘时生效，条内触及阈值不会被发现。此外，这里仍是扣成本前的结果，频繁触发的规则会增加交易笔数，相应费用将在 [`19_costs`](19_costs.ipynb) 中计入。
+#
+# **下一步**：[`19_costs`](19_costs.ipynb) 研究选定策略能够承受多少交易摩擦。

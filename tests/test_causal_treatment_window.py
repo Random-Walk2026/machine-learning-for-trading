@@ -1,3 +1,11 @@
+# 中文说明
+# 配置中的每个处理变量都必须能解析出其构造窗口。
+#
+# 如果安慰剂检验使用的置换块短于处理变量自身的构造窗口，分块置换就会破坏反驳检验本应保留的序列依赖性。所得 p 值看似给出了反驳检验的结果，实际上并未构成有效的反驳检验。因此，`resolve_causal_request` 用 `max(label_buffer, treatment_window)` 确定块长；如果没有声明窗口，规范运行就会拒绝继续。
+#
+# 特征注册表只能为以后缀为键的特征族确定窗口，而九个处理变量中有八个不属于这类特征族：`carry_pct`、`skip_recent_6_1`、`mom_skip_recent`、`r12_2`、`past_ret_12m_skip`、`vrp_21d`、`ivrv_spread` 和 `signed_vol_share`。因此，配置会在处理变量旁边通过 `causal.treatment_window` 显式声明该变量的构造窗口。只有 crypto_perps_funding 仍通过特征注册表解析窗口。
+#
+# 这项测试只读取配置，无须使用数据，在任何环境中都能运行。tests/test_causal_adapter.py 则通过实际解析请求来测试拒绝运行的行为。
 """Every configured treatment must resolve to a construction window.
 
 A placebo that permutes in blocks shorter than the treatment's own construction window
@@ -42,6 +50,10 @@ CONFIGURED = _configured()
 
 
 def test_every_case_study_configures_a_causal_treatment() -> None:
+    # 中文说明
+    # 九个案例研究各有一个因果分析阶段，因此参数化测试应覆盖全部九个案例。
+    #
+    # 没有这项断言，如果某个 setup.yaml 丢失了 `causal` 配置块，对应的案例就会悄悄退出下方检查的范围，测试也不会因此失败。
     """Nine case studies, nine causal stages - so nine is what the parametrization covers.
 
     Without this a setup.yaml that lost its `causal` block would silently drop out of the

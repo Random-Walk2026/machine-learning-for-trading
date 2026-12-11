@@ -14,36 +14,27 @@
 # ---
 
 # %% [markdown]
-# # ETFs: Holdout Predictions
+# <a id="etfs-holdout-predictions"></a>
 #
-# **Chapter 20 - Out-of-sample evaluation**
+# # ETF：留出期预测
 #
-# Every number in this case study so far was measured on the validation folds, and every
-# choice was made by looking at them: which model family, which configuration, how many
-# funds to hold, how to size them, which risk control to overlay, what to charge. A result
-# selected that way cannot also be evidence that the selection was sound - the ranking and
-# the evidence would be the same measurement.
+# **第 20 章——样本外评估**
 #
-# The holdout is the window nothing has been selected on. This notebook fits the selected
-# configuration on the history available before that window opens and writes its
-# predictions over it. [`19_holdout_backtest`](19_holdout_backtest.ipynb) turns those
-# predictions into a return series with the sizing and the overlay the case study settled
-# on, and [`20_strategy_analysis`](20_strategy_analysis.ipynb) reads both back.
+# 本案例迄今的每个数字都在验证折上测得，每项选择都参考了这些数字：模型族、配置、持有多少只基金、如何分配仓位、叠加哪种风险控制以及收取多少费用。按这种方式选出的结果不能同时用来证明选择是合理的，否则候选排序与支持选择的证据就来自同一次测量。
 #
-# **What this notebook is careful about**
+# 留出窗口从未用来作上述选择。本笔记本使用窗口开启前可获得的历史数据拟合选定配置，并写出它在留出期内的预测。[`19_holdout_backtest`](19_holdout_backtest.ipynb) 根据本案例确定的仓位分配和风险叠加规则，把预测转化为收益序列；[`20_strategy_analysis`](20_strategy_analysis.ipynb) 则读回预测和回测结果。
 #
-# A holdout prediction is not the validation model scored on a later window. Section 2
-# fits again, over a training interval that ends before the window opens, and the new
-# training identity is what makes the refit visible rather than asserted: the identity
-# covers the CV interval, so a run that came back with the validation training hash would
-# mean no refit happened. The check is in section 3 and it raises.
+# **本笔记本要特别留意的事项**
 #
-# **Prerequisites:** [`17_costs`](17_costs.ipynb), which is the last stage that selects.
+# 留出预测不同于把验证阶段的模型拿到较晚的窗口评分。第 2 节重新拟合模型，训练区间在留出窗口开启前就已结束。新的训练标识提供了重新拟合的可查证记录：标识涵盖交叉验证区间，如果返回的是验证阶段的训练哈希，就说明没有重新拟合。第 3 节会进行这一检查，不符合时抛出异常。
 #
-# **Scope:** one training run and one prediction set. No backtest, no selection, no
-# comparison - those are 19 and 20.
+# **准备工作：** [`17_costs`](17_costs.ipynb)，这是最后一个作选择的阶段。
+#
+# **范围：** 一次训练、一组预测。回测和比较留给 19 与 20，这里也不作选择。
 
 # %%
+# 中文说明
+# ETF：留出期预测。
 """ETFs: Holdout Predictions."""
 
 import polars as pl
@@ -70,36 +61,31 @@ CASE_DIR = get_case_study_dir(CASE_STUDY_ID)
 
 
 # %% [markdown]
-# ## 1. Which configuration the holdout runs
+# <a id="1-which-configuration-the-holdout-runs"></a>
 #
-# The holdout runs the configuration the case study reports, resolved through the same
-# `resolve_solvent_carrier` [`17_costs`](17_costs.ipynb) prices. Resolving it again here
-# rather than passing it along is deliberate: the two notebooks must agree by construction,
-# and a hash written down in one and read in the other agrees only until the sweep is
-# rebuilt.
+# ## 1. 留出期将运行哪一种配置
 #
-# Nothing about the holdout enters this choice. The selected configuration is the cross-stage
-# validation rank-1 - which for this case study is a risk-overlay run, not the allocation leader -
-# and it was fixed before this notebook ran.
+# 留出期运行本案例最终报告的配置，解析时使用 [`17_costs`](17_costs.ipynb) 在核算成本时用到的同一个 `resolve_solvent_carrier`。我们有意在此重新解析：两个笔记本应当从设计上就能得到相同配置。若仅在一个笔记本中记录哈希供另一个读取，一旦重建参数扫描，两者便可能不再一致。
+#
+# 留出期没有参与选择。选定配置是跨阶段验证排名第 1 的结果。在本案例中，排第一的是一次风险叠加运行，并非单看资金分配时的首选。这在本笔记本运行之前就已确定。
 
 # %%
 carrier = resolve_solvent_carrier(CASE_STUDY_ID)
+# 显示文字：选定配置：`{carrier['val_backtest_hash']}`  阶段=`{carrier['val_stage']}`  模型族=`{carrier['family']}`  配置=`{carrier['config_name']}`  标签=`{carrier['label']}`
 print(
     f"Selected configuration: {carrier['val_backtest_hash']}  stage={carrier['val_stage']}  "
     f"family={carrier['family']}  config={carrier['config_name']}  "
     f"label={carrier['label']}"
 )
+# 显示文字：验证期夏普比率 `{carrier['val_sharpe']:.3f}`，最大回撤 `{carrier['max_drawdown']:.3f}`
 print(
     f"  validation Sharpe {carrier['val_sharpe']:.3f}, max drawdown {carrier['max_drawdown']:.3f}"
 )
+# 显示文字：由训练运行 `{carrier['training_hash']}` 拟合
 print(f"  fitted by training run {carrier['training_hash']}")
 
 # %% [markdown]
-# The checkpoint is part of the configuration. Where a family publishes a prediction set per
-# checkpoint on a declared schedule, the selected configuration's prediction set names one of them,
-# and refitting without it would produce a model at the end of training rather than the one that
-# was ranked. A family with no checkpoint dimension stores NULL in both columns and carries that
-# NULL through unchanged.
+# 检查点也是配置的一部分。有的模型族按预设时间表在各检查点发布一组预测，选定配置的预测集会标明其中一个检查点。重新拟合时若忽略这一点，得到的是训练结束时的模型，可能与参与排名的模型不同。没有检查点维度的模型族在两列中都存储 NULL，后续原样沿用。
 
 # %%
 validation_prediction = study.results.open(carrier["val_prediction_hash"])
@@ -109,24 +95,15 @@ CHECKPOINT_VALUE = prediction_record["checkpoint_value"]
 print(f"Checkpoint: {CHECKPOINT_KIND}={CHECKPOINT_VALUE}")
 
 # %% [markdown]
-# ## 2. The window, and the model that is allowed to see it
+# <a id="2-the-window-and-the-model-that-is-allowed-to-see-it"></a>
 #
-# The holdout window is not a choice made here. It is `evaluation.holdout_start` and
-# `evaluation.holdout_end` from this case study's own `setup.yaml`, read through the same
-# `canonical_window` the fold derivation and the backtest slice both go through, so the three
-# cannot disagree.
+# ## 2. 留出窗口，以及能在该窗口做预测的模型
 #
-# The training interval is everything available before that window, bounded above by a label
-# buffer. **For this case study the buffer is doing real work.** The label is a 21-day forward
-# return, so a row dated `t` records an outcome that is not known until `t + 21` sessions - and
-# a training set running to the day the window opens would be fitted on labels whose returns
-# resolve inside it. The buffer is therefore a horizon's worth rather than a formality, and the
-# derivation refuses to default it: a zero gap here would be a leak.
+# 留出窗口在此之前已经确定。其边界是本案例 `setup.yaml` 中的 `evaluation.holdout_start` 和 `evaluation.holdout_end`。这里通过 `canonical_window` 读取，推导数据折和截取回测区间也采用同一入口，三者的窗口因而必然一致。
 #
-# Everything else about the configuration is carried across unchanged, and the fields that
-# cannot be - the eligibility manifest, and any parameter this family resolves from a fold's
-# own training rows - are recomputed against the holdout fold. Carrying those forward would fit
-# a model keyed to the validation folds and call it a retrain.
+# 训练区间取窗口开始前的所有可用历史数据，上界要扣除标签缓冲期。**这个缓冲在本案例中至关重要。** 标签是未来 21 天的收益率，因此标记日期为 `t` 的记录，要到 `t + 21` 个交易日后才能知道结果。如果训练集一直用到窗口开启日，就会以窗口内才实现的收益作为训练标签。缓冲必须覆盖完整的标签期限，推导函数也不允许套用默认值：在这里，零间隔会造成信息泄漏。
+#
+# 配置的其他部分原样沿用。必须重新确定的字段包括标的资格清单，以及模型族根据每一折自身训练行推导的参数，这些均基于留出折重新计算。若照搬验证折的值，拟合出的模型仍以验证折为依据，却被称为重新训练的模型。
 
 # %%
 observation_timeline = (
@@ -145,53 +122,39 @@ holdout_spec = build_holdout_training_spec(
 )
 
 fold = holdout_spec["computation"]["cv"]["folds"][0]
+# 显示文字：留出折 `{fold['fold']}`
 print(f"Holdout fold {fold['fold']}")
 print(f"  trains  {fold['train_start']} -> {fold['train_end']}")
 print(f"  predicts {fold['val_start']} -> {fold['val_end']}")
+# 显示文字：标签缓冲期：`{holdout_spec['computation']['cv']['request']['label_buffer']}`
 print(f"  label buffer: {holdout_spec['computation']['cv']['request']['label_buffer']}")
 
-# The validation folds are what the buffer is measured against, and the last of them ends
-# before the holdout opens. Printing both is what lets a reader check the gap rather than take
-# it on the derivation's word.
+# 用验证折核对缓冲期，最后一个验证折在留出窗口开启前结束。两侧日期都打印出来，读者可以自行核对间隔。
 validation_folds = validation_spec["computation"]["cv"]["folds"]
 latest_validation_end = max(str(entry["val_end"]) for entry in validation_folds)
+# 显示文字：验证折：`{len(validation_folds)}`；最晚评估结束日 `{latest_validation_end}`
 print(f"Validation folds: {len(validation_folds)}, latest evaluation end {latest_validation_end}")
+# 显示文字：留出折训练期结束于 `{fold['train_end']}`，留出窗口开启于 `{fold['val_start']}`
 print(f"Holdout training ends {fold['train_end']}, holdout opens {fold['val_start']}")
 
 # %% [markdown]
-# ## 3. Fit, and register the predictions
+# <a id="3-fit-and-register-the-predictions"></a>
 #
-# `reconstruct_locked_model_request` builds the request from the spec above. Its name comes
-# from a locked holdout path this case study does not use; it takes a training specification
-# and a checkpoint, not a lock, and it is used here because it is the one call that refuses a
-# request that is not exactly the spec it was handed - the training identity, the checkpoint
-# schedule, the feature lineage and the runtime parameters are all checked before anything is
-# fitted.
+# ## 3. 拟合模型并登记预测
 #
-# The training identity below is new. It has to be: it covers the CV interval, and the holdout
-# fold is not one of the validation folds. A run that came back with the validation training
-# hash would mean the refit did not happen, so that is checked rather than assumed.
+# `reconstruct_locked_model_request` 用上面的规格构造请求。它的名字源自本案例并未采用的一条锁定留出期的流程；它接收的是训练规格和检查点，无需传入锁。这里选用它，是因为只有这个入口会拒绝与所传规格不完全相符的请求。拟合之前，它会核验训练标识、检查点安排、特征来源及运行参数。
 #
-# **The window carries one configuration, and this notebook has no way past that.** The check below
-# is on the selected configuration rather than on the notebook, and it has exactly two outcomes.
-# With the selected configuration unchanged this is an idempotent replay: the derivation is
-# deterministic and the training identity covers it, so the same identity comes back and the fit is
-# served from the registry, which is why re-running the notebook is free and safe. With the
-# selected configuration changed it refuses, names both configurations, and stops.
+# 下面的训练标识必须是新的。它涵盖交叉验证区间，而留出折不属于任何一个验证折。如果返回的还是验证阶段的训练哈希，就意味着没有重新拟合，因此要明确检查。
 #
-# It refuses rather than offering a replacement switch, and the reason is that a replacement
-# would not be one. Deleting the earlier generation's rows does not undo having observed its
-# result: the selection that produced the new configuration may have been informed by the old
-# holdout number, and no deletion reaches that. A switch here would let the case study take a
-# second look at the window while leaving a registry that shows only one, which is the
-# specific thing that would make the out-of-sample claim false rather than merely weak.
+# **此窗口只允许一个配置，本笔记本没有绕过这一约束的途径。** 下方检查针对选定配置本身，只有两种结果。若选定配置未变，这就是一次幂等重放：确定性推导得出相同训练标识，登记系统直接返回原拟合结果，因而重跑无需重复计算，也不会改变结果。若选定配置变了，系统会列出两个配置并拒绝继续。
+#
+# 这里没有允许替换的开关，因为删除旧记录无法真正替换此前的观察。删除上一批记录，无法消除已经看过它的结果这一事实：新配置的选择可能受旧留出期数字影响，删除任何记录都抹不掉这一影响。允许替换会让案例再次查看窗口，而登记系统只留下查看一次的记录。那会使样本外结论失实，而不仅仅是降低其说服力。
 
 # %%
 holdout_training_hash = training_hash_from_spec(holdout_spec)
 this_generation = (holdout_training_hash, (CHECKPOINT_KIND, CHECKPOINT_VALUE))
 retire = holdout_generations_to_retire(CASE_DIR, this_generation=this_generation)
-# A row whose training run records no CV split cannot be shown either way, and deleting on
-# that would discard a result nothing has established is wrong. It stops the run instead.
+# 如果某行对应的训练运行没有记录交叉验证划分，就无法判定其归属。删除它会丢掉尚无证据表明有错的结果，因此在此停止运行。
 if retire.unattributable:
     raise RuntimeError(
         "the holdout window carries prediction sets whose training runs record no CV split, "
@@ -203,13 +166,7 @@ if retire.unattributable:
         + ". Establish what produced them before registering another evaluation on the same "
         "window; this notebook will not delete a row it cannot show is not a holdout result."
     )
-# A row whose training run declares a non-holdout CV may not be reported as a holdout
-# result, and it is also not something to delete unattended: `generate_holdout` refits on a
-# holdout fold and then registers the predictions under the VALIDATION training identity, so
-# this record covers both a validation-fitted model published over the window and a real
-# refit filed under the wrong identity. Nothing owned this before - the filter here was
-# `row["refitted"]`, which made exactly these rows invisible to the refusal and to
-# everything after it.
+# 若某行的训练运行声明使用的是非留出期的交叉验证划分，就不能把它当作留出期结果报告，也不应自动删除。`generate_holdout` 会在留出折上重新拟合，却将预测登记在验证阶段的训练标识下，因此这类记录既可能是验证期拟合的模型在留出窗口发布的预测，也可能是确实重新拟合、但归入错误标识的预测。此前没有步骤处理这种情况：当时的过滤条件是 `row["refitted"]`，恰好让拒绝逻辑及后续所有步骤都看不到这些行。
 if retire.not_out_of_sample:
     raise RuntimeError(
         "the holdout window carries prediction sets whose training runs declare a CV split "
@@ -259,21 +216,22 @@ if model_run.training.hash == carrier["training_hash"]:
         "the holdout refit produced the validation training identity "
         f"{carrier['training_hash']}, which means it did not refit"
     )
+# 显示文字：留出期训练运行：`{model_run.training.hash}`
 print(f"Holdout training run:  {model_run.training.hash}")
+# 显示文字：留出期预测集：`{holdout_prediction.hash}`
 print(f"Holdout prediction set: {holdout_prediction.hash}")
 
 # %% [markdown]
-# What the prediction set covers, read back from the registry rather than from the request.
-# The two agree only if the fit published what it declared, and the counts are what a reader
-# checks the window against: this is a daily panel, so the date count is trading sessions in
-# the window and the row count is those sessions times the funds eligible on each.
+# 从登记系统读回预测集的实际覆盖范围。只有拟合过程发布的内容符合声明，它才与原请求一致。读者可以通过数量检查窗口：这是日频面板，日期数应等于窗口内的交易日数，行数则是逐日累加每个交易日符合资格的基金数量。
 
 # %% tags=["results"]
 record = holdout_prediction.registry_record()
 predictions = holdout_prediction.load()
+# 显示文字：数据划分=`{record['split']}`  检查点=`{record['checkpoint_kind']}`=`{record['checkpoint_value']}`
 print(
     f"split={record['split']}  checkpoint={record['checkpoint_kind']}={record['checkpoint_value']}"
 )
+# 显示文字：行数=`{predictions.height:,}`  交易日数=`{predictions['timestamp'].n_unique():,}`
 print(f"rows={predictions.height:,}  sessions={predictions['timestamp'].n_unique():,}")
 print(
     f"  {predictions['timestamp'].min()} -> {predictions['timestamp'].max()}, "
@@ -281,38 +239,27 @@ print(
 )
 
 # %% [markdown]
-# Every holdout prediction set the registry holds, and whether the model behind it was
-# refitted for the window. All of them are listed rather than one silently preferred, because
-# the registry is immutable and a reader looking at it later will see whatever is there. A row
-# marked VALIDATION-FITTED is not an out-of-sample result whatever its numbers say.
+# 列出登记系统持有的每个留出期预测集，及其背后的模型是否为这个窗口重新拟合。登记记录不可变，以后查阅时能看到现存的所有记录，因此这里全部列出，不暗中优先选用其中一个。标为 VALIDATION-FITTED 的行无论数字如何，都不能视为样本外结果。
 
 # %% tags=["results"]
 for row in registered_holdout_generations(CASE_DIR):
     note = (
         "refitted for the holdout" if row["refitted"] else "VALIDATION-FITTED - not out of sample"
     )
+    # 显示文字：`{row['prediction_hash']}`  训练=`{row['training_hash']}`  `{row['config_name']}`  `{note}`
     print(
         f"  {row['prediction_hash']}  training={row['training_hash']}  {row['config_name']}  {note}"
     )
 
 # %% [markdown]
-# ## What this notebook establishes, and what it does not
+# <a id="what-this-notebook-establishes-and-what-it-does-not"></a>
 #
-# It establishes one thing: a prediction set over the holdout window, produced by the
-# configuration this case study selected, fitted on data that ends a full label horizon before
-# the window opens. That is a precondition for an out-of-sample claim, not the claim itself.
-# Nothing here says whether the predictions are any good - they have not been scored, sized or
-# traded.
+# ## 本笔记本能证实什么，还有哪些问题悬而未决
 #
-# It does not make the holdout a fresh test in the strict sense. The configuration reached this
-# notebook through a selection made on the validation folds, and this window is being used once
-# per configuration that gets here. What it does remove is the specific circularity of scoring
-# a validation-fitted model on the period meant to judge it.
+# 我们得到了一组覆盖留出窗口的预测。它由本案例选定的配置产生，拟合所用的数据在窗口开启前已提前一个完整的标签期限截止。这是提出样本外主张的前提，尚不足以证明策略表现。预测还未评分、分配仓位或交易，因此这里无法判断预测优劣。
 #
-# Re-running this notebook is free: the same configuration re-derives the same training identity and
-# the fit is served from the registry. Evaluating a DIFFERENT configuration is not, and is
-# refused here. If a later pass finds the selection was wrong, that is a question for the
-# registry's lifecycle, which records that a second look was taken - not something to settle by
-# deleting rows until the registry agrees.
+# 严格而言，这也未能让留出期成为一个全新的测试。配置是通过验证折的选拔进入本笔记本的，对到达这里的每个配置，该窗口各使用一次。这里消除的是一种特定的循环论证，即在本应用来评判模型的时期内，给验证阶段拟合的模型评分。
 #
-# **Next:** [`19_holdout_backtest`](19_holdout_backtest.ipynb).
+# 重复运行本笔记本无需重新计算：同一配置推导出相同训练标识，登记系统直接返回拟合结果。评估另一种配置则另当别论，此处会拒绝执行。若后续发现先前的选择有误，应通过登记系统的生命周期管理记录第二次查看，而非反复删除数据直至登记记录与设想相符。
+#
+# **下一步：** [`19_holdout_backtest`](19_holdout_backtest.ipynb)。

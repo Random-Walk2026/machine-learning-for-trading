@@ -25,6 +25,14 @@ def _sha256(path: Path) -> str:
 
 
 def _relative(root: Path, path: Path) -> str:
+    # 中文说明
+    # 返回该产物在研究项目自身路径体系中的位置。
+    #
+    # 此处刻意保留符号链接。若研究项目的 ``run_log`` 是通向共享产物存储的符号链接，解析它就会得到研究根目录以外的路径。这样一来，按照研究项目自身路径本来就在项目内的文件，反而会被拒绝。若项目的 ``run_log`` 是实际目录，例如通过 ``ML4T_OUTPUT_DIR`` 运行的项目，路径始终不会离开根目录，因此早先的运行没暴露出这个问题。触发条件取决于目录布局，与执行级别无关。
+    #
+    # 从返回值的用途看，也不应该解析符号链接。返回的相对路径是研究项目内部的标签，``reusable_fold`` 会用它核对已存记录。需要重新打开产物时，该路径会被拼接到研究根目录之后（``scripts/prove_cme_futures_interface.py`` 正是这样做的），因此必须按研究项目本身访问产物的方式记录路径。解析符号链接得到的标签经过这一步拼接就会失效，而且会隐含依赖写入当时链接所指的位置。只要重新指定存储目录，原本已经完成的折就会匹配失败，迫使系统重新执行已经做过的工作。
+    #
+    # 路径中的 ``..`` 仍会在不跟随符号链接的前提下消解。如果路径实际向上越出了研究根目录，程序会拒绝它，而不会记录一个含 ``..`` 的标签。
     """Return the artifact's path within the study's own address space.
 
     Deliberately does not resolve symlinks. A study whose ``run_log`` is a symlink into

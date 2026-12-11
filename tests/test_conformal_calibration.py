@@ -14,6 +14,14 @@ from case_studies.utils.strategy_analysis import rank_returns_on_common_support
 
 
 def _panel_rows(n_steps: int = 12, fold_break: int = 8) -> list[dict[str, object]]:
+    # 中文说明
+    # 规则时间网格上的双标的面板数据，残差值等于其所在时间步的编号。
+    #
+    # 标的 A 出现在每个时间步，且满足 ``|y_true - y_score| = step``，因此校准池中的最大
+    # 残差就标明了进入池中的最新时间步。这样便可精确检查隔离期是否生效，
+    # 无需借助统计推断。标的 B 每隔一个时间步才出现一次，
+    # 因此它自身的样本数落后于合并样本数，无需另设一组测试数据，
+    # 就能测试回退到合并校准池的逻辑。
     """A two-symbol panel on a regular grid whose residual equals the step it sits on.
 
     Symbol A is present at every step with ``|y_true - y_score| = step``, so the largest
@@ -56,6 +64,13 @@ def _write_predictions(root: Path, rows: list[dict[str, object]]) -> None:
 def test_the_earliest_fold_calibrates_on_its_own_elapsed_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 最早一折在预热期后开始交易，无需整折观望。
+    #
+    # 按原先只用先前折校准的规则，这一折不会产生任何区间宽度，配置器会剔除其
+    # 调仓日期，回测则会记下一段收益为零的时期，并照常将其计入观测期数。
+    # 这样一来，避开某个亏损折的策略，得分就超过了所有
+    # 在该折中交易的策略。
     """The earliest fold trades after a warm-up instead of sitting out entirely.
 
     Under the prior-fold-only rule it emitted no widths at all, the allocator dropped its
@@ -73,8 +88,8 @@ def test_the_earliest_fold_calibrates_on_its_own_elapsed_history(
 
     earliest = widths.filter(pl.col("fold_id") == 1)
     assert not earliest.is_empty(), "the earliest fold must calibrate on its own history"
-    # Three eligible residuals plus a two-step embargo. The pooled pool reaches three first,
-    # at grid step one, so the earliest sized decision is grid step three.
+    # 需要三个符合条件的残差，并留出两个时间步的隔离期。合并校准池最先在网格时间步一
+    # 攒够三个残差，因此最早能确定仓位的是网格时间步三。
     assert earliest["timestamp"].min() == datetime(2020, 1, 4)
     assert widths.filter(pl.col("timestamp") < datetime(2020, 1, 4)).is_empty()
     assert set(widths["calibration_scope"].unique()) == {"symbol", "pooled"}
@@ -84,6 +99,13 @@ def test_the_earliest_fold_calibrates_on_its_own_elapsed_history(
 def test_no_width_reads_a_residual_inside_its_own_label_horizon(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 每个时间步都必须遵守隔离期，验证集与留出集的边界也不例外。
+    #
+    # ``t'`` 时刻的残差对应 ``(t', t'+h]`` 内实现的收益，因此，如果不设隔离期就用
+    # 第 k-1 折的全部数据校准第 k 折，第 k 折的价格就会进入用于确定该折
+    # 仓位的区间宽度。测试数据的残差值等于其时间步编号，因此当 alpha 为零时，宽度恰为
+    # 校准池允许读取的最新时间步编号的两倍，由此可以精确判断实际读取了哪些数据。
     """The embargo holds at every step, not only at the validation/holdout boundary.
 
     A residual at ``t'`` is the return realized over ``(t', t'+h]``, so calibrating fold k on
@@ -133,6 +155,14 @@ def test_conformal_widths_require_the_label_horizon(
 def test_a_decision_is_never_sized_on_its_own_residual(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 下限是一个时间步，无论标签期限如何定义，都不接受零。
+    #
+    # `HOLDOUT_CONFORMAL_EMBARGO_STEPS` 表明残差向未来延伸多远。它为 `us_firm_characteristics` 的标签记录的值是 0，
+    # 因为这些标签的期限是 `0D`。用于确定仓位的区间宽度回答的是
+    # 另一个问题，即选定头寸时已知哪些信息。赚取 `t` 月收益的头寸
+    # 是在 `t-1` 月末选定的。如果在这里采用表中的零，就会把这项决策自身的
+    # 残差纳入用来确定其仓位的区间宽度。
     """One step is the floor, and zero is refused however the horizon reads.
 
     `HOLDOUT_CONFORMAL_EMBARGO_STEPS` answers how far a residual reaches forward, and records 0
@@ -152,6 +182,12 @@ def test_a_decision_is_never_sized_on_its_own_residual(
 
 
 def test_the_sizing_lag_floors_a_zero_horizon_label_at_one_step() -> None:
+    # 中文说明
+    # 两张表只有在标签期限为零时才有差异，仓位计算的滞后步数标明了这种差异。
+    #
+    # 其他情况下，已核定的标签期限都已超过决策所需的一个时间步，因此
+    # 留出集隔离期与仓位计算的滞后步数相等。这就是为什么在声明零期限标签之前，
+    # 一张表能同时满足这两种用途。
     """The two tables disagree only where a label's horizon is zero, and the lag says which.
 
     Everywhere else the reviewed horizon already exceeds the one step a decision needs, so the
@@ -192,6 +228,8 @@ def test_conformal_allocation_rejects_missing_selected_widths() -> None:
 
 
 def test_conformal_weight_floor_never_uses_future_timestamps() -> None:
+    # 中文说明
+    # 追加未来的区间宽度不得改变已经生成的配置权重。
     """Appending future widths must not change already emitted allocation weights."""
     early = datetime(2024, 1, 1)
     future = datetime(2024, 2, 1)
@@ -268,14 +306,22 @@ def test_a_legacy_width_artifact_is_regenerated_rather_than_refused(
     written = pl.read_parquet(legacy_path)
     assert "calibration_version" in written.columns
     assert written["calibration_version"].unique().to_list() == [conformal.CALIBRATION_VERSION]
-    # The legacy row is gone rather than merged: it carried no version, so nothing could
-    # tell its widths from the current contract's once both sat in one file.
+    # 旧记录已被移除，没有合并进来。它没有版本信息，一旦存入同一文件，
+    # 就无法区分它的区间宽度与按现行约定生成的区间宽度。
     assert written.filter(pl.col("width") == 2.0).is_empty()
 
 
 def test_a_superseded_calibration_version_is_replaced_rather_than_mixed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 按已停用的约定生成的区间宽度不得与按现行约定生成的宽度并存。
+    #
+    # 除版本外，结果文件没有逐行记录数据来源。如果两类宽度存于同一文件，
+    # 部分决策就会使用仅按先前折校准的宽度确定仓位，另一些则使用设有隔离期的扩展窗口
+    # 校准出的宽度，两者无从区分。因此，写入程序会替换按旧约定生成的记录。
+    # 此前遇到旧记录便拒绝写入，导致 us_firm_characteristics 的共形校准阶段于
+    # 2026-08-30 停止运行，手动移动了十一次文件才恢复。
     """Widths from the retired contract must not sit beside widths from the current one.
 
     The artifact carries no per-row provenance beyond its version, so a file holding both
@@ -307,8 +353,8 @@ def test_a_superseded_calibration_version_is_replaced_rather_than_mixed(
 
     written = pl.read_parquet(superseded)
     assert written["calibration_version"].unique().to_list() == [conformal.CALIBRATION_VERSION]
-    # The v2 row is replaced, not kept beside the current one. Mixing is still wrong; the
-    # correction is to supersede rather than to refuse and wait for a person.
+    # v2 记录会被替换，不会与当前记录并存。混用版本仍是错误的，
+    # 修复方式是替换旧记录，而非拒绝写入后等待人工处理。
     assert written.filter(pl.col("width") == 2.0).is_empty()
 
 
@@ -364,6 +410,15 @@ def test_common_support_ranking_uses_identical_timestamps() -> None:
 
 
 def test_conformal_allocation_accepts_tz_aware_widths(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 中文说明
+    # 区间宽度数据的时间戳保留预测 Parquet 文件的时区，权重数据的时间戳则始终不带时区。
+    #
+    # ``normalize_prediction_columns`` 在生成信号权重之前会移除预测数据的时区，
+    # 而 ``compute_conformal_widths`` 会直接读取
+    # predictions.parquet 并保留其时区。因此，存储带 UTC 时区时间戳的
+    # 案例研究（crypto_perps_funding）在调用 ``_apply_allocation`` 时，传入的是
+    # 带时区的宽度数据框和不带时区的权重数据框，此前在按共同时间戳连接时会引发
+    # ``SchemaError: datatypes of join keys don't match``。
     """Widths keep the predictions parquet's time zone; weights are always tz-naive.
 
     ``normalize_prediction_columns`` strips the time zone from predictions before
@@ -422,6 +477,13 @@ def test_a_missing_prediction_still_names_the_directory_it_was_expected_in(
 def test_widths_compute_on_a_panel_keyed_by_integer_identifiers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 即使实体列不是字符串类型，也必须能够完成校准。
+    #
+    # `join_asof` 按数据类型匹配 `by` 列。逐实体校准表用 Python 值构造
+    # 键，因此未标注类型的字面量会被推断为 Int32。对于以 UInt32 标识符
+    # 为键的面板数据（在 us_firm_characteristics 中为 permnos），这会引发异常，导致
+    # 任何仓位都无法确定。该案例研究配置阶段的每个共形配置单元都曾因此失败。
     """An entity column that is not a string must still calibrate.
 
     `join_asof` matches its `by` columns by dtype. The per-entity calibration table builds
@@ -448,6 +510,14 @@ def test_widths_compute_on_a_panel_keyed_by_integer_identifiers(
 
 
 def test_the_holdout_embargo_is_part_of_the_backtest_identity() -> None:
+    # 中文说明
+    # 两个不同的隔离期对应两种不同的校准，因此不得共用同一个回测哈希值。
+    #
+    # 区间宽度是回测输入之一，由隔离期决定，但这些宽度保存在预测集旁的
+    # 单独文件中，策略规格并未指明所用的宽度。因此，更改隔离期后，
+    # 哈希值仍保持不变，注册表也拒绝覆盖已登记的回测，两种结果都无法作为此次结果被接受。
+    # 问题就是这样暴露出来的：系统报告的是冲突，
+    # 而没有给出数值。
     """Two embargoes are two calibrations, so they must not share a backtest hash.
 
     The widths are an input to the backtest and the embargo decides them, but the widths
@@ -468,13 +538,13 @@ def test_the_holdout_embargo_is_part_of_the_backtest_identity() -> None:
     assert one["input_identity"]["conformal_holdout_embargo_steps"] == 1
     assert zero != one
 
-    # It sits outside `strategy` because that block is what a holdout replay is matched to
-    # its validation carrier by. The two run the same strategy; the embargo is a property
-    # of calibrating across the boundary between them.
+    # 隔离期放在 `strategy` 之外，因为留出集重放正是通过这个配置块与对应的
+    # 验证回测匹配。两者运行的是同一策略，隔离期则是跨越验证集与留出集边界
+    # 进行校准时所用的参数。
     assert zero["strategy"] == one["strategy"]
 
-    # A validation run records nothing: the embargo has no meaning within validation, and
-    # writing it there would rehash every registered conformal backtest for no difference.
+    # 验证回测不记录这项设置。留出集隔离期在验证集内部没有意义，
+    # 写入它只会让所有已登记的共形回测重新计算哈希值，结果却毫无变化。
     assert (
         "calibration"
         not in conformal.ensure_conformal_calibration_identity(spec)["backtest_config"]
@@ -482,6 +552,12 @@ def test_the_holdout_embargo_is_part_of_the_backtest_identity() -> None:
 
 
 def test_a_carrier_fitted_under_a_retired_calibration_is_refused() -> None:
+    # 中文说明
+    # 筛选时按夏普比率排名，无法识别校准版本。
+    #
+    # 因此，即使校准约定已修正，按旧约定拟合的回测仍有可能被选中，
+    # 但下游流程无法运行它。系统在确定要沿用的验证回测时就会拒绝它，
+    # 无需等到运行失败，因此报错信息能指出原因。
     """Selection ranks on Sharpe and cannot see calibration versions.
 
     So a backtest fitted under a retired contract stays selectable after the contract is
@@ -519,7 +595,7 @@ def test_a_carrier_on_the_current_calibration_passes() -> None:
         }
     )
     strategy_analysis._assert_carrier_calibration_is_current("demo", "abc123", current)
-    # A non-conformal allocator records no calibration version and must not be refused.
+    # 不使用共形校准的配置器不会记录校准版本，不能因此被拒绝。
     strategy_analysis._assert_carrier_calibration_is_current(
         "demo", "abc123", json.dumps({"strategy": {"allocation": {"name": "equal_weight"}}})
     )

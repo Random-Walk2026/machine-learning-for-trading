@@ -1,3 +1,9 @@
+# 中文说明
+# 排名第 1 的候选方案解析器需要对齐哪些候选方案，又可以剔除哪些候选方案。
+#
+# 共形配置器在获得残差之前无法确定任何仓位大小，因此它在预热期内保持空仓，并将这段时间的收益率记为恰好为零。随后，它与按全时段衡量的配置器一起参与排名，这就成了两个不同样本之间的比较。为解决这个问题，`resolve_canonical_rank1_lineage` 对所有候选方案的时间戳取精确交集，并在该交集上重新排名。
+#
+# 过去，触发逻辑会读取校准版本，并据此做出两个决定。这些测试明确了两项要求：如果候选集合中唯一的共形方案使用当前版本，也必须触发对齐；如果集合中有多个版本，也不能因为旧版本的存在而剔除当前版本的候选方案。
 """Which candidates the rank-1 resolver aligns, and which it is allowed to drop.
 
 A conformal allocator cannot size anything until it has residuals, so it holds nothing
@@ -33,11 +39,7 @@ from case_studies.utils.strategy_analysis import (
 CASE_STUDY = "fixture_conformal"
 SESSIONS = [dt.datetime(2024, 1, 1) + dt.timedelta(days=i) for i in range(40)]
 
-# The plain allocator is the better strategy over the whole span and the worse one over the
-# stretch both candidates cover: its ten best sessions are exactly the ones the conformal
-# allocator sat out. So the two readings disagree, and which candidate comes back says which
-# ranking ran. Over the shared thirty, plain averages 0.005 with a 0.015 spread and conformal
-# 0.02 with a 0.01 spread.
+# 在整个时段内，普通配置器是表现更好的策略，但在两个候选方案共同覆盖的时段内，它的表现更差：它表现最好的十个交易日恰好是共形配置器没有参与的交易日。因此，两种排名的结果不同，从返回的候选方案就可以看出采用了哪种排名。在共有的三十个交易日中，普通配置器的平均收益率为 0.005，各期收益率与均值相差 0.015；共形配置器的平均收益率为 0.02，各期收益率与均值相差 0.01。
 PLAIN_RETURNS = [0.05] * 10 + [0.02, -0.01] * 15
 CONFORMAL_RETURNS = [0.03, 0.01] * 15
 
@@ -121,6 +123,10 @@ def _add(root: Path, backtest_hash: str, spec: str, sharpe: float, values: list[
 
 
 def test_a_current_version_conformal_field_is_still_aligned(case_dir: Path) -> None:
+    # 中文说明
+    # 即使没有任何 v2 候选方案，也必须触发对齐。
+    #
+    # v3 只是将不持仓的时段缩短到预热期，并未取消这段时间。因此，它的收益率序列仍短于候选集合覆盖的时段，按全时段夏普比率排名仍是在比较两个不同的样本。
     """No v2 candidate anywhere, and the alignment still has to fire.
 
     v3 shortens the abstention to a warm-up rather than removing it, so its return series
@@ -137,8 +143,7 @@ def test_a_current_version_conformal_field_is_still_aligned(case_dir: Path) -> N
 
     lineage = resolve_canonical_rank1_lineage(CASE_STUDY)
 
-    # Ranked on the 30 sessions both cover, the conformal result wins; ranked on the stored
-    # whole-span Sharpe, the plain one does. The alignment is what makes it the former.
+    # 按两者共同覆盖的 30 个交易日排名，共形配置器胜出；按已存储的全时段夏普比率排名，则是普通配置器胜出。正是因为做了对齐，得到的才是前一种结果。
     assert lineage["val_backtest_hash"] == "bt_conformal_v3"
     assert lineage["comparison_n_periods"] == 30
 
@@ -146,6 +151,8 @@ def test_a_current_version_conformal_field_is_still_aligned(case_dir: Path) -> N
 def test_a_current_version_candidate_survives_an_older_one_in_the_same_field(
     case_dir: Path,
 ) -> None:
+    # 中文说明
+    # 不能因为旧版本的存在而剔除较新版本的候选方案。
     """The older version's presence must not remove the newer version's candidates."""
     _add(case_dir, "bt_plain", _spec(None), sharpe=0.5, values=PLAIN_RETURNS)
     _add(
@@ -168,15 +175,15 @@ def test_a_current_version_candidate_survives_an_older_one_in_the_same_field(
     assert lineage["val_backtest_hash"] == "bt_conformal_v3"
 
 
-# A path that takes its account to zero. `first_ruin_index` reads the equity curve, so a
-# single -100% period is ruin regardless of what follows it, and the engine books the rest
-# as zeros. Its registered Sharpe is high on purpose: the bug this pins is a fallback to
-# that stored number, so a ruined candidate whose stored Sharpe is low would pass a broken
-# implementation for the wrong reason.
+# 这条收益率路径会使账户权益归零。`first_ruin_index` 读取的是权益曲线，因此只要有一期收益率为 -100%，无论此后发生什么，都已破产，引擎会将余下各期的收益率记为零。这里有意给它登记了较高的夏普比率，因为本测试要捕捉的缺陷就是回退到这个已存储的数值。如果破产候选方案存储的夏普比率很低，即使实现有误，它也会因为这个低值而通过测试。
 RUINED_RETURNS = [0.05] * 10 + [-1.0] + [0.0] * 19
 
 
 def test_a_ruined_candidate_is_compared_without_a_sharpe(case_dir: Path) -> None:
+    # 中文说明
+    # 该候选方案保留在数据帧中，没有夏普比率，同时标明此处的 None 具体表示什么。
+    #
+    # 对于因破产而终止的路径，`rank_returns_on_common_support` 有意返回 None。用 `float()` 强制转换这个值曾引发 TypeError，导致整个解析器失败。排名本身在两种情况下都没有问题，因为空值排在最后。
     """It stays on the frame, carries no Sharpe, and says which kind of None that is.
 
     `rank_returns_on_common_support` returns None for a path stopped at ruin, deliberately.
@@ -201,7 +208,7 @@ def test_a_ruined_candidate_is_compared_without_a_sharpe(case_dir: Path) -> None
     ruined = by_hash["bt_ruined"]
     assert ruined["comparison_sharpe"] is None
     assert ruined["comparison_ruined"] is True
-    # Stored Sharpe 9.0 is the highest in the field and still does not decide the order.
+    # 已存储的夏普比率 9.0 在所有候选方案中最高，但仍不决定排名。
     assert field[-1]["backtest_hash"] == "bt_ruined"
     for solvent in ("bt_plain", "bt_conformal_v3"):
         assert by_hash[solvent]["comparison_ruined"] is False
@@ -209,6 +216,10 @@ def test_a_ruined_candidate_is_compared_without_a_sharpe(case_dir: Path) -> None
 
 
 def test_a_field_that_was_never_re_ranked_reports_a_third_state(case_dir: Path) -> None:
+    # 中文说明
+    # 没有共形候选方案，因此从未评估是否破产，这与 False 的含义不同。
+    #
+    # 这里的 `comparison_sharpe` 也是 None。仅读取该字段的调用方无法将这种情况与候选方案已破产区分开来，而两者需要相反的处理：在这里，登记的夏普比率是唯一可用的夏普比率。
     """No conformal candidate, so ruin was never assessed - which is not the same as False.
 
     `comparison_sharpe` is None here too. A caller reading only that field cannot tell this
@@ -228,6 +239,10 @@ def test_a_field_that_was_never_re_ranked_reports_a_third_state(case_dir: Path) 
 def test_the_resolver_refuses_a_ruined_rank_1_rather_than_borrowing_its_stored_sharpe(
     case_dir: Path,
 ) -> None:
+    # 中文说明
+    # 如果所有候选方案都已破产，就无从选择，也不能拿已存储的夏普比率来替代。
+    #
+    # 空值排在最后，因此如果排名第 1 的方案已经破产，就意味着所有候选方案都已破产。若回退到登记的夏普比率，就会选出一个配置，而它报告的数值是基于已不存在的账户余额计算的。
     """Every candidate ruined is not a selection, and the stored Sharpe must not stand in.
 
     Nulls sort last, so a ruined rank-1 means the whole field is ruined. Falling back to the

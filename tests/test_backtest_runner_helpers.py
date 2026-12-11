@@ -1,3 +1,14 @@
+# 中文说明
+# case_studies/utils/backtest_runner.py 中辅助函数的回归测试。
+#
+# 这些测试验证 roborev 任务 #2904、#2501、#2502、#2500 中的 P2.4 修复：
+# - ``_align_symbol_dtype`` 在证券代码与标识符不匹配时报告相关案例信息。
+# - ``substitute_continuous_return_for_classification`` 在连续收益率 Parquet 文件中出现重复的
+#   (timestamp, symbol) 行时抛出异常，左连接导致行数变化时
+#   也会抛出异常。
+# - ``apply_universe_filter`` 先将日内时间戳归并到日期粒度，
+#   再计算同一日期内的排名。
+# - ``_MAX_NULL_RATE`` 常量通过 ``max_null_rate`` 参数生效。
 """Regression tests for case_studies/utils/backtest_runner.py helpers.
 
 Pins the P2.4 fixes from roborev jobs #2904, #2501, #2502, #2500:
@@ -140,7 +151,7 @@ def test_align_symbol_dtype_same_dtype_passthrough() -> None:
     other = pl.DataFrame({"symbol": ["C", "D"]})
     out = _align_symbol_dtype(target, other, case_study="x", target_side="t", other_side="o")
     assert out.schema["symbol"] == pl.Utf8
-    # Returned frame is the original when dtypes match.
+    # 数据类型一致时，返回原数据框。
     assert out.equals(other)
 
 
@@ -236,6 +247,12 @@ def test_precompute_weights_forwards_prediction_hash(monkeypatch: pytest.MonkeyP
 def test_apply_universe_filter_collapses_intraday_to_date_grain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 同一天有多根日内 K 线，排名应按日期计算，而不是按单根 K 线计算。
+    #
+    # 如果不修复按日期归并的问题，每个 (date, symbol) 组合的两根日内 K 线
+    # 就会使每日排名的分母从 N 变为 2N，筛选时实际采用的是
+    # 单根 K 线对应的标的池，却不会给出提示。
     """Sub-daily bars share a date but rank should be within-date, not within-bar.
 
     Without the date-collapse fix, two intraday bars per (date, symbol) would
@@ -258,16 +275,16 @@ def test_apply_universe_filter_collapses_intraday_to_date_grain(
     import case_studies.utils.backtest_runner as br
 
     monkeypatch.setattr(br, "CASE_STUDIES_DIR", str(tmp_path), raising=False)
-    # ``CASE_STUDIES_DIR`` is imported lazily inside the function, so also
-    # patch the source module ``utils`` so the rebinding wins.
+    # 函数内部按需导入 ``CASE_STUDIES_DIR``，因此还要修改
+    # 源模块 ``utils`` 中的绑定，使新绑定生效。
     import utils as _utils  # type: ignore
 
     monkeypatch.setattr(_utils, "CASE_STUDIES_DIR", str(tmp_path), raising=False)
 
-    # Two intraday bars per (date, symbol). Without date-collapse, rank
-    # denominator would be 4 (two bars × two symbols) and both symbols would
-    # land at the 0.50 quantile; with date-collapse, denominator is 2 (two
-    # symbols), and the tighter-spread symbol (A) is the unique survivor.
+    # 每个 (date, symbol) 组合有两根日内 K 线。如果不按日期归并，排名的
+    # 分母会是 4（两根 K 线 × 两个标的），两个标的都会
+    # 落在 0.50 分位点上。按日期归并后，分母为 2（两个标的），
+    # 只有买卖价差较小的标的 (A) 会通过筛选。
     d1 = datetime(2024, 1, 2)
     bar_open = datetime(2024, 1, 2, 9, 30)
     bar_close = datetime(2024, 1, 2, 16, 0)
@@ -287,7 +304,7 @@ def test_apply_universe_filter_collapses_intraday_to_date_grain(
     out = apply_universe_filter(
         predictions, prices, case_study=cs, signal_config={"universe_filter": "liquid"}
     )
-    # Only the tighter-spread symbol (A) survives the 0.50 quantile.
+    # 只有买卖价差较小的标的 (A) 能通过 0.50 分位数筛选。
     assert out["symbol"].to_list() == ["A"]
 
 
@@ -307,11 +324,11 @@ def test_substitute_continuous_return_dedupe_assertion(
             """
         ).strip()
     )
-    # Continuous-return parquet with a duplicate (timestamp, symbol) row.
+    # 连续收益率 Parquet 文件中有一行的 (timestamp, symbol) 与另一行重复。
     d1 = datetime(2024, 1, 2)
     eval_df = pl.DataFrame(
         {
-            "timestamp": [d1, d1, d1],  # 2× (d1, "A") — duplicate!
+            "timestamp": [d1, d1, d1],  # 2× (d1, "A") —— 重复！
             "symbol": ["A", "A", "B"],
             "fwd_ret_1d": [0.01, 0.02, 0.03],
         }
@@ -330,17 +347,17 @@ def test_substitute_continuous_return_dedupe_assertion(
     import case_studies.utils.backtest_runner as br
     import utils as _utils  # type: ignore
 
-    # A Path, not a str: `get_case_study_dir` joins this with `/`, which is how the labels
-    # artifact is now resolved so that output isolation reaches it.
+    # 这里使用 Path 而非 str，因为 `get_case_study_dir` 用 `/` 拼接路径。现在用这种方式定位标签
+    # 文件，使输出隔离也对该文件生效。
     monkeypatch.setattr(_utils, "CASE_STUDIES_DIR", Path(tmp_path), raising=False)
     monkeypatch.setattr(br, "CASE_STUDIES_DIR", Path(tmp_path), raising=False)
-    # `CASE_STUDIES_DIR` reaches the `setup.yaml` read and stops there. The label parquet is
-    # generated output, so the function resolves it through `get_case_study_dir`, which reads
-    # `ML4T_OUTPUT_DIR` before it looks at `CASE_STUDIES_DIR` at all - see the comment at
-    # `backtest_runner.py`'s `_case_dir` import. Patching only the module constant therefore
-    # points the two reads at different directories the moment anything sets that variable,
-    # and `tests/conftest.py`'s session output fixture sets it for the rest of the run as soon
-    # as one test requests it. That is why this passed alone and failed in the corpus.
+    # `CASE_STUDIES_DIR` 只影响 `setup.yaml` 的读取。标签 Parquet 文件是
+    # 生成的输出，因此函数通过 `get_case_study_dir` 定位它。该函数先读取
+    # `ML4T_OUTPUT_DIR`，之后才会查看 `CASE_STUDIES_DIR`，详见
+    # `backtest_runner.py` 导入 `_case_dir` 处的注释。因此，如果只修改模块常量，
+    # 一旦有代码设置了该变量，两次读取就会指向不同目录。
+    # 只要有一个测试请求 `tests/conftest.py` 中的会话级输出夹具，该夹具就会设置此变量，
+    # 且设置在后续运行中一直有效。因此，该测试单独运行时通过，在整个测试集中运行时却失败。
     monkeypatch.setenv("ML4T_OUTPUT_DIR", str(tmp_path))
 
     with pytest.raises(ValueError, match=r"duplicate \(timestamp, symbol\)"):
@@ -352,6 +369,8 @@ def test_substitute_continuous_return_dedupe_assertion(
 def test_substitute_continuous_return_max_null_rate_param(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 如果空值率较高属于正常情况，调用方可以传入 ``max_null_rate=1.0`` 以允许这种情况。
     """Passing ``max_null_rate=1.0`` allows callers in a legitimately high-null regime."""
     cs = "test_cs_nulls"
     cs_dir = tmp_path / cs
@@ -368,7 +387,7 @@ def test_substitute_continuous_return_max_null_rate_param(
     )
     d1 = datetime(2024, 1, 2)
     d2 = datetime(2024, 1, 3)
-    # Eval parquet only covers d1, not d2 — predictions on d2 will null-match.
+    # 评估用的 Parquet 文件只覆盖 d1，没有 d2，因此 d2 的预测匹配到的值为空。
     eval_df = pl.DataFrame({"timestamp": [d1], "symbol": ["A"], "fwd_ret_1d": [0.01]})
     eval_df.write_parquet(cs_dir / "labels" / "fwd_ret_1d.parquet")
 
@@ -384,25 +403,25 @@ def test_substitute_continuous_return_max_null_rate_param(
     import case_studies.utils.backtest_runner as br
     import utils as _utils  # type: ignore
 
-    # A Path, not a str: `get_case_study_dir` joins this with `/`, which is how the labels
-    # artifact is now resolved so that output isolation reaches it.
+    # 这里使用 Path 而非 str，因为 `get_case_study_dir` 用 `/` 拼接路径。现在用这种方式定位标签
+    # 文件，使输出隔离也对该文件生效。
     monkeypatch.setattr(_utils, "CASE_STUDIES_DIR", Path(tmp_path), raising=False)
     monkeypatch.setattr(br, "CASE_STUDIES_DIR", Path(tmp_path), raising=False)
-    # `CASE_STUDIES_DIR` reaches the `setup.yaml` read and stops there. The label parquet is
-    # generated output, so the function resolves it through `get_case_study_dir`, which reads
-    # `ML4T_OUTPUT_DIR` before it looks at `CASE_STUDIES_DIR` at all - see the comment at
-    # `backtest_runner.py`'s `_case_dir` import. Patching only the module constant therefore
-    # points the two reads at different directories the moment anything sets that variable,
-    # and `tests/conftest.py`'s session output fixture sets it for the rest of the run as soon
-    # as one test requests it. That is why this passed alone and failed in the corpus.
+    # `CASE_STUDIES_DIR` 只影响 `setup.yaml` 的读取。标签 Parquet 文件是
+    # 生成的输出，因此函数通过 `get_case_study_dir` 定位它。该函数先读取
+    # `ML4T_OUTPUT_DIR`，之后才会查看 `CASE_STUDIES_DIR`，详见
+    # `backtest_runner.py` 导入 `_case_dir` 处的注释。因此，如果只修改模块常量，
+    # 一旦有代码设置了该变量，两次读取就会指向不同目录。
+    # 只要有一个测试请求 `tests/conftest.py` 中的会话级输出夹具，该夹具就会设置此变量，
+    # 且设置在后续运行中一直有效。因此，该测试单独运行时通过，在整个测试集中运行时却失败。
     monkeypatch.setenv("ML4T_OUTPUT_DIR", str(tmp_path))
 
-    # Default cap (10%) raises: 3/4 = 75% null rate.
+    # 空值率为 3/4 = 75%，超过默认上限 (10%)，会抛出异常。
     with pytest.raises(ValueError, match=r"exceeds max_null_rate"):
         substitute_continuous_return_for_classification(
             predictions, case_study=cs, label="fwd_dir_1d"
         )
-    # Override loosens the cap; missing rows are dropped instead of raised.
+    # 覆盖默认值会放宽上限，此时会丢弃缺少匹配值的行，不再抛出异常。
     out = substitute_continuous_return_for_classification(
         predictions, case_study=cs, label="fwd_dir_1d", max_null_rate=1.0
     )
@@ -413,6 +432,14 @@ def test_substitute_continuous_return_max_null_rate_param(
 def test_the_continuous_return_label_is_read_from_the_isolated_output_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 标签 Parquet 文件是生成的输出，因此由 ML4T_OUTPUT_DIR 决定从何处读取。
+    #
+    # 配置属于源文件，保留在检出的工作目录中，只有生成的文件会移到别处。
+    # 只要生成的文件与源文件放在一起，这两个目录就是同一目录。因此，从工作目录读取
+    # 在生产环境中从未出错，在输出隔离时却总会出错。CI 中运行
+    # `crypto_perps_funding` 的 13_backtest 时就观察到了这一点：读取同一次运行中
+    # 刚刚写入的标签时，抛出了 FileNotFoundError。
     """A label parquet is generated output, so ML4T_OUTPUT_DIR decides where it is read from.
 
     The configuration stays in the checkout - it is source - and only the artifact moves. The
@@ -433,7 +460,7 @@ def test_the_continuous_return_label_is_read_from_the_isolated_output_root(
             """
         ).strip()
     )
-    # Deliberately no labels/ in the checkout: the only copy is in the output root.
+    # 特意不在检出的工作目录中创建 labels/，唯一的副本位于输出根目录中。
     output = tmp_path / "output"
     (output / cs / "labels").mkdir(parents=True)
     d1 = datetime(2024, 1, 2)
@@ -465,6 +492,14 @@ def test_the_continuous_return_label_is_read_from_the_isolated_output_root(
 
 
 class TestAnAllocationThatProducedNoTargetIsRefused:
+    # 中文说明
+    # 如果一次回测在所有调仓时点都没有目标权重，就表示没有回测结果，不能把夏普比率记为 0.0。
+    #
+    # `_refuse_an_allocation_that_produced_no_target` 紧接在
+    # `register_backtest_run` 之前执行，因此这条记录不会写入注册表。这一点很重要，因为
+    # 下游统计试验次数时不会将它剔除：`cohort_metrics` 直接从
+    # `backtest_runs` 列出同组成员，没有排除零交易记录的条件。因此，在评估组内
+    # 每个实际候选策略时，一次没有结果的运行也会被计为一次试验。
     """A run with no target weight at any rebalance is an absence, not a Sharpe of 0.0.
 
     `_refuse_an_allocation_that_produced_no_target` runs immediately before
@@ -522,10 +557,10 @@ class TestAnAllocationThatProducedNoTargetIsRefused:
         )
 
     def test_a_short_fixture_panel_that_books_no_order_passes(self) -> None:
-        # A one-bar CI fixture has a target and no later bar to fill it on under `next_bar`
-        # execution, so it books zero orders legitimately. An earlier form of this guard tested
-        # `num_trades == 0` and stopped eleven such fixture backtests across
-        # `test_research_contract_execution` and `test_cme_futures_research`.
+        # 只有一根 K 线的 CI 测试夹具有目标权重，但在 `next_bar` 执行模式下，
+        # 没有下一根 K 线可供成交，因此记录的订单数为零是合理的。这项保护检查早先判断
+        # `num_trades == 0`，导致 `test_research_contract_execution` 和
+        # `test_cme_futures_research` 中共十一次此类夹具回测被中止。
         from case_studies.utils.backtest_runner import (
             _refuse_an_allocation_that_produced_no_target,
         )
@@ -541,6 +576,8 @@ class TestAnAllocationThatProducedNoTargetIsRefused:
 
 
 def _vectorized_with_missing_outcome(missing_weight: float) -> dict:
+    # 中文说明
+    # 一个调仓日选中两个标的，其中一个缺少远期收益率。
     """One rebalance date, two selected names, one of which has no forward return."""
     from case_studies.utils.backtest_runner import _run_vectorized
 
@@ -552,7 +589,7 @@ def _vectorized_with_missing_outcome(missing_weight: float) -> dict:
             "weight": [0.5, 0.5, 0.5] + [missing_weight, 0.5, 0.5],
         }
     )
-    # BBB has no outcome row on the first date - the position the engine cannot price.
+    # BBB 在第一个日期没有实际收益率记录，引擎无法为该头寸定价。
     outcomes = pl.DataFrame(
         {
             "timestamp": dates + dates[1:],
@@ -577,6 +614,11 @@ def _vectorized_with_missing_outcome(missing_weight: float) -> dict:
 
 
 def test_a_selected_position_with_no_outcome_row_stops_the_run() -> None:
+    # 中文说明
+    # 内连接将该头寸的收益率恰好记为零，却仍计入其换手成本。
+    #
+    # 这样做等于认定一个无人能够定价的头寸收益为零，并没有排除该头寸，
+    # 而 `n_positions` 报告了减少后的头寸数，仿佛这就是预期的数量。
     """The inner join marked it at exactly zero return while it still paid turnover.
 
     That is an assertion about a position nobody could price, not an exclusion, and
@@ -587,22 +629,26 @@ def test_a_selected_position_with_no_outcome_row_stops_the_run() -> None:
 
 
 def test_a_zero_weight_needs_no_outcome() -> None:
+    # 中文说明
+    # 权重为零表示没有头寸，因此该标的的实际收益率不会影响这里的任何数值。
     """A zero weight is not a position: its outcome cannot move any number here."""
     out = _vectorized_with_missing_outcome(0.0)
     assert out["daily_returns"].height == 3
 
 
-# The two label values below are read off
-# ~/Dropbox/ml4t/case-studies/us_firm_characteristics/labels/fwd_ret_1m.parquet, which is the
-# panel every us_firm_characteristics backtest takes its `y_true` from: +18.9975 is its largest
-# one-month forward return (stock_id 2001992, 1993-08-31) and -0.960633 is its smallest. The
-# panel holds 1,723 returns above +100% and 20 above +500%, so a top-5 short leg reaches the
-# first class of value whenever it picks one of those names.
+# 下面两个标签值取自
+# ~/Dropbox/ml4t/case-studies/us_firm_characteristics/labels/fwd_ret_1m.parquet，每次
+# us_firm_characteristics 回测都从这份面板数据中读取 `y_true`。其中，一个月远期收益率的最大值为
+# +18.9975（stock_id 2001992，1993-08-31），最小值为 -0.960633。
+# 面板中有 1,723 个收益率高于 +100%，有 20 个高于 +500%。因此，top-5 空头组合只要选中
+# 这些标的中的一个，就会遇到第一类收益率，即高于 +100% 的收益率。
 _PANEL_MAX_FWD_RET_1M = 18.9975
 _PANEL_MIN_FWD_RET_1M = -0.960633
 
 
 def _vectorized_long_short(short_weight: float, short_outcome: float) -> dict:
+    # 中文说明
+    # 在三个调仓日各持有一个多头头寸和一个空头头寸，使用面板中的实际收益率。
     """One long and one short over three rebalance dates, with real panel outcomes."""
     from case_studies.utils.backtest_runner import _run_vectorized
 
@@ -638,6 +684,14 @@ def _vectorized_long_short(short_weight: float, short_outcome: float) -> dict:
 
 
 def test_a_short_whose_outcome_exceeds_its_own_notional_stops_the_run() -> None:
+    # 中文说明
+    # 低于 -100% 的单期收益率曾被登记为回测结果，而未被拒绝。
+    #
+    # ``gross_ret = sum(weight * y_true)`` 的计算没有经纪商机制介入，因此空头头寸
+    # 在持有期内的亏损没有上限。在已登记的 2,620 次
+    # us_firm_characteristics 回测中，有 46 次出现过单月收益率低于 -100% 的情况，最差为 -168.9%。
+    # 然而，这些回测采用的账户规则禁止使用杠杆，并规定了空头维持保证金要求，
+    # 一旦触及该门槛，头寸本应被平仓。
     """A period return below -100% was registered as a result rather than refused.
 
     ``gross_ret = sum(weight * y_true)`` has no broker behind it, so a short position's
@@ -651,6 +705,11 @@ def test_a_short_whose_outcome_exceeds_its_own_notional_stops_the_run() -> None:
 
 
 def test_a_long_book_at_the_panels_worst_outcome_is_bounded_and_runs() -> None:
+    # 中文说明
+    # 满仓多头组合的收益率不可能跌至 -100%，因此这项保护检查不应对它触发。
+    #
+    # 两个标的各以 0.5 的权重持有多头头寸，即使都取面板中的最低远期收益率，
+    # 当期收益率的下限也是 -96.1%，这是头寸可能实际产生的亏损。
     """A fully invested long book cannot reach -100%, so the guard must not fire on one.
 
     Both names held long at 0.5 against the panel's smallest forward return bound the

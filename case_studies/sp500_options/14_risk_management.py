@@ -14,49 +14,30 @@
 # ---
 
 # %% [markdown]
-# # S&P 500 Options: The Risk-Overlay Boundary
+# <a id="sp-500-options-the-risk-overlay-boundary"></a>
 #
-# In the other case studies this stage adds a risk overlay: a rule sitting on top of the
-# allocator's weights that caps a position, scales the book down after a drawdown, or targets a
-# volatility. The overlay is expressed as a target-weight transformation, which works because in
-# those case studies a position is a quantity of one instrument and its risk moves with that
-# quantity.
+# # 标普 500 期权：风险叠加的适用边界
 #
-# A short straddle does not have that shape here. Scaling the number of contracts would in fact
-# scale the legs, the hedge, the costs and the dollar Greeks together, so the objection is not that
-# option risk is independent of quantity. It is that the option engine never sees a quantity. It
-# holds five weekly cohorts at a fixed fifth of capital each and normalizes the weights inside a
-# cohort to sum to one, so an overlay that scales those weights down is renormalized straight back
-# up: there is no cash position for the book to move into. The execution path therefore refuses a
-# risk block rather than accept one it would silently discard. The controls that do govern this
-# strategy - the delta-hedge threshold, the settlement convention, the entry cost model, how many
-# weekly cohorts run at once - are fields of the strategy specification itself, fixed in
-# `12_backtest`; `15_costs` afterwards varies one of them to measure what the result depends on.
+# 其他案例在这个阶段增加风险叠加：在配置器给出的权重之上再加一层规则，例如限制单个仓位、出现回撤后缩减整体持仓，或瞄准特定波动率。规则表达为对目标权重的变换。在那些案例里，一个仓位就是某种工具的一定数量，风险会随数量变化，所以这样做可行。
 #
-# So this case study declares no risk-overlay variants, and this notebook is where that is
-# checked rather than assumed. It resolves the candidate set that came out of
-# `13_portfolio_management`, shows that the configured risk request set is empty, demonstrates that
-# a risk request would be refused if one were configured, and confirms it wrote nothing.
+# 本例卖出的跨式组合在引擎中的表示方式不同。若能缩放合约张数，期权各腿、对冲、成本和以金额计的希腊字母敞口确实都会一起缩放；问题在于期权风险是否随数量变化吗？它当然会，但这个引擎根本没有接收数量。引擎同时持有五个按周建立的批次，每批固定占五分之一资金，并将批次内部权重归一化到总和为一。即使风险叠加把这些权重调小，引擎也会立即将其重新放大，组合内没有可以转入的现金仓位。因此执行路径会拒绝带风险区块的请求，避免接受后又悄悄忽略。真正控制这套策略风险的变量，包括 delta 对冲阈值、结算惯例、入场成本模型及并存的每周批次数，都是策略规范自身的字段，已在 `12_backtest` 固定。之后 `15_costs` 会改变其中一项，测量结果对它的依赖程度。
 #
-# This is the third of the four backtest stages, and the last one that could add a run to the
-# candidate pool. It registers none, so the pool `15_costs` prices and `18_strategy_analysis`
-# reports is the one `13_portfolio_management` left. Costs runs after this notebook rather than
-# beside it so that the last stage to select is the last stage to run.
+# 本案例因此未声明任何风险叠加变体，本笔记本负责验证这一点。它解析 `13_portfolio_management` 传下来的候选集合，显示配置中的风险请求集确实为空，演示即使有人添加风险请求也会被拒绝，并确认整个过程没有写入记录。
 #
-# **Learning objectives**
+# 这是四个回测阶段中的第三个，也是最后一个有资格往候选池添加运行的阶段。它没有登记运行，因此 `15_costs` 测算成本、`18_strategy_analysis` 报告结果时，候选池仍是 `13_portfolio_management` 留下的那一个。成本阶段排在本笔记本之后，不能与它并列运行，这样最后一个可能参与选择的阶段就已经完成，才开始成本评估。
 #
-# - Recognise when a generic portfolio control cannot be applied to an instrument, and say what
-#   about the instrument makes it inapplicable.
-# - Read a stage that deliberately produces no results, and check that claim against the registry
-#   rather than against the notebook's own narration.
+# **学习目标**
 #
-# **Book reference**: Chapter 19
+# - 辨认通用组合控制何时不适用于一种工具，并说明这种工具的哪种表示特征限制了它的使用。
+# - 阅读一个刻意不产生结果的阶段，通过查验登记库来验证这项声明。
 #
-# **Prerequisites**: the finalized candidate set published by
-# [`13_portfolio_management`](13_portfolio_management.ipynb), and through it
-# [`12_backtest`](12_backtest.ipynb).
+# **书中对应内容**：第 19 章。
+#
+# **前置步骤**：[`13_portfolio_management`](13_portfolio_management.ipynb) 发布的最终候选集合，以及它先前依赖的 [`12_backtest`](12_backtest.ipynb)。
 
 # %%
+# 中文说明
+# 验证标普 500 期权不接受风险叠加请求的边界条件。
 """Validate the empty S&P 500 options risk-overlay request boundary."""
 
 import polars as pl
@@ -80,10 +61,11 @@ EXECUTION_TIER = "canonical"
 WORKSPACE: str = ""
 
 # %% [markdown]
-# ## The candidate set that passes through
+# <a id="the-candidate-set-that-passes-through"></a>
 #
-# Every member is required to be a complete backtest before the set is allowed to move on, so a
-# partial result cannot reach selection by being carried through a stage that does nothing.
+# ## 原样通过本阶段的候选集合
+#
+# 只有每个成员都是完整回测，集合才能继续流转。一个只完成部分的结果不能借道这个没有实际写入的阶段进入选择环节。
 
 # %%
 if EXECUTION_TIER != "canonical":
@@ -108,13 +90,11 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## The configured risk requests
+# <a id="the-configured-risk-requests"></a>
 #
-# Position-scope controls act on one holding, portfolio-scope controls act on the book. Both lists
-# come from `config/setup.yaml`, and both are empty for this case study. Reading them rather than
-# writing the emptiness into the notebook is what makes this a check: adding a control to the
-# configuration makes the cell below raise instead of quietly running an overlay the option path
-# cannot represent.
+# ## 配置中的风险请求
+#
+# 仓位级控制作用于单个持仓，组合级控制作用于整个账簿。两份清单都来自 `config/setup.yaml`，在本案例中都为空。这里从配置中读取而不预先写死为空，所以确实是一项检查：一旦有人在配置加入控制项，下方单元会抛错，而不会悄悄运行期权路径无法表达的风险叠加。
 
 # %%
 risk_rows = [
@@ -130,15 +110,13 @@ if not risk_requests.is_empty():
 risk_requests
 
 # %% [markdown]
-# ## What happens to a risk request that is submitted anyway
+# <a id="what-happens-to-a-risk-request-that-is-submitted-anyway"></a>
 #
-# The refusal lives in the execution path, not in this notebook, so it holds for a reader who
-# writes their own request as well. The cell below builds one against the highest-Sharpe candidate
-# and confirms it is rejected before anything is fitted or written.
+# ## 如果仍然提交风险请求会怎样
 #
-# The probe opens that candidate and copies its strategy verbatim, so the risk block is the only
-# thing about the request that is new. Substituting a signal of the notebook's own would make the
-# refusal a statement about that substitute rather than about a candidate the pipeline produced.
+# 拒绝逻辑位于执行路径中，因此也适用于读者自行构造的请求。下方单元针对夏普比率最高的候选创建一项请求，确认在拟合或写入任何东西以前它就已被拒绝。
+#
+# 探测代码打开该候选并逐字复制其策略，因此请求中仅风险区块是新增的。若改用本笔记本另造的信号，拒绝结果说明的将是替代信号的问题，无法说明流水线产生的候选本身存在这条适用边界。
 
 # %%
 probe_member = members.sort("sharpe", "backtest_hash", descending=[True, False]).row(0, named=True)
@@ -160,23 +138,22 @@ probe = strategy_request_frame(
 try:
     run_official_backtest_requests(study, probe, population_name=None)
 except ValueError as refusal:
-    # The refusal has to name the risk overlay. The request also carries the candidate's costs
-    # block, which this path refuses separately, so accepting any ValueError would let a refusal
-    # about costs be reported as the risk boundary holding.
+    # 拒绝原因必须明确指出风险叠加。请求同时带有候选的成本区块，执行路径也可能因成本区块单独拒绝；如果接受任意 ValueError，就可能把成本方面的拒绝误报为风险边界验证成功。
     if "risk overlay" not in str(refusal):
         raise RuntimeError(
             f"the request was refused for something other than risk: {refusal}"
         ) from refusal
+    # 显示文字：风险请求已被拒绝：`{refusal}`
     print(f"risk request refused: {refusal}")
 else:
     raise RuntimeError("the option execution path accepted a risk overlay it cannot represent")
 
 # %% [markdown]
-# ## Nothing was written
+# <a id="nothing-was-written"></a>
 #
-# The registry is read back and compared against the snapshot taken before the probe. This is the
-# claim the stage makes, so it is checked against the store rather than against a counter this
-# notebook keeps.
+# ## 未写入任何结果
+#
+# 重新读取登记库，与探测之前的快照比较。既然这是本阶段作出的声明，就应检查持久化存储中的实际内容，不能只看笔记本自己维护的计数器。
 
 # %% tags=["results"]
 backtests_after = study.backtests.table()
@@ -198,17 +175,12 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# - A portfolio control is defined against a representation of a position. When the engine holds a
-#   fully invested book of normalized cohort weights, there is no quantity for a target-weight
-#   overlay to act on, whatever the instrument.
-# - A stage that produces nothing still has to prove it, and the proof is the store's contents
-#   before and after, not a statement in the notebook.
-# - Refusing an unsupported request in the shared execution path, rather than in the notebook, is
-#   what makes the boundary hold for a reader's own requests too.
+# ## 要点回顾
 #
-# **Known limitations**: this says nothing about whether risk controls on a short-volatility book
-# are a good idea, only that the generic target-weight form cannot express them here. Implementing
-# them would mean an option-aware overlay acting on cohort membership, contract selection or the
-# hedge rule, and that is a change to the strategy specification rather than a stage on top of it.
+# - 组合控制依赖特定的仓位表示。如果引擎持有满仓组合，且批次权重会被归一化，那么无论交易哪类工具，目标权重叠加都没有可直接调节的实际数量。
+# - 即使阶段不产生任何东西，也须举证；证据是操作前后存储的内容。
+# - 把不受支持的请求挡在共享执行路径上，读者自己提交请求时也会受相同边界约束。
+#
+# **已知局限**：这里回答不了卖出波动率组合是否应该控制风险，只说明通用目标权重形式在此无法表达所需控制。若要实现，必须针对期权设计控制规则，改变批次成员、合约选择或对冲规则；这些改动属于策略规范自身。

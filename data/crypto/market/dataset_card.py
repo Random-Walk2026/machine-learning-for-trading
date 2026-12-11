@@ -508,6 +508,14 @@ print(f"3 symbols, 2023: {filtered.shape}")
 # download_crypto_premium(force=True)
 # ```
 #
+# <!-- ml4t-zh-fence:cce4e40acbd835be -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：更新 OHLCV 数据。
+# - 第 4 行：更新溢价指数。
+# - 第 7 行：强制重新下载完整数据。
+# <!-- /ml4t-zh-fence -->
+#
 # **提示**：重新下载之前，先更新`config.yaml`中的`end`日期。
 
 # %% [markdown]

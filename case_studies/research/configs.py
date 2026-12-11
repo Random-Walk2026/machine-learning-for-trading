@@ -1,3 +1,9 @@
+# 中文说明
+# 以可供读者查看的目录呈现已声明的模型候选集合。
+#
+# 案例研究在训练菜单 ``config/training/<label>.yaml`` 中声明要拟合的模型。本模块将菜单转换为 Polars 数据框。笔记本因此能直接*展示*将要拟合的候选集合，并依据读者刚看到的同一张表构造训练请求。
+#
+# 在提供这个共享模块以前，三个案例各写过一份私有实现，它们的行为已出现差异。其中两个在配置名拼错时会悄悄缩小候选集合。因此这里会严格核对选择结果。
 """The declared model population, as a visible catalog.
 
 A case study declares which models it fits in its training menus,
@@ -42,6 +48,10 @@ def _setup_labels(study: Study) -> dict:
 
 
 def primary_label(study: Study) -> str:
+    # 中文说明
+    # 案例交易所依据的标签，按 ``config/setup.yaml`` 中的声明确定。
+    #
+    # 拟合全部已声明标签的笔记本需要选定一个标签作为比较排序的依据。主标签对应策略章节实际用于交易的预测期限。统一从这里读取，避免各份笔记本自行解析 ``setup.yaml`` 而得到不一致的结果。
     """The label the case study trades, as ``config/setup.yaml`` declares it.
 
     Notebooks that fit every declared label need one of them to order a comparison by, and the
@@ -55,6 +65,8 @@ def primary_label(study: Study) -> str:
 
 
 def sweep_labels(study: Study) -> tuple[str, ...]:
+    # 中文说明
+    # 参数扫描拟合的标签，依次是 ``labels.primary`` 和 ``labels.variants``。
     """The labels the sweep fits: ``labels.primary`` then ``labels.variants``, in that order."""
     labels = _setup_labels(study)
     primary = labels.get("primary")
@@ -66,6 +78,12 @@ def sweep_labels(study: Study) -> tuple[str, ...]:
 
 
 def declared_labels(study: Study, family: str) -> tuple[str, ...]:
+    # 中文说明
+    # 返回既属于参数扫描、又在其训练菜单中声明了 ``family`` 的标签，按菜单文件的顺序排列。
+    #
+    # 两处配置各有作用。``config/setup.yaml`` 指定参数扫描拟合哪些标签；训练菜单指定对于*某个标签*需要拟合什么。只遍历菜单目录会将两件事混为一谈。以 ``sp500_options`` 为例，``02_labels`` 会写出四个固定期限标签，供 ``03_financial_features``、``05_evaluation`` 和 ``90_ic_diagnostic`` 读取，所以这四个标签仍保留完整的菜单。但 ``setup.yaml`` 已于 2026-05-17 将它们从参数扫描中移除。若误将有菜单的标签都视为已声明的扫描对象，笔记本拟合的线性配置会由 28 组变成 140 组，还会把这四个扫描范围外的标签预测发布进 ``12_backtest`` 筛选的候选集合。
+    #
+    # 其余八个案例的扫描标签与菜单标签完全一致，因此其成员不受影响。顺序仍按菜单文件排列，不改用 ``setup.yaml`` 的顺序。因为候选集合的哈希依据有序成员列表计算，重排会改变所有已发布集合的标识，使下一次运行不得不提供 ``supersedes`` 替代声明。如果扫描标签的菜单未声明 ``family``，则跳过它；各标签可以声明不同的模型族。
     """The sweep labels whose training menu declares ``family``, in menu-file order.
 
     Two files have a say and they mean different things. ``config/setup.yaml`` says which labels
@@ -100,6 +118,10 @@ def declared_labels(study: Study, family: str) -> tuple[str, ...]:
 
 
 def narrows_declared_catalog(study: Study, family: str, configs: pl.DataFrame) -> bool:
+    # 中文说明
+    # 判断 ``configs`` 是否将成员范围缩小到完整已声明 ``family`` 目录的一部分。
+    #
+    # 若本次运行缩小了成员范围，声明的便是不同于正式集合的新集合，必须用自己的名称发布。只比较行数远远不够：``sp500_options`` 保留了四份扫描范围之外的菜单，它们与正式菜单一样，都含 28 组线性配置和 15 组 GBM 配置。因此 ``LABELS=["fwd_ret_5d"]`` 的行数可能相同，声明的却是另一群成员。这里实际比较的是 ``(label, config_name)`` 配对。
     """Whether ``configs`` is less than the complete declared ``family`` catalog.
 
     A run that narrows the member set declares a different population from the canonical one and
@@ -121,6 +143,12 @@ def load_model_configs(
     labels: Iterable[str] | None = None,
     config_names: Iterable[str] | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 以可查看的 Polars 数据行返回 ``study`` 已声明的 ``family`` 候选集合。
+    #
+    # ``labels`` 默认包括所有在训练菜单中声明了该模型族的标签。因此成员会随菜单变化而更新，无须另存一份常量并与菜单同步。
+    #
+    # ``config_names`` 用于选择子集。若所请求的标签没有声明指定名称，就抛出异常。配置名拼错必须能被发现，否则流程会悄悄拟合一个缩小的集合。
     """Return the declared ``family`` population for ``study`` as visible Polars rows.
 
     ``labels`` defaults to every label whose training menu declares the family, so the population
@@ -170,6 +198,14 @@ def model_requests(
     preview_reductions: dict | None = None,
     notebook: str | None = None,
 ) -> tuple[ModelRequest, ...]:
+    # 中文说明
+    # 为目录中的每一行生成一个尚未解析的请求。
+    #
+    # 只有标识列会传入请求，展示列专供读者查阅。
+    #
+    # ``notebook`` 是提交这些请求的笔记本名称（不含扩展名），记录在 ``runtime_provenance["notebook_path"]`` 中，以便追溯登记行由哪份笔记本产生。这是来源信息，传入它不会改变任何哈希。
+    #
+    # :meth:`ModelRequest.from_request` 默认从 ``study.entry_point`` 取值，两者回答的是同一问题。前者用此处的字段填充 ``notebook_path``，而 ``study.entry_point`` 会填入 ``training_runs.entry_point``；此前两处都传值的笔记本其实重复传了同一个字符串。若显式传入 ``notebook=``，仍以显式值为准。研究项目未指定入口时，仍然留空，以免登记一个错误的笔记本名称。
     """Build one unresolved request per catalog row.
 
     Only the identity columns reach the request; the display columns exist for the reader.
@@ -201,6 +237,12 @@ def model_requests(
 
 
 def planned_model_plan(plan: ModelPlan) -> pl.DataFrame:
+    # 中文说明
+    # 展示每个计划请求将计算什么，同时避免把所需的底层数据全部保存在内存中。
+    #
+    # 它相当于供“先做计划、尚未解析请求”的笔记本使用的 :func:`resolved_model_plan`。大型面板必须走这条路：如果只是为了构造展示表，就把每个请求全部解析，所有配置已准备好的各折数据便会同时驻留内存。这里的所有信息直接从计划规格中读取，因此每组配置只需解析一次 JSON。
+    #
+    # 表中唯一少的是 `eligible_entities` 列。统计实体数量需要持有符合条件的各行键值，这正是计划流程要节省的内存。原来用这一列检查的，是请求是否悄悄缩小了资产范围。如今 `eligible_rows` 和符合条件样本的摘要一起承担这项检查；资产范围一变，这两项也会变化。
     """Show what each planned request will compute, without holding what it will compute it from.
 
     This is :func:`resolved_model_plan` for a notebook that plans rather than resolves, which is
@@ -239,6 +281,10 @@ def planned_model_plan(plan: ModelPlan) -> pl.DataFrame:
 
 
 def resolved_model_plan(resolved_requests: Iterable[ResolvedModelRequest]) -> pl.DataFrame:
+    # 中文说明
+    # 在实际计算之前，展示每个已解析的请求究竟将计算什么。
+    #
+    # 已声明的目录列出请求了哪些模型，而这里列出各请求最终解析出的数据、分折、检查点和验证窗口。如果某个请求悄悄缩小了资产范围或分折范围，只有在这里才看得出来。
     """Show what each resolved request will actually compute, before it computes it.
 
     The declared catalog says which models were asked for; this says which data, folds,

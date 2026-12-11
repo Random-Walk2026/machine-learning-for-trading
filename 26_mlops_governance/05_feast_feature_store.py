@@ -14,64 +14,46 @@
 # ---
 
 # %% [markdown]
-# # Feature Store Patterns on Real Case-Study Artifacts
+# <a id="feature-store-patterns-on-real-case-study-artifacts"></a>
 #
-# **Chapter 26: MLOps and Governance**
-# **Docker image**: `ml4t`
-# **Book Reference**: Chapter 26, Section 26.6
-# **Prerequisites**: Familiarity with feature engineering and Chapter 25 deployment verification.
+# # 用真实案例文件演示特征存储的工作方式
 #
-# **Learning Objectives**:
-# - Describe a table of features the way a feature store does: which column identifies the
-#   thing being described, which column says when the value was true, and how long a value
-#   stays usable.
-# - Assemble a training set by joining each feature to the moment it was known, and add a
-#   check that refuses to build one that reaches past the date the model may not see.
-# - Assemble the same feature vector the way a live system would, from the latest value known
-#   at the moment of the decision.
-# - Measure what changes when the timestamp rule is wrong by one session.
+# **第 26 章：MLOps 与治理**
+# **Docker 镜像**：`ml4t`
+# **对应书中内容**：第 26 章第 26.6 节。
+# **预备知识**：熟悉特征工程和第 25 章的部署验证。
 #
-# A **feature store** is the component that answers one question in two places: what were this
-# thing's features at this moment. Training asks it for millions of past moments at once;
-# a live system asks it for one moment, now. When the two answers are produced by different
-# code, they drift apart, and a model trained on one is served the other. The drift is called
-# **training-serving skew**, and it is the failure this whole component exists to prevent.
+# **学习目标**：
+# - 像特征存储系统一样描述特征表：哪一列标识被描述的实体，哪一列记录特征值对应的时点，以及该值在多长时间内仍可用。
+# - 以各特征当时已知的值连接生成训练集，并加入检查，一旦窗口越过不允许模型看到的日期就拒绝构建。
+# - 模仿实际在线系统，使用决策时刻所知的最新值，组装相同的特征向量。
+# - 度量时间戳规则错位一个交易日时，特征会怎样变化。
 #
-# Nothing below imports a feature store. The tasks are done directly against the case study's
-# own Parquet files, so what a store automates stays visible. `05b_feast_live` runs the same
-# workflow through Feast.
+# **特征存储**是在训练与上线服务两个环节回答同一个问题的组件：这个实体在这一时刻有哪些特征值？训练一次询问数百万个历史时点，实盘系统则只问一个时点，即现在。如果两个答案来自不同代码，计算口径可能逐渐偏离，导致模型训练时看到一组数据，上线后却收到另一组。这叫作**训练与服务偏差（training-serving skew）**，是整个特征存储组件要防范的故障。
+#
+# 下面不会导入任何特征存储软件。我们直接读取案例研究的 Parquet 文件完成这些任务，从而看清特征存储系统究竟自动化了什么。`05b_feast_live` 通过 Feast 实现同一套流程。
 
 # %%
+# 中文说明
+# 用真实案例文件演示特征存储：按时点连接、截至指定时刻的特征服务，以及二者之间的偏差。
 """Feature Store Patterns on Real Case-Study Artifacts: point-in-time joins, as-of serving, and the skew between them."""
 
 # %% [markdown]
-# ## Settings
+# <a id="settings"></a>
 #
-# `TRAINING_START`, `TRAINING_END` and `AS_OF_DATE` bound the two retrievals: the offline
-# training window, and the single moment the live system is asked about. Left unset they are
-# derived from the case study's own fold geometry - the training window is the tail of the
-# last validation window, and the serving date is the first session inside the holdout, so the
-# arrangement is "the model was fitted up to here, and today is after that". They are derived
-# rather than typed because a date typed here is a claim about where a fold boundary falls,
-# and rebuilding the case study with a different number of folds moves every boundary while
-# the literal does not. Set any of them to a date string to pin it by hand.
+# ## 设置
 #
-# `TRAINING_LOOKBACK_DAYS` is how far back from `TRAINING_END` the offline join reaches, when
-# derived. A quarter is enough rows to make the join's behaviour visible and small enough to
-# read.
+# `TRAINING_START`、`TRAINING_END` 和 `AS_OF_DATE` 为两次检索设定边界，分别对应离线训练窗口与实盘系统询问的单个时点。未设置时，根据案例自身的时间折划分推导：训练窗口取最后一个验证窗口的尾段，服务日期取留出集内的首个交易日，模拟“模型已拟合到这里，今天在它之后”。采用推导而不是直接写死日期，是因为如果用不同的折数重建案例，每个折边界都会改变，手写日期却不会。也可以给任一参数赋日期字符串来手动锁定。
 #
-# `N_SAMPLE_ASSETS` is how many names the online retrieval asks about. A live system asks
-# about the book it holds; eight is enough to show the shape of the answer.
+# `TRAINING_LOOKBACK_DAYS` 指定自动推导离线连接时间范围时，从 `TRAINING_END` 往回看多远。一个季度既有足够的行数展示连接行为，也不会多到难以阅读。
 #
-# `FEATURE_TTL_DAYS` is how long a feature value stays servable after its timestamp. One
-# session, because these are daily features: a value from two sessions ago is stale, and a
-# store that served it would be answering a question about today with yesterday's data.
+# `N_SAMPLE_ASSETS` 指定在线检索查询多少个品种。实盘系统会查询实际持仓的品种；这里用八只股票即可展示回答结构。
 #
-# `LIQUIDITY_WINDOW_DAYS` and `LIQUIDITY_RANK_DAYS` govern which names the sample picks, by
-# average dollar volume over the tail of the training window.
+# `FEATURE_TTL_DAYS` 指定特征值在其时间戳之后还能用于服务多久。由于这里是日频特征，设为一个交易日：两个交易日前的值已过期，若仍拿它回答，就会用过去的数据冒充当前数据。
 #
-# `SKEW_SEARCH_DAYS` is how far forward the deliberately wrong retrieval in section 4 is
-# allowed to look for the next snapshot.
+# `LIQUIDITY_WINDOW_DAYS` 与 `LIQUIDITY_RANK_DAYS` 根据训练窗口末段的平均成交金额决定抽选哪些股票。
+#
+# `SKEW_SEARCH_DAYS` 规定第 4 节刻意采用错误检索方式时，可以向未来查找下一个快照多远。
 
 # %% tags=["parameters"]
 CASE_STUDY_ID = "us_equities_panel"
@@ -102,37 +84,29 @@ from utils.cv_splits import generate_cv_splits
 from utils.paths import get_case_study_dir
 from utils.style import COLORS, FIGSIZE, add_message_title, show_with_alt
 
-# Named, not blanket: a bare ignore would also hide the convergence and numerical
-# warnings a reader needs to see.
+# 只按名称过滤指定警告。若笼统地忽略全部警告，读者需要看到的收敛与数值问题也会被掩盖。
 warnings.filterwarnings("ignore", category=FutureWarning, module="polars")
 
 CASE_DIR = get_case_study_dir(CASE_STUDY_ID)
-CODE_ROOT = CASE_DIR.parent.parent  # repo root (case_studies lives at repo root)
+CODE_ROOT = CASE_DIR.parent.parent  # 仓库根目录（case_studies 位于仓库根目录）
 SETUP_PATH = CASE_DIR / "config" / "setup.yaml"
 
+# 显示文字：用真实案例文件演示特征存储模式
 print("Feature Store Patterns on Real Case-Study Artifacts")
 print("=" * 60)
 
 # %% [markdown]
-# ## 1. Describe the feature tables the way a store would
+# <a id="1-describe-the-feature-tables-the-way-a-store-would"></a>
 #
-# A **feature view** is a store's description of one table of features. Four things have to be
-# said about it, and they are the four fields below.
+# ## 1. 按特征存储的方式描述特征表
 #
-# The **entity key** is the column naming the thing each row is about, here `symbol`. The
-# **event timestamp** is the column saying when the row's values were true, here `timestamp`.
-# Those two together are what makes a point-in-time join possible: without them a store can
-# find a row but cannot say whether it was knowable yet.
+# **特征视图**是特征存储对一张特征表的描述，需要说明以下四个字段。
 #
-# The **time to live** is how long a value stays usable after its timestamp. It is what turns
-# a missing row into an error rather than a silently stale answer: ask for a name whose last
-# feature row is a week old and a store with a one-session TTL says it has nothing, while a
-# store without one hands back last week's value as if it were today's.
+# **实体键**标出每行描述哪个对象，这里是 `symbol`；**事件时间戳**说明该行数值在何时成立，这里是 `timestamp`。这两列共同支持按历史时点正确连接：没有它们，系统即使找到一行，也不能判断当时是否已经可能知道其中的值。
 #
-# The **feature columns** are what the view actually serves. Two tables here: the financial
-# features computed directly from prices, and the model-based ones, which are outputs of
-# models fitted per fold - a conditional volatility from a GARCH fit, and two fractionally
-# differenced price and volume series.
+# **有效期**规定某个值在其时间戳之后还能使用多久。它能让缺失数据显现出来，避免系统悄然返回过期答案。例如某只股票最新特征行是一周前的，若有效期（TTL）只有一个交易日，系统便会回答没有可用值；若不设有效期，就可能把上周的值当作今天的数据给出。
+#
+# **特征列**是视图实际提供的字段。这里有两张表：一张记录直接从价格计算的金融特征，另一张记录按折拟合的模型输出，包括 GARCH 拟合所得的条件波动率，以及经过分数阶差分的价格和成交量两条序列。
 
 
 # %%
@@ -188,6 +162,7 @@ feature_registry
 setup = yaml.safe_load(SETUP_PATH.read_text())
 holdout_start = pd.Timestamp(setup["evaluation"]["holdout_start"])
 holdout_end = pd.Timestamp(setup["evaluation"]["holdout_end"])
+# 显示文字：留出期自 `{holdout_start.date()}` 开始
 print(f"Holdout starts on {holdout_start.date()}")
 
 # %%
@@ -196,19 +171,21 @@ cv_splits = generate_cv_splits(timeline, case_study_id=CASE_STUDY_ID, label_buff
 
 
 # %% [markdown]
-# ### Which sessions a feature value may be served for
+# <a id="which-sessions-a-feature-value-may-be-served-for"></a>
 #
-# A feature value is servable for a session the model was actually evaluated on, so the store's
-# date range is the union of the walk-forward validation windows and the holdout.
+# ### 一个特征值可以对应哪些交易日提供服务？
 #
-# Where the model-based table carries a `fold` column, each stock-date appears once per fold
-# with the value that fold's own fit produced, and the window and the fold have to be applied
-# together. Where it does not, one stock-date is one row and the date range alone selects it.
-# Both shapes are handled below because both exist on disk.
+# 特征值可以用于模型实际接受评估的交易日，因此特征存储的日期范围取滚动前推验证窗口与留出期的并集。
+#
+# 如果模型特征表中带有 `fold` 列，同一只股票在同一日期对于每个折各有一行，值来自该折自己的拟合结果，所以必须同时按时间窗口与折进行筛选。如果没有该列，一个股票日期只对应一行，单用日期区间就能选中。下方同时处理这两种结构，因为磁盘上两者都存在。
 
 
 # %%
 def folds_by_coverage(path, windows: list[tuple]) -> list[object]:
+    # 中文说明
+    # 按日期将每个评估窗口与数据文件中覆盖该窗口的折配对。
+    #
+    # 折 ID 是写入程序自行选择的标签，不是数据的固有属性。两种工具可能对完全相同的折采用相反的编号顺序。若直接用存储的 ID 与新生成的 ID 匹配，每个日期都可能连接到错误的拟合状态；由于两个 ID 都存在，连接甚至不会报错。应按两侧实际覆盖的日期排序配对，这种做法不依赖文件采用何种编号约定。
     """Pair each evaluation window with the artifact fold that covers it, by date.
 
     A fold id is a label the writer chose, not a property of the data, and two tools can
@@ -252,8 +229,7 @@ model_folds = (
     if FOLD_KEYED_ARTIFACT
     else [None] * len(model_windows)
 )
-# By date rather than by list position: which end of the list holds the latest window
-# depends on the numbering convention, and the dates do not.
+# 按日期匹配，而非按列表位置：列表哪一端是最新窗口取决于编号惯例，日期本身则不会改变。
 last_validation_span = max(validation_spans)
 
 training_end = TRAINING_END or str(last_validation_span[1])
@@ -278,20 +254,23 @@ assert pd.Timestamp(training_end) < holdout_start, (
 assert pd.Timestamp(training_start) <= pd.Timestamp(training_end), (
     f"training window runs {training_start} to {training_end}, which is backwards"
 )
+# 显示文字：离线训练窗口为 `{training_start}` 至 `{training_end}`；在线服务查询时点为 `{as_of_date}`
 print(f"Offline training window {training_start} to {training_end}; serving as of {as_of_date}")
 
 # %% [markdown]
-# ## 2. Offline training retrieval with point-in-time correctness
+# <a id="2-offline-training-retrieval-with-point-in-time-correctness"></a>
 #
-# The offline join uses feature values observed on the decision date and the
-# forward-return label generated after that date. This is the contract a feature
-# store must preserve. Here features are available after the close on session
-# $t$, the label is the next-session return, and any position acts no earlier
-# than the next tradable bar.
+# ## 2. 保证时点正确的离线训练集检索
+#
+# 离线连接将决策日期可以观察到的特征值，与该日期之后形成的前瞻收益标签配对。特征存储必须遵守这项约定。这里特征在交易日 $t$ 收盘后可用，标签是下一交易日的收益，最早也要到下一根可以交易的 K 线才允许头寸发生变化。
 
 
 # %%
 def window_terms(clipped: list[tuple]) -> list[pl.Expr]:
+    # 中文说明
+    # 每个评估窗口生成一个谓词，最后通过 OR 合并成单一筛选条件。
+    #
+    # 若文件没有折列，一个窗口仅表示一段日期范围。若有折列，窗口还指定用哪一折拟合的状态评估该段日期，两者必须一起筛选：同一股票日期在不同折中各有一个值，若只按日期范围筛选，每折都会返回一行，却没有标准决定采用哪一行。
     """One predicate per evaluation window, to be OR-ed into a single filter.
 
     Where the artifact carries no fold column a window is a date range and nothing else.
@@ -333,6 +312,10 @@ def load_model_vintage(
     columns: list[str],
     assets: list[str] | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 加载日期范围内每个决策日实际可供使用的模型特征。
+    #
+    # 对全部评估窗口的并集执行一次筛选，而不是对各窗口分别建表后拼接，因为拼接会悄然重复计算两个窗口共同覆盖的日期。单次筛选后，唯一可能留下的重复来自原数据文件本身；下方断言将拒绝这种情况。
     """Load the model features servable for each decision date in the range.
 
     One filter over the union of the evaluation windows rather than one frame per window
@@ -364,25 +347,20 @@ def load_model_vintage(
 
 
 # %% [markdown]
-# ### The two assertions above are the governance guard
+# <a id="the-two-assertions-above-are-the-governance-guard"></a>
 #
-# The training window must end before the holdout opens, and it must run forwards. They sit
-# after the derivation rather than before it so that they also cover a hand-pinned override,
-# which is the case they exist for: a derived window cannot reach past the holdout, and a
-# typed one can.
+# ### 上方两个断言构成治理约束
 #
-# A guard that refuses to build the training set is the right shape here. The alternative
-# failure is silent: an offline join that quietly includes post-holdout sessions produces a
-# training set that looks ordinary and a model whose evaluation means nothing.
+# 训练窗口必须按时间正向展开，且结束于留出期开始之前。断言放在推导之后，以便对手动固定日期的覆盖参数也生效；这正是它们存在的理由：自动推导的窗口不会越过留出期，手工输入的窗口却有可能。
+#
+# 这里应在有问题时拒绝建立训练集。否则故障不会显现：如果离线连接悄然纳入留出期之后的交易日，训练集看上去仍会很正常，但模型评估将失去意义。
 
 # %% [markdown]
-# ### Point-in-time join
+# <a id="point-in-time-join"></a>
 #
-# Each training event is a (symbol, date) pair with its label. The join attaches the feature
-# values carrying exactly that date - the values known after that session's close - and the
-# label is the return from that session to the next. Rows missing any feature are dropped
-# rather than filled, and the count of what was dropped is printed, because a feature store
-# that silently imputes is a feature store that hides its own gaps.
+# ### 按当时可得信息连接
+#
+# 每个训练事件是一个 (symbol, date) 组合和相应的标签。连接时使用恰好标有该日期的特征值，即该交易日收盘后已知的值；标签则是本次收盘到下次收盘的收益。任何特征缺失的行都被删除，不予填补，并打印剔除数，以免特征存储通过静默插补掩盖自身的覆盖缺口。
 
 
 # %%
@@ -414,23 +392,22 @@ def offline_join(events: pl.DataFrame) -> pl.DataFrame:
 training_events = load_training_events(training_start, training_end)
 offline_training_set = offline_join(training_events)
 
+# 显示文字：训练事件数：`{training_events.height:,}`
 print(f"Training events:      {training_events.height:,}")
+# 显示文字：离线连接后的行数：`{offline_training_set.height:,}`
 print(f"Offline joined rows:  {offline_training_set.height:,}")
+# 显示文字：因不完整而排除的行数：`{training_events.height - offline_training_set.height:,}`
 print(f"Excluded incomplete:  {training_events.height - offline_training_set.height:,}")
 offline_training_set.head(5)
 
 # %% [markdown]
-# ## 3. Retrieve the same features the way a live system would
+# <a id="3-retrieve-the-same-features-the-way-a-live-system-would"></a>
 #
-# The offline join above asked for exact dates, because it knew which sessions it wanted. A
-# live system does not: it has a moment, and it needs each name's most recent value at or
-# before it. That is the **as-of** retrieval, and it is a different query against the same
-# tables.
+# ## 3. 像实盘系统一样检索同一组特征
 #
-# It has to be a different query and it has to give the same answer. Ask for a date the
-# offline join covered and the as-of retrieval must return exactly what the join attached; if
-# it does not, the model is being served something it was never trained on. Section 4 measures
-# what that costs when the rule is wrong by one session.
+# 上方离线连接已知需要哪些交易日，因此要求日期精确匹配。实盘系统手中只有一个时刻，需要找出各品种在该时刻或之前最新的可用值。这就是**截至指定时点（as-of）的检索**，在同一批表上执行的查询方式不同。
+#
+# 查询方式应该不同，但对于同一时点必须得到同一答案。如果在离线连接覆盖的日期进行截至该时点的检索，应恰好返回离线连接使用的值；否则模型上线时收到的输入就偏离训练时的数据。第 4 节实际度量规则错开一个交易日会造成什么差异。
 
 
 # %%
@@ -463,10 +440,11 @@ def sample_assets(n_assets: int) -> list[str]:
 
 
 # %% [markdown]
-# ### Latest-known snapshot
+# <a id="latest-known-snapshot"></a>
 #
-# Everything at or before the cut-off, sorted, last row per name. The `<=` is the whole
-# control: a `<` would drop the current session's own values, and a `>` is section 4.
+# ### 最后已知的快照
+#
+# 先选截止时刻或更早的记录，排序后每个品种取最后一行。关键就是 `<=`：若用 `<`，会漏掉当日自身的值；而用 `>` 的情形就是第 4 节的反例。
 
 
 # %%
@@ -502,22 +480,21 @@ online_snapshot = online_financial.join(online_model, on=["symbol", "timestamp"]
 )
 
 # %% [markdown]
-# ### Online snapshot
+# <a id="online-snapshot"></a>
+#
+# ### 在线快照
 
 # %%
 online_snapshot
 
 # %% [markdown]
-# ## 4. Measure what one session of look-ahead costs
+# <a id="4-measure-what-one-session-of-look-ahead-costs"></a>
 #
-# The failure being measured is one comparison operator. `latest_snapshot` above takes the
-# last row at or before the cut-off; `leaked_snapshot` below takes the first row after it. In
-# code that is `<=` against `>`, and in production it is a serving path that reads the newest
-# row in the table without checking whether it was knowable yet - which is what happens when
-# a batch job writes tomorrow's features tonight and the serving query does not filter.
+# ## 4. 度量偷看未来一个交易日的代价
 #
-# One session is the smallest version of this mistake. The comparison below is what it does to
-# the feature vector.
+# 要测量的故障只差一个比较运算符。上面的 `latest_snapshot` 取截止时点或之前的最后一行；下方的 `leaked_snapshot` 则取截止时点之后的第一行。在代码中只是 `<=` 与 `>` 的差别。对应到生产环境，就是服务路径读取表中最新的一行，却不验证决策时是否已能知道它；例如批处理今晚提前写入明日特征，而服务查询没有筛选日期。
+#
+# 提前读取一个交易日是这种错误最小的形式。下方将比较它对整个特征向量的影响。
 
 
 # %%
@@ -581,6 +558,7 @@ skew_table
 
 # %%
 largest_skew = skew_table.iloc[0]
+# 显示文字：读取晚一个交易日的数据会使所有特征发生变化。变动最大的是 ``{largest_skew['feature']}``，变化幅度为 `{largest_skew['mean_abs_delta']:.4g}`（样本股票平均值）。具体影响取决于模型；关键是所有值都受到影响，因为模型用第一组向量训练，却接收了第二组向量。
 display(
     Markdown(
         f"Serving one session late moves every feature. `{largest_skew['feature']}` moves "
@@ -591,13 +569,11 @@ display(
 )
 
 # %% [markdown]
-# ## 5. Record where each view came from
+# <a id="5-record-where-each-view-came-from"></a>
 #
-# A registry that lists feature names says what exists. What an operator needs when a served
-# value looks wrong is where it came from: which file, how many rows, over what dates, and how
-# many distinct entity-timestamp keys - the last of these because a count of rows above the
-# count of keys means the table holds more than one value per key, and the store's answer then
-# depends on which one it picked.
+# ## 5. 记录每个视图从哪里来
+#
+# 只列出特征名称的登记表能告诉你有哪些特征。操作人员发现某个输出值有问题时，更需要知道它来自哪个文件、包含多少行、覆盖哪些日期，以及有多少个不同的“实体—时间戳”键。如果行数大于键数，表明同一个键对应多个值，系统的答案就取决于它恰好选中了哪一行。
 
 # %%
 lineage_rows = []
@@ -630,12 +606,16 @@ lineage_table
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
 ordered = skew_table.iloc[::-1]
 ax.barh(ordered["feature"], ordered["mean_abs_delta"], color=COLORS["negative"])
+# 显示文字：特征读取错位一个交易日后的变化
+# 显示文字：截至 `{as_of_date}`，`{N_SAMPLE_ASSETS}` 只样本股票的平均绝对差值
 add_message_title(
     ax,
     "Feature change under a one-session serving error",
     subtitle=f"Mean absolute difference across {N_SAMPLE_ASSETS} names, as of {as_of_date}",
 )
+# 显示文字：特征值的绝对差值
 ax.set_xlabel("Absolute difference in feature value")
+# 显示文字：水平条形图中每项特征对应一根条形，差异最大的排在首位。条长表示：用正确的截至指定时点检索返回的特征值，与误读下一交易日所得值之间的平均绝对差。
 show_with_alt(
     fig,
     "Horizontal bar chart, one bar per feature, sorted with the largest at the top. Each "
@@ -644,49 +624,27 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The bars are on different scales because the features are: a relative strength index runs
-# from 0 to 100 while an annualized volatility is a small decimal, so the chart ranks how far
-# each moved and does not compare them with each other. The bars near the axis are not zero -
-# the table above gives their sizes - and that is the point worth taking: one wrong comparison
-# operator moves the whole vector, not one feature of it.
+# 由于各项特征量纲不同，条形的尺度也不同。例如相对强弱指标的范围是 0 至 100，而年化波动率通常是一个较小的小数。因此图中按变化的原始数值幅度排序，不表示各特征影响可以直接比较。贴近轴线的条形也并非零，上方表中给出了实际大小。一个比较运算符写错，就会改变整个向量，不只影响其中一个特征。
 
 # %% [markdown]
-# The contract a store enforces is three sentences. The offline join takes the feature values
-# known at each decision timestamp. The online retrieval takes the last values known at the
-# moment of the decision, by the same rule. The registry says where both came from. Feast
-# automates all three, which is what `05b_feast_live` shows, and the reason to know what they
-# are is that a store configured with the wrong timestamp column automates the wrong one.
+# 特征存储的约定可以归纳为三句话：离线连接取各决策时点已知的特征值；在线检索按同一时点规则，取决策时刻已知的最后一个值；登记表说明两者来自哪里。Feast 能自动完成这三项工作，`05b_feast_live` 会展示具体方法。了解这些规则很重要，因为若时间戳列配错，系统就会把错误的规则也自动化。
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. A feature table needs an entity key, an event timestamp and a time to live before it can
-#    be served correctly. The first two make a point-in-time join possible; the third is what
-#    turns a missing row into an error instead of a stale answer.
-# 2. Training and serving ask different queries of the same data - a join on exact dates, and
-#    a latest-at-or-before lookup - and the whole discipline is making them agree. Skew is what
-#    it is called when they do not.
-# 3. Measure the skew rather than reasoning about it. One session of look-ahead is the smallest
-#    version of the mistake and it still moves every feature; a larger one is not visibly
-#    different in the code.
-# 4. Guard the holdout boundary where the training set is built, and make the guard refuse. A
-#    join that quietly includes sessions the model may not see produces a training set that
-#    looks ordinary and an evaluation that means nothing.
-# 5. Record lineage per view, including the count of distinct entity-timestamp keys. Rows above
-#    keys means the table holds more than one value per key, and the store's answer then
-#    depends on which one it happened to pick.
+# ## 要点回顾
 #
-# **Known limitations**
+# 1. 一张特征表需要实体键、事件时间戳和有效期，才能正确提供特征服务。前两项支持时点连接，第三项则让缺失行报告为无可用数据，避免以过期值替代。
+# 2. 训练与在线服务向同一份数据提出不同查询：前者精确匹配日期，后者查找该时点或更早的最新值。两种方式在共同覆盖的时点应一致，不一致就会出现训练与服务偏差。
+# 3. 对偏差应实际测量。提前读取一个交易日只是最小的错误，就已经改变所有特征；如果提前得更多，代码表面上也不会出现明显不同。
+# 4. 在构建训练集的地方检查留出边界，越界时拒绝构建。若连接悄悄纳入模型不应看到的交易日，将得到一份看起来正常的训练集和一个没有意义的评估。
+# 5. 为各个视图记录数据来源沿革，包括不同“实体—时间戳”键的数量。如果行数多于键数，每键便有多个值，系统返回的结果就取决于碰巧选了哪个。
 #
-# - The skew here is measured on the feature vectors, not on what a model does with them. A
-#   large move in a feature the model barely uses matters less than a small move in one it
-#   leans on, and nothing here weights them.
-# - Eight names on one date is enough to show that the error reaches every feature. It is not
-#   an estimate of the size of the error on any other date.
-# - The time to live is declared and not enforced: these retrievals filter on dates rather
-#   than checking staleness against the TTL. A real store rejects the stale read.
-# - The offline store here is two Parquet files read directly. A production store adds an
-#   online key-value tier for serving, and the consistency between the two tiers is its own
-#   problem, not covered here.
+# **已知局限**
 #
-# **Next**: See `05b_feast_live` for the same workflow automated with Feast, or `06_mlflow_experiments` for experiment tracking.
+# - 本例度量的是特征向量上的偏差，没有测量模型使用这些向量后产生的影响。某个几乎不用的特征即使变化很大，也可能不如模型高度依赖的某个特征略微变化重要，这里没有按模型依赖程度加权。
+# - 在某天检验八只股票足以说明错误影响了每项特征，却不能估计其他日期的误差幅度。
+# - 本例声明了有效期，但没有执行 TTL 检查：检索只按日期筛选，没有按 TTL 判断是否过期。真实的特征存储应拒绝过期读取。
+# - 这里的离线存储是直接读取的两份 Parquet 文件。生产特征存储还会有用于在线服务的键值层，两层一致性本身是另一个问题，本例没有讨论。
+#
+# **下一步**：参阅 `05b_feast_live` 了解如何用 Feast 自动化相同流程，或参阅 `06_mlflow_experiments` 了解实验跟踪。

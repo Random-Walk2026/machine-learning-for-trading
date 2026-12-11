@@ -99,6 +99,14 @@ print("Source: https://github.com/jasonzy121/Deep_Learning_Asset_Pricing")
 # uv run python data/equities/firm_characteristics/download.py --convert # convert an existing archive
 # ```
 #
+# <!-- ml4t-zh-fence:c98fb62399f642f9 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：获取原始归档并转换格式。
+# - 第 2 行：核验本地已有文件。
+# - 第 3 行：转换本地已有的归档文件。
+# <!-- /ml4t-zh-fence -->
+#
 # 旧版数据说明曾另附一个下载器，从`RetChar.csv`生成`firm_characteristics_{all,train,test}.parquet`，写入`academic/`目录。然而没有任何程序读取那个目录，加载器也不接受这种数据结构。因此，读者无论怎样找到这些文件，都无法通过项目的加载流程使用它们。
 
 # %%

@@ -65,6 +65,8 @@ class ModelPlan:
         name: str,
         supersedes: str | None = None,
     ) -> OfficialPopulation:
+        # 中文说明
+        # 在执行之前，将包含全部正式检查点的候选集合写入持久化存储。
         """Persist the complete canonical checkpoint population before execution."""
         from .population import OfficialPopulation
 
@@ -171,6 +173,8 @@ def _planned_members(spec: dict[str, Any]) -> tuple[PlannedModel, ...]:
 def plan_models(
     study: Study, *, requests: tuple[ModelRequest, ...] | list[ModelRequest]
 ) -> ModelPlan:
+    # 中文说明
+    # 在不拟合模型的情况下，解析全部训练标识和检查点标识。
     """Resolve every training and checkpoint identity without fitting a model."""
     submitted = tuple(requests)
     if not submitted:
@@ -239,6 +243,12 @@ def plan_models(
 
 
 def configured_model_menu(case_study: str, *, labels: Iterable[str] | None = None) -> pl.DataFrame:
+    # 中文说明
+    # 返回案例研究已发布的 YAML 训练菜单中列出的全部预测模型。
+    #
+    # 每个 ``(family, label, config_name)`` 组合占一行。如果有共享的模型适配器响应某个族名称，就将该族归入预测模型。依照这条规则，像 ``causal_dml`` 这样的声明项自然被排除；无需在新增适配器时同步维护一张容易过期的名单。
+    #
+    # 若某个标签的菜单没有声明该模型族，则跳过该标签。大多数案例在分类标签上声明线性模型和 GBM，其他模型族只在收益率标签上声明。
     """Return every predictive model a case study's published YAML menus declare.
 
     One row per ``(family, label, config_name)``. A family counts as predictive
@@ -257,10 +267,7 @@ def configured_model_menu(case_study: str, *, labels: Iterable[str] | None = Non
     declared = setup.get("labels") or {}
     primary = declared.get("primary")
     if not primary:
-        # load_setup_config returns {} for a path that does not resolve - an
-        # ML4T_OUTPUT_DIR redirect that was never seeded, most often - and
-        # str(None) would carry that on as the literal label "None", reporting an
-        # unreadable config as a case study that declares no models.
+        # 如果路径无法解析，load_setup_config会返回 {}。最常见的情况是设置了ML4T_OUTPUT_DIR重定向，却没有预先填充对应目录。如果接着调用 str(None)，会得到字面标签“None”，把配置不可读错误误报成“此案例没有声明模型”。
         raise ValueError(f"{case_study}: setup.yaml declares no primary label, or was unreadable")
     published = (str(primary), *(str(v) for v in declared.get("variants") or []))
     selected = tuple(labels) if labels is not None else published
@@ -274,8 +281,7 @@ def configured_model_menu(case_study: str, *, labels: Iterable[str] | None = Non
     for label in selected:
         menu_path = case_dir / "config" / "training" / f"{label}.yaml"
         if not menu_path.is_file():
-            # A published label with no menu file is a broken config, not a label
-            # that declares nothing; only a family the menu omits is skipped.
+            # 已发布的标签缺少菜单文件，说明配置损坏。只有菜单本身未列出某个模型族时，才能跳过该族；不能把缺文件理解为标签没有做任何声明。
             raise ValueError(f"{case_study}: {label} is published but has no {menu_path.name}")
         menu = yaml.safe_load(menu_path.read_text()) or {}
         for family in menu:
@@ -292,11 +298,7 @@ def configured_model_menu(case_study: str, *, labels: Iterable[str] | None = Non
     if not rows:
         raise ValueError(f"{case_study}: no predictive model is declared for {list(selected)}")
     menu_frame = pl.DataFrame(rows)
-    # Deduplicating here would hide a menu that lists one configuration twice, and the caller
-    # cannot see it afterwards: the frame that reaches a test has already been collapsed, so an
-    # assertion about duplicates there can never fail. A repeated entry is a config defect - it
-    # says the same model twice and means the reader is told the grid is wider than it is - so it
-    # is refused where it is readable rather than smoothed over.
+    # 在这里去重会掩盖菜单重复列出同一配置的问题。去重后的数据框到达调用方或测试时，重复行已被合并，检查重复项的断言永远不会失败。重复条目是配置缺陷：同一模型写了两次，会让读者以为搜索网格比实际更大。因此，在还能看见重复项的地方就拒绝它。
     duplicates = (
         menu_frame.group_by("family", "label", "config_name")
         .len()
@@ -318,6 +320,16 @@ def require_declared_menu_coverage(
     case_study: str,
     unfitted: dict[tuple[str, str], str] | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 只有候选集合覆盖了每个标签上声明的每个模型时才通过检查。
+    #
+    # 只比较数量，会让行数恰好相同但覆盖了错误标签的集合通过。例如，一个只含单个标签、长度却恰与整个菜单相同的计划就能蒙混过关。因此这里逐项比较 ``(family, label, config_name)``，并指出具体缺失的组合。
+    #
+    # 每份笔记本自身的完整性检查只涉及它发出请求的配置，因此无法发现一个没有任何笔记本请求的成员。这个检查能发现这种遗漏，应放在各模型族重新汇合的模型分析阶段，单独一份执行笔记本并不掌握全貌。
+    #
+    # ``unfitted`` 将案例已经声明、但没有任何笔记本拟合的 ``(family, config_name)`` 映射到相应的原因。这一说明适用于声明该模型的每个标签，因而无须逐条枚举三元组。若某个条目没有匹配任何组合，程序会抛出异常。原有空缺已经填补却不移除排除项，可能会掩盖新的遗漏。
+    #
+    # 返回值包含被排除的行及其原因，笔记本可以向读者展示哪些缺项已知、为何缺失。
     """Fail unless a population covers every declared model on every label declaring it.
 
     Comparing counts passes a population of the right height built on the wrong

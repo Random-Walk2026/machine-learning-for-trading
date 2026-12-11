@@ -1,3 +1,23 @@
+# 中文说明
+# 任何笔记本都不得屏蔽所有警告，仍在这样做的笔记本清单只许缩短。
+#
+# `rules/notebook-standards.md` 的 M2 条款曾要求在每个笔记本的开头调用 `warnings.filterwarnings("ignore")`，
+# 共有 243 个文件采用了这种做法。2026-09-08，条款缩小了屏蔽范围：
+# 按名称屏蔽干扰性消息，并按警告类别和
+# 模块过滤。凡是可能反映实际问题的警告都应保留，包括拟合未收敛、
+# 溢出和除零。
+#
+# 不能一次性从所有文件中删掉这项全局调用。删除它会改动代码单元，
+# 因此溯源检查会将笔记本标记为过期，必须重新执行后
+# 才能提交。这样做是合理的，因为改动的目的就是让渲染结果开始
+# 显示警告。因此，这项工作需要逐步重新执行各个笔记本。在此期间，
+# `.github/ci/blanket-warning-filters.txt` 用来确保清单与实际情况相符：含有
+# 该调用的文件必须列入清单，已列入的文件也必须仍然含有该调用。
+#
+# 后一项条件能让清单随修复而缩短，避免条目过时。否则，笔记本修好后，
+# 对应条目仍会留下，清单便无法反映文件集的实际情况。
+# `.github/ci/unit-test-quarantine.txt` 记录了反方向的同类问题：一些从未列入清单的文件
+# 没有在任何 CI 作业中运行。
 """No notebook may silence every warning, and the list of the ones that still do may only shrink.
 
 `rules/notebook-standards.md` clause M2 used to prescribe `warnings.filterwarnings("ignore")`
@@ -30,6 +50,15 @@ ALLOWLIST = REPO_ROOT / ".github/ci/blanket-warning-filters.txt"
 
 
 def blanket_filter_lines(source: str) -> list[int]:
+    # 中文说明
+    # 模块级 `warnings.filterwarnings("ignore")` 调用所在的行号。
+    #
+    # 只检查模块级调用，且仅检查没有额外参数的形式。指定警告类别或
+    # 模块的调用符合规范，而位于 `catch_warnings()` 或函数内部的调用，其作用域
+    # 仅限于所包裹的代码。`tests/test_max_symbols_reduces_a_vectorized_backtest.py` 正是利用
+    # 这一点，验证即使启用全局过滤，诊断消息仍能显示。如果改用源码文本匹配，
+    # 这两种情况都会被误报，`case_studies/utils/backtest_runner.py` 也会被误报，而它
+    # 只是在文档字符串里引用了该调用。
     """Line numbers of module-level `warnings.filterwarnings("ignore")` calls.
 
     Module level only, and only the argument-free form. A call that names a category or a
@@ -61,6 +90,8 @@ def blanket_filter_lines(source: str) -> list[int]:
 
 
 def tracked_python_files() -> list[pathlib.Path]:
+    # 中文说明
+    # 所有纳入版本控制的 .py 文件。使用 `git ls-files` 获取列表，不遍历目录，因此 `.venv` 不会出现在结果中。
     """Every tracked .py file. `git ls-files` rather than a walk, so `.venv` cannot appear."""
     out = subprocess.run(
         ["git", "ls-files", "*.py"], cwd=REPO_ROOT, capture_output=True, text=True, check=True

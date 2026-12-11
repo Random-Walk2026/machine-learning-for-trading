@@ -121,7 +121,7 @@
 
 # %%
 # 中文说明
-# SEC XBRL 基本面数据：基于 xbrl_download.py 的标准输出分析季度基本面。
+# SEC XBRL 基本面数据——使用 xbrl_download.py 生成的标准数据文件分析季度基本面。
 """SEC XBRL Fundamentals — analyze quarterly fundamentals from the canonical xbrl_download.py output."""
 
 import plotly.graph_objects as go

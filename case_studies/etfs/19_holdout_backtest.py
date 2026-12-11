@@ -14,32 +14,25 @@
 # ---
 
 # %% [markdown]
-# # ETFs: Holdout Backtest
+# <a id="etfs-holdout-backtest"></a>
 #
-# **Chapter 20 - Out-of-sample evaluation**
+# # ETF：留出期回测
 #
-# [`18_holdout_predictions`](18_holdout_predictions.ipynb) refitted the selected
-# configuration on the history before the holdout window and wrote its predictions over it.
-# This notebook trades them, with the concentration, the allocator, the risk overlay and the
-# cost assumption the rest of the case study used, and registers the result.
+# **第 20 章——样本外评估**
 #
-# Nothing is chosen here. The predictions, the allocator, the concentration, the rebalance
-# cadence, the overlay and the charge all arrive fixed from earlier notebooks, and the only
-# thing this notebook decides is that they are applied unchanged. That is the whole design: a
-# holdout result is worth something exactly to the extent that no decision was made after
-# seeing it, and every knob left open here would be a decision.
+# [`18_holdout_predictions`](18_holdout_predictions.ipynb) 在留出窗口开始前的历史数据上重新拟合选定配置，并写出了它在该窗口内的预测。本笔记本根据这些预测交易，沿用本案例其余部分的持仓集中度、资金分配器、风险叠加策略与成本假设，并登记结果。
 #
-# The comparison to validation is printed but not interpreted. The validation figure is the
-# maximum of a ranking over more than a thousand backtests and the holdout figure is one
-# measurement over a much shorter window; what can be said about the gap between them is
-# [`20_strategy_analysis`](20_strategy_analysis.ipynb)'s subject, with the intervals to say
-# it.
+# 这里没有待选项。预测、分配器、集中度、调仓频率、风险叠加规则和费用都已在前面的笔记本中确定，本笔记本唯一的决定就是原样应用。这是整个设计的用意：只有在看到结果后未据此作任何决定，留出期结果才有相应的价值；在此处留下任何可调参数，都意味着还要作一个决定。
 #
-# **Prerequisites:** [`18_holdout_predictions`](18_holdout_predictions.ipynb).
+# 这里打印与验证期的比较，但先不作解读。验证期的数字是从一千多次回测中排名所得的最大值，留出期的数字则来自短得多的窗口内的一次测量。[`20_strategy_analysis`](20_strategy_analysis.ipynb) 将给出区间，再讨论两者之差能够说明什么。
 #
-# **Scope:** one backtest. No selection, no comparison beyond a printed pair.
+# **准备工作：** [`18_holdout_predictions`](18_holdout_predictions.ipynb)。
+#
+# **范围：** 一次回测。没有选择过程，比较仅限于并列打印两个结果。
 
 # %%
+# 中文说明
+# ETF：留出期回测。
 """ETFs: Holdout Backtest."""
 
 import json
@@ -81,6 +74,8 @@ bt_config = get_backtest_config(CASE_STUDY_ID)
 
 
 def _registered_holdout_backtests(case_dir, prediction_hash):
+    # 中文说明
+    # 已针对某一组留出期预测登记的回测哈希值。
     """The backtest hashes already registered against one holdout prediction set."""
     with sqlite3.connect(str(case_dir / "run_log" / "registry.db")) as conn:
         rows = conn.execute(
@@ -92,17 +87,13 @@ def _registered_holdout_backtests(case_dir, prediction_hash):
 
 
 # %% [markdown]
-# ## 1. The configuration, and the predictions it produced on the holdout
+# <a id="1-the-configuration-and-the-predictions-it-produced-on-the-holdout"></a>
 #
-# The selected configuration is resolved the same way [`17_costs`](17_costs.ipynb) and
-# [`18_holdout_predictions`](18_holdout_predictions.ipynb) resolve it, so all three run the
-# same configuration by construction rather than by a hash copied between them.
+# ## 1. 选定配置及其在留出期产生的预测
 #
-# Which holdout prediction set belongs to it is derived rather than searched for. Re-deriving the
-# holdout training specification reproduces the training identity 18 registered - the derivation is
-# deterministic and the identity covers it - so the prediction set is looked up by that identity
-# and the selected configuration's checkpoint. A search over holdout prediction sets would have to
-# guess which one belonged to this configuration.
+# 此处与 [`17_costs`](17_costs.ipynb)、[`18_holdout_predictions`](18_holdout_predictions.ipynb) 使用相同的方法解析所选配置，三者因而必定运行同一配置，无需在笔记本间抄录哈希值。
+#
+# 我们通过推导确定属于该配置的留出期预测集。重新推导留出期训练规格，即可重现 18 所登记的训练标识，因为推导是确定性的，标识也涵盖推导结果。随后利用该标识及选定配置的检查点查找预测集。若在所有留出期预测集中搜索，便只能猜测哪个属于该配置。
 
 # %%
 carrier = resolve_solvent_carrier(CASE_STUDY_ID)
@@ -143,77 +134,56 @@ if match is None:
     )
 HOLDOUT_PREDICTION_HASH = match[0]
 
+# 显示文字：选定配置：`{carrier['val_backtest_hash']}`  `{carrier['config_name']}`（`{LABEL}`）
 print(f"Selected configuration: {carrier['val_backtest_hash']}  {carrier['config_name']} ({LABEL})")
+# 显示文字：留出期训练：`{holdout_training_hash}`
 print(f"Holdout training:   {holdout_training_hash}")
+# 显示文字：留出期预测：`{HOLDOUT_PREDICTION_HASH}`
 print(f"Holdout prediction: {HOLDOUT_PREDICTION_HASH}")
 
 # %% [markdown]
-# ## 2. Calibration, where the allocator needs it
+# <a id="2-calibration-where-the-allocator-needs-it"></a>
 #
-# An allocator that sizes by a conformal width is calibrated from errors the model has already
-# made, and on the holdout there are none to use: an error is usable only once the return it
-# measures has been realised, and every holdout return realises inside the window being evaluated.
-# Such a selected configuration takes its widths from the validation residuals of the validation
-# prediction set, which is what the allocator would have had standing at the start of the window.
+# ## 2. 对需要校准的分配器进行校准
 #
-# The embargo matters for this case study's label and would not for every one. A residual
-# observed at `t` measures a return realising over `(t, t+21]` sessions, so the last residuals
-# of the validation span reach into the holdout window, and calibrating on them would size
-# holdout positions with holdout price information. The step count comes from the reviewed
-# table in `conformal.py`, which records the label horizon.
+# 按保形预测区间宽度确定仓位的分配器，须用模型已经产生的误差来校准。在留出期开始时，还没有可用的留出期误差：只有对应收益已经实现，才能使用该误差，而留出期的所有收益都在待评估窗口内才实现。因此，如果选中这类配置，就用验证预测集在验证期内的残差确定区间宽度。这正是分配器在窗口开始时能获得的信息。
 #
-# The branch is here rather than assumed away because the selected configuration can change. It
-# does not fire for the one this case study currently reports, which sizes by inverse volatility
-# over a declared window and needs no calibration - so the line below prints that rather than
-# staying silent, which is what tells a reader the branch was evaluated.
+# 这里的隔离期对本案例的标签很重要，其他标签未必如此。记在 `t` 的残差衡量的是在 `(t, t+21]` 个交易日内实现的收益。因此，验证区间最后几条残差所覆盖的收益会延伸至留出窗口。用它们校准就相当于用留出期的价格信息确定留出期仓位。隔离步数取自 `conformal.py` 中经过核对的表，该表记录了标签期限。
 #
-# The widths themselves are NOT written here. Writing them replaces the artifact an already
-# registered run was sized by, and the replacement guard in section 3 can still refuse this run
-# afterwards - which would leave the registered holdout pointing at a calibration that no
-# longer existed. The write is below the guard.
+# 保留这一分支是因为选定配置可以改变。本案例目前报告的配置按指定窗口内波动率的倒数分配仓位，无需校准，因而不会进入该分支。下方明确打印原因，读者可以据此确认程序确实检查过这项条件。
+#
+# 此处暂不写入区间宽度。写入会替换已登记运行用于确定仓位的文件，而第 3 节的替换检查随后仍可能拒绝本次运行。那样一来，已登记的留出期回测就会指向已不存在的校准结果。因此写入操作放在检查之后。
 
 # %% tags=["results"]
 allocation = strategy_view(json.loads(carrier["spec_json"])).get("allocation") or {}
 NEEDS_CALIBRATION = allocation.get("method") == "conformal_weighted"
 embargo_steps = holdout_conformal_embargo_steps(CASE_STUDY_ID, LABEL) if NEEDS_CALIBRATION else 0
 if NEEDS_CALIBRATION:
+    # 显示文字：保形配置：隔离 `{embargo_steps}` 条观测；下文再写入区间宽度。
     print(f"Conformal configuration: embargo {embargo_steps} observation(s), widths written below.")
 else:
+    # 显示文字：分配器 `{allocation.get('method', 'equal_weight')!r}` 无需校准。
     print(f"Allocator {allocation.get('method', 'equal_weight')!r} needs no calibration.")
 
 # %% [markdown]
-# ## 3. The backtest
+# <a id="3-the-backtest"></a>
 #
-# The strategy specification is the selected configuration's own, re-pointed at the holdout
-# prediction set and the holdout price window. Nothing else about it changes - the concentration,
-# the allocator, the risk overlay and the commission and slippage levels are the ones `setup.yaml`
-# declares and every validation number in this case study was net of.
+# ## 3. 回测
 #
-# The run registers under `stage='holdout'`, which the registry derives from the prediction set's
-# split rather than from anything asserted here - and that derivation takes precedence over the
-# risk block the selected configuration carries, which would otherwise file this as another risk
-# overlay.
+# 策略规格沿用选定配置，仅把预测集和价格窗口指向留出期。集中度、分配器、风险叠加、佣金和滑点水平都取自 `setup.yaml`，案例中的每个验证结果也都已经扣除了这些成本。
 #
-# **The window carries one backtest**, for the same reason 18 lets it carry one prediction
-# generation. 18's guard is on the model - the training identity and the checkpoint - and it
-# cannot see this one: a changed allocator, overlay, cost level or calibration produces the
-# same holdout predictions and a different result from them. Like 18's, this guard refuses
-# rather than offering a replacement, because deleting a result that has been seen does not
-# unsee it.
+# 本次运行登记在 `stage='holdout'` 下。登记系统从预测集的数据划分推导阶段，而不依赖此处的声明。划分的优先级高于选定配置自带的风险设置，否则系统会将本次运行归类为又一次风险叠加测试。
 #
-# The test is the backtest hash, not a field-by-field comparison. Every input that changes the
-# result is in that hash by construction, and a guard naming fields instead has to be right
-# about all of them. The hash is resolved before anything runs, so nothing is evaluated on the
-# holdout before the question is answered, and it comes from `backtest_run_status` - the call
-# the runner itself makes - because asking it is the only way to be sure the guard and the
-# runner agree about identity. The run asserts they still agree afterwards, because a guard
-# that had quietly stopped predicting the hash would let everything through while looking
-# correct.
+# **该窗口只允许一次回测**，理由与 18 只允许生成一套预测相同。18 的检查针对模型，即训练标识和检查点，因此看不到这一层的变化：改变分配器、风险叠加、成本水平或校准设置，同一组留出期预测就可能产生不同结果。和 18 一样，此处会拒绝新的结果：删除已经看过的结果，无法消除看过它这一事实。
+#
+# 检查依据是回测哈希值。根据设计，所有会改变结果的输入都参与哈希计算；若逐字段检查，就必须确保无一遗漏。系统在运行前先解析哈希值，保证检查完成前不会在留出期上作任何评估。哈希值由 `backtest_run_status` 返回，回测执行器本身也调用它，才能确保防护检查与执行器采用同一套标识规则。运行后还要断言两者仍然一致，因为如果检查悄然失去预判哈希值的能力，就会在外观一切正常的情况下放行所有运行。
 
 # %% tags=["results"]
 prices = load_backtest_prices_for(CASE_STUDY_ID, LABEL, split="holdout", max_symbols=MAX_SYMBOLS)
 predictions = read_predictions(CASE_STUDY_ID, HOLDOUT_PREDICTION_HASH)
+# 显示文字：价格：`{len(prices):,}` 行，`{prices['symbol'].n_unique():,}` 只基金
 print(f"Prices: {len(prices):,} rows, {prices['symbol'].n_unique():,} funds")
+# 显示文字：预测：`{predictions.height:,}` 行，`{predictions['timestamp'].n_unique():,}` 个交易日
 print(f"Predictions: {predictions.height:,} rows, {predictions['timestamp'].n_unique():,} sessions")
 
 spec = ensure_backtest_spec(
@@ -225,9 +195,7 @@ spec = ensure_backtest_spec(
     initial_cash=bt_config.initial_cash,
 )
 spec["chapter"] = "ch20"
-# The embargo goes into the specification before anything hashes it. The widths are an input to
-# this backtest and the embargo decides them, so two embargoes are two results and must not
-# share an identity.
+# 在对规格进行任何哈希计算前写入隔离期。区间宽度是回测输入，隔离期决定这些宽度，因此两个不同的隔离期对应两个不同的结果，不能共用标识。
 if NEEDS_CALIBRATION:
     spec = ensure_conformal_calibration_identity(spec, holdout_embargo_steps=embargo_steps)
 
@@ -246,8 +214,7 @@ if superseded_backtests:
         "earlier evaluation through the registry's lifecycle."
     )
 
-# The guard has passed, so this run will register and the widths it is sized by are the ones
-# that belong beside this prediction set.
+# 已通过检查，本次运行将登记；用于确定仓位的区间宽度也应与这份预测集一同保存。
 if NEEDS_CALIBRATION:
     widths = compute_holdout_conformal_widths(
         CASE_STUDY_ID,
@@ -258,6 +225,7 @@ if NEEDS_CALIBRATION:
         embargo_steps=embargo_steps,
         write=True,
     )
+    # 显示文字：保形区间宽度：`{widths.height:,}` 行，覆盖 `{widths['symbol'].n_unique():,}` 个标的，隔离 `{embargo_steps}` 条观测
     print(
         f"Conformal widths: {widths.height:,} rows over "
         f"{widths['symbol'].n_unique():,} names, embargo {embargo_steps} observation(s)"
@@ -281,13 +249,10 @@ if result.backtest_hash != prospective_hash:
         "that no longer reproduces the runner's identity is not a smaller problem than the one "
         "it was written for."
     )
+# 显示文字：留出期回测：`{result.backtest_hash}`
 print(f"Holdout backtest: {result.backtest_hash}")
 
-# The stage is checked rather than trusted. This configuration comes from the risk stage and its
-# spec carries a risk block, and stage inference reads the prediction's split before that block - so
-# a holdout run files as `holdout`. If that order ever changes, the whole out-of-sample result lands
-# in `risk_overlay` and `20_strategy_analysis` finds no holdout at all, which is a failure four
-# notebooks away from its cause.
+# 核验阶段。此配置来自风险阶段，规格中带有风险设置。阶段推断会先读取预测的数据划分，再读取该设置，因此留出期运行归入 `holdout`。若这一顺序改变，整套样本外结果会落入 `risk_overlay`，到了 `20_strategy_analysis` 便找不到任何留出期结果，故障表现与其起因相隔四份笔记本。
 with sqlite3.connect(str(CASE_DIR / "run_log" / "registry.db")) as conn:
     registered_stage = conn.execute(
         "SELECT stage FROM backtest_runs WHERE backtest_hash = ?", (result.backtest_hash,)
@@ -300,64 +265,52 @@ if registered_stage != "holdout":
     )
 
 # %% [markdown]
-# ## 4. What it came out at
+# <a id="4-what-it-came-out-at"></a>
 #
-# The two numbers below are one strategy measured on two disjoint periods, and the gap between
-# them is not an estimate of decay. The validation figure is the maximum of a ranking over more
-# than a thousand backtests, so it carries the selection; the holdout figure is one measurement
-# over a much shorter window, so it carries that window's sampling error. Both push the pair
-# apart on their own, before any real change in the strategy's edge.
-# [`20_strategy_analysis`](20_strategy_analysis.ipynb) is where they are given intervals and a
-# paired comparison.
+# ## 4. 回测结果
+#
+# 下方两个数值是在互不重叠的两个时期对同一策略的测量，两者之差不能用来估计策略优势的衰减。验证结果是一千多次回测排序后的最大值，带有选择效应；留出期数字则是在短得多的窗口里测量一次的结果，带有该窗口的抽样误差。即使策略优势尚未发生真实变化，两种因素本身也会拉大差距。[`20_strategy_analysis`](20_strategy_analysis.ipynb) 将给出区间和配对比较。
 
 # %% tags=["results"]
 metrics = result.metrics
-# The selected configuration's own registered Sharpe, not the resolver's. `resolve_solvent_carrier`
-# reports the common-support figure, which re-ranks candidates on the timestamps every one of them
-# covers; that is the right number for choosing between candidates and the wrong one to set beside a
-# holdout measured over its own full window. Both are printed, so neither has to be inferred from
-# the other.
+# 使用选定配置自身登记的夏普比率。`resolve_solvent_carrier` 报告的是共同覆盖区间上的数值，即只用每个候选都覆盖的时间戳重新排名。选取候选时应使用这个数字，但留出期按自身的完整窗口评估，应与验证期的完整窗口比较。两者均打印出来，读者无需从一个数值推断另一个。
 with sqlite3.connect(str(CASE_DIR / "run_log" / "registry.db")) as conn:
     carrier_sharpe, carrier_periods, carrier_trades = conn.execute(
         "SELECT sharpe, n_periods, num_trades FROM backtest_metrics WHERE backtest_hash = ?",
         (carrier["val_backtest_hash"],),
     ).fetchone()
 
+# 显示文字：验证期 `{int(carrier_periods):,}` 个交易日的夏普比率：`{carrier_sharpe:.3f}`
 print(f"Validation Sharpe over {int(carrier_periods):,} sessions: {carrier_sharpe:.3f}")
+# 显示文字：同一运行按共同覆盖区间重新排名时的夏普比率：`{carrier['val_sharpe']:.3f}`
 print(f"  the same run re-ranked on common support: {carrier['val_sharpe']:.3f}")
+# 显示文字：留出期 `{int(metrics['n_periods']):,}` 个交易日的夏普比率：`{metrics.get('sharpe', float('nan')):.3f}`
 print(
     f"Holdout Sharpe over {int(metrics['n_periods']):,} sessions:    "
     f"{metrics.get('sharpe', float('nan')):.3f}"
 )
+# 显示文字：留出期：复合年增长率 `{metrics.get('cagr', float('nan')):.1%}`，最大回撤 `{metrics.get('max_drawdown', float('nan')):.2%}`，胜率 `{metrics.get('win_rate', float('nan')):.0%}`
 print(
     f"Holdout: CAGR {metrics.get('cagr', float('nan')):.1%}, "
     f"max drawdown {metrics.get('max_drawdown', float('nan')):.2%}, "
     f"win rate {metrics.get('win_rate', float('nan')):.0%}"
 )
-# This case study runs the bar-by-bar engine - the configuration it overlays declares a trailing
-# stop, which a vectorized weight-times-return path cannot express - so trade counts are recorded
-# and can be compared. A holdout that rebalanced far less than the validation run at the same
-# cadence would say the basket stopped changing, which is a different thing from a lower Sharpe.
+# 本案例使用逐根 K 线的引擎。叠加风险控制的基础配置声明了移动止损，以权重乘收益的向量化方式无法表达这一规则。因此会记录交易笔数并可作比较。如果调仓频率相同，留出期的实际调仓却远少于验证期，这说明投资组合的成分变得稳定，含义与夏普比率下降不同。
+# 显示文字：交易笔数：留出期 `{int(metrics.get('num_trades', 0)):,}`，验证期 `{int(carrier_trades):,}`
 print(
     f"Trades: {int(metrics.get('num_trades', 0)):,} on the holdout, "
     f"{int(carrier_trades):,} on validation"
 )
 
 # %% [markdown]
-# ## What this notebook establishes, and what it does not
+# <a id="what-this-notebook-establishes-and-what-it-does-not"></a>
 #
-# It establishes a return series for the selected configuration over a period no choice in this
-# case study was made on. That is the only thing a holdout can give, and it is worth less than
-# it looks: the window is short beside the validation span it is being compared with, which is
-# too few observations to separate a strategy that decayed from one that had an ordinary year.
+# ## 本笔记本能证实什么，还有哪些问题悬而未决
 #
-# It does not establish that this configuration was the right one to carry here. The selection
-# that brought it was made on validation, over a pool large enough that its maximum is
-# optimistic by construction, and this notebook inherits that pool without correcting for it.
-# The deflation is [`20_strategy_analysis`](20_strategy_analysis.ipynb)'s.
+# 我们得到了选定配置在一段从未用于本案例任何选择的时期内的收益序列。这是留出法所能给出的结果，其证明力比表面看起来有限：与用于比较的验证期相比，留出窗口较短，观测太少，难以区分策略优势已经衰减与策略只是经历了表现平常的一年。
 #
-# Re-running this notebook against the same configuration is free and idempotent - the backtest hash
-# is unchanged and the registered run is served back. A different configuration is refused, for the
-# reason 18 gives.
+# 这里无法证明带到留出期的配置就是正确选择。此前在验证期上作选择，候选池足够大，其最大值天然偏乐观；本笔记本继承了这个候选池，尚未作选择偏差修正。修正留待 [`20_strategy_analysis`](20_strategy_analysis.ipynb)。
 #
-# **Next:** [`20_strategy_analysis`](20_strategy_analysis.ipynb).
+# 使用相同配置重跑不会增加计算开销，结果也幂等：回测哈希不变，系统直接返回已经登记的运行。配置不同则会被拒绝，原因见 18。
+#
+# **下一步：** [`20_strategy_analysis`](20_strategy_analysis.ipynb)。

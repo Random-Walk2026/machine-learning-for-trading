@@ -1,3 +1,7 @@
+# 中文说明
+# 一条成本曲线必须描述单一策略，而仅凭预测无法唯一确定策略。
+#
+# 多个配置共用一个预测集，注册表又不可变，因此旧版本被取代后仍留在注册表中，与取代它的新版本使用相同的预测哈希。在 us_firm_characteristics 中，已停用的 ``walk_forward_v2`` 共形参数扫描及其后继版本 ``walk_forward_v3`` 都对预测 ``63060fdcc823`` 使用 ``conformal_weighted`` 配置器，因此仅按预测筛选数据，会把两个版本画成一条线。
 """A cost curve must describe one strategy, and a prediction does not identify one.
 
 Several configurations share a prediction set, and the registry is immutable, so a
@@ -15,7 +19,7 @@ from pathlib import Path
 
 from case_studies.utils.backtest_explorer import BacktestExplorer
 
-# (backtest_hash, calibration_version, cost_bps, sharpe) - one prediction, two generations.
+# (backtest_hash, calibration_version, cost_bps, sharpe) - 一组预测，两个版本。
 ROWS = [
     ("v3_000", "walk_forward_v3", 0.0, 2.94),
     ("v3_050", "walk_forward_v3", 50.0, 2.65),
@@ -87,12 +91,14 @@ def _build_registry(case_dir: Path) -> None:
 
 
 def test_scoping_by_prediction_pools_both_generations(tmp_path: Path) -> None:
+    # 中文说明
+    # 这项测试明确验证了必须按回测哈希筛选的原因，使这一行为始终可见。
     """The behaviour that makes the hash scoping necessary, pinned so it stays visible."""
     case_dir = tmp_path / "case"
     _build_registry(case_dir)
     curve = BacktestExplorer("test", case_dir=case_dir).cost_sensitivity(prediction_hash=PREDICTION)
     assert curve.height == 4
-    # Two rows at each cost level, under one allocator name: a curve that doubles back.
+    # 同一个配置器名称下，每个成本水平都有两行记录，画出的曲线会往回折。
     assert sorted(curve["cost_bps"].to_list()) == [0.0, 0.0, 50.0, 50.0]
     assert curve["allocator"].unique().to_list() == ["conformal_weighted"]
 
@@ -108,6 +114,8 @@ def test_scoping_by_backtest_hash_returns_one_generation(tmp_path: Path) -> None
 
 
 def test_an_empty_selection_is_an_empty_curve(tmp_path: Path) -> None:
+    # 中文说明
+    # 一次参数扫描如果没有登记任何结果，就不能退而返回所有成本记录。
     """A sweep that registered nothing must not fall through to every cost row there is."""
     case_dir = tmp_path / "case"
     _build_registry(case_dir)

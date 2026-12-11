@@ -1,3 +1,5 @@
+# 中文说明
+# 策略载体路由的回归测试：由案例负责人控制路由，发生故障时拒绝继续。
 """Regression tests for owner-controlled, fail-closed carrier routing."""
 
 from __future__ import annotations
@@ -19,9 +21,9 @@ from case_studies.utils.carrier_pins import (
 )
 from case_studies.utils.cohort_reporting import cohort_metric_attribution, reportable_pbo
 
-# A contract test that reads a real case study's pin is testing that case study's
-# configuration, not the contract, and it goes red the day an owner re-pins. These
-# tests install their own pin against their own tmp registry instead.
+# 如果契约测试读取真实案例研究锁定的哈希前缀，测到的就是该案例的配置，
+# 而非契约本身。负责人一旦更改锁定值，测试就会失败。
+# 因此，这些测试使用自己的临时注册库，并为它设置自己的锁定值。
 FIXTURE_CASE_STUDY = "fixture_case_study"
 FIXTURE_PIN = "abcdef012345"
 
@@ -49,6 +51,11 @@ def _pin_db(path: Path, *, backtest_hash: str = f"{FIXTURE_PIN}_suffix") -> None
 
 
 def _resolver_db(path: Path, *, backtest_hash: str) -> None:
+    # 中文说明
+    # 一个包含一次可用回测的注册库，文档规定的规则可以从中选出这次回测。
+    #
+    # `resolve_canonical_rank1_lineage` 要读取的数据一应俱全，也都已填入，
+    # 因此，如果它返回空结果，原因只可能是锁定值。
     """A registry the documented rule can select from, carrying one usable backtest.
 
     Everything `resolve_canonical_rank1_lineage` reads is present and populated, so
@@ -87,14 +94,14 @@ def _resolver_db(path: Path, *, backtest_hash: str) -> None:
 
 def test_carrier_pins_are_single_sourced_and_well_formed() -> None:
     assert strategy_analysis.CARRIER_PINS is CARRIER_PINS
-    # Asserting a pin equals its own literal is green whatever the pin resolves to,
-    # which is how `us_firm_characteristics` kept a pin matching zero rows of its
-    # rebuilt registry while this file stayed passing. What a pin has to be is a
-    # lowercase hex prefix long enough to identify one backtest; whether it still
-    # resolves is checked against a registry below.
-    # An empty mapping is the documented normal state - a case study with no entry
-    # selects by the rule - so its emptiness cannot be asserted against. What a
-    # deletion would break is the lookup, and that is checked behaviourally below.
+    # 如果只断言锁定值等于它自己的字面量，那么无论解析结果如何，测试都会通过。
+    # 正因如此，`us_firm_characteristics` 的锁定值在重建后的注册库中匹配不到任何记录，
+    # 本文件中的测试却始终通过。锁定值必须是小写十六进制前缀，
+    # 长度足以唯一标识一次回测。它是否仍能解析出回测，
+    # 下面会用注册库来检验。
+    # 文档明确说明，空映射是正常状态：没有对应条目的案例研究按规则选择，
+    # 因此不能断言映射非空。删除映射会破坏的是查找功能，
+    # 下面会通过实际查找来检验这一点。
     for case_study, pin in CARRIER_PINS.items():
         assert case_study and case_study.strip() == case_study
         assert re.fullmatch(r"[0-9a-f]{8,}", pin), (
@@ -118,6 +125,23 @@ def test_carrier_pins_are_single_sourced_and_well_formed() -> None:
 
 
 def test_the_carrier_restriction_has_no_second_implementation() -> None:
+    # 中文说明
+    # 规则只有一套；在不应用规则的地方，也不应有看似在应用规则的代码。
+    #
+    # `_apply_carrier_pin` 曾以不同的函数签名定义了两次：
+    # `20_strategy_synthesis/01_aggregate_synthesis.py` 中的版本查找映射，
+    # `case_studies/utils/paired_metrics.py` 中的版本接收谓词参数。两套逻辑后来都无法触达：映射
+    # 始终为空，也没有任何调用方传入谓词。同一条规则有两套失效的实现，
+    # 结果在整次注册库重建期间，按配置名称选择的那个副本一直选中
+    # `us_firm_characteristics` 表现最差的高级配置，
+    # 而该案例研究的每个笔记本报告的都是表现最好的配置。
+    #
+    # 如果负责人确实锁定了策略载体，实际生效的是
+    # `carrier_pins.carrier_config_name`。它在注册库中解析锁定值，
+    # 如果没有匹配项就抛出异常。本文件的其他测试会验证这个行为。
+    # 这里检查的是别处是否又出现了第二套实现。
+    #
+    # 通过解析源码来读取：`01_aggregate_synthesis.py` 是一个笔记本，导入它就会执行它。
     """One rule, and where it is not applied, no machinery pretending to apply it.
 
     `_apply_carrier_pin` was defined twice with different signatures - a mapping lookup in
@@ -153,6 +177,24 @@ def test_the_carrier_restriction_has_no_second_implementation() -> None:
 
 
 def test_the_selection_restrictions_are_declared_once() -> None:
+    # 中文说明
+    # 每项选择限制在整个源码树中只声明一次。
+    #
+    # `case_studies/utils/strategy_analysis.py` 和已停用的
+    # `20_strategy_synthesis/holdout.py` 以前都分别声明了 `LABEL_RESTRICTIONS` 和
+    # `UNIVERSE_RESTRICTIONS`，只留下一条“保持两处同步”的注释，而这里本该有机制来保证同步。
+    # 注释无法保证同步：相邻目录用过同样的做法，
+    # `_CARRIER_PIN_PREDICATES` 在一条“保持同步”的注释下手工复制了策略载体的选择结果，
+    # 整次注册库重建期间两处都不一致，却没有任何检查失败。
+    #
+    # 先前的检查只读取点名的两个文件。`holdout.py` 现已删除，
+    # 因此改为检查每个模块。这才是原本就需要保证的性质：
+    # 无论副本出现在哪里，都会导致案例研究声明了某项限制，留出集上的选择过程
+    # 却没有读取它。预先指定副本可能出现的文件，只是在猜测它的位置。
+    #
+    # 通过解析源码而非导入模块来读取，因为要检查的是源码层面的区别：
+    # 模块究竟是声明了这个名称，还是导入了它。模块一经导入，就无法据此区分两者。
+    # 此外，导入 `01_aggregate_synthesis.py` 还会执行一个笔记本。
     """One declaration of each selection restriction in the whole tree.
 
     `case_studies/utils/strategy_analysis.py` and the retired
@@ -216,6 +258,14 @@ def test_owner_pin_resolves_without_copying_config_name(
 def test_a_pin_that_matches_no_backtest_is_named_as_the_cause(
     tmp_path: Path, pinned_case_study: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 锁定值失效时，错误消息必须明确说明，以免被误读为标签限制问题。
+    #
+    # 下面的注册库中有一次验证集回测，按文档规定的规则本可正常选中；
+    # 唯一的问题是锁定值所指的哈希值并不在注册库中。
+    # 加入这项检查之前，解析器报告的是“没有验证集排名第 1 的
+    # 候选项 ... (label_filter=None)”，引导读者去排查
+    # LABEL_RESTRICTIONS，而这个映射与问题毫无关系。
     """A stale pin must say so, rather than read as a label-restriction problem.
 
     The registry below holds a validation backtest that the documented rule would
@@ -237,6 +287,13 @@ def test_a_pin_that_matches_no_backtest_is_named_as_the_cause(
 
 
 def test_the_lookup_reads_the_mapping_rather_than_a_copy(pinned_case_study: str) -> None:
+    # 中文说明
+    # 查找功能无法靠断言映射非空来检验，而删除映射会破坏这项功能。
+    #
+    # 只要没有负责人需要锁定策略载体，映射就是空的，所以从映射内容
+    # 无法判断查找操作是否仍会读取它。写入一个条目再将其读回，就能验证这一点；
+    # 一旦 `carrier_pin` 改从其他地方获取结果，
+    # 测试就会失败。
     """What an empty mapping cannot be asserted against, and a deletion would break.
 
     The mapping is empty whenever no owner has a reason to pin, so its contents say
@@ -261,6 +318,12 @@ def test_carrier_application_fails_closed_after_filters_and_on_missing_schema(
 
 
 def test_an_unpinned_case_study_passes_its_candidates_through(pinned_case_study: str) -> None:
+    # 中文说明
+    # 映射为空时的执行路径，目前每个案例研究都走这条路径。
+    #
+    # 没有对应条目，就没有需要移到首位的记录，也没有因无法应用锁定值而必须报错的情形，
+    # 因此原样返回数据框，即使数据框中没有
+    # `backtest_hash` 列也一样。只有在必须应用锁定值时，缺少该列才是错误。
     """The empty-mapping path, which is now every case study's.
 
     Without an entry there is nothing to move first and nothing to fail closed on,
@@ -304,6 +367,24 @@ def test_pbo_with_two_combinations_is_not_reportable() -> None:
 
 
 def test_declared_canonical_universe_is_pinned() -> None:
+    # 中文说明
+    # 案例研究如果声明了基准投资范围，就必须把第 1 名的选择也限定在该范围内。
+    #
+    # ``backtest.sweep.universe_filter`` 指明案例研究在参数扫描中以哪个投资范围
+    # 为基准。多处代码都遵循这项设置：``17_costs`` 只汇总使用该范围的运行记录，
+    # ``20_strategy_analysis`` 据此重建派生表。真正决定案例研究报告什么结果的，
+    # 是第 1 名的选择过程，而这个过程读取的是
+    # ``UNIVERSE_RESTRICTIONS``。
+    #
+    # 这两项设置有意分开：案例研究可以在一个投资范围内做扫描，同时仍对全部结果排名。
+    # 但是，如果已有声明而这里没有相应条目，这条排名限制就不会生效。
+    # 声明该键的两个案例研究也都有意登记了完整投资范围的记录
+    # （sp500_options 用于第 18 章的 HTM 成本级联分析，nasdaq100_microstructure 用于
+    # 比较完整范围与筛选后的范围）。缺少范围锁定时，恰恰是这批记录会凭原始夏普比率
+    # 混入第 1 名的选择。
+    #
+    # 直接读取每个 ``setup.yaml``，而不在这里手写清单，这样如果第十个案例研究
+    # 也声明了该键却没有相应的排名限制，测试就会失败，不会让它悄然加入。
     """A case study that declares a canonical universe must also pin rank-1 to it.
 
     ``backtest.sweep.universe_filter`` says which universe a case study's sweep treats
@@ -331,7 +412,7 @@ def test_declared_canonical_universe_is_pinned() -> None:
     for setup_path in sorted(case_studies_dir.glob("*/config/setup.yaml")):
         setup = yaml.safe_load(setup_path.read_text()) or {}
         universe = ((setup.get("backtest") or {}).get("sweep") or {}).get("universe_filter")
-        # "full" and "none" name the unrestricted universe, which is not a restriction.
+        # "full" 和 "none" 都表示不受限制的投资范围，因此都不构成限制。
         if universe and str(universe).lower() not in ("full", "none"):
             declared[setup_path.parents[1].name] = str(universe)
 

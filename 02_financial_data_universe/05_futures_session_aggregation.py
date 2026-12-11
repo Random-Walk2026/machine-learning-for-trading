@@ -151,7 +151,7 @@ def assign_cme_session_date(ts: datetime) -> datetime:
     # 转换为美国中部时间
     ts_ct = ts.astimezone(CT)
 
-    # 如果已过中部时间下午 4 点，则属于下一交易日
+    # 美国中部时间下午 4 点及以后，先将次日的日历日期作为这根 K 线的候选交易时段日期。
     if ts_ct.hour >= SESSION_END_HOUR_CT:
         candidate = ts_ct.date() + timedelta(days=1)
         # 星期五中部时间下午 4 点之后仍归星期五（星期六没有交易时段）

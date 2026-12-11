@@ -631,6 +631,12 @@ print(f"ITCH messages: {itch_day.shape}")
 # download_mbo_data(symbols=["AAPL"], start_date="2024-12-01", end_date="2024-12-05", dry_run=False)
 # ```
 #
+# <!-- ml4t-zh-fence:9d9fa63aa762a632 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：下载指定日期的数据（务必先估算费用）。
+# <!-- /ml4t-zh-fence -->
+#
 # <a id="itch-updates"></a>
 #
 # ### 更新 ITCH 数据
@@ -639,6 +645,12 @@ print(f"ITCH messages: {itch_day.shape}")
 # # Download specific date
 # download_nasdaq_itch(date="01152025", dry_run=False)
 # ```
+#
+# <!-- ml4t-zh-fence:1d1a7df2ff496045 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：下载指定日期的数据。
+# <!-- /ml4t-zh-fence -->
 #
 # <a id="cost-considerations"></a>
 #

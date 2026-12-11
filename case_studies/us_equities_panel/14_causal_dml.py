@@ -14,65 +14,42 @@
 # ---
 
 # %% [markdown]
-# # US equities panel: a different question - does momentum cause the return, or predict it?
+# <a id="us-equities-panel-a-different-question---does-momentum-cause-the-return-or-predict-it"></a>
 #
-# Every notebook up to here has asked a predictive question: given what is known about a stock
-# today, what return follows? A model that answers it well has found an association, and an
-# association is enough to trade on. It is not enough to act on in any other way.
+# # 美国股票面板：换个问题，动量能导致收益，还是能预测收益？
 #
-# This notebook asks the other question. **Does the treatment change the outcome, or does
-# something else move both?** The treatment here is `past_ret_12m_skip` - a stock's return over
-# the past year excluding the most recent month, the standard momentum measure - and the outcome
-# is the forward return. Momentum predicts returns; that has been true in the panel throughout.
-# Whether it *causes* them is a different claim, and the difference matters because a predictive
-# relation can be an artifact of something both variables respond to.
+# 直到这里，所有笔记本都在回答一个预测问题：给定今天已知的股票信息，随后会产生怎样的收益？能回答好这个问题的模型发现了一种关联，而关联已经足以供交易使用。要据此采取其他干预行动，则还不够。
 #
-# **The something-else is called a confounder**, and this case study declares three: recent
-# volatility, an illiquidity rank, and a volume ratio. Each plausibly moves both a stock's past
-# year and its next return, so leaving them alone would let their effect be attributed to
-# momentum.
+# 这本笔记本问另一个问题：**处理变量改变了结果，还是另有因素同时推动两者？** 此处的处理变量是 `past_ret_12m_skip`，即剔除最近一个月后股票过去一年的收益，这是标准的动量指标。结果变量是前瞻收益。在本案例的面板中，动量一直能够预测收益。但它是否*导致*收益，则是另一项主张。这个区别很重要，因为两个变量可能只是共同响应其他因素，从而表面上具有预测关系。
 #
-# **Double machine learning is a way of removing them without assuming the shape of the
-# relation.** It works in two steps. First, two models predict the outcome from the confounders,
-# and the treatment from the confounders - these are the **nuisance models**, so called because
-# nobody is interested in their predictions; they exist to be subtracted. Second, the treatment
-# effect is estimated from what each model got wrong: the part of the outcome the confounders do
-# not explain, regressed on the part of the treatment they do not explain. Whatever the confounders
-# accounted for has been taken out of both sides before the effect is estimated.
+# **同时影响两者的因素称为混杂因素。** 本案例声明了三个：近期波动率、非流动性排名和成交量比率。它们都可能同时影响股票过去一年的表现和下一期收益；若不控制，其作用就可能被归因于动量。
 #
-# **"Double" is why machine learning is safe here.** A flexible model fitted to a confounder makes
-# its own error, and that error is left behind in whatever the model does not explain. Residualising
-# *both* sides and estimating the effect from the two residual series cancels that leakage to first
-# order; residualising one side and regressing on the raw other does not.
+# **双重机器学习无需预设关系的函数形式，就能剔除这些因素的影响。** 它分两步。首先，用两个模型分别根据混杂因素预测结果变量和处理变量。这些模型称为**辅助模型**，之所以叫作辅助，是因为我们不关心其预测值本身，而是要把它们减去。其次，从两个模型各自的预测误差估计处理效应：以混杂因素解释不了的处理变量部分为自变量，回归它们解释不了的结果变量部分。在估计效应之前，两端都已经剔除了可由混杂因素解释的部分。
 #
-# **The nuisance models are fitted walk-forward with an embargo**, the same way every predictive
-# model in this case study is. A confounder model fitted on the whole sample would have removed
-# something it learned from the future, and the effect estimated afterwards would inherit it.
+# **“双重”说明了为什么这里可以使用机器学习。** 灵活的模型拟合混杂因素时会产生估计误差，该误差也会留在模型未解释的部分。对*两端*都做残差化，再从两列残差估计效应，可以在一阶近似下抵消这类误差的传导。只处理一端，再对另一端的原始值回归，做不到这一点。
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **辅助模型采用带隔离期的向前滚动方式拟合**，与本案例其他预测模型一样。若在全样本拟合混杂因素模型，就会剔除一部分从未来学到的信息，后续估计的效应也会受到这种信息泄漏的影响。
 #
-# - State the difference between a predictive and a causal claim about the same pair of variables,
-#   and say which one a backtest needs.
-# - Name what a confounder is, and say what happens to an effect estimate if one is left out.
-# - Describe the two steps of double machine learning and say what each residualisation removes.
-# - Say why the nuisance models have to be fitted walk-forward, and what a whole-sample fit would
-#   have leaked.
-# - State the three assumptions this estimate rests on, and say why a small p-value does not
-#   establish any of them.
-# - Explain what a permutation refutation does and does not rule out.
+# **学习目标。** 完成本笔记本后，你将能够：
 #
-# **Book reference**: Chapter 15, Section 15.6 (Cross-Dataset Causal Evidence).
+# - 对同一对变量，说明预测性主张与因果性主张的差异，并指出交易回测需要哪一种。
+# - 定义什么是混杂因素，并说明遗漏其中一个时，效应估计会怎样。
+# - 描述双重机器学习的两个步骤，并说明两次残差化各剔除了什么。
+# - 解释为什么辅助模型必须向前滚动拟合，以及全样本拟合会泄漏什么。
+# - 列出该估计所依赖的三个假设，并解释为什么很小的 p 值也不能证实其中任何一项。
+# - 说明置换反驳检验能排除什么，又有哪些情形无法排除。
 #
-# **Prerequisites**: [`03_financial_features`](03_financial_features.ipynb) and
-# [`04_model_based_features`](04_model_based_features.ipynb) have written the feature matrices, and
-# [`02_labels`](02_labels.ipynb) the outcome label.
+# **书中对应内容**：第 15 章，第 15.6 节（跨数据集的因果证据）。
 #
-# **What it writes**: one causal result in `run_log/registry.db`.
-# [`15_model_analysis`](15_model_analysis.ipynb) reads it in a section of its own. It is never
-# placed beside a predictive score and never enters a prediction set, because it answers a
-# different question and is not a ranking.
+# **前置条件**：[`03_financial_features`](03_financial_features.ipynb) 和
+# [`04_model_based_features`](04_model_based_features.ipynb) 已写入特征矩阵，[`02_labels`](02_labels.ipynb) 已写入结果标签。
+#
+# **写入内容**：将一项因果估计结果写入 `run_log/registry.db`。
+# [`15_model_analysis`](15_model_analysis.ipynb) 会单列一节读取该结果。它回答的是不同的问题，也不提供排序，因此不会与预测得分并列，更不会进入任何预测集合。
 
 # %%
+# 中文说明
+# 通过共用的双重机器学习（DML）接口估计配置指定的因果效应。
 """Estimate the configured causal effect through the shared DML boundary."""
 
 import os
@@ -88,32 +65,19 @@ from utils.paths import get_case_study_dir
 from utils.style import COLORS, FIGSIZE, add_message_title, show_with_alt
 
 # %% [markdown]
-# ## What this estimate rests on, and what it cannot establish
+# <a id="what-this-estimate-rests-on-and-what-it-cannot-establish"></a>
 #
-# Three assumptions carry the causal claim, and none of them is testable from the data:
+# ## 估计依赖什么，又不能证实什么
 #
-# - **No unmeasured confounder.** Every variable that moves both the treatment and the outcome is
-#   in the declared list. If one is missing, its effect is still attributed to momentum, and
-#   nothing in the output says so.
-# - **Overlap.** At every combination of confounder values that occurs, stocks are found across the
-#   range of the treatment. Where they are not, the effect at those values is extrapolated rather
-#   than estimated.
-# - **No interference.** One stock's treatment does not change another stock's outcome. On a
-#   cross-sectional strategy operating in one market this is the least comfortable of the three:
-#   flows into momentum names are exactly the mechanism by which one stock's past return could move
-#   another's future one.
+# 因果解释依赖三个假设，仅凭现有数据无法验证其中任何一个：
 #
-# **Two things are computed that are sometimes mistaken for tests of the above.** The uncertainty
-# interval is corrected for serial dependence, because overlapping forward returns are not
-# independent observations and an uncorrected interval would be too narrow. And the **refutation**
-# permutes the treatment in blocks within each stock and re-estimates, asking how often an effect
-# this large appears once the treatment's real timing is destroyed. Blocks rather than individual
-# rows, because permuting row by row would break the serial dependence the test is meant to
-# preserve, and would return a p-value that reads like a refutation without being one.
+# - **没有未测量的混杂因素。** 所有同时影响处理与结果的变量都在声明清单中。如果漏掉一个，其作用仍会归入动量，而输出不会发出任何提示。
+# - **重叠性。** 对于实际出现的每一种混杂因素取值组合，在处理变量的整个取值范围内，都能找到相应的股票。如果做不到，则这些取值处的效应来自外推，缺少样本直接支撑。
+# - **无干扰。** 一只股票的处理变量不改变另一只股票的结果。对于在同一市场运行的横截面策略，这是三个假设中最值得怀疑的一项：资金流向动量股，恰好可能成为一只股票的过去收益影响另一只股票未来收益的渠道。
 #
-# **Both check the estimator, not the assumptions.** A small p-value says the effect is unlikely
-# under the permuted null. It says nothing about whether a confounder was left out, and no
-# refutation can, because the missing variable is missing from the permutation too.
+# **这里计算两项有时会被误认成上述假设检验的结果。** 第一项是对序列依赖作了校正的不确定性区间，因为相互重叠的前瞻收益并非独立观测值，不作校正会令区间过窄。第二项是**反驳检验**：在每只股票内部按区块置换处理变量，再重新估计，观察破坏处理变量的实际时序后，出现同样大效应的频率。必须置换区块而非单行，因为逐行打乱会破坏检验本要保留的序列依赖，得到的 p 值虽然貌似来自反驳检验，却不能用于这一目的。
+#
+# **两者检验的都是估计量，无法验证前提假设。** 较小的 p 值说明在置换所构造的原假设下，出现如此大的效应不太可能。它不说明是否遗漏了混杂因素，任何此类反驳检验都做不到这一点，因为被遗漏的变量也不在置换中。
 
 # %% tags=["parameters"]
 CASE_STUDY_ID = "us_equities_panel"
@@ -121,10 +85,7 @@ PRIMARY_LABEL = ""
 CONFIG_NAME = "dml"
 NUISANCE_OVERRIDES = {}
 EXECUTION_TIER = "canonical"
-# Empty means this run writes to the case study's own store, which is what canonical
-# production execution wants. Any other value routes the run's writes there instead, at
-# either tier, and is how a rehearsal at full scale is compared against the published
-# result without being able to damage it.
+# 留空表示把本次运行的结果写入案例自身的存储，这也是正式生产运行应当采用的位置。无论哪个运行层级，只要填写其他值，写入就会转向指定位置。这样可以全规模演练并与已发布结果比较，同时避免损坏已发布结果。
 WORKSPACE = ""
 PREVIEW_MAX_SYMBOLS = 0
 PREVIEW_MAX_SAMPLES = 0
@@ -133,15 +94,13 @@ PREVIEW_N_PLACEBO = 0
 SUPERSEDES_CAUSAL: str = ""
 
 # %% [markdown]
-# ## Configure the estimand and execution
+# <a id="configure-the-estimand-and-execution"></a>
 #
-# The treatment and complete confounder list live in `config/setup.yaml`; the outcome is the label
-# selected here. `CONFIG_NAME` chooses a published DML configuration. `NUISANCE_OVERRIDES` changes
-# validated `HistGradientBoostingRegressor` parameters without duplicating the remaining defaults.
+# ## 配置待估计的因果量及其运行方式
 #
-# Canonical execution uses the complete declared pre-holdout population. A reduced pipeline check
-# must use `EXECUTION_TIER = 'preview'` and declare at least one reduction. Preview reductions are
-# part of the immutable identity and cannot enter canonical comparisons or conclusions.
+# 处理变量和完整的混杂因素清单位于 `config/setup.yaml`，结果变量使用此处选取的标签。`CONFIG_NAME` 选择已发布的 DML 配置。通过 `NUISANCE_OVERRIDES` 可以修改经过校验的 `HistGradientBoostingRegressor` 参数，无需重复填写其他默认值。
+#
+# 正式运行使用所声明的留出期前完整总体。缩小规模的流程检查必须使用 `EXECUTION_TIER = 'preview'`，并至少明确声明一项缩减。预览所作的缩减会进入不可变的运行标识，其结果不能纳入正式比较或用来下正式结论。
 
 # %%
 case_dir = get_case_study_dir(CASE_STUDY_ID)
@@ -182,9 +141,7 @@ if PREVIEW_N_FOLDS:
 if PREVIEW_N_PLACEBO:
     preview_reductions["n_placebo"] = int(PREVIEW_N_PLACEBO)
 
-# Both tiers resolve the study through `open_study`. It reads the labels and features in place and
-# redirects only writes, so a preview run scores the same inputs a canonical one does and cannot
-# publish over it.
+# 两个层级都通过 `open_study` 定位案例。它就地读取标签和特征，只将写入重定向，所以预览与正式运行在相同输入上评分，预览不会覆盖正式结果。
 workspace_override = os.environ.get("ML4T_OUTPUT_DIR") or WORKSPACE
 if EXECUTION_TIER == "canonical":
     if preview_reductions:
@@ -219,13 +176,11 @@ request = study.causal(
 resolved = request.resolve()
 
 # %% [markdown]
-# ## Inspect the resolved request
+# <a id="inspect-the-resolved-request"></a>
 #
-# Resolution fails before fitting if the finalized artifacts omit the treatment or any configured
-# confounder. The table below is what the run will actually estimate: the treatment and the
-# confounder list it resolved, the population and temporal design they are estimated over, the
-# nuisance estimator and the parameters it will be fitted with, and the identity the whole thing
-# hashes to.
+# ## 检查解析后的请求
+#
+# 如果最终数据产物缺少处理变量或任一已配置的混杂因素，流程在拟合前就会报错。下表列出实际要估计的内容：解析出的处理变量和混杂因素清单、用于估计的总体和时间设计、辅助估计器及其拟合参数，以及由所有这些内容计算出的哈希标识。
 
 # %% tags=["results"]
 spec = resolved.spec
@@ -259,20 +214,13 @@ resolved_table = pl.DataFrame(
 resolved_table
 
 # %% [markdown]
-# ## Execute and validate the result
+# <a id="execute-and-validate-the-result"></a>
 #
-# A result is registered only once a finite effect and a finite HAC standard error both exist, so
-# a row in the table below is an estimate rather than an attempt.
+# ## 执行并校验估计结果
 #
-# Two of its columns are the comparison the method is for. **`naive_effect`** is the slope from
-# regressing the forward return on momentum with an intercept and nothing removed - the
-# unadjusted answer, fitted on exactly the rows the second stage uses, so the two estimates are
-# made on the same sample rather than on samples that differ. **`confounding_bias_pct`** is the
-# gap between the two, `naive_effect` minus `dml_effect`, as a percentage of the adjusted
-# estimate's magnitude. It is the size of what the three declared confounders were accounting for,
-# measured against what remains once they are taken out. A large value says the confounders
-# mattered; it says
-# nothing about whether a fourth one is missing.
+# 只有当效应估计值和 HAC（异方差与自相关稳健）标准误都为有限值时，才登记结果。因此下表每行都是成功获得的估计，而不只是一次尝试。
+#
+# 表中有两列正是此方法要进行的比较。**`naive_effect`** 是含截距、未剔除任何因素的前瞻收益对动量回归斜率，给出未经调整的估计。它严格使用第二阶段采用的那些行，因此两个估计在同一样本上获得，不会把样本差异混入比较。**`confounding_bias_pct`** 是两者之差，即 `naive_effect` 减去 `dml_effect`，再表示为调整后估计值绝对值的百分比。它衡量三个已声明混杂因素解释的部分，相对于剔除它们之后剩余效应有多大。数值很大意味着这些混杂因素很重要，但不能说明是否还漏了第四个因素。
 
 # %%
 result = resolved.run()
@@ -303,34 +251,18 @@ result_table = pl.DataFrame(
 result_table
 
 # %% [markdown]
-# ### What the permuted treatments produced
+# <a id="what-the-permuted-treatments-produced"></a>
 #
-# The refutation p-value above is one number read off the distribution below. Each draw is the
-# whole estimate redone with the treatment permuted in blocks within each stock, so the draws are
-# what the estimator produces when the treatment's real timing has been destroyed and everything
-# else - the confounders, the folds, the nuisance models - is left alone.
+# ### 置换处理变量后得到什么
 #
-# **The draws are HAC t-statistics, not effects.** Permuting the treatment frees it from the
-# controls, so the first stage can no longer predict it and its residual keeps nearly all its
-# variance - and that variance is the denominator of the second-stage effect. On the effect scale
-# every placebo is divided by a larger number than the observed estimate, so the placebo
-# distribution comes out narrower than the null it stands for and always in the direction that
-# makes a refutation read as passed. Dividing each draw by its own standard error cancels that.
+# 上面的反驳检验 p 值是根据下列分布得出的一个数字。每次抽样都在各股票内部按区块置换处理变量，并从头重做整套估计。因此，所示抽样结果反映的是：破坏处理变量的实际时序、但保持混杂因素、验证折与辅助模型等其他设置不变时，估计器会给出怎样的值。
 #
-# What to read: where the observed t-statistic sits relative to the bulk of the draws. Far out in
-# a tail means a statistic this size is not something the construction produces by itself. Inside
-# the bulk means it is. Do not read the spread as precision: t-scale draws come out near unit
-# spread whatever the sample size, which is the calibration a permutation test should have and is
-# not a statement about how well this estimand is pinned down.
+# **各次抽样得到的是 HAC t 统计量，而非效应值。** 置换处理变量会切断它与控制变量的关系，第一阶段无法再预测它，因此其残差保留了几乎全部方差，而这一方差正是第二阶段效应估计的分母。在效应值尺度上，每个安慰剂估计的分母都比原始观测估计更大，所以安慰剂分布会比它应代表的原假设分布更窄，而且这种偏差总会使反驳检验看起来已经通过。让每次抽样的估计除以自身标准误，即可消除这一影响。
+#
+# 读图时应看实际 t 统计量相对于大部分置换结果的位置。如果远在尾部，说明仅凭这样的构造难以产生如此大的统计量；如果在密集区内，则说明可以产生。不要把分布的离散程度解读为估计精度：不论样本大小，t 尺度抽样的标准差都接近 1。这是置换检验应有的校准性质，无法说明目标因果量估计得有多精确。
 
 # %% tags=["results"]
-# The draws are read on the t-statistic, which is the scale the p-value above is computed
-# on. On the effect scale the permutation distribution is not the null it looks like: a
-# permuted treatment is no longer predictable from the confounders, so its residual keeps
-# its variance, the second stage divides by a larger number, and every placebo effect is
-# pulled toward zero whether or not there is anything to find. Each draw dividing by its
-# own standard error is what removes that, and it is why the count below can be compared
-# with the p-value beside it.
+# 对各次抽样读取 t 统计量，这与上文计算 p 值的尺度一致。在效应值尺度上，置换分布并不像表面上看起来的那样代表原假设。混杂因素无法再预测置换后的处理变量，其残差因而保留了方差，第二阶段所除的数变大；无论真实效应是否存在，所有安慰剂效应都被拉向零。让每次抽样的估计除以自身标准误就能消除这种影响，因此下方的计数才能与旁边的 p 值对照。
 placebo_t_stats = [float(value) for value in result.metrics.get("placebo_t_stats") or []]
 if not placebo_t_stats:
     raise RuntimeError(
@@ -342,16 +274,20 @@ observed_t = float(result.metrics["dml_effect"]) / float(result.metrics["dml_se_
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
 ax.hist(placebo_t_stats, bins=25, color=COLORS["recede"], edgecolor="none")
 ax.axvline(observed_t, color=COLORS["blue"], lw=1.6)
+# 显示文字：HAC t 统计量
 ax.set_xlabel("HAC t-statistic")
+# 显示文字：置换抽样次数
 ax.set_ylabel("Permuted draws")
+# 显示文字：基于按区块置换的处理变量估计的 t 统计量
+# 显示文字：按区块置换后重新拟合的结果，并标出实际观测的 t 统计量
 add_message_title(
     ax,
     "t-statistic estimated from block-permuted treatments",
     subtitle="Block-permuted refits, with the observed t-statistic marked",
 )
-# The alt text counts rather than asserts. Whether the observed estimate is extreme is the whole
-# question, so it is read off the draws instead of being described.
+# 替代文本使用实际计数。实际估计是否极端，正是要回答的问题，应从抽样结果中读取，不能预设结论。
 _more_extreme = sum(abs(value) >= abs(observed_t) for value in placebo_t_stats)
+# 显示文字：直方图表示对处理变量按区块置换后估计出的 HAC t 统计量，竖线表示根据真实处理变量估计的 t 统计量。在全部 `{len(placebo_t_stats)}` 次置换中，有 `{_more_extreme}` 次所得 t 统计量的绝对值至少与观测值一样大。
 show_with_alt(
     fig,
     "A histogram of the HAC t-statistic estimated from block-permuted treatments, with a vertical "
@@ -361,31 +297,21 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## Downstream handoff
+# <a id="downstream-handoff"></a>
 #
-# [`15_model_analysis`](15_model_analysis.ipynb) opens this result on its own, apart from the
-# predictive ones, because it answers a different question and cannot be ranked beside a score.
+# ## 向下游传递结果
+#
+# [`15_model_analysis`](15_model_analysis.ipynb) 将这项结果单独打开，与预测结果分开来看，因为两者回答的问题不同，不能把因果估计与预测评分一同排名。
 
 # %% [markdown]
-# ## What to notice
+# <a id="what-to-notice"></a>
 #
-# **The estimate is only as good as the confounder list, and the list is a judgement.** Three
-# variables are declared here because each plausibly moves both a stock's past year and its next
-# return. A fourth that nobody thought of would have its effect folded into the momentum estimate,
-# and every diagnostic in this notebook would still pass.
+# ## 解读要点
 #
-# **A causal estimate is not a signal.** It is not a ranking across stocks, it produces no
-# prediction, and it cannot be backtested. That is why it is registered separately and read on its
-# own in [`15_model_analysis`](15_model_analysis.ipynb) rather than placed beside the predictive
-# results.
+# **估计的可信程度取决于混杂因素清单，而清单来自研究判断。** 这里声明三个变量，是因为每个都可能同时影响股票过去一年的表现和下一期收益。若还有一个谁都没有想到的第四变量，它的作用就会被算进动量效应，本笔记本的所有诊断却仍可能通过。
 #
-# **The interesting outcome is not necessarily a large effect.** A predictive relation that persists
-# after conditioning on the confounders and a causal estimate near zero are both informative:
-# the first says momentum carries something the three confounders do not, the second says the
-# association may be something they do carry.
+# **因果估计不是交易信号。** 它不给股票做横截面排名，不产生预测，也无法进行策略回测。因此会单独登记，并在 [`15_model_analysis`](15_model_analysis.ipynb) 中独立解读，而不会与预测结果并排评分。
 #
-# **Known limitations.** The three assumptions above are not established by anything computed
-# here, and the no-interference one is genuinely doubtful in a single market where flows into
-# momentum names are a plausible channel between stocks. The estimate is made on the development
-# sample only. And one treatment, one outcome and one confounder set is one specification: nothing
-# here explores how the estimate moves under a different plausible choice of any of the three.
+# **值得关注的结果未必是很大的效应。** 控制混杂因素后预测关系仍然存在，和因果效应估计接近零，都有信息价值：前者说明动量包含三个混杂因素没有的信息，后者说明表面关联可能源自它们已经包含的信息。
+#
+# **已知局限。** 这里计算的任何结果都无法证实上述三个假设。在同一个市场中，流入动量股的资金很可能在股票之间传递影响，因此无干扰假设确实值得怀疑。估计只使用开发样本。一种处理变量、一种结果变量和一组混杂因素也只构成一种设定，这里没有探索对三者中任何一项作出其他合理选择时，估计会怎样变化。

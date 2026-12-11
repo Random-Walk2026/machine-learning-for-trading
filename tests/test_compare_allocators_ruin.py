@@ -1,3 +1,7 @@
+# 中文说明
+# ``compare_allocators`` 会统计破产的回测次数，而非剔除这些回测。
+#
+# 在 `us_firm_characteristics` 上实测，二十四次配置回测中有五次的账户权益跌破了零。表中将这些回测与其余回测一并取平均，得到的 `avg_max_dd` 分别为 -5.74 和 -8.15，而每次未破产回测的最大回撤都在 -0.10 与 -0.41 之间。现在，引擎会终止这些破产路径，不为其登记夏普比率，因此修复后仍须在表中体现它们，不能因为夏普比率为空就把它们排除在统计总体之外。
 """``compare_allocators`` counts the bankrupt runs instead of dropping them.
 
 Measured on `us_firm_characteristics`: five of
@@ -15,13 +19,13 @@ import sqlite3
 
 from case_studies.utils.backtest_explorer import BacktestExplorer
 
-# (prediction_hash, allocator, sharpe, max_drawdown, ruin)
+# (prediction_hash, 资产配置方法, 夏普比率, max_drawdown, 破产标记)
 ROWS = [
     ("mvo_a", "mean_variance", 1.0, -0.20, 0.0),
     ("mvo_b", "mean_variance", 0.5, -0.30, 0.0),
-    # Stopped at ruin by the engine: no Sharpe to rank, drawdown floored at -1.0.
+    # 引擎在破产时终止回测：没有可供排名的夏普比率，回撤下限为 -1.0。
     ("mvo_ruined", "mean_variance", None, -1.00, 1.0),
-    # Every run of this allocator went bankrupt. It must still appear.
+    # 这个配置器的每次回测都以破产告终。它仍须出现在表中。
     ("sw_ruined_1", "score_weighted", None, -1.00, 1.0),
     ("sw_ruined_2", "score_weighted", None, -1.00, 1.0),
 ]
@@ -126,11 +130,13 @@ def test_the_reported_statistics_describe_the_solvent_runs(tmp_path) -> None:
     assert mvo["n"] == 2
     assert mvo["ruined"] == 1
     assert mvo["avg_sharpe"] == 0.75
-    # -0.20 and -0.30, not dragged toward -1.0 by the run that ended.
+    # 取 -0.20 和 -0.30 的平均值，因破产而终止的那次回测不会将其拉向 -1.0。
     assert mvo["avg_max_dd"] == -0.25
 
 
 def test_a_registry_without_the_ruin_column_still_reads_the_drawdown(tmp_path) -> None:
+    # 中文说明
+    # 在旧版登记库中，只有 `max_drawdown` 保留了判断是否破产的依据。
     """An older registry carries the evidence only in `max_drawdown`."""
     case_dir = tmp_path / "cs"
     _build_registry(case_dir)

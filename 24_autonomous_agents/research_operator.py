@@ -1,3 +1,19 @@
+# 中文说明
+# ML4T 研究操作器——在真实案例研究中自主完成一次迭代。
+#
+# 这个轻量级编排器（约 600 行）加载案例研究的上下文，向大语言模型提供
+# 一小组通用工具（注册库 SQL、文件 I/O、bash、Parquet I/O、
+# 技能发现），并要求模型针对第 20 章中的一个案例，执行 §20.9
+# “下一步做什么？”中提出的建议。确定性的 ml4t 库栈提供运行环境，
+# 研究规范则存放在独立的技能仓库
+# `~/ml4t/skills` 中。操作器不直接导入这两者，而是在运行时
+# 通过通用工具接口发现并访问它们。
+#
+# 沙箱：写入仅限于 `ML4T_OUTPUT_DIR=$SANDBOX` 指定的位置，因此生产环境中的
+# 案例研究注册库始终不会被修改。读取范围包括沙箱、代码仓库
+# 和技能仓库。Bash 命令和文件编辑都在沙箱内执行。
+#
+# 配套笔记本：`11_research_operator`。
 """ML4T Research Operator — one autonomous iteration on a real case study.
 
 A thin orchestrator (~600 lines) that loads case-study context, hands an LLM a
@@ -34,12 +50,12 @@ if _env_file := os.environ.get("RESEARCH_OPERATOR_ENV_FILE"):
 load_dotenv()
 
 # ---------------------------------------------------------------------------
-# Configuration
+# 配置
 # ---------------------------------------------------------------------------
 
 CODE_REPO = Path(os.environ.get("RESEARCH_OPERATOR_CODE_REPO", Path(__file__).resolve().parents[1]))
-# Companion skill library (56 SKILL.md files). Clone it next to the code repo,
-# or point RESEARCH_OPERATOR_SKILLS_ROOT at it.
+# 配套技能库（56 个 SKILL.md 文件）。将其克隆到与代码仓库同级的目录，
+# 或将 RESEARCH_OPERATOR_SKILLS_ROOT 指向该技能库。
 SKILLS_REPO_URL = "https://github.com/ml4t/skills"
 SKILLS_ROOT = Path(os.environ.get("RESEARCH_OPERATOR_SKILLS_ROOT", CODE_REPO.parent / "skills"))
 
@@ -58,6 +74,16 @@ BASH_TIMEOUT_S = int(os.environ.get("RESEARCH_OPERATOR_BASH_TIMEOUT", "600"))
 
 
 def _select_openai_endpoint() -> tuple[str, str | None, str]:
+    # 中文说明
+    # 为工具调用选择兼容 OpenAI 的配置元组 (api_key, base_url, model)。
+    #
+    # 对于提供工具调用端点且该端点可通过 OpenAI SDK 访问的服务商，
+    # 优先顺序与 ``agent_providers.create_llm_client`` 一致：
+    # OPENAI_API_KEY（直连） > OPENROUTER_API_KEY（任意模型）。可通过
+    # ``RESEARCH_OPERATOR_MODEL`` 覆盖默认模型。
+    #
+    # 可通过 OpenRouter 访问 Anthropic 和 Google 的模型（例如
+    # ``RESEARCH_OPERATOR_MODEL=anthropic/claude-sonnet-4``）。
     """Pick an OpenAI-compatible (api_key, base_url, model) for tool-calling.
 
     Priority matches ``agent_providers.create_llm_client`` for the providers
@@ -89,7 +115,7 @@ ARTIFACTS_DIR.mkdir(exist_ok=True)
 
 
 # ---------------------------------------------------------------------------
-# Path safety
+# 路径安全
 # ---------------------------------------------------------------------------
 
 
@@ -97,6 +123,8 @@ READ_ALLOWED_ROOTS = [SANDBOX, CODE_REPO, SKILLS_ROOT]
 
 
 def _resolve_in_allowed(path: str) -> Path:
+    # 中文说明
+    # 解析路径，并验证它是否位于某个允许读取的根目录内。
     """Resolve a path and verify it is inside one of the allowed read roots."""
 
     p = Path(path).expanduser().resolve()
@@ -109,6 +137,8 @@ def _resolve_in_allowed(path: str) -> Path:
 
 
 def _writable_in_sandbox(path: str) -> Path:
+    # 中文说明
+    # 解析路径，并验证它是否位于沙箱内（仅用于写入）。
     """Resolve a path and verify it is inside the sandbox (writes only)."""
     p = Path(path).expanduser().resolve()
     if SANDBOX.resolve() != p and SANDBOX.resolve() not in p.parents:
@@ -117,11 +147,13 @@ def _writable_in_sandbox(path: str) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Tools
+# 工具
 # ---------------------------------------------------------------------------
 
 
 def tool_query_registry(sql: str) -> dict[str, Any]:
+    # 中文说明
+    # 对沙箱内的注册库执行只读 SQL 查询。返回数据行和列名。
     """Read-only SQL over the sandboxed registry. Returns rows + columns."""
 
     if any(
@@ -145,6 +177,8 @@ def tool_query_registry(sql: str) -> dict[str, Any]:
 
 
 def tool_read_file(path: str, max_bytes: int = 80_000) -> dict[str, Any]:
+    # 中文说明
+    # 读取沙箱、代码仓库或技能仓库中的文件（只读）。
     """Read a file under the sandbox, code repo, or skills repo (read-only)."""
 
     try:
@@ -164,6 +198,8 @@ def tool_read_file(path: str, max_bytes: int = 80_000) -> dict[str, Any]:
 
 
 def tool_edit_file(path: str, old_text: str, new_text: str) -> dict[str, Any]:
+    # 中文说明
+    # 在沙箱内的文件中精确匹配并替换字符串。
     """Exact-string replace in a sandboxed file."""
 
     try:
@@ -182,6 +218,8 @@ def tool_edit_file(path: str, old_text: str, new_text: str) -> dict[str, Any]:
 
 
 def tool_write_file(path: str, content: str) -> dict[str, Any]:
+    # 中文说明
+    # 在沙箱内创建或覆盖文件。
     """Create or overwrite a sandboxed file."""
 
     try:
@@ -194,6 +232,23 @@ def tool_write_file(path: str, content: str) -> dict[str, Any]:
 
 
 def tool_run_bash(command: str, cwd: str | None = None) -> dict[str, Any]:
+    # 中文说明
+    # 通过 ``shell=True`` 运行大语言模型提供的 bash 命令。
+    #
+    # 安全威胁模型——请在切换为 ``REPLAY_TRACE = False`` 之前阅读：
+    #
+    # 此函数以调用用户的权限在主机上执行任意命令。
+    # ``ML4T_OUTPUT_DIR`` 重定向和 ``cwd`` 白名单
+    # 只是为遵循约定的智能体提供便利的限制措施，
+    # 并不构成沙箱。行为混乱或已被越狱的模型可以轻易绕过这些限制，
+    # 例如使用 shell 重定向（``> ~/anything``、``rm -rf …``、``tar c / | nc …``）、
+    # 管道，或在 ``cwd`` 之外启动子进程。
+    #
+    # 实际调用外部大语言模型时，应隔离主机：在容器、firejail 或 seatbelt 中
+    # 运行，降低进程权限，仅以只读方式挂载所需路径，
+    # 并禁用出站网络访问，除非你确实打算放行。
+    # 进程内轨迹回放（``REPLAY_TRACE = True``）不会执行任何
+    # 由大语言模型提供的命令，是本模块中唯一完全安全的执行方式。
     """Run an LLM-supplied bash command via ``shell=True``.
 
     SECURITY THREAT MODEL — read before flipping ``REPLAY_TRACE = False``:
@@ -248,6 +303,8 @@ def tool_run_bash(command: str, cwd: str | None = None) -> dict[str, Any]:
 def tool_read_parquet(
     path: str, n_rows: int = 5, columns: list[str] | None = None
 ) -> dict[str, Any]:
+    # 中文说明
+    # 查看 Parquet 文件的模式、行数和前几行，可选择只查看部分列。
     """Inspect a parquet file: schema, height, head, optional column subset."""
 
     try:
@@ -268,6 +325,8 @@ def tool_read_parquet(
 
 
 def tool_write_parquet(path: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    # 中文说明
+    # 将每行用一个字典表示的列表写入沙箱内指定路径的 Parquet 文件。
     """Write a list of dict rows to a sandboxed parquet path."""
 
     try:
@@ -281,6 +340,8 @@ def tool_write_parquet(path: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _skills_missing_error() -> dict[str, str]:
+    # 中文说明
+    # 统一提供“技能根目录缺失”的错误信息和克隆提示。
     """Single source for the 'skills root missing' error + clone hint."""
     return {
         "error": f"skills root missing: {SKILLS_ROOT}",
@@ -292,6 +353,8 @@ def _skills_missing_error() -> dict[str, str]:
 
 
 def _parse_skill_frontmatter(text: str) -> dict[str, str]:
+    # 中文说明
+    # 用于解析 YAML 文件头中 `name`、`description` 和 `library` 字段的轻量级解析器。
     """Cheap YAML-frontmatter parser for `name`, `description`, `library`."""
 
     if not text.startswith("---"):
@@ -323,6 +386,11 @@ def _parse_skill_frontmatter(text: str) -> dict[str, str]:
 
 
 def tool_list_skills(category: str | None = None) -> dict[str, Any]:
+    # 中文说明
+    # 列出 ML4T 技能及其单行说明；若指定类别，则按类别筛选。
+    #
+    # 类别：backtest、concepts、data、features、infrastructure、portfolio、
+    # production、validation、workflows。
     """List ML4T skills (category-filtered if given) with one-line descriptions.
 
     Categories: backtest, concepts, data, features, infrastructure, portfolio,
@@ -368,11 +436,13 @@ def tool_list_skills(category: str | None = None) -> dict[str, Any]:
 
 
 def tool_read_skill(name_or_path: str) -> dict[str, Any]:
+    # 中文说明
+    # 按技能名称（例如 `walk-forward-cv`）或绝对路径读取 SKILL.md 文件。
     """Read a SKILL.md by name (e.g. `walk-forward-cv`) or absolute path."""
 
     try:
-        # Both the name-based and path-based branches need the skills root;
-        # check once up front so either path returns the same clone hint.
+        # 按名称查找和按路径查找都需要技能根目录。
+        # 在进入分支前统一检查一次，确保根目录缺失时两个分支都返回相同的克隆提示。
         if not SKILLS_ROOT.is_dir():
             return _skills_missing_error()
         if "/" in name_or_path:
@@ -399,12 +469,14 @@ def tool_read_skill(name_or_path: str) -> dict[str, Any]:
 
 
 def tool_done(summary: str) -> dict[str, Any]:
+    # 中文说明
+    # 智能体调用此函数，表示本次迭代已完成。
     """The agent calls this to signal the iteration is complete."""
     return {"summary": summary}
 
 
 # ---------------------------------------------------------------------------
-# Tool dispatch & schema
+# 工具分派与模式定义
 # ---------------------------------------------------------------------------
 
 
@@ -597,7 +669,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
 
 
 # ---------------------------------------------------------------------------
-# System prompt
+# 系统提示词
 # ---------------------------------------------------------------------------
 
 
@@ -735,11 +807,29 @@ CASE_STUDY_TASKS: dict[str, str] = {
 
 
 # ---------------------------------------------------------------------------
-# Trace persistence
+# 轨迹持久化
 # ---------------------------------------------------------------------------
 
 
 def sanitize_operator_trace_for_commit(data: dict[str, Any]) -> dict[str, Any]:
+    # 中文说明
+    # 返回操作器运行记录字典的副本，其中已将采集主机上的用户主目录路径规范化。
+    #
+    # 操作器的工具会将采集主机上的绝对路径写入轨迹，
+    # 包括 ``run_bash`` 命令（``cd /home/<user>/ml4t/code && …``）、
+    # ``read_skill``/``list_skills`` 路径，以及 ``run_bash``
+    # 标准错误输出中的异常回溯。提交后的回放文件会随版本库分发，因此其中
+    # 不应包含采集主机的用户名。此函数将所有出现的用户主目录路径替换为
+    # ``~``，其余内容原样保留。笔记本渲染后的单元格（``final_summary``、
+    # 工具调用次数直方图、查阅过的技能列表）与原结果逐字节相同，
+    # 唯一的变化是智能体传给 ``read_skill`` 的那条完整技能路径
+    # 现在显示为 ``~/ml4t/skills/…``。
+    #
+    # 操作器轨迹无需其他脱敏处理：操作器从不读取 ``.env``，
+    # 没有出站网络访问工具，也只查询本书自己的注册库，因此
+    # 轨迹中不会出现机密信息或第三方载荷。``/tmp/…_sandbox_…``
+    # 路径是临时路径，不含身份识别信息，因此按智能体看到的原样
+    # 保留。
     """Return a copy of an operator run dict with the capture host's home path normalized.
 
     The operator's tools echo absolute paths from the capture host into the
@@ -763,7 +853,7 @@ def sanitize_operator_trace_for_commit(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Operator loop
+# 操作器主循环
 # ---------------------------------------------------------------------------
 
 
@@ -804,6 +894,7 @@ def run_operator() -> dict[str, Any]:
 
     while iteration < MAX_TOOL_CALLS:
         iteration += 1
+        # 显示文字：=== 第 `{iteration}` 轮 — 正在调用 `{model}` ===
         print(f"\n=== turn {iteration} — calling {model} ===", flush=True)
         try:
             resp = client.chat.completions.create(
@@ -815,6 +906,7 @@ def run_operator() -> dict[str, Any]:
                 temperature=0.2,
             )
         except Exception as exc:
+            # 显示文字：!!! 大语言模型调用失败：`{type(exc).__name__}`：`{exc}`
             print(f"!!! LLM call failed: {type(exc).__name__}: {exc}", flush=True)
             trace.append({"turn": iteration, "type": "llm_error", "error": str(exc)})
             break
@@ -823,6 +915,7 @@ def run_operator() -> dict[str, Any]:
         if usage is not None:
             total_in_tokens += usage.prompt_tokens
             total_out_tokens += usage.completion_tokens
+            # 显示文字：词元数：提示=`{usage.prompt_tokens}` 生成=`{usage.completion_tokens}`（累计输入=`{total_in_tokens}` 输出=`{total_out_tokens}`）
             print(
                 f"  tokens: prompt={usage.prompt_tokens} "
                 f"completion={usage.completion_tokens} "
@@ -898,6 +991,7 @@ def run_operator() -> dict[str, Any]:
 def main() -> None:
     run_id = time.strftime("%Y%m%dT%H%M%S")
     log_path = ARTIFACTS_DIR / f"run_{CASE_STUDY_NAME}_{run_id}.json"
+    # 显示文字：正在将轨迹写入 `{log_path}`
     print(f"writing trace to {log_path}", flush=True)
 
     started = time.time()
@@ -908,6 +1002,7 @@ def main() -> None:
 
     print()
     print("=" * 70)
+    # 显示文字：最终摘要（模型=`{result['model']}`，case_study=`{result['case_study']}`，轮数=`{result['iterations']}`，输入词元数=`{result['total_in_tokens']}`，输出词元数=`{result['total_out_tokens']}`，耗时=`{result['elapsed_s']}`s）
     print(
         f"FINAL SUMMARY (model={result['model']}, "
         f"case_study={result['case_study']}, "
@@ -918,6 +1013,7 @@ def main() -> None:
     print("=" * 70)
     print(result.get("final_summary") or "(no summary returned)")
     print()
+    # 显示文字：轨迹已保存至：`{log_path}`
     print(f"trace saved to: {log_path}")
 
 

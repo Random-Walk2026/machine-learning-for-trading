@@ -569,6 +569,14 @@ print(f"ES/CL/GC front month 2020-2023: {filtered.shape}")
 # download_futures_data(products=["ES", "NQ"], force=True, dry_run=False)
 # ```
 #
+# <!-- ml4t-zh-fence:27d517f52d445a60 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：先估算费用！
+# - 第 4 行：获取更新时会重新下载完整历史数据。
+# - 第 7 行：强制重新下载指定品种。
+# <!-- /ml4t-zh-fence -->
+#
 # **注意**：Databento 下载会替换完整的历史数据，不做增量更新。应安排好更新频率，尽量减少费用。
 
 # %% [markdown]

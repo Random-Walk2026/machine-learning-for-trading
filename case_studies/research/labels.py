@@ -82,26 +82,11 @@ class LabelCatalog:
         *,
         execution_tier: str | ExecutionTier | None = None,
     ) -> LabelRef:
-        # None, not CANONICAL. `Study.activate` reads `self.execution_tier` when it is handed
-        # None, so the default now inherits the tier the study was opened at instead of
-        # overriding it. Defaulting to CANONICAL made a bare `get(name)` RE-ACTIVATE the study
-        # at canonical, silently undoing the preview activation the caller performed at the top
-        # of the notebook - and a canonical activation skips both the `.preview` path segment
-        # and the `_ensure_input_link` calls that link `labels/` and `features/` into the
-        # preview case directory. The label then resolved to
-        # `<workspace>/<case_study>/labels/<name>.parquet`, which nothing writes, and the run
-        # died claiming the label artifact was missing while it sat behind the worktree's
-        # symlink where `open_study` says inputs are read in place.
+        # 默认值使用 None。`Study.activate` 收到 None 时会读取 `self.execution_tier`，这样就能继承打开研究项目时设定的级别。过去将默认值设为 CANONICAL，直接调用 `get(name)` 就会按正式级别重新激活项目，悄悄撤销调用方在笔记本开头做的预览激活。按正式级别激活还会跳过 `.preview` 路径段和 `_ensure_input_link` 调用，后者本来负责将 `labels/` 和 `features/` 链入预览案例目录。结果，标签被解析到从来没有程序写入的 `<workspace>/<case_study>/labels/<name>.parquet`，运行随即报错说找不到标签产物。实际上，它就在工作树的符号链接所指的位置，而 `open_study` 规定输入本应就地读取。
         #
-        # `list` and `publish` in this class already call `activate()` bare; `get` was the only
-        # accessor overriding the study's own tier. Five call sites relied on the default and
-        # every one of them had passed EXECUTION_TIER to `open_study` a few lines earlier, so
-        # the default contradicted what the notebook had already declared. Fixing the call
-        # sites instead would leave the trap armed for the next one.
+        # 本类的 `list` 和 `publish` 已经直接无参调用 `activate()`，只有 `get` 会覆盖研究项目自身的级别。五处调用都依赖默认值，而且每处在前面几行都已经把EXECUTION_TIER传给 `open_study`。旧默认值由此与笔记本刚刚声明的设置相矛盾。若只修改这五处调用，下一处使用者依然可能踩中同一个问题。
         #
-        # The sites that pass `ExecutionTier.CANONICAL` explicitly - the holdout hooks in
-        # latent_factors, deep_learning, gbm, linear and tabular_dl - are unaffected: they name
-        # the tier they mean, and a locked holdout read is canonical by definition.
+        # 显式传入 `ExecutionTier.CANONICAL` 的位置不受影响，包括latent_factors、deep_learning、gbm、linear 和tabular_dl中的留出钩子。它们已明确指定要使用的级别；读取已经锁定的留出集按定义就应走正式流程。
         self.study.activate(execution_tier)
         path = self._path(name)
         metadata_path = sidecar_path(path)
@@ -146,13 +131,7 @@ class LabelCatalog:
             metadata = json.loads(resolved_metadata_path.read_text())
             if metadata.get("digest") != digest:
                 raise ValueError(f"label artifact digest does not match its sidecar: {path}")
-        # The sidecar-less branch used to digest the file's bytes, so the same label values
-        # under a different parquet codec or row-group size produced a different label
-        # identity - and an artifact with a sidecar and one without disagreed about the
-        # same data. Every production label carries a sidecar; the CI fixtures, written
-        # before sidecars existed, do not, so that branch was the difference between what
-        # CI computes and what production computes. `value_digest` digests the values and
-        # answers the same either way.
+        # 过去，缺少配套元数据文件的分支直接对文件字节取摘要。因此，即使标签值完全相同，只要换一种 Parquet 编码或改变行组大小，标签标识就会改变；有配套元数据和没有配套元数据的产物，也会对同一份数据给出不同标识。生产标签都带有配套元数据，CI 测试样本却生成于这一机制加入之前，没有这些文件。这条分支于是使 CI 和生产环境的计算结果不一致。`value_digest` 直接对标签值计算摘要，无论有没有配套元数据都得到相同结果。
         return LabelRef(definition=definition, path=path, digest=digest)
 
     def publish(self, definition: LabelDefinition, frame: pl.DataFrame) -> LabelRef:

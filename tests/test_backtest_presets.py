@@ -156,6 +156,12 @@ def test_sp500_options_short_only_engine_spec_preserves_explicit_feed() -> None:
 
 
 def test_ensure_backtest_spec_pins_enforce_sessions_for_cme_calendar() -> None:
+    # 中文说明
+    # 使用 CME 交易日历的回测规格必须在构建时设置 enforce_sessions=True。
+    #
+    # 回归问题：如果不这样设置，ensure_backtest_spec 生成的运行时配置中 enforce_sessions=False，而 _run_engine 随后又会将其改为 True，导致制定执行计划时和引擎运行后的哈希值不一致（verify 会报告 "0/N in_registry"）。BacktestConfig.to_dict() 不会序列化 enforce_sessions；哈希计算通过规格中的 ``_runtime_backtest_config`` 纳入该值（canonical_json 使用 default=str 获取数据类的 repr 表示），因此真正影响哈希值的是运行时配置，这里验证的也正是它。
+    #
+    # 此处还验证 NYSE 投影分支不会触发重新序列化，从而保留原有的 ``backtest_config`` 字典及其元数据。
     """CME-calendar specs must set enforce_sessions=True at construction time.
 
     Regression: without this, ensure_backtest_spec emits a runtime with
@@ -194,12 +200,12 @@ def test_ensure_backtest_spec_pins_enforce_sessions_for_cme_calendar() -> None:
         initial_cash=1_000_000.0,
     )
     assert spec_cme["_runtime_backtest_config"].enforce_sessions is True
-    # Caller-supplied metadata keys must survive the re-serialization.
+    # 重新序列化后必须保留调用方提供的元数据键。
     assert spec_cme["backtest_config"]["metadata"]["extra"] == "preserved"
     assert spec_cme["backtest_config"]["metadata"]["prediction_hash"] == "pred_cme"
 
-    # NYSE specs (etfs) must NOT trip the projection re-serialize path —
-    # the original backtest_config dict should be preserved untouched.
+    # NYSE 回测规格（etfs）不得触发投影时的重新序列化，
+    # 原有的 backtest_config 字典应原样保留。
     bt_etf = get_backtest_config("etfs")
     prices_etf = load_backtest_prices("etfs", max_symbols=2)
     canonical_etf = {
@@ -224,8 +230,8 @@ def test_ensure_backtest_spec_pins_enforce_sessions_for_cme_calendar() -> None:
         initial_cash=1_000_000.0,
     )
     assert spec_etf["_runtime_backtest_config"].enforce_sessions is False
-    # Original dict preserved (we did not re-serialize) — keys the caller
-    # passed in are exactly the keys present.
+    # 原字典得以保留（没有重新序列化），
+    # 其中的键与调用方传入的键完全一致。
     assert set(spec_etf["backtest_config"].keys()) == {"commission", "slippage", "metadata"}
     assert spec_etf["backtest_config"]["metadata"]["extra"] == "preserved"
     assert spec_etf["backtest_config"]["metadata"]["prediction_hash"] == "pred_etf"
@@ -252,6 +258,10 @@ def test_normalize_prediction_columns_maps_causal_and_legacy_fields() -> None:
 
 
 def test_cost_sensitivity_on_a_risk_overlay_carrier_is_not_read_as_risk_overlay() -> None:
+    # 中文说明
+    # 即使基础策略带有风险叠加规则，ch18 的成本回测也仍归入成本阶段。
+    #
+    # 成本敏感性分析使用风险阶段胜出的策略，因此，只要回测先评估风险再评估成本，每条成本记录都会带有风险配置块。如果在读取显式的 ``chapter`` 标签前就根据该配置块推断阶段，恰恰是真正的成本敏感性回测无法归入 ``cost_sensitivity``。在 sp500_equity_option_analytics 上的实测结果是：以 ``trailing_5pct`` 为基础策略，在成本曲面上评估了 17 个点，全部 17 条记录都被登记为 ``risk_overlay``。标签表明调用方正在执行哪项分析，风险配置块只说明策略包含什么，因此应先读取标签。
     """A ch18 cost run keeps its stage when its carrier carries an overlay.
 
     Cost sensitivity runs on the winner of the risk stage, so once the backtest sequence
@@ -277,6 +287,8 @@ def test_cost_sensitivity_on_a_risk_overlay_carrier_is_not_read_as_risk_overlay(
 
 
 def test_risk_overlay_without_a_cost_tag_is_still_a_risk_overlay() -> None:
+    # 中文说明
+    # 调整判断顺序后仍须能识别风险阶段：没有 ch18 标签时，仍归为 risk_overlay。
     """The reorder must not swallow the risk stage: no ch18 tag, still risk_overlay."""
     spec = {
         "version": 2,

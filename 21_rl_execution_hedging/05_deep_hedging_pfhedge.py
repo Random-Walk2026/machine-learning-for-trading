@@ -14,64 +14,54 @@
 # ---
 
 # %% [markdown]
-# # Deep Hedging under Transaction Costs
+# <a id="deep-hedging-under-transaction-costs"></a>
 #
-# **Chapter 21: Reinforcement Learning for Execution and Hedging**
+# # 考虑交易成本的深度对冲
 #
-# ## Purpose
+# **第 21 章：用强化学习执行交易与对冲风险**
 #
-# Black-Scholes says a short call can be replicated exactly by holding
-# $\Delta = \Phi(d_1)$ of the underlying and rebalancing continuously. Two of
-# those words do the damage. *Continuously* is not available: a hedge is
-# adjusted at discrete times, and between adjustments the position is wrong.
-# *Exactly* assumes rebalancing is free, and it is not: every adjustment crosses
-# a spread. Under both frictions perfect replication is impossible, and the
-# question changes from how to replicate to what shape of P&L to accept.
+# <a id="purpose"></a>
 #
-# Deep hedging asks that question directly. Instead of deriving a hedge from a
-# replication argument and then apologising for the frictions, it fixes a risk
-# measure over terminal P&L and trains a network to minimise it under the
-# frictions as they are. This notebook trains such a hedger, and compares it
-# against the analytical delta hedge, a friction-aware analytical rule, a
-# from-scratch implementation of the same idea, and a tabular value-based
-# baseline - all on identical price paths and one P&L convention.
+# ## 目的
 #
-# ## Learning objectives
+# Black–Scholes 理论指出，持有 $\Delta = \Phi(d_1)$ 单位的标的资产并连续调仓，便可以精确复制一份看涨期权，为空头对冲。问题恰好出在两个词上。*连续*调仓不可行，对冲只能在离散时点调整，两次调整之间持仓就可能偏离所需数量。*精确*复制假设调仓免费，而每次调整实际上都要跨越买卖价差。这两项摩擦同时存在时，完美复制不再可能，问题也从如何复制变成可以接受什么形状的损益分布。
 #
-# After working through this notebook you will be able to:
+# 深度对冲直接面对这一问题。它先为终端损益选定一个风险度量，然后在确实存在的摩擦下训练网络，使该指标最小，而无需先从复制推导出头寸，再为无法满足的无摩擦条件作补充解释。本笔记本训练一个这样的对冲策略，并将其与解析 Delta 对冲、考虑摩擦的解析规则、从零实现的同一深度对冲思路及表格型价值学习基准比较。所有方法使用完全相同的价格路径和同一种损益口径。
 #
-# - State the self-financing P&L of a hedged short option under proportional
-#   transaction costs, and verify a library's implementation of it against your
-#   own rather than assuming they agree.
-# - Train a hedging policy against an expected-shortfall objective with
-#   `pfhedge`, and explain what changes about the resulting hedge when the
-#   objective is a tail measure rather than a variance.
-# - Implement the same idea from scratch in PyTorch - the rollout, the
-#   differentiable P&L, the tail loss - and check it against the library on the
-#   same paths.
-# - Select a training seed on a validation set before looking at the evaluation
-#   set, and say what the selection would otherwise cost you.
-# - Compare hedging strategies on the shape of their P&L distribution rather
-#   than on a mean, using an empirical cumulative distribution function that
-#   keeps the tails a histogram hides.
+# <a id="learning-objectives"></a>
 #
-# ## Book reference
+# ## 学习目标
 #
-# Section 21.6, *Application III - Deep hedging for derivatives*.
+# 完成本笔记本后，你将能够：
 #
-# ## Prerequisites
+# - 写出存在比例交易成本时，已对冲空头期权的自融资损益公式，并将库的实现与自己的实现对照核查。
+# - 使用 `pfhedge` 训练以预期损失（expected shortfall，ES）为目标的对冲策略，解释优化尾部指标与优化方差会让对冲有何不同。
+# - 在 PyTorch 中从零实现同样的方法，包括逐步推演、可微损益与尾部损失，再在同样的路径上与库实现对照。
+# - 在查看评估集之前，先在验证集上选择训练种子，并解释若顺序颠倒，选择过程会给评估带来什么代价。
+# - 依据损益分布的形状比较不同对冲策略，用保留尾部细节的经验累积分布函数，呈现均值或直方图可能掩盖的差异。
 #
-# - Chapter 19 on risk measures, for value at risk and expected shortfall.
-# - `pfhedge`, a main dependency of the project.
-# - A CUDA device if you want to reproduce the committed numbers. Seeded
-#   PyTorch training is device-dependent, so a run on a different device, or a
-#   different CUDA or PyTorch build, should be expected to produce different
-#   P&L. The setup cell prints the versions the committed run used.
+# <a id="book-reference"></a>
+#
+# ## 书中位置
+#
+# 第 21.6 节，*应用三：衍生品深度对冲*。
+#
+# <a id="prerequisites"></a>
+#
+# ## 预备条件
+#
+# - 第 19 章风险度量，包括在险价值和预期损失。
+# - `pfhedge`，项目的主要依赖之一。
+# - 若要复现仓库中保存的数值，需要 CUDA 设备。即使设置了种子，PyTorch 训练也依赖设备；更换设备或 CUDA、PyTorch 构建版本，应预期损益结果会不同。设置单元会输出保存结果那次运行使用的版本。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 设置
 
 # %%
+# 中文说明
+# 考虑交易成本的深度对冲：比较学到的对冲策略、解析基准与表格型基准。
 """Deep hedging under transaction costs - a learned hedge against analytical and tabular baselines."""
 
 import platform
@@ -85,9 +75,7 @@ import torch.nn as nn
 from IPython.display import Markdown, display
 from plotly.subplots import make_subplots
 
-# pfhedge's docstrings raise a SyntaxWarning on import under Python 3.14 and say
-# nothing about this run. Convergence, overflow and invalid-value warnings stay
-# visible: they report conditions the hedging results depend on.
+# 在 Python 3.14 下导入 pfhedge 时，其文档字符串会触发 SyntaxWarning，与本次运行无关。收敛、溢出和无效值警告仍会显示，因为它们指出可能影响对冲结果的情况。
 warnings.filterwarnings("ignore", category=SyntaxWarning, module="pfhedge")
 
 import pfhedge
@@ -105,53 +93,51 @@ from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, show_plotly_with_alt
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+# 显示文字：Python 版本 `{platform.python_version()}` | pfhedge 版本 `{pfhedge.__version__}` | torch 版本 `{torch.__version__}`
 print(
     f"python {platform.python_version()} | pfhedge {pfhedge.__version__} | "
     f"torch {torch.__version__}"
 )
+# 显示文字：CUDA 构建版本 `{torch.version.cuda}` | 设备
 print(
     f"cuda build {torch.version.cuda} | device "
     + (torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu")
 )
 
 # %% tags=["parameters"]
-N_PATHS = 10_000  # paths in each of the training, validation and evaluation sets
-N_STEPS = 20  # rebalancing opportunities between inception and expiry
-MATURITY = 30 / 365  # option life, in years
-SPOT = 100.0  # initial price of the underlying, used only to report P&L in currency
-STRIKE = 100.0  # strike of the call being hedged; at the money at inception
-COST_BPS = 10  # proportional transaction cost, in basis points of notional traded
-N_EPOCHS = 200  # optimiser passes over the training paths
-EXPECTED_SHORTFALL_Q = 0.05  # tail probability the training objective averages over
-HESTON_V0_VOL = 0.20  # initial and long-run volatility of the Heston process
-HESTON_KAPPA = 1.5  # speed at which variance reverts to its long-run level
-HESTON_SIGMA = 0.35  # volatility of the variance process
-HESTON_RHO = -0.7  # correlation between the price and variance shocks
-WHALLEY_WILMOTT_RISK_AVERSION = 1.0  # risk aversion setting the width of the no-trade band
-TRAINING_SEEDS = [42, 314, 2718]  # one training run per seed
-VALIDATION_SEED = 777  # paths the training seed is selected on
-EVAL_SEED = 999  # paths every reported number is computed on
-QLBS_TRAIN_SEED = 10_999  # paths the tabular baseline is trained on
+N_PATHS = 10_000  # 训练、验证和评估集各自的路径数
+N_STEPS = 20  # 期权起始日至到期日之间可调仓的次数
+MATURITY = 30 / 365  # 期权存续时间，以年计
+SPOT = 100.0  # 标的初始价格，仅用于将损益换算为货币金额呈现
+STRIKE = 100.0  # 被对冲看涨期权的执行价，期初为平值
+COST_BPS = 10  # 比例交易成本，按交易名义金额的基点数计
+N_EPOCHS = 200  # 优化器遍历训练路径的轮数
+EXPECTED_SHORTFALL_Q = 0.05  # 训练目标计算尾部平均时所用的尾部概率
+HESTON_V0_VOL = 0.20  # Heston 过程的初始波动率和长期波动率
+HESTON_KAPPA = 1.5  # 方差回归长期水平的速度
+HESTON_SIGMA = 0.35  # 方差过程本身的波动率
+HESTON_RHO = -0.7  # 价格冲击与方差冲击之间的相关系数
+WHALLEY_WILMOTT_RISK_AVERSION = 1.0  # 决定不交易区间宽度的风险厌恶参数
+TRAINING_SEEDS = [42, 314, 2718]  # 每个种子训练一次
+VALIDATION_SEED = 777  # 用于选择训练种子的路径
+EVAL_SEED = 999  # 用于计算全部报告结果的路径
+QLBS_TRAIN_SEED = 10_999  # 供表格型基准训练的路径
 SEED = 42
 
 # %%
 set_global_seeds(SEED)
 
-# Everything inside pfhedge works in units of the initial spot, so the strike is
-# expressed the same way and P&L is scaled back to currency at the end.
+# pfhedge 内部均以初始现货价格为单位，因此执行价使用相同口径，最后再将损益换算回货币金额。
 COST_RATE = COST_BPS / 10_000
 PFHEDGE_STRIKE = STRIKE / SPOT
 DT = MATURITY / N_STEPS
 
 # %% [markdown]
-# ### What the settings decide
+# <a id="what-the-settings-decide"></a>
 #
-# `N_STEPS` and `COST_BPS` are the two that create the problem. With continuous,
-# free rebalancing the delta hedge is exact and there is nothing to learn. Twenty
-# rebalancing dates over a month leave the hedge wrong between them, and ten
-# basis points on every adjustment means that correcting the error more often
-# costs more than the error does. Every method below is a different answer to
-# where that balance sits.
+# ### 这些设置决定什么
+#
+# `N_STEPS` 和 `COST_BPS` 共同构成这个问题。如果能够连续且免费地调仓，Delta 对冲就可以精确复制，无需再学习。一个月只有二十个调仓日，对冲数量在相邻两日之间可能不再合适；每次调整又要支付十个基点，过于频繁地纠偏，成本可能高于误差本身。下文的各个方法对这种取舍应落在何处给出不同答案。
 
 # %%
 display(
@@ -171,56 +157,48 @@ display(
 )
 
 # %% [markdown]
-# ## 1. The problem, stated as a P&L
+# <a id="1-the-problem-stated-as-a-pl"></a>
 #
-# The notebook is short one call and holds $\delta_t$ units of the underlying
-# over each interval. Nothing is added to or taken from the position after
-# inception, so the terminal P&L of the hedged book is
+# ## 1. 用损益表述问题
+#
+# 本笔记本卖空一份看涨期权，在每个区间内持有 $\delta_t$ 单位的标的。期初之后不额外注资或提款，因此对冲组合的到期损益为
 #
 # $$\text{P\&L} = \underbrace{\sum_{t} \delta_t (S_{t+1} - S_t)}_{\text{hedge gains}}
 #   \; - \; \underbrace{c \sum_{t} |\delta_t - \delta_{t-1}| \, S_t}_{\text{transaction costs}}
 #   \; - \; \underbrace{\max(S_T - K, 0)}_{\text{option payoff}}$$
 #
-# with $c$ the proportional cost rate and $\delta_{-1} = 0$. This is called
-# **self-financing**: the hedge pays for itself out of its own gains, and the
-# only external cash flow is the payoff owed at expiry.
+# 其中 $c$ 是比例成本率，$\delta_{-1} = 0$。这称为**自融资**：对冲所需资金来自自身的盈亏，对外发生的唯一现金流是到期应支付的期权收益。
 #
-# A perfect hedge would make this quantity a constant. Under discrete
-# rebalancing and costs it is a distribution, and the whole subject is which
-# distribution to prefer.
+# 完美对冲会使这个量恒定。在离散调仓和交易成本下，它成为一个分布，整个问题就是更愿意接受哪个分布。
 #
-# ### The objective: expected shortfall
+# <a id="the-objective-expected-shortfall"></a>
 #
-# **Expected shortfall** at level $q$, also called conditional value at risk, is
-# the average P&L over the worst $q$ of the paths:
+# ### 目标：预期损失
+#
+# 概率水平 $q$ 的**预期损失**又称条件在险价值，取表现最差的 $q$ 比例路径的平均损益，并取相反数表作损失：
 #
 # $$\mathrm{ES}_q = -\,\mathbb{E}\!\left[\,\text{P\&L} \mid \text{P\&L} \le F^{-1}(q)\,\right]$$
 #
-# Minimising it is not the same as minimising variance. Variance charges equally
-# for a good surprise and a bad one; expected shortfall looks only at the losing
-# tail, and is indifferent between two hedges whose worst five per cent of
-# outcomes agree, however different the rest of their distributions are.
+# 最小化它与最小化方差不同。方差对意外获利和意外亏损同样惩罚；预期损失只关注亏损一侧的尾部。若两个对冲策略在最差百分之五的结果上相同，无论其余分布有何不同，这个指标都无从区分。
 
 # %% [markdown]
-# ## 2. The market: a stochastic-volatility underlying
+# <a id="2-the-market-a-stochastic-volatility-underlying"></a>
 #
-# The underlying follows a **Heston** process: the price has a volatility that
-# is itself random, mean-reverting, and negatively correlated with the price.
+# ## 2. 市场：具有随机波动率的标的资产
+#
+# 标的遵循 **Heston** 过程：价格波动率本身是随机的，会均值回归，并与价格负相关。
 #
 # $$dS_t = \sqrt{v_t}\,S_t \, dW^S_t, \qquad
 # dv_t = \kappa(\theta - v_t)\,dt + \sigma \sqrt{v_t}\, dW^v_t, \qquad
 # d\langle W^S, W^v\rangle_t = \rho \, dt$$
 #
-# The choice matters for what the comparison means. Black-Scholes delta assumes
-# a constant volatility, so on Heston paths it is not merely discretised, it is
-# also using the wrong model. That gap is part of what a learned hedge can pick
-# up, and it is why the analytical baselines here are given the realised
-# volatility of each path rather than a single number: without that they would
-# be losing on a handicap rather than on the frictions.
+# 这一选择影响比较的含义。Black–Scholes Delta 假设波动率恒定，因此用在 Heston 路径上时，既有离散化误差，也使用了与生成过程不相符的模型。这部分差距是学习策略可能补足的，也是本例让解析基准读取每条路径上实际波动率而非共用一个常数的原因。否则，它们落后可能只是因为少了一项信息，而非对摩擦的处理有所不同。
 
 
 # %%
 def build_option(seed: int, n_paths: int) -> EuropeanOption:
+    # 中文说明
+    # 模拟一组独立的 Heston 路径及基于这些路径的看涨期权。
     """Simulate one independent set of Heston paths and the call written on them."""
     torch.manual_seed(seed)
     stock = HestonStock(
@@ -242,12 +220,11 @@ validation_option = build_option(VALIDATION_SEED, N_PATHS)
 eval_option = build_option(EVAL_SEED, N_PATHS)
 
 # %% [markdown]
-# ### What the paths look like
+# <a id="what-the-paths-look-like"></a>
 #
-# The left panel shows where the price ends up relative to the strike, which
-# decides how much of the option finishes in the money. The right panel shows the
-# volatility over the life of the option: it starts at its long-run level and
-# fans out, and a hedge that reads it can act on that.
+# ### 路径是什么样的？
+#
+# 左图显示价格最后相对于执行价的位置，这决定了期权到期时的实值程度。右图展示存续期内的波动率：它从长期水平出发，随后向外散开。能读取波动率的对冲策略可以对此作出反应。
 
 # %%
 eval_spot = eval_option.ul().spot.detach().cpu().numpy()
@@ -299,8 +276,11 @@ fig.add_hline(
     row=1,
     col=2,
 )
+# 显示文字：价格／初始现货价
 fig.update_yaxes(title_text="Price / initial spot", row=1, col=1)
+# 显示文字：波动率
 fig.update_yaxes(title_text="Volatility", row=1, col=2)
+# 显示文字：距到期日的天数
 fig.update_xaxes(title_text="Days to expiry", autorange="reversed", row=1, col=1)
 fig.update_xaxes(title_text="Days to expiry", autorange="reversed", row=1, col=2)
 fig.update_layout(
@@ -311,26 +291,26 @@ fig.update_layout(
     ),
     height=430,
 )
+# 显示文字：两幅图按距到期日的天数展示贯穿期权存续期的六十条模拟 Heston 路径。左图以初始现货价为单位绘制价格路径，虚线标出执行价。右图展示相同路径的实际波动率，由标示长期水平的虚线起向外散开。
 show_plotly_with_alt(
     fig,
     "Two panels of sixty simulated Heston paths over the option's life, drawn against days to expiry. Left: price paths in units of the initial spot, with a dashed line at the strike. Right: the realised volatility of the same paths, fanning out from a dashed line at its long-run level.",
 )
 
 # %% [markdown]
-# ## 3. One P&L convention, checked two ways
+# <a id="3-one-pl-convention-checked-two-ways"></a>
 #
-# Five hedging methods are compared below and three of them are computed outside
-# `pfhedge`. The comparison is only meaningful if every method's P&L is measured
-# the same way, and "the same way" is a claim about two implementations that has
-# to be checked rather than asserted.
+# ## 3. 用两种实现核查同一损益口径
 #
-# The check is direct: take the Black-Scholes delta hedge, ask `pfhedge` for both
-# the positions it held and the P&L it computed, then recompute the P&L from
-# those positions with the formula from section 1 and compare.
+# 下文比较五种对冲方法，其中三种的损益在 `pfhedge` 之外计算。只有各方法使用同样的损益口径才有比较意义，而两个实现是否真的一致必须经过检验。
+#
+# 检验方法很直接：以 Black–Scholes Delta 对冲为例，要求 `pfhedge` 同时返回其持仓与算出的损益，再用第 1 节公式根据这些持仓重算损益，两相对照。
 
 
 # %%
 def hedging_pnl(prices: np.ndarray, positions: np.ndarray, strike: float) -> np.ndarray:
+    # 中文说明
+    # 已对冲空头看涨期权的自融资损益，每条路径一个值。
     """Self-financing P&L of a hedged short call, one value per path."""
     if positions.shape != prices[:, :-1].shape:
         raise ValueError(f"Expected positions shape {prices[:, :-1].shape}, got {positions.shape}")
@@ -341,6 +321,8 @@ def hedging_pnl(prices: np.ndarray, positions: np.ndarray, strike: float) -> np.
 
 
 def hedging_pnl_torch(prices: torch.Tensor, positions: torch.Tensor, strike: float) -> torch.Tensor:
+    # 中文说明
+    # :func:`hedging_pnl` 的可微版本，供训练循环内部使用。
     """Differentiable version of :func:`hedging_pnl`, used inside the training loop."""
     previous = torch.cat([torch.zeros_like(positions[:, :1]), positions[:, :-1]], dim=1)
     hedge_gains = (positions * (prices[:, 1:] - prices[:, :-1])).sum(dim=1)
@@ -361,6 +343,7 @@ own_pnl = hedging_pnl(
 convention_gap = float(np.abs(library_pnl - own_pnl).max())
 assert convention_gap < 1e-5, f"P&L conventions disagree by {convention_gap}"
 
+# 显示文字：在全部 `{N_PATHS:,}` 条评估路径上，以初始现货价为单位，两种实现的一致精度达到 **`{convention_gap:.2e}`**。因此下文的损益无论由哪套代码产生都可比较，第 6 节从零实现的策略也可直接按第二套实现训练，仍能与其他方法对照。
 display(
     Markdown(f"""
 The two implementations agree to **{convention_gap:.2e}** in units of the initial spot, over
@@ -372,17 +355,17 @@ implementation without leaving the comparison.
 
 
 # %% [markdown]
-# ### Reporting statistics
+# <a id="reporting-statistics"></a>
 #
-# Four numbers describe each P&L distribution: its mean, its standard deviation,
-# the expected shortfall at the objective's own tail probability, and the single
-# worst path. The last two are what a tail-risk objective is aimed at; the first
-# two are what a variance-based objective would be aimed at, and they are here so
-# the difference is visible.
+# ### 报告统计量
+#
+# 用四个数描述每个损益分布：均值、标准差、按训练目标采用的尾部概率计算的预期损失，以及最差的单条路径结果。后两项反映尾部风险目标所关注的结果，前两项则用于了解以方差为重点时会关注的分布特征；同时列出才能看清区别。
 
 
 # %%
 def pnl_stats(pnl: np.ndarray) -> dict:
+    # 中文说明
+    # 计算以货币计的损益分布的均值、离散度与两项尾部统计量。
     """Mean, dispersion and two tail statistics of a P&L distribution, in currency."""
     scaled = np.asarray(pnl) * SPOT
     cutoff = np.percentile(scaled, 100 * EXPECTED_SHORTFALL_Q)
@@ -395,20 +378,13 @@ def pnl_stats(pnl: np.ndarray) -> dict:
 
 
 # %% [markdown]
-# ## 4. Two analytical baselines
+# <a id="4-two-analytical-baselines"></a>
 #
-# **Black-Scholes delta** holds $\Phi(d_1)$ units of the underlying at every
-# rebalancing date. It is the hedge that would be exact under continuous, free
-# rebalancing of a constant-volatility underlying, and it is the reference every
-# desk's hedge is described relative to. It knows nothing about the transaction
-# cost, so it pays whatever its own rebalancing schedule costs.
+# ## 4. 两个解析基准
 #
-# **Whalley-Wilmott** is the same idea made friction-aware. It derives, in the
-# limit of small costs, a band around the delta inside which trading is not worth
-# its cost: the hedge is left alone while it stays inside the band and moved to
-# the edge when it leaves. The width of the band grows with the cost rate and
-# shrinks with the risk-aversion parameter, so it is the analytical answer to the
-# same trade-off the learned hedgers are searching for numerically.
+# **Black–Scholes Delta** 在每次调仓时持有 $\Phi(d_1)$ 单位标的。对恒定波动率的标的，若能够连续、免费地调仓，这种对冲将实现精确复制。各交易台描述对冲策略时也常以它为参照。它没有考虑交易成本，因而需要承担其调仓规则实际造成的全部成本。
+#
+# **Whalley–Wilmott** 延续这一思路，但纳入了交易摩擦。在小成本极限下，它推导出 Delta 周围的一段区间，区间内交易带来的收益不值得付出成本：只要当前对冲头寸在区间内，就保持不变；一旦越界，就调整回最近边界。成本率越高，区间越宽；风险厌恶参数越高，区间越窄。这给出了一个解析解，对应的正是学习型对冲策略用数值方法寻找的同一个取舍。
 
 # %%
 ww_criterion = ExpectedShortfall(EXPECTED_SHORTFALL_Q).to(DEVICE)
@@ -421,27 +397,23 @@ pnl = {
 }
 
 # %% [markdown]
-# ## 5. The deep hedger
+# <a id="5-the-deep-hedger"></a>
 #
-# `pfhedge`'s `Hedger` wraps a network that maps a state to a position. The
-# state is four numbers - the log of the price over the strike (**log
-# moneyness**), the time left to expiry, the current volatility, and the position
-# held going in - and the whole rollout is differentiable, so the tail loss on
-# terminal P&L can be backpropagated to the network weights directly. Nothing in
-# the training references a delta, a replication argument or a pricing formula.
+# ## 5. 深度对冲策略
 #
-# ### Three seeds, and a selection made before the evaluation set is touched
+# `pfhedge` 的 `Hedger` 封装将状态映射为持仓的网络。状态包含四个数值：标的价格除以执行价后的对数（**对数价内程度**）、剩余到期时间、当前波动率，以及进入本步时持有的仓位。整条路径的推演都可微，因此终端损益的尾部损失可以直接反向传播至网络权重。训练过程中既不引用 Delta，也不依赖复制论证或定价公式。
 #
-# A single training run is one draw from a distribution over initialisations and
-# path draws. Three runs are trained, each on its own set of paths, and the one
-# whose validation expected shortfall is the middle of the three is carried
-# forward. The validation paths are drawn for that choice and used for nothing
-# else, so every number reported below comes from a set of paths that took no
-# part in training and no part in deciding which trained run to report.
+# <a id="three-seeds-and-a-selection-made-before-the-evaluation-set-is-touched"></a>
+#
+# ### 三个训练种子，在接触评估集之前作出选择
+#
+# 一次训练只是在初始化和路径抽样所产生的分布中抽取一次。这里训练三个模型，每个使用自己的训练路径，选择验证集预期损失在三者中居于中位数的那个继续评估。验证路径专门为这一选择而抽取，只用于此。因此下文每个报告数值都来自既未参与训练，也未参与决定报告哪个已训练模型的另一组路径。
 
 
 # %%
 def build_deep_hedger() -> Hedger:
+    # 中文说明
+    # 以预期损失为目标训练的四输入多层感知机。
     """A four-input multilayer perceptron trained against the expected-shortfall criterion."""
     return Hedger(
         model=MultiLayerPerceptron(in_features=4, out_features=1),
@@ -453,6 +425,7 @@ def build_deep_hedger() -> Hedger:
 # %%
 seed_runs = []
 for seed in TRAINING_SEEDS:
+    # 显示文字：正在训练 pfhedge 深度对冲策略，种子 `{seed}`……
     print(f"Training pfhedge deep hedger, seed {seed}...")
     seed_hedger = build_deep_hedger()
     seed_hedger.fit(train_options[seed], n_epochs=N_EPOCHS, n_paths=N_PATHS, verbose=False)
@@ -482,36 +455,31 @@ representative_seed = int(
 deep_hedger = next(run["hedger"] for run in seed_runs if run["seed"] == representative_seed)
 pnl["Deep hedging (pfhedge)"] = deep_hedger.compute_pl(eval_option).detach().cpu().numpy()
 
+# 显示文字：选入后续评估的种子：`{representative_seed}`
 print(f"Carried forward: seed {representative_seed}")
 seed_summary
 
 # %% [markdown]
-# ## 6. The same idea, from scratch
+# <a id="6-the-same-idea-from-scratch"></a>
 #
-# The library call above hides the three pieces that make deep hedging work, and
-# they are worth writing once. The network is an ordinary multilayer perceptron.
-# The rollout walks the paths step by step, feeding each position back in as an
-# input to the next. The loss is the expected shortfall of the terminal P&L
-# computed by the same function checked in section 3. Once those three exist,
-# training is a plain Adam loop.
+# ## 6. 从零实现同一思路
 #
-# It is trained and evaluated on the same Heston paths as everything else, so its
-# row in the comparison means what the other rows mean. Where it differs from the
-# `pfhedge` hedger is only in the details a library gets to choose: layer widths,
-# initialisation, the output nonlinearity, and how the tail of the loss is
-# estimated within a batch.
+# 上面的库调用隐藏了深度对冲的三个组成部分，值得亲手实现一次。网络是普通的多层感知机。推演时逐步遍历路径，将每一步得到的持仓反馈为下一步的输入。用第 3 节核查过的同一函数计算终端损益，再取预期损失作为目标。这三部分就绪后，训练只需普通的 Adam 循环。
+#
+# 从零实现的策略在与其他方法相同的 Heston 路径上训练和评估，因此比较表中的各行具有同样的意义。它与 `pfhedge` 策略的不同，仅在于具体库实现可以自行选择的细节，包括各层宽度、初始化、输出非线性函数，以及在一个批次内估计损失尾部的方法。
 
 # %% [markdown]
-# ### The network
+# <a id="the-network"></a>
 #
-# Three layers, and a sigmoid on the output. The sigmoid restricts the position
-# to $[0, 1]$, which is where the delta of a call lives; it is a constraint the
-# `pfhedge` network is not given, and it is the clearest structural difference
-# between the two.
+# ### 网络
+#
+# 网络有三层，输出接 sigmoid。sigmoid 将头寸限制在 $[0, 1]$ 内，恰好是看涨期权 Delta 的范围。`pfhedge` 网络没有这一约束，这是二者最明显的结构差异。
 
 
 # %%
 class FromScratchHedger(nn.Module):
+    # 中文说明
+    # 将（对数价内程度、剩余期限、波动率、上一持仓）映射为新持仓。
     """Maps (log moneyness, time to maturity, volatility, previous position) to a position."""
 
     def __init__(self, hidden_size: int = 32):
@@ -530,16 +498,17 @@ class FromScratchHedger(nn.Module):
 
 
 # %% [markdown]
-# ### The rollout
+# <a id="the-rollout"></a>
 #
-# One position per rebalancing date, with the previous position fed forward. The
-# loop cannot be vectorised over time because the position at each date is an
-# input to the next, which is exactly what makes this a control problem rather
-# than a regression.
+# ### 路径推演
+#
+# 每个调仓日选择一个头寸，上一期头寸作为本期输入。由于每次的头寸都是下一次决策的输入，无法沿时间维完全向量化循环。正是这种依赖使任务成为控制问题，区别于单步回归。
 
 
 # %%
 def rollout(model: nn.Module, spot: torch.Tensor, volatility: torch.Tensor) -> torch.Tensor:
+    # 中文说明
+    # 各区间持有的头寸，数组形状为 (n_paths, n_steps)。
     """Positions held over each interval, shaped (n_paths, n_steps)."""
     n_paths, n_times = spot.shape
     position = torch.zeros(n_paths, device=spot.device)
@@ -560,6 +529,8 @@ def rollout(model: nn.Module, spot: torch.Tensor, volatility: torch.Tensor) -> t
 
 
 def expected_shortfall_loss(pnl: torch.Tensor) -> torch.Tensor:
+    # 中文说明
+    # 计算损益张量的预期损失，用作需要最小化的损失函数。
     """Expected shortfall of a P&L tensor, as a loss to minimise."""
     cutoff = torch.quantile(pnl, EXPECTED_SHORTFALL_Q)
     tail = pnl[pnl <= cutoff]
@@ -567,10 +538,11 @@ def expected_shortfall_loss(pnl: torch.Tensor) -> torch.Tensor:
 
 
 # %% [markdown]
-# ### Training
+# <a id="training"></a>
 #
-# Full-batch Adam on the same paths the representative `pfhedge` run was trained
-# on, for the same number of epochs.
+# ### 训练
+#
+# 使用全批量 Adam，在代表性 `pfhedge` 模型所用的同一组训练路径上运行，训练轮数也相同。
 
 # %%
 torch.manual_seed(representative_seed)
@@ -595,6 +567,7 @@ for epoch in range(N_EPOCHS):
     optimizer.step()
     training_loss.append(float(loss.detach()))
 
+# 显示文字：从零实现的模型训练完成，共 `{N_EPOCHS}` 轮
 print(f"From-scratch training complete over {N_EPOCHS} epochs")
 
 # %%
@@ -615,11 +588,11 @@ with torch.no_grad():
     )
 
 # %% [markdown]
-# ### The training curve
+# <a id="the-training-curve"></a>
 #
-# The loss is the expected shortfall of the training paths' P&L, so it falls as
-# the hedge protects the tail better. A curve that is still descending at the
-# last epoch means the budget, not the method, set where training stopped.
+# ### 训练曲线
+#
+# 损失为训练路径终端损益的预期损失，因此当对冲更有效地保护左尾时，它会下降。如果最后一轮仍在下降，说明停止点由训练预算决定，未必是方法本身的极限。
 
 # %%
 fig = go.Figure(
@@ -629,33 +602,30 @@ fig = go.Figure(
         line=dict(color=COLORS["blue"], width=2),
     )
 )
+# 显示文字：不同训练轮次的训练路径预期损失
+# 显示文字：预期损失（以初始现货价为单位）
 fig.update_layout(
     title="Expected shortfall of the training paths, by epoch",
     xaxis_title="Epoch",
     yaxis_title="Expected shortfall (units of initial spot)",
     height=380,
 )
+# 显示文字：单条曲线展示从零实现的对冲策略的训练损失随轮数变化，即训练路径损益的预期损失。
 show_plotly_with_alt(
     fig,
     "A single line of the from-scratch hedger's training loss, the expected shortfall of the training paths' profit and loss, against the epoch number.",
 )
 
 # %% [markdown]
-# ## 7. A value-based baseline
+# <a id="7-a-value-based-baseline"></a>
 #
-# Every hedger so far learns a position directly. A value-based method learns
-# what each position is *worth* in each state and then acts greedily on that.
-# The version here is a compact tabular Q-learner in the spirit of Halperin's
-# QLBS formulation: the state is a coarse grid over log moneyness, time and the
-# position currently held, the action is one of eleven positions between zero and
-# one, and the per-step reward is quadratic in the step's cost,
+# ## 7. 基于价值的基准
+#
+# 此前的对冲策略直接学习头寸。基于价值的方法学习的是，在每个状态下，各种头寸*各值多少*，然后贪心选择。本例使用一个紧凑的表格型 Q 学习模型，借鉴 Halperin 的 QLBS 思路：状态是对数价内程度、时间与当前持仓组成的粗网格；动作是零和一之间的十一种离散头寸之一；每步奖励是该步成本的二次函数，
 #
 # $$R(c) = -c - \lambda c^2$$
 #
-# which penalises both the level of the cost and its dispersion. It is a
-# benchmark for intuition, not a reproduction of the paper: the reward is
-# mean-variance rather than the paper's, and the discretisation is coarse enough
-# to fit in one notebook section.
+# 因此成本水平与成本离散程度都会受到惩罚。该基准用于建立直觉，并未复现原论文：奖励采用此处的均值–方差形式，离散网格也特意设得足够粗，以便在笔记本的一节内完成实现。
 
 
 # %%
@@ -668,6 +638,8 @@ QLBS_DISCOUNT = 0.99
 
 
 def state_index(spot_level: float, step: int, position_index: int) -> tuple[int, int, int]:
+    # 中文说明
+    # 将连续状态分箱并映射到表格网格上。
     """Bin a continuous state onto the tabular grid."""
     moneyness = np.clip(
         np.digitize(np.log(spot_level / PFHEDGE_STRIKE), MONEYNESS_BINS) - 1,
@@ -679,13 +651,13 @@ def state_index(spot_level: float, step: int, position_index: int) -> tuple[int,
 
 
 # %% [markdown]
-# Each path contributes one pass of temporal-difference updates. Exploration
-# decays over the paths, so the table is filled by random action early and
-# refined by the greedy action later.
+# 每条路径贡献一遍时序差分更新。探索率随着处理的路径增多而下降，因此前期以随机动作填表，后期通过贪心动作进一步细化。
 
 
 # %%
 def qlbs_update(q_table: np.ndarray, path: np.ndarray, exploration: float) -> None:
+    # 中文说明
+    # 沿一条价格路径就地执行表格型 Q 学习更新。
     """Apply tabular Q-learning updates along one price path, in place."""
     position_index = len(HEDGE_LEVELS) // 2
     for t in range(len(path) - 1):
@@ -712,9 +684,7 @@ def qlbs_update(q_table: np.ndarray, path: np.ndarray, exploration: float) -> No
 
 
 # %% [markdown]
-# The baseline is trained on its own independent set of paths. Training and
-# evaluating on the same paths would let the table memorise realised prices,
-# which on a grid this coarse it has enough capacity to do.
+# 这个基准使用自己的独立路径集训练。如果在同一组路径上训练和评估，Q 表就可能记住已实现的价格。即使采用这里这样粗的网格，它也有能力这样做。
 
 # %%
 set_global_seeds(SEED)
@@ -724,6 +694,7 @@ q_table = np.zeros((len(MONEYNESS_BINS), len(TIME_BINS), len(HEDGE_LEVELS), len(
 for path_idx, price_path in enumerate(qlbs_train_spot):
     qlbs_update(q_table, price_path, exploration=max(0.1, 1.0 - path_idx / (N_PATHS * 0.5)))
 
+# 显示文字：表格型 Q 学习完成，Q 表形状为 `{q_table.shape}`
 print(f"Tabular Q-learning complete; table shape {q_table.shape}")
 
 # %%
@@ -737,16 +708,15 @@ for path_idx, price_path in enumerate(eval_spot):
 pnl["Tabular Q-learning"] = hedging_pnl(eval_spot, qlbs_positions, PFHEDGE_STRIKE)
 
 # %% [markdown]
-# ## 8. Compare the five hedges
+# <a id="8-compare-the-five-hedges"></a>
 #
-# ### The distributions
+# ## 8. 比较五种对冲方法
 #
-# An empirical cumulative distribution function plots each path's P&L against
-# the fraction of paths that did worse. It is the right chart for this
-# comparison because the objective is about the left end: at any height on the
-# vertical axis, the curve further to the right had a better outcome at that
-# percentile, and the ordering of the curves near the bottom is the ordering of
-# the tails the objective cares about.
+# <a id="the-distributions"></a>
+#
+# ### 损益分布
+#
+# 经验累积分布函数把各路径的损益与结果更差的路径占比对应起来。比较目标在左端，因此这张图很合适：在纵轴任意给定高度，更靠右的曲线在该百分位具有更好的损益；在图底部比较曲线的顺序，就是在比较目标真正在意的尾部。
 
 # %%
 COLOR_BY_METHOD = {
@@ -774,6 +744,8 @@ fig.add_hline(
     line=dict(color=COLORS["neutral"], width=1, dash="dot"),
     annotation_text="objective's tail probability",
 )
+# 显示文字：损益（货币金额，按每单位初始现货价值计）
+# 显示文字：结果等于或低于当前值的路径比例
 fig.update_layout(
     title=(
         "Cumulative distribution of hedged P&L, all methods on the same paths"
@@ -785,17 +757,18 @@ fig.update_layout(
     height=480,
     legend=dict(orientation="h", yanchor="bottom", y=1.06, xanchor="right", x=1),
 )
+# 显示文字：每种对冲方法对应一条经验累积分布曲线，展示评估路径的终端损益。水平点线标出目标采用的尾部概率。
 show_plotly_with_alt(
     fig,
     "One empirical cumulative distribution curve per hedging method over the terminal profit and loss of the evaluation paths, with a dotted horizontal line at the objective's tail probability.",
 )
 
 # %% [markdown]
-# ### The same distributions as boxes
+# <a id="the-same-distributions-as-boxes"></a>
 #
-# The cumulative curves separate the tails and compress the middle. A box plot
-# does the opposite, so the two together say where each method sits overall and
-# where it sits when things go wrong.
+# ### 用箱线图展示同一批分布
+#
+# 累积分布曲线将尾部拉开、将中间部分压缩。箱线图则相反。两类图结合起来，既能看出每种方法整体的结果落点，也能看出不利情形下的位置。
 
 # %%
 fig = go.Figure()
@@ -809,6 +782,9 @@ for name, values in pnl.items():
             boxmean=True,
         )
     )
+# 显示文字：相同评估路径上各方法的对冲损益
+# 显示文字：对冲方法
+# 显示文字：损益（货币金额）
 fig.update_layout(
     title="Hedged P&L by method, on identical evaluation paths",
     xaxis_title="Hedging method",
@@ -816,13 +792,16 @@ fig.update_layout(
     height=460,
     showlegend=False,
 )
+# 显示文字：每种对冲方法对应一个箱线图，展示全部评估路径的终端损益，并标出均值。
 show_plotly_with_alt(
     fig,
     "A box per hedging method over the terminal profit and loss of every evaluation path, with the mean marked.",
 )
 
 # %% [markdown]
-# ### The statistics
+# <a id="the-statistics"></a>
+#
+# ### 统计量
 
 # %%
 stats_by_method = {name: pnl_stats(values) for name, values in pnl.items()}
@@ -842,12 +821,11 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## 9. What the hedges do on one path
+# <a id="9-what-the-hedges-do-on-one-path"></a>
 #
-# The statistics say how the distributions differ; this says why. All five
-# methods are rolled along the same single path, with the price above and the
-# positions below, so a change in the hedge can be read against the move that
-# prompted it.
+# ## 9. 五种方法在同一条路径上怎样对冲？
+#
+# 统计量说明分布有哪些差异，这里则帮助解释差异为何出现。让五种方法沿同一条路径逐步运行，上图画价格，下图画持仓，使每次对冲变化都能与促使它调整的价格变动对照。
 
 # %%
 delta_positions = bs_hedger.compute_hedge(eval_option).detach().cpu().numpy()[:, 0, :-1]
@@ -909,21 +887,28 @@ for name, positions in positions_by_method.items():
         row=2,
         col=1,
     )
+# 显示文字：价格／初始现货价
 fig.update_yaxes(title_text="Price / initial spot", row=1, col=1)
+# 显示文字：标的资产单位数
 fig.update_yaxes(title_text="Units of the underlying", row=2, col=1)
+# 显示文字：自期初起的天数
 fig.update_xaxes(title_text="Days from inception", row=2, col=1)
+# 显示文字：同一条评估路径上的五种对冲方法
 fig.update_layout(
     title="Five hedges along one evaluation path",
     height=680,
     legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="right", x=1),
 )
+# 显示文字：两张纵向排列的图展示同一条评估路径。上图绘制价格，虚线标出执行价。下图展示五种对冲方法在每个区间内持有的头寸。
 show_plotly_with_alt(
     fig,
     "Two stacked panels over one evaluation path. Top: the price against a dashed line at the strike. Bottom: the position each of the five hedging methods held over each interval.",
 )
 
 # %% [markdown]
-# ## 10. Key takeaways
+# <a id="10-key-takeaways"></a>
+#
+# ## 10. 要点回顾
 
 # %%
 turnover = {

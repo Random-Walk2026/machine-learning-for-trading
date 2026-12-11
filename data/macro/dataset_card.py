@@ -448,6 +448,13 @@ print(f"Yields + VIX, 2020-2023: {filtered.shape}")
 # download_macro_data(force=True)
 # ```
 #
+# <!-- ml4t-zh-fence:1ca3e46bdc03d525 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：更新全部时间序列。
+# - 第 4 行：强制重新下载完整数据。
+# <!-- /ml4t-zh-fence -->
+#
 # **提示**：重新下载之前更新`config.yaml`中的`end`日期。
 
 # %% [markdown]

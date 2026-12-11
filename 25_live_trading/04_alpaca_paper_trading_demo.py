@@ -14,35 +14,28 @@
 # ---
 
 # %% [markdown]
-# # Alpaca Paper Trading Demo
+# <a id="alpaca-paper-trading-demo"></a>
 #
-# **Docker image**: `ml4t`
+# # Alpaca 模拟盘交易演示
 #
-# **Book Reference**: Chapter 25, Section 25.3 (Integrating with Alpaca)
+# **Docker 镜像**：`ml4t`
 #
-# [`03_ib_paper_trading_demo`](03_ib_paper_trading_demo.ipynb) connected the same strategy to
-# Interactive Brokers. This notebook connects it to Alpaca, and the interesting part is how little
-# changes: a different broker class, a different feed class, the same `Strategy`, the same shadow
-# mode, the same order log. The two brokers differ in what they cost to reach, not in what the
-# strategy has to know about them.
+# **对应书中章节**：第 25 章第 25.3 节（接入 Alpaca）
 #
-# It also runs, by default, without an Alpaca account at all. The offline path uses a simulated
-# broker over deterministic bars, which is what makes this notebook executable in continuous
-# integration and readable by anyone who has not signed up for anything. Everything that path
-# demonstrates about the strategy interface is real; everything it would demonstrate about Alpaca
-# is not, and the notebook is explicit about which is which at each step.
+# [`03_ib_paper_trading_demo`](03_ib_paper_trading_demo.ipynb) 将同一策略接入了 Interactive Brokers。本笔记本将它接入 Alpaca，值得注意的是，改动很少：只换了券商类和行情源类，`Strategy`、影子模式和订单日志都和原来一样。两家券商的接入成本不同，策略需要了解的券商细节却没有变化。
 #
-# **Learning Objectives**
-# - Check the environment, the SDK and the account state before a strategy is allowed near a
-#   broker, and treat each as a separate gate
-# - Wrap a strategy in shadow mode, so orders are logged and never sent
-# - Tell what a run established from what it merely exercised, when the broker was simulated
+# 即使没有 Alpaca 账户，本笔记本也能按默认设置运行。离线路径使用模拟券商处理可复现的 K 线数据，因此既可以在持续集成环境中执行，也方便从未注册过任何服务的读者跟着学习。这条路径实际演示了策略接口的行为，但凡涉及 Alpaca 本身的行为都只是模拟。笔记本在每一步都明确区分了两者。
 #
-# **Prerequisites**: [`01_unified_framework_demo`](01_unified_framework_demo.ipynb) for the shared
-# `Strategy` interface. An Alpaca paper account and `ALPACA_API_KEY` / `ALPACA_SECRET_KEY` are
-# needed only for the live path, which is off by default.
+# **学习目标**
+# - 在允许策略接入券商之前，分别检查环境、SDK 和账户状态，每一项都必须单独通过检查
+# - 让策略在影子模式下运行，使订单只记入日志，始终不发送
+# - 使用模拟券商时，分清一次运行验证了什么，又仅仅演练了什么
+#
+# **先修内容**：参见 [`01_unified_framework_demo`](01_unified_framework_demo.ipynb)，了解共用的 `Strategy` 接口。只有默认关闭的实时接入路径才需要 Alpaca 模拟盘账户和 `ALPACA_API_KEY` / `ALPACA_SECRET_KEY`。
 
 # %%
+# 中文说明
+# 将 ml4t 策略接入 Alpaca，并使用影子模式进行风险控制。
 """Connect ml4t strategies to Alpaca with shadow-mode risk controls."""
 
 import asyncio
@@ -59,13 +52,13 @@ from ml4t.backtest import OrderSide, Strategy
 from utils.paths import display_path, get_output_dir
 from utils.reproducibility import set_global_seeds
 
-# The broker adapters pull in websockets' legacy module, which deprecates itself on import, so
-# the filter has to be in force before the import rather than after it. It is the library's
-# business rather than this notebook's and nothing in the result depends on it.
+# 券商适配器会引入 websockets 的 legacy 模块，该模块在导入时就会发出弃用警告，
+# 因此过滤器必须在导入前生效，导入后再设置就晚了。这条警告来自库本身，
+# 与本笔记本无关，也不影响任何运行结果。
 warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"websockets\.legacy")
 
-# alpaca-py is an optional broker SDK; the simulated path runs without it. The
-# try/except is the only such optional import in the notebook.
+# alpaca-py 是可选的券商 SDK，模拟路径无需安装它也能运行。
+# 本笔记本只有这一处使用 try/except 处理可选依赖的导入。
 HAS_ALPACA_SDK = False
 try:
     import alpaca  # noqa: F401
@@ -77,9 +70,9 @@ try:
 except ImportError:
     pass
 
-# Give this notebook its own logger rather than configuring the root one: basicConfig is a no-op
-# once an imported library has attached a handler, and reconfiguring the root would either do
-# nothing or print every line twice.
+# 为本笔记本单独设置日志记录器：一旦导入的库为根日志记录器添加了处理器，
+# basicConfig 就不会再起作用。此时重新配置根日志记录器，要么没有效果，
+# 要么会让每一行日志都打印两次。
 logger = logging.getLogger("alpaca_paper_demo")
 logger.setLevel(logging.INFO)
 logger.propagate = False
@@ -91,30 +84,28 @@ logging.getLogger("alpaca").setLevel(logging.WARNING)
 logging.getLogger("urllib3").setLevel(logging.WARNING)
 
 if HAS_ALPACA_SDK:
+    # 显示文字：[OK] 已导入 ml4t.live 的 Alpaca 组件
     print("[OK] ml4t.live Alpaca components imported")
 else:
+    # 显示文字：未安装 Alpaca SDK（uv add alpaca-py），仅运行模拟
     print("Alpaca SDK not installed (uv add alpaca-py); running simulation only")
 
 # %% tags=["parameters"]
 DEMO_DURATION_SECONDS = 60
 MAX_SYMBOLS = 0
 SIMULATION_STEPS = 10
-LIVE_FEED = 0  # explicit opt-in; default execution is offline and paper-safe
+LIVE_FEED = 0  # 须显式启用；默认离线运行，不会发送真实订单
 SEED = 42
 
 # %% [markdown]
-# One environment override before anything else. Alpaca's WebSocket loop and the nested event loop
-# a headless notebook runner installs do not cooperate: `asyncio.wait_for` cannot reliably cancel
-# the inner streaming task, so an unattended run would sit past its own duration limit instead of
-# finishing. When the runner announces itself, the live feed is turned off and the simulated path
-# runs. An interactive Jupyter session is unaffected.
+# 首先根据运行环境覆盖一项设置。Alpaca 的 WebSocket 循环与无界面笔记本运行器设置的嵌套事件循环不兼容：`asyncio.wait_for` 无法可靠地取消内层流式任务，因此无人值守的运行即使超过设定时限也可能一直无法结束。检测到该运行器时，笔记本会关闭实时行情源，执行模拟路径。交互式 Jupyter 会话不受影响。
 #
-# Forcing the safe path in the environment that cannot supervise itself is the right default, and
-# the run says so in its output rather than silently taking a different branch.
+# 在无法可靠控制自身运行时长的环境中，默认强制采用安全路径是合理的。程序会在输出中说明这一选择，而不会悄然切换分支。
 
 # %%
 if os.environ.get("ML4T_HEADLESS_PAPERMILL") == "1":
     LIVE_FEED = 0
+    # 显示文字：检测到 papermill 正在无界面运行：已禁用 LIVE_FEED，将执行模拟路径
     print("Headless papermill detected: LIVE_FEED disabled, simulated path will run")
 
 set_global_seeds(SEED)
@@ -127,23 +118,29 @@ ALL_SYMBOLS = ["SPY", "QQQ", "IWM"]
 SYMBOLS = ALL_SYMBOLS[:MAX_SYMBOLS] if MAX_SYMBOLS > 0 else ALL_SYMBOLS.copy()
 
 # %% [markdown]
-# ## 1. Credential Verification
+# <a id="1-credential-verification"></a>
 #
-# Alpaca requires API keys for authentication. For paper trading:
-# - Sign up at https://alpaca.markets
-# - Generate API keys in the dashboard
-# - Set environment variables (never hardcode!)
+# ## 1. 验证凭据
+#
+# Alpaca 使用 API 密钥进行身份验证。使用模拟盘时：
+# - 在 https://alpaca.markets 注册
+# - 在控制台生成 API 密钥
+# - 设置环境变量（切勿将密钥硬编码！）
 
 
 # %%
 def verify_credentials():
+    # 中文说明
+    # 检查 API 凭据和 SDK 是否可用。
     """Check that API credentials and SDK are available."""
     if not HAS_ALPACA_SDK:
         print("\n" + "=" * 60)
         print("ALPACA SDK NOT INSTALLED")
         print("=" * 60)
+        # 显示文字：要连接 Alpaca，请安装 SDK：
         print("\nTo connect to Alpaca, install the SDK:")
         print("   uv add alpaca-py")
+        # 显示文字：正在演示模式下使用模拟券商运行……
         print("\nRunning in DEMO MODE with simulated broker...")
         return False
 
@@ -151,9 +148,12 @@ def verify_credentials():
         print("\n" + "=" * 60)
         print("ALPACA CREDENTIALS NOT FOUND")
         print("=" * 60)
+        # 显示文字：要通过真实的 Alpaca 连接运行本笔记本：
         print("\nTo run this notebook with real Alpaca connection:")
         print("1. Create an Alpaca account at https://alpaca.markets")
+        # 显示文字：2. 在控制台生成 API 密钥
         print("2. Generate API keys in the dashboard")
+        # 显示文字：3. 设置环境变量：
         print("3. Set environment variables:")
         print("   export ALPACA_API_KEY='PKXXXXXXXX'")
         print("   export ALPACA_SECRET_KEY='xxxxxxxxxx'")
@@ -163,6 +163,7 @@ def verify_credentials():
     print("\n" + "=" * 60)
     print("ALPACA CREDENTIALS VERIFIED")
     print("=" * 60)
+    # 显示文字：模拟盘交易：`{('YES' if PAPER_TRADING else 'NO (LIVE!)')}`
     print(f"Paper Trading: {'YES' if PAPER_TRADING else 'NO (LIVE!)'}")
     return True
 
@@ -170,23 +171,24 @@ def verify_credentials():
 HAS_CREDENTIALS = verify_credentials()
 
 # %% [markdown]
-# **Finding**: The credential gate explicitly distinguishes missing SDKs from missing secrets, which makes
-# the execution mode observable before the notebook touches a broker connection.
+# **观察结果**：凭据检查会明确区分 SDK 缺失和密钥缺失，因此在笔记本连接券商之前，就能看出程序将以哪种模式运行。
 #
-# **Trading implication**: Live notebooks should never hide whether they are authenticated, shadowing, or
-# fully simulated because that status determines the operational risk of every downstream action.
-#
+# **对交易的启示**：用于实盘的笔记本应始终明确显示当前是否已通过身份验证、是否在影子模式下运行，或是否完全采用模拟，因为这些状态决定了每一步后续操作的运行风险。
 # %% [markdown]
-# ## 2. Connect to Alpaca
+# <a id="2-connect-to-alpaca"></a>
 #
-# The AlpacaBroker class handles:
-# - REST API for orders and account info
-# - WebSocket for real-time order updates
-# - Automatic position/order synchronization
+# ## 2. 连接 Alpaca
+#
+# AlpacaBroker 类负责：
+# - 通过 REST API 处理订单并获取账户信息
+# - 通过 WebSocket 接收实时订单更新
+# - 自动同步持仓和订单
 
 
 # %%
 def get_alpaca_account_snapshot():
+    # 中文说明
+    # 获取账户快照，无需启动与券商的流式会话。
     """Fetch an account snapshot without starting the streaming broker session."""
     if not HAS_CREDENTIALS:
         return None, None, None, None
@@ -209,16 +211,19 @@ def get_alpaca_account_snapshot():
         paper=PAPER_TRADING,
     )
 
+    # 显示文字：已连接到 Alpaca
     print("\nConnected to Alpaca")
+    # 显示文字：模拟盘交易：`{('YES' if PAPER_TRADING else 'NO')}`
     print(f"   Paper Trading: {'YES' if PAPER_TRADING else 'NO'}")
 
     nlv = float(account.equity)
     cash = float(account.cash)
 
     print("\nACCOUNT READINESS")
+    # 显示文字：已收到账户数值：[OK]
     print("   Account values received: [OK]")
 
-    # Get positions
+    # 获取持仓
     positions = {
         position.symbol: {
             "quantity": float(position.qty),
@@ -227,42 +232,53 @@ def get_alpaca_account_snapshot():
         }
         for position in raw_positions
     }
+    # 显示文字：已收到的未平仓头寸数量：`{len(positions)}`
     print(f"   Open positions received: {len(positions)}")
 
     return broker, nlv, cash, positions
 
 
-# Run connection
+# 建立连接
 if LIVE_FEED and HAS_CREDENTIALS and HAS_ALPACA_SDK:
     try:
         broker, nlv, cash, positions = get_alpaca_account_snapshot()
     except Exception as e:
+        # 显示文字：连接失败：`{e}`
         print(f"\nConnection failed: {e}")
         print("\nTroubleshooting:")
+        # 显示文字：1. API 密钥是否正确？
         print("1. Are your API keys correct?")
+        # 显示文字：2. 账户是否已开通模拟盘交易？
         print("2. Is your account enabled for paper trading?")
         print("3. Check https://status.alpaca.markets for outages")
         raise RuntimeError("Alpaca paper session unavailable") from e
 else:
     broker = None
+    # 显示文字：已选择离线模式，未向 Alpaca 发出账户查询请求。
     print("Offline mode selected; no Alpaca account request was made.")
 
 # %% [markdown]
-# **Finding**: The account summary confirms that the broker adapter exposes the same cash, equity, and
-# position state the strategy will rely on later in the session.
+# **观察结果**：账户摘要确认，券商适配器提供的现金余额、账户净值和持仓状态，正是策略在本次会话中随后要用到的数据。
 #
-# **Trading implication**: A live strategy should always prove that its broker snapshot is sane before it
-# starts listening to market data; otherwise even correct signals can be routed with stale inventory.
-#
+# **对交易的启示**：实盘策略在开始监听行情之前，应先确认券商账户快照合理。否则，即使信号正确，也可能根据过时的持仓信息发送订单。
 # %% [markdown]
-# ## 3. ETF Momentum Strategy
+# <a id="3-etf-momentum-strategy"></a>
 #
-# This strategy is **identical** to what we use in backtesting.
-# Uses the ETF case study with SPY, QQQ, IWM.
+# ## 3. ETF 动量策略
+#
+# 这套策略与回测所用的策略**完全相同**。
+# 这里沿用 ETF 案例研究中的 SPY、QQQ 和 IWM。
 
 
 # %%
 class ETFMomentumStrategy(Strategy):
+    # 中文说明
+    # 用于实盘交易的 ETF 动量策略。
+    #
+    # 跟踪各只 ETF 的 5 日动量，
+    # 在动量越过阈值时生成信号。
+    #
+    # 这就是回测所用的同一份代码，转到实盘无需任何改动！
     """ETF momentum strategy for live trading.
 
     Tracks 5-day momentum across ETFs and generates signals
@@ -279,12 +295,22 @@ class ETFMomentumStrategy(Strategy):
         self.signals: list[dict] = []
 
     def on_start(self, broker):
+        # 中文说明
+        # 引擎启动时调用。
         """Called when engine starts."""
         logger.info(f"Strategy started: ETFMomentum(lookback={self.lookback})")
         for symbol in SYMBOLS:
             self.prices[symbol] = []
 
     def on_data(self, timestamp: datetime, data: dict, context: dict, broker):
+        # 中文说明
+        # 每收到一根 K 线时调用。
+        #
+        # 参数：
+        #     timestamp: K 线时间戳
+        #     data: {symbol: {'open', 'high', 'low', 'close', 'volume'}}
+        #     context: 附加元数据（vwap、trade_count 等）
+        #     broker: 券商实例（同步接口）
         """Called for each bar.
 
         Args:
@@ -300,16 +326,16 @@ class ETFMomentumStrategy(Strategy):
             close = bar["close"]
             self.prices[symbol].append(close)
 
-            # Calculate momentum
+            # 计算动量
             if len(self.prices[symbol]) > self.lookback:
                 old_price = self.prices[symbol][-self.lookback - 1]
                 momentum = (close - old_price) / old_price
 
-                # Get current position
+                # 获取当前持仓
                 position = broker.get_position(symbol)
                 has_position = position is not None and position.quantity > 0
 
-                # Generate signals
+                # 生成信号
                 if momentum > self.threshold and not has_position:
                     signal = {
                         "timestamp": timestamp,
@@ -335,20 +361,24 @@ class ETFMomentumStrategy(Strategy):
                     broker.submit_order(symbol, self.position_size, side=OrderSide.SELL)
 
     def on_end(self, broker):
+        # 中文说明
+        # 引擎停止时调用。
         """Called when engine stops."""
         logger.info(f"Strategy ended. Signals generated: {len(self.signals)}")
 
 
 # %% [markdown]
-# ### Structured Signal and Order Log
+# <a id="structured-signal-and-order-log"></a>
 #
-# Both the live and simulated paths accumulate signals and order intentions into a Polars frame so reviewers
-# can inspect what the strategy decided at every step, in the same shape, regardless of whether the broker is
-# Alpaca or the in-notebook mock.
+# ### 结构化信号与订单日志
+#
+# 实时接入路径和模拟路径都会汇总信号与下单意图，存入 Polars 数据框。这样，无论使用 Alpaca 还是笔记本内的模拟券商，审阅者都能以相同的数据格式查看策略在每一步做出的决定。
 
 
 # %%
 def signals_to_frame(signals: list[dict]) -> pl.DataFrame:
+    # 中文说明
+    # 将策略累积的信号转换为 Polars 数据框以供展示。
     """Render the strategy's signal accumulator as a Polars frame for display."""
     if not signals:
         return pl.DataFrame(
@@ -364,25 +394,29 @@ def signals_to_frame(signals: list[dict]) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ## 4. Safe Broker Configuration
+# <a id="4-safe-broker-configuration"></a>
 #
-# Before going live, we wrap the broker with `SafeBroker` which provides:
-# - Shadow mode (virtual orders only)
-# - Position limits
-# - Order rate limiting
-# - Kill switch
+# ## 4. 配置券商风控
+#
+# 在接入实盘前，我们用 `SafeBroker` 封装券商接口，以提供以下功能：
+# - 影子模式（仅生成虚拟订单）
+# - 持仓限额
+# - 下单频率限制
+# - 交易紧急停止开关
 
 
 # %%
 def create_safe_broker(underlying_broker):
+    # 中文说明
+    # 按风控配置创建 SafeBroker。
     """Create SafeBroker with risk configuration."""
     risk_state_path = get_output_dir(25, "alpaca_paper_demo") / "risk_state.json"
     risk_config = LiveRiskConfig(
-        shadow_mode=True,  # CRITICAL: Virtual orders only!
+        shadow_mode=True,  # 重要：仅生成虚拟订单！
         max_position_value=50_000.0,
         max_order_value=10_000.0,
         max_orders_per_minute=10,
-        dedup_window_seconds=0.0,  # Disable for demo
+        dedup_window_seconds=0.0,  # 演示时禁用去重
         state_file=str(risk_state_path),
     )
 
@@ -391,45 +425,55 @@ def create_safe_broker(underlying_broker):
     print("\n" + "=" * 60)
     print("RISK CONFIGURATION (SHADOW MODE)")
     print("=" * 60)
+    # 显示文字：影子模式：已启用（不发送真实订单）
     print("   Shadow Mode: ENABLED (no real orders)")
+    # 显示文字：持仓市值上限：$`{risk_config.max_position_value:,.0f}`
     print(f"   Max Position Value: ${risk_config.max_position_value:,.0f}")
+    # 显示文字：单笔订单金额上限：$`{risk_config.max_order_value:,.0f}`
     print(f"   Max Order Value: ${risk_config.max_order_value:,.0f}")
+    # 显示文字：下单频率上限：`{risk_config.max_orders_per_minute}` 笔/分钟
     print(f"   Rate Limit: {risk_config.max_orders_per_minute}/minute")
+    # 显示文字：风控状态：`{display_path(risk_state_path)}`
     print(f"   Risk State: {display_path(risk_state_path)}")
 
     return safe_broker, risk_config
 
 
 # %% [markdown]
-# **Finding**: The risk-configuration printout makes shadow mode and exposure limits visible before the live
-# feed starts emitting data.
+# **观察结果**：在实时行情源开始推送数据之前，输出的风控配置就已显示影子模式的状态和风险敞口限额。
 #
-# **Trading implication**: Broker wrappers should surface their active limits explicitly because a live
-# rollout is only as safe as the controls that are actually enabled at runtime.
-#
+# **对交易的启示**：券商接口的封装层应明确显示当前生效的限制，因为实盘部署是否安全，取决于运行时实际启用的风控措施。
 # %% [markdown]
-# ## 5. Real-Time Data Feed
+# <a id="5-real-time-data-feed"></a>
 #
-# AlpacaDataFeed subscribes to real-time market data:
-# - **bars**: OHLCV aggregates (1-minute default)
-# - **quotes**: Bid/ask with sizes
-# - **trades**: Individual trades
+# ## 5. 实时行情源
 #
-# Data sources:
-# - **IEX**: Free, 15-min delayed for some symbols
-# - **SIP**: Premium, real-time from all exchanges
+# AlpacaDataFeed 可订阅以下实时市场数据：
+# - **K 线**：汇总开盘价、最高价、最低价、收盘价和成交量（OHLCV，默认周期为 1 分钟）
+# - **报价**：买卖报价及各自的挂单量
+# - **成交**：逐笔成交记录
+#
+# 数据来源：
+# - **IEX**：免费，部分标的的行情延迟 15 分钟
+# - **SIP**：付费，提供所有交易所的实时行情
 
 
 # %% [markdown]
-# ### Simulated Path: Flat Dict Portfolio
+# <a id="simulated-path-flat-dict-portfolio"></a>
 #
-# When credentials or the SDK are missing, the demo runs against a tiny in-notebook broker. The portfolio is a
-# flat dict (`{"cash": float, "positions": {symbol: {qty, entry_price}}}`) rather than nested dataclasses so
-# the simulated state can be read directly into a Polars frame for display alongside the live path.
+# ### 模拟路径：用扁平字典表示投资组合
+#
+# 缺少凭据或 SDK 时，演示会使用笔记本内的一个极简模拟券商。投资组合采用扁平字典（`{"cash": float, "positions": {symbol: {qty, entry_price}}}`），而非嵌套的数据类，这样就能将模拟状态直接读入 Polars 数据框，与实时接入路径的结果并列展示。
 
 
 # %%
 class MockBroker:
+    # 中文说明
+    # 供无凭据模拟路径使用的极简同步券商接口。
+    #
+    # 投资组合采用扁平字典，便于查看模拟状态。这里有意不用 SafeBroker 封装，
+    # 因为影子模式要求使用最新报价，
+    # 而模拟过程不产生这类报价。
     """Minimal sync broker for the no-credential simulation path.
 
     The portfolio is a flat dict to keep the simulation state inspectable; it is
@@ -446,6 +490,8 @@ class MockBroker:
         self.current_timestamp = datetime(2025, 1, 2, tzinfo=UTC)
 
     def update_market(self, timestamp: datetime, prices: dict[str, float]) -> None:
+        # 中文说明
+        # 更新模拟行情，供后续订单成交时使用。
         """Update the simulated market used for subsequent fills."""
         self.current_timestamp = timestamp
         self.current_prices.update(prices)
@@ -516,15 +562,17 @@ class MockBroker:
 
 
 # %% [markdown]
-# ### Live Path: Engine Wiring
+# <a id="live-path-engine-wiring"></a>
 #
-# The live path constructs `AlpacaDataFeed > SafeBroker > LiveEngine`. Each helper is small enough to inspect
-# at a glance; `run_engine_for_duration` is the only async piece, and `display_engine_results` is purely
-# read-only post-processing.
+# ### 实时接入路径：连接引擎组件
+#
+# 实时接入路径将各组件连接为 `AlpacaDataFeed > SafeBroker > LiveEngine`。每个辅助函数都很短，一眼就能看懂。只有 `run_engine_for_duration` 采用异步方式，`display_engine_results` 则只对结果做只读后处理。
 
 
 # %%
 def create_alpaca_engine(strategy):
+    # 中文说明
+    # 将 AlpacaDataFeed、SafeBroker 和 LiveEngine 连接起来。
     """Build the AlpacaDataFeed, SafeBroker, and LiveEngine wiring."""
     safe_broker, _ = create_safe_broker(broker)
     feed = AlpacaDataFeed(
@@ -535,7 +583,7 @@ def create_alpaca_engine(strategy):
         feed="iex",
     )
     engine = LiveEngine(strategy=strategy, broker=safe_broker, feed=feed)
-    # Alpaca SDK retries aggressively under nest_asyncio; quiet the retry logs.
+    # Alpaca SDK 在 nest_asyncio 下会频繁重试，因此抑制重试日志输出。
     for name in [
         "alpaca",
         "alpaca.data",
@@ -550,42 +598,56 @@ def create_alpaca_engine(strategy):
 
 # %%
 async def run_engine_for_duration(engine, duration_s: int):
+    # 中文说明
+    # 让引擎建立连接并处理数据流，最长运行 `duration_s` 秒。
     """Connect the engine and let it stream for at most `duration_s` seconds."""
     await asyncio.wait_for(engine.connect(), timeout=10)
     try:
         await asyncio.wait_for(engine.run(), timeout=duration_s)
     except TimeoutError:
+        # 显示文字：已达到演示时限（`{duration_s}` 秒）
         print(f"Demo duration ({duration_s}s) reached")
 
 
 # %%
 def display_engine_results(strategy, safe_broker, feed, engine):
+    # 中文说明
+    # 打印引擎统计信息，并以 Polars 数据框展示策略的信号日志。
     """Print engine stats and render the strategy's signal log as a Polars frame."""
+    # 显示文字：引擎统计信息：
     print("Engine stats:", {k: engine.stats[k] for k in list(engine.stats)[:6]})
+    # 显示文字：行情源统计信息：
     print("Feed stats: ", {k: feed.stats[k] for k in list(feed.stats)[:6]})
 
     vp = safe_broker._virtual_portfolio
+    # 显示文字：虚拟投资组合现金余额：$`{vp.cash:,.2f}`
     print(f"Virtual Portfolio cash: ${vp.cash:,.2f}")
     for symbol, pos in vp.positions.items():
         value = pos.quantity * (pos.current_price or pos.entry_price)
         print(f"   {symbol}: {pos.quantity} shares @ ${pos.entry_price:.2f} = ${value:,.2f}")
 
+    # 显示文字：信号数：`{len(strategy.signals)}`
     print(f"\nSignals: {len(strategy.signals)}")
     return signals_to_frame(strategy.signals)
 
 
 # %%
 async def run_live_demo_with_feed():
+    # 中文说明
+    # 根据显式设置，执行 Alpaca 接入路径或离线模拟路径。
     """Run the explicitly selected Alpaca or offline simulation path."""
     if not LIVE_FEED:
+        # 显示文字：LIVE_FEED=`{LIVE_FEED}`：正在运行离线模拟
         print(f"LIVE_FEED={LIVE_FEED}: running the offline simulation")
         return await run_simulated_demo()
     if not HAS_CREDENTIALS or broker is None:
         raise RuntimeError("LIVE_FEED requires the Alpaca SDK and paper credentials")
 
+    # 显示文字：实盘交易演示（影子模式）
     print("LIVE TRADING DEMO (Shadow Mode)")
     strategy = ETFMomentumStrategy(lookback=5, threshold=0.02, position_size=10)
     engine, safe_broker, feed = create_alpaca_engine(strategy)
+    # 显示文字：正在启动实盘引擎，运行时长为 `{DEMO_DURATION_SECONDS}` 秒，监控标的为 `{', '.join(SYMBOLS)}`
     print(f"Starting live engine for {DEMO_DURATION_SECONDS}s; watching {', '.join(SYMBOLS)}")
 
     try:
@@ -597,7 +659,10 @@ async def run_live_demo_with_feed():
 
 # %%
 async def run_simulated_demo() -> tuple[pl.DataFrame, pl.DataFrame]:
+    # 中文说明
+    # 使用以扁平字典保存投资组合的 MockBroker 运行策略，并返回信号日志。
     """Run the strategy against the flat-dict MockBroker; return the signal log."""
+    # 显示文字：模拟演示（无 Alpaca 实时行情）
     print("SIMULATED DEMO (no live Alpaca feed)")
     strategy = ETFMomentumStrategy(lookback=3, threshold=0.01, position_size=10)
     mock_broker = MockBroker()
@@ -622,10 +687,12 @@ async def run_simulated_demo() -> tuple[pl.DataFrame, pl.DataFrame]:
         strategy.on_data(timestamp, data, {}, mock_broker)
     strategy.on_end(mock_broker)
 
+    # 显示文字：模拟现金余额：$`{mock_broker.portfolio['cash']:,.2f}`
     print(f"Simulated cash: ${mock_broker.portfolio['cash']:,.2f}")
     for symbol, pos in mock_broker.portfolio["positions"].items():
         value = pos["quantity"] * pos["entry_price"]
         print(f"   {symbol}: {pos['quantity']} shares @ ${pos['entry_price']:.2f} = ${value:,.2f}")
+    # 显示文字：信号数：`{len(strategy.signals)}`；订单数：`{len(mock_broker.order_log)}`
     print(f"Signals: {len(strategy.signals)}; Orders: {len(mock_broker.order_log)}")
 
     signal_frame = signals_to_frame(strategy.signals)
@@ -648,7 +715,7 @@ async def run_simulated_demo() -> tuple[pl.DataFrame, pl.DataFrame]:
 
 
 # %%
-# Run the demo
+# 运行演示
 demo_signal_log, demo_order_log = run_async(run_live_demo_with_feed())
 demo_signal_log
 
@@ -656,36 +723,40 @@ demo_signal_log
 demo_order_log
 
 # %% [markdown]
-# **Finding**: The selected execution mode is explicit. The offline path exercises the same strategy interface
-# with an inspectable broker, while the opt-in live path adds `SafeBroker` and Alpaca transport controls.
+# **观察结果**：程序明确标出了所选的执行模式。离线路径通过一个可查看内部状态的模拟券商运行同一策略接口，而须显式启用的实时接入路径还加入了 `SafeBroker` 和 Alpaca 的通信控制机制。
 #
-# **Trading implication**: Keeping the live and simulated paths structurally aligned makes it easier to
-# detect true broker-side issues instead of debugging differences introduced by the demo environment.
-#
+# **对交易的启示**：让实时接入路径和模拟路径保持相同的结构，有助于识别真正出在券商端的问题，避免把调试时间花在演示环境引入的差异上。
 # %% [markdown]
-# ## 6. Order Type Demonstrations
+# <a id="6-order-type-demonstrations"></a>
 #
-# Alpaca supports various order types:
-# - **MARKET**: Execute immediately at best available price
-# - **LIMIT**: Execute at specified price or better
-# - **STOP**: Trigger market order when price reaches stop
-# - **STOP_LIMIT**: Trigger limit order when price reaches stop
+# ## 6. 订单类型演示
+#
+# Alpaca 支持多种订单类型：
+# - **MARKET**：按当前可得的最优价格立即执行
+# - **LIMIT**：按指定价格或更优价格执行
+# - **STOP**：当价格达到止损触发价时，触发市价单
+# - **STOP_LIMIT**：当价格达到止损触发价时，触发限价单
 
 
 # %%
 async def demonstrate_order_types():
+    # 中文说明
+    # 演示不同类型的订单（影子模式）。
     """Demonstrate different order types (shadow mode)."""
     if not HAS_CREDENTIALS or broker is None:
+        # 显示文字：缺少凭据，跳过订单演示
         print("\nSkipping order demo - no credentials")
         return
     if not LIVE_FEED:
-        # SafeBroker requires fresh market data for staleness checks; without the
-        # live WebSocket feed there are no recent quotes, so submit_order_async
-        # raises RiskLimitError. Skip the demo under headless papermill.
+        # SafeBroker 需要最新行情来检查数据是否过时。如果没有实时 WebSocket 行情源，
+        # 就无法获得近期报价，submit_order_async 因而会抛出 RiskLimitError。
+        # 使用 papermill 无界面运行时跳过此演示。
+        # 显示文字：LIVE_FEED=`{LIVE_FEED}`：跳过订单类型演示（需要实时行情）
         print(f"\nLIVE_FEED={LIVE_FEED}: skipping order-type demo (needs live market data)")
         return
 
     print("\n" + "=" * 60)
+    # 显示文字：订单类型演示（影子模式）
     print("ORDER TYPE DEMONSTRATIONS (Shadow Mode)")
     print("=" * 60)
 
@@ -693,33 +764,38 @@ async def demonstrate_order_types():
 
     from ml4t.backtest.types import OrderType
 
-    # Market order
+    # 市价单
     print("\n1. MARKET ORDER")
     order = await safe_broker.submit_order_async("SPY", 10, side=OrderSide.BUY)
+    # 显示文字：订单 ID：`{order.order_id}`
     print(f"   Order ID: {order.order_id}")
+    # 显示文字：类型：市价单
     print("   Type: MARKET")
     print(f"   Status: {order.status.value}")
 
-    # Limit order
+    # 限价单
     print("\n2. LIMIT ORDER")
     order = await safe_broker.submit_order_async(
         "QQQ", 5, side=OrderSide.BUY, order_type=OrderType.LIMIT, limit_price=500.00
     )
     print(f"   Order ID: {order.order_id}")
+    # 显示文字：类型：限价单 @ $500.00
     print("   Type: LIMIT @ $500.00")
     print(f"   Status: {order.status.value}")
 
-    # Stop order
+    # 止损单
     print("\n3. STOP ORDER")
     order = await safe_broker.submit_order_async(
         "IWM", 10, side=OrderSide.SELL, order_type=OrderType.STOP, stop_price=220.00
     )
     print(f"   Order ID: {order.order_id}")
+    # 显示文字：类型：止损单 @ $220.00
     print("   Type: STOP @ $220.00")
     print(f"   Status: {order.status.value}")
 
-    # Show virtual portfolio
+    # 显示虚拟投资组合
     vp = safe_broker._virtual_portfolio
+    # 显示文字：下单后的虚拟投资组合：
     print("\nVirtual Portfolio After Orders:")
     print(f"   Cash: ${vp.cash:,.2f}")
     for symbol, pos in vp.positions.items():
@@ -729,99 +805,93 @@ async def demonstrate_order_types():
 run_async(demonstrate_order_types())
 
 # %% [markdown]
-# **Finding**: The optional live path defines shadow-mode examples for each order type. The default offline
-# run skips those submissions explicitly because it has no Alpaca client, live feed, or `SafeBroker`.
+# **观察结果**：可选的实时接入路径为各类订单提供了影子模式示例。默认的离线运行没有 Alpaca 客户端、实时行情源或 `SafeBroker`，因此会明确跳过这些订单的提交。
 #
-# **Trading implication**: After credentials and a live paper feed are available, shadow-mode submission is
-# the intermediate stage that tests routing, validation, and guardrails without creating exposure.
-#
+# **对交易的启示**：备好凭据并接通模拟盘的实时行情后，可以先在影子模式下提交订单。这个中间阶段可以测试订单路由、校验和风控措施，同时避免产生风险敞口。
 # %% [markdown]
-# ## 7. Clean Shutdown
+# <a id="7-clean-shutdown"></a>
 #
-# The session should end with an explicit disconnect so the next run starts from a known broker state instead
-# of inheriting stale subscriptions or session assumptions.
+# ## 7. 正常关闭连接
+#
+# 会话结束时应显式断开连接，使下次运行从已知的券商状态开始，避免沿用过时的行情订阅或对先前会话状态的假设。
 
 
 # %%
-# Disconnect from Alpaca
+# 断开与 Alpaca 的连接
 if broker is not None:
     run_async(broker.disconnect())
+    # 显示文字：已断开与 Alpaca 的连接
     print("\nDisconnected from Alpaca")
 
 # %% [markdown]
-# ## Summary
+# <a id="summary"></a>
 #
-# This notebook defines the complete optional Alpaca integration workflow and executes the deterministic
-# offline strategy/broker path by default. With `LIVE_FEED=True`, credentials, and the SDK available, it can
-# additionally exercise:
+# ## 总结
 #
-# 1. **Authentication**: API key/secret via environment variables
-# 2. **Connection**: Paper trading account access
-# 3. **Account Info**: Query equity, cash, positions
-# 4. **Real-Time Feed**: Subscribe to bars/quotes/trades
-# 5. **Safe Trading**: Use SafeBroker in shadow mode
-# 6. **Order Types**: Market, limit, stop orders
+# 本笔记本给出了完整的可选 Alpaca 接入流程。默认情况下，策略通过模拟券商在离线环境中运行，结果可复现。设置 `LIVE_FEED=True` 并备好凭据和 SDK 后，还可以演练以下环节：
 #
-# ### Alpaca vs IB Comparison
+# 1. **身份验证**：通过环境变量提供 API 密钥及其对应的密钥口令
+# 2. **连接**：访问模拟盘交易账户
+# 3. **账户信息**：查询账户净值、现金余额和持仓
+# 4. **实时行情**：订阅 K 线、报价和逐笔成交数据
+# 5. **交易风控**：在影子模式下使用 SafeBroker
+# 6. **订单类型**：市价单、限价单和止损单
 #
-# | Feature | Alpaca | Interactive Brokers |
+# <a id="alpaca-vs-ib-comparison"></a>
+#
+# ### Alpaca 与 IB 对比
+#
+# | 特性 | Alpaca | Interactive Brokers |
 # |---------|--------|---------------------|
-# | Minimum Balance | None | None (but higher margin reqs) |
-# | Commissions | Free | $0-1 per trade |
-# | Real-time Data | Free (IEX) | Paid subscription |
-# | API Complexity | Simple REST | Complex socket protocol |
-# | Crypto | Yes (24/7) | Limited |
-# | Paper Trading | Yes | Yes |
+# | 最低余额要求 | 无 | 无（但保证金要求较高） |
+# | 佣金 | 免费 | 每笔交易 $0-1 |
+# | 实时行情 | 免费（IEX） | 付费订阅 |
+# | API 复杂度 | 简单的 REST 接口 | 复杂的套接字协议 |
+# | 加密货币交易 | 支持（24/7） | 支持有限 |
+# | 模拟盘交易 | 支持 | 支持 |
 #
-# ### Next Steps
+# <a id="next-steps"></a>
 #
-# 1. Run in shadow mode for 1-2 weeks
-# 2. Verify signals match backtest expectations
-# 3. Enable paper trading (`shadow_mode=False`)
-# 4. Monitor for 2-4 weeks on paper
-# 5. Gradually transition to live with small positions
+# ### 后续步骤
 #
-# ### Crypto Trading
+# 1. 在影子模式下运行 1-2 周
+# 2. 验证信号是否符合回测预期
+# 3. 启用模拟盘交易（`shadow_mode=False`）
+# 4. 在模拟盘中监控 2-4 周
+# 5. 从小额头寸开始，逐步转入实盘交易
 #
-# See `05_alpaca_crypto_live_demo.py` for 24/7 crypto trading demonstration.
+# <a id="crypto-trading"></a>
+#
+# ### 加密货币交易
+#
+# 有关 24/7 加密货币交易的演示，请参见 `05_alpaca_crypto_live_demo.py`。
 
 # %%
 print("\n" + "=" * 60)
 print("ALPACA PAPER TRADING DEMO COMPLETE")
 print("=" * 60)
 print(f"Symbols: {', '.join(SYMBOLS)}")
+# 显示文字：模拟盘交易：`{('YES' if PAPER_TRADING else 'NO')}`
 print(f"Paper Trading: {'YES' if PAPER_TRADING else 'NO'}")
 shadow_mode_state = "ENABLED" if LIVE_FEED else "NOT ACTIVE (offline simulation)"
+# 显示文字：影子模式：`{shadow_mode_state}`
 print(f"Shadow Mode: {shadow_mode_state}")
 execution_mode = "Alpaca shadow feed" if LIVE_FEED else "offline simulation"
+# 显示文字：执行模式：`{execution_mode}`
 print(f"Execution Mode: {execution_mode}")
+# 显示文字：所选执行路径由同一个 ETFMomentumStrategy 接口驱动。
 print("The same ETFMomentumStrategy interface drives the selected execution path.")
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **The broker is the smallest part of the change.** Moving from Interactive Brokers to Alpaca
-#    swaps a broker class and a feed class. The strategy, the risk wrapper, the order log and the
-#    engine are the same objects. That is what a broker abstraction is for, and it is the reason
-#    the choice of venue is an operational decision rather than a research one.
-# 2. **Check the environment, the SDK and the account separately.** They fail differently and are
-#    fixed differently: a missing key is a setup problem, a missing package is an install problem,
-#    and a rejected account is an entitlement problem. One combined "connection failed" hides all
-#    three.
-# 3. **Shadow mode is where a live deployment should start.** Real prices, real account state,
-#    real strategy, and orders that are logged instead of sent. Everything except the one step
-#    that cannot be undone.
-# 4. **Say which parts of a run were real.** This one ran offline, so it established that the
-#    strategy interface and the order log work, and established nothing whatever about Alpaca's
-#    fills, latency or rejections. A demonstration that does not distinguish the two teaches a
-#    reader to trust the wrong half.
+# ## 要点回顾
 #
-# **Known limitations of what is built here.** The default path never contacts Alpaca, so none of
-# the failure modes that matter live - a rejected order, a partial fill, a disconnected socket, a
-# stale quote - appears anywhere in it. The simulated bars are drawn from a fixed seed rather than
-# from a market. And shadow mode proves that orders were not sent, not that they would have been
-# filled at the prices assumed.
+# 1. **更换券商所需的改动最少。** 从 Interactive Brokers 切换到 Alpaca，只需替换一个券商类和一个行情源类。策略、风控封装层、订单日志和引擎仍使用相同的对象。这正是抽象出券商接口的目的，也正因如此，选择交易场所属于运营决策，而非研究决策。
+# 2. **分别检查环境、SDK 和账户。** 三者出错的原因各异，处理方法也不同：缺少密钥是配置问题，缺少软件包是安装问题，账户访问被拒是权限问题。笼统地报一句“连接失败”，会掩盖这三种原因。
+# 3. **实盘部署应从影子模式开始。** 使用真实价格、真实账户状态和实际策略，订单只记入日志，不对外发送。除了不可撤回的发送操作，其余环节都照常运行。
+# 4. **说清楚哪些环节实际运行过。** 本次演示离线运行，因此验证了策略接口和订单日志能够正常工作，但对 Alpaca 的成交、延迟或拒单情况没有验证作用。演示若不区分这两类结果，读者就会误信未经验证的部分。
 #
-# **Next**: [`05_alpaca_crypto_live_demo`](05_alpaca_crypto_live_demo.ipynb) takes the same
-# deployment pattern to a market that never closes, which removes the session boundaries this
-# notebook could rely on.
+# **本实现的已知局限。** 默认路径始终不与 Alpaca 通信，因此实盘中需要关注的异常情况——订单被拒、部分成交、套接字断开、报价过时——在这条路径中都没有出现。模拟 K 线由固定随机种子生成，并非取自市场。影子模式可以证明订单没有发出，却不能证明这些订单原本会按假设的价格成交。
+#
+# **下一篇**：[`05_alpaca_crypto_live_demo`](05_alpaca_crypto_live_demo.ipynb) 将同一部署模式用于一个永不休市的市场，因此也就没有了本笔记本可以依赖的交易时段边界。

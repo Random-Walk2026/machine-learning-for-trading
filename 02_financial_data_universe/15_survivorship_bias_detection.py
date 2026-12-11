@@ -709,7 +709,7 @@ for name, params in SCENARIOS.items():
         # 书中绘图脚本按名称从下方产物读取 10–90 百分位区间，所以无论 MC_BAND 如何设置，此处都计算这两个分位数。
         "bias_p10": float(np.percentile(bias, 10)),
         "bias_p90": float(np.percentile(bias, 90)),
-        # 代表性路径：为所有退出证券赋予各自情景的预期终端收益。
+        # 代表性路径：将该情景的预期终端收益率赋给每一只退出证券。
         "path": universe_path(m, expected_terminal(params)),
         "expected_cause": int(n_leavers * params["cause_share"]),
         "expected_acquisition": int(n_leavers * params["acquisition_share"]),
@@ -928,9 +928,9 @@ print(
 # %% [markdown] tags=[]
 # <a id="8-what-happened-to-the-symbols-that-left"></a>
 #
-# ## 8. 那些退出的证券后来表现如何？
+# ## 8. 那些退出面板的证券表现如何？
 #
-# §4 的情景估计末次报价*之后*持有人收到什么。本节查看面板确实能观察的部分：退出者*仍有报价期间*表现如何。
+# §4 通过情景建模估计持有人在最后一次报价*之后*能收回多少。本节考察面板能直接观测到的部分：这些退出面板的证券在*仍有报价时*表现如何。
 
 # %% tags=[]
 # 若某个代码的收益全部不可信，首末价格比也无法解释。
@@ -979,7 +979,7 @@ print(
 )
 
 # %% tags=[]
-# 两组规模相差 3 倍，因此画每箱占各自组的比例，而非条数。
+# 较大组的规模是较小组的 3 倍，因此应绘制每个分箱内的证券数占各自组总数的比例，而非直接绘制数量。
 bins = dict(start=-100, end=300, size=20)
 
 fig = go.Figure()

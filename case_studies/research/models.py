@@ -70,6 +70,8 @@ def reconstruct_locked_model_request(
     checkpoint_kind: str,
     checkpoint_value: int | None,
 ) -> ResolvedModelRequest:
+    # 中文说明
+    # 根据不可变的训练规格，重建一个正式的留出集请求。
     """Reconstruct one canonical holdout request from an immutable training spec."""
     family = str(spec.get("family", ""))
     if spec.get("execution_tier") != ExecutionTier.CANONICAL.value:
@@ -113,6 +115,10 @@ def validate_locked_model_run(
 
 
 def _boundary_in(value: Any, dtype: Any, date_col: str, name: str) -> Any:
+    # 中文说明
+    # 将一条已锁定的留出窗口边界解析成数据集自身的日期类型。
+    #
+    # 这里需要解析，不能简单做类型转换。Polars 读取完整的 ISO 日期时间字符串时，无法直接将它转为 `Date`；它返回空值，并不会自动截断时间部分。若使用 `strict=False` 转换，解析失败产生的空值就和从未记录过的边界无从区分。于是程序报错“已锁定的留出集交叉验证包含无效边界”，只描述了表象。实际问题是日期表示方式不一致：`build_holdout_cv` 写入 `2023-11-29T00:00:00`，所有使用 `Date` 列的案例（即所有日频面板）都无法读回这个值。这里过去有一条注释说预设流程传入 ISO 字符串，所以没有问题。但两种写法都符合 ISO 格式，这恰好解释了为什么那条注释看似覆盖了这里，实际却没有。
     """Read one locked-holdout boundary into the dataset's own date dtype.
 
     Parse, do not cast. Polars will not read a full ISO datetime string into `Date` - it
@@ -133,14 +139,7 @@ def _boundary_in(value: Any, dtype: Any, date_col: str, name: str) -> Any:
                 f"locked holdout boundary {name}={value!r} is not an ISO date or datetime"
             ) from error
         if name == "val_end":
-            # A configured end DATE means the whole of that date, and every fold filter
-            # here is `timestamp <= val_end`. On a daily panel the bar already sits at
-            # midnight and the two agree; on an intraday panel every bar of the final
-            # session sorts after midnight, so reading it as an instant drops the whole
-            # session - 38,610 rows on nasdaq100_microstructure the last time this was
-            # got wrong. `_inclusive_end_of` is that rule and reads the configured
-            # string, because "2021-12-31" and "2021-12-31 00:00:00" parse to the same
-            # instant and only the first one means the day. Do not restate it here.
+            # 若配置中写的是结束日期，就应包括该日全天。这里对每一折都按 `timestamp <= val_end` 筛选。在日频面板上，行情记录的时间戳原本就在零点，这两种理解给出相同结果。在日内面板上，最后一个交易日的每根行情柱都在零点之后；若把结束日期当作零点这个瞬间，就会丢掉整天的记录。上一次出错时，nasdaq100_microstructure因此少了 38,610 行。`_inclusive_end_of` 已经实现了正确规则，并直接读取配置中的字符串，因为“2021-12-31”和“2021-12-31 00:00:00”会解析到同一个瞬间，却只有前者表示整天。此处应复用现有规则。
             from utils.modeling import _inclusive_end_of
 
             parsed = _inclusive_end_of(value)
@@ -231,11 +230,7 @@ def locked_holdout_split(
         boundaries["val_start"], boundaries["val_end"], closed="both"
     ).any():
         raise ValueError("locked holdout evaluation interval has no source rows")
-    # Widen a pl.Date boundary to datetime before handing the split to the family
-    # adapters. Polars casts either back to the column dtype, but the adapters that
-    # build masks over `dataset.to_pandas()` compare against a datetime64 column,
-    # and pandas raises TypeError on datetime64 vs datetime.date rather than
-    # coercing. The preset CV path never hits this because it passes ISO strings.
+    # 把数据划分交给各模型族适配器之前，先将 pl.Date 类型的边界扩展为日期时间。Polars 会将两种边界都转回数据列的类型；但使用 `dataset.to_pandas()` 构造筛选掩码的适配器面对的是 datetime64 列，而 pandas 比较 datetime64 和 datetime.date 时会抛出 TypeError，不会自动转换。预设的交叉验证流程传递 ISO 字符串，因而没有遇到这一问题。
     return {
         "fold": fold["fold"],
         **{
@@ -254,9 +249,7 @@ def validate_locked_expected_keys(spec: dict[str, Any], expected: pl.DataFrame) 
     if not isinstance(record, dict):
         raise ValueError("locked holdout training specification has no eligibility manifest")
     actual = {
-        # The same key tuple every family resolver digests. Deriving it from the frame
-        # instead would silently change the recorded identity the moment a builder
-        # gained a column, and would stop matching the specs already registered.
+        # 各模型族的解析器都对同一组键计算摘要。如果改为从数据框临时推导键，那么构建器每多加一列，所记录的标识就会悄然改变，也无法再与已经登记的规格匹配。
         "digest": value_digest(expected, ("symbol", "timestamp", "fold")),
         "n_rows": expected.height,
         "n_folds": expected.get_column("fold").n_unique(),
@@ -275,14 +268,7 @@ class ModelRequest:
     cv: CVSpec | None
     execution_tier: ExecutionTier
     preview_reductions: dict[str, Any]
-    # The notebook that submitted this request, for `runtime_provenance["notebook_path"]`.
-    # Provenance only - `registry/specs.py:_V2_PROVENANCE_FIELDS` excludes it from the training
-    # identity, so two notebooks submitting the same computation still collide on one hash, which
-    # is what identity is for. It answers the separate question of which notebook produced a row,
-    # and the `entry_point` *in the provenance blob* cannot: that names the module, several
-    # notebooks share one, and naming the module is correct. Do not confuse it with the
-    # `training_runs.entry_point` column, which is the notebook stem and comes from
-    # `study.entry_point` - the same answer this field carries, which is why it defaults from it.
+    # 发起此请求的笔记本，记录在 `runtime_provenance["notebook_path"]` 中。这一字段只记录来源；`registry/specs.py:_V2_PROVENANCE_FIELDS` 已将其排除在训练标识的计算之外，因此两份笔记本提交同一次计算，仍得到相同哈希，符合标识机制的设计。另一个独立的问题是某行记录究竟由哪份笔记本产生。*来源信息块*中名为 `entry_point` 的字段无法回答：它记录的是模块，这一设计是正确的，但多份笔记本可以共享同一模块。注意区分 `training_runs.entry_point` 列，后者取自 `study.entry_point`，内容是去除扩展名的笔记本文件名，与当前字段要回答的是同一个问题。因此当前字段默认从它取得。
     notebook: str | None = None
 
     @classmethod

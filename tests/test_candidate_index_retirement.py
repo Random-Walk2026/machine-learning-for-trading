@@ -1,3 +1,18 @@
+# 中文说明
+# 参数扫描的候选集中不得包含发布者已退役的版本。
+#
+# `superseded_members` 能指出同一名称下哪些成员标识已被后续版本替代。此前没有代码使用
+# 这一结果：`load_prediction_index` 通过将 `prediction_sets` 与
+# `training_runs` 关联来构建 etfs 回测扫描的候选集，得到的只是目录数据，而目录不记录版本沿革。
+# 2026-08-27 对 etfs 注册库的统计显示，该索引的 228 个验证预测集中有 11 个属于
+# 已退役版本，其中十个来自 `latent_factors/cae`，一个来自 `latent_factors/pca`。其中一个
+# 还占据了前十名候选名单的一个席位，导致一个仍有效的预测被退役版本挤出
+# 名单。这是筛选环节的缺陷，并非仅仅影响报告：退役记录会参与回测和
+# 排名，还会进入资产配置阶段。
+#
+# `split_retired_members` 将版本沿革与候选索引关联起来。它有意在数据帧层面操作，
+# 而没有另设索引加载器：笔记本仍能显示扫描使用的索引，被剔除的记录也以
+# 可打印的数据帧返回，而不会只在查询内部计数后便失去踪迹。
 """A sweep candidate set must not contain a generation its publisher has retired.
 
 `superseded_members` answers which identities a name has moved past. Nothing consumed that
@@ -71,6 +86,8 @@ def test_a_retired_generation_leaves_the_candidate_set(study: Study) -> None:
 
 
 def test_a_member_the_refit_did_not_move_stays(study: Study) -> None:
+    # 中文说明
+    # 同一名称下按成员逐个判定是否退役，因此重新拟合时未被替换的配置仍然有效。
     """Retirement is member-wise within a name, so a config that did not move is still live."""
     first = _publish(study, GEN_A)
     _publish(study, GEN_B, supersedes=first.hash)
@@ -82,6 +99,9 @@ def test_a_member_the_refit_did_not_move_stays(study: Study) -> None:
 
 
 def test_nothing_published_drops_nothing(study: Study) -> None:
+    # 中文说明
+    # 无需剔除任何记录的情形。刚克隆的仓库没有版本沿革，此时若过滤器清空扫描候选集，
+    # 结果比不过滤更糟：运行会因“没有预测”而终止，却没有任何信息说明原因。
     """The no-op case. A clean clone has no lineage, and a filter that empties the sweep
     there is worse than no filter: the run dies with "no predictions" and nothing says why."""
     split = split_retired_members(study, _index(*GEN_A, "cccc33334444"))
@@ -91,6 +111,8 @@ def test_nothing_published_drops_nothing(study: Study) -> None:
 
 
 def test_one_generation_with_no_supersedes_edge_drops_nothing(study: Study) -> None:
+    # 中文说明
+    # 仅凭一个成员集合已经发布，不能断定有任何成员已经退役。
     """A published population is not by itself evidence that anything was retired."""
     _publish(study, GEN_A)
 
@@ -101,6 +123,11 @@ def test_one_generation_with_no_supersedes_edge_drops_nothing(study: Study) -> N
 
 
 def test_the_split_is_a_partition(study: Study) -> None:
+    # 中文说明
+    # 每个输入行都恰好归入一侧，两侧都保留索引的全部列。
+    #
+    # 如果只断言行数，即使实现把某一行从两侧都漏掉，也可能通过测试。
+    # 反连接条件写错时就会出现这种情况。
     """Every input row lands in exactly one side, and the index columns survive both.
 
     Asserting the counts alone would pass an implementation that dropped a row from both
@@ -133,13 +160,13 @@ def test_a_missing_identity_column_is_refused(study: Study) -> None:
         split_retired_members(study, pl.DataFrame({"family": ["linear"]}))
 
 
-# --- membership answers what exclusion cannot -----------------------------------------
+# --- 检查成员归属能回答仅靠排除无法回答的问题 -----------------------------------------
 #
-# "Not retired" and "published" differ by the identities no population ever listed. Nobody
-# retired an experimental fit, so `split_retired_members` admits it and a sweep can rank it into
-# a slot and carry it downstream as though the case study published it. Measured on the etfs
-# registry 2026-08-30: of 682 validation prediction sets, 134 are superseded and 498 are
-# published, leaving 50 that are live by exclusion and listed by no population at all.
+# “未退役”和“已发布”的差集，是从未被任何成员集合列出的标识。实验性拟合结果从未被
+# 退役，因此 `split_retired_members` 会接纳它。扫描可能让它凭排名占据
+# 一个席位并进入下游流程，就像案例研究正式发布过它一样。对 etfs 注册库在
+# 2026-08-30 的统计显示：682 个验证预测集中，134 个已被替代，498 个已发布，
+# 余下 50 个按排除法判定为有效，却从未被任何成员集合列出。
 
 UNLISTED = "dddd55556666"
 
@@ -154,6 +181,12 @@ def test_a_prediction_no_population_lists_is_not_a_candidate(study: Study) -> No
 
 
 def test_the_exclusion_split_admits_the_row_membership_rejects(study: Study) -> None:
+    # 中文说明
+    # 两种判定得到的结果不同，这正是需要第二种判定的原因。
+    #
+    # 此处在同一索引上用断言与 `split_retired_members` 的结果作对照，而非仅用文字描述差别。这样，
+    # 如果有一天按退役状态划分的逻辑被改为判断成员归属，两种判定悄然
+    # 变得相同，这项测试就会持续失败。
     """The two answers differ, which is the whole reason for the second one.
 
     Asserted against `split_retired_members` on the same index rather than described, so this
@@ -177,6 +210,12 @@ def test_a_retired_generation_is_excluded_by_membership_too(study: Study) -> Non
 
 
 def test_with_no_population_declared_every_candidate_survives(study: Study) -> None:
+    # 中文说明
+    # 无法判断成员归属时，改按退役状态排除，以免拒绝所有候选项。
+    #
+    # 测试夹具中的注册库，或在引入成员集合之前编写的研究，都没有声明任何成员集合。
+    # 此时若把候选范围限制在空的成员集合内，就会拒绝所有候选项，报告结果也会让人误以为
+    # 该案例研究什么都没有发布。
     """Membership cannot be asked, so the exclusion split stands in rather than refusing all.
 
     A fixture registry, or a study written before populations existed, declares none. Narrowing

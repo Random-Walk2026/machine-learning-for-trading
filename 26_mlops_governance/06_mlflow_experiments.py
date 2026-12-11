@@ -14,51 +14,41 @@
 # ---
 
 # %% [markdown]
-# # Experiment Tracking with MLflow and the Case-Study Registry
+# <a id="experiment-tracking-with-mlflow-and-the-case-study-registry"></a>
 #
-# **Chapter 26: MLOps and Governance**
-# **Docker image**: `ml4t`
-# **Book Reference**: Chapter 26, Sections 26.1, 26.2, 26.4, 26.6
-# **Prerequisites**: Basic model evaluation, validation workflows, and Chapter 25 deployment verification.
+# # 使用 MLflow 和案例研究登记表跟踪实验
 #
-# **Learning Objectives**:
-# - Read a run log as an experiment tracker: what each row records, how a run is identified,
-#   and how a result is traced back to the files that produced it.
-# - Rebuild a searchable catalog of every model run from the tables the pipeline writes, and
-#   see from it what was tried and what has not been.
-# - Log the same catalog into MLflow and check that its queries return the same answers, so
-#   that what a tracker buys can be separated from what the discipline buys.
+# **第 26 章：MLOps 与治理**
+# **Docker 镜像**：`ml4t`
+# **对应书中内容**：第 26 章第 26.1、26.2、26.4、26.6 节。
+# **预备知识**：基本的模型评估、验证流程，以及第 25 章的部署验证。
 #
-# An **experiment tracker** answers three questions after the fact: what was run, what came
-# out, and can it be reproduced. The case studies in this book already answer them, through a
-# SQLite database of runs beside a directory of content-addressed artifact bundles. This
-# notebook reads that registry first, because seeing the answers assembled by hand is what
-# makes clear which part MLflow automates.
+# **学习目标**：
+# - 将运行日志作为实验跟踪工具来阅读：了解每行记录什么、如何标识一次运行，以及如何从结果追溯到生成它的文件。
+# - 利用流水线写入的表重建一个可检索的模型运行目录，查明试过哪些方案、哪些尚未尝试。
+# - 将同一份目录写入 MLflow，并核验其查询返回相同答案，从而区分跟踪工具带来的便利和实验记录规范本身带来的价值。
 #
-# **Content-addressed** means a run's identifier is a hash of the specification that produced
-# it, so the same specification always yields the same identifier. That is what makes a run
-# log idempotent: re-running a pipeline either lands on the row that already exists or
-# produces a different hash, and there is no third case where two rows describe the same run.
+# **实验跟踪工具**应该能让人事后回答三个问题：运行过什么、得到了什么、能否复现。本书的案例已经能够回答这些问题：一份 SQLite 数据库记录各次运行，旁边的目录保存按内容寻址的文件包。本笔记本先读取这份登记表，手工组装答案，才能看清 MLflow 自动化的是哪一部分。
+#
+# **按内容寻址**意味着一次运行的标识符是生成该运行所用规格的哈希。因此相同规格总得到相同标识符，日志也就具备幂等性：重跑流水线，要么找到已经存在的一行，要么得到不同的哈希，不会出现同一次运行被重复记录成两行的第三种情况。
 
 # %%
+# 中文说明
+# 使用 MLflow 与案例研究登记表跟踪实验：用两种方式读取同一份目录。
 """Experiment Tracking with MLflow and the Case-Study Registry: one catalog, read two ways."""
 
 # %% [markdown]
-# ## Settings
+# <a id="settings"></a>
 #
-# `PRIMARY_LABEL` and `SECONDARY_LABEL` name the two return horizons whose runs the catalog
-# reads. A case study declares several, and reading two of them is enough to show that the
-# catalog groups by label rather than pooling across horizons.
+# ## 设置
 #
-# `MAX_MLFLOW_RUNS` caps how many catalog rows are logged into MLflow. Logging every run would
-# be the production behaviour and would make this notebook slow; the cap is why the sample is
-# constructed deliberately below rather than taken off the top.
+# `PRIMARY_LABEL` 和 `SECONDARY_LABEL` 指定运行目录要读取哪两个收益预测期限。案例会声明多个期限，读取其中两个就足以展示目录如何按标签分组，避免混合不同预测期的结果。
 #
-# `PARITY_TOLERANCE` is how far apart the two systems' metrics may be. Both read the same
-# stored value, so anything above float noise means one of them is reporting a different run.
+# `MAX_MLFLOW_RUNS` 限制写入 MLflow 的目录行数。在生产中会记录每次运行，但在笔记本中这样会拖慢演示。由于有上限，后面必须有意识地构造样本，不能简单截取目录开头。
 #
-# `BACKTEST_PANEL_ROWS` and `HASH_PREFIX_CHARS` govern how much of the backtest table the
-# figure shows and how much of each hash labels a bar.
+# `PARITY_TOLERANCE` 规定两个系统报告的指标允许相差多少。两者读取同一份已存储数值，因此超出浮点噪声的偏差意味着至少一边报告了不同的运行。
+#
+# `BACKTEST_PANEL_ROWS` 和 `HASH_PREFIX_CHARS` 控制图中显示多少行回测数据，以及每根条形标签截取哈希的多长片段。
 
 # %% tags=["parameters"]
 CASE_STUDY_ID = "us_equities_panel"
@@ -84,8 +74,7 @@ from IPython.display import display
 from utils.paths import get_case_study_dir, get_output_dir
 from utils.style import COLORS, FIGSIZE, add_message_title, ml4t_palette, show_with_alt, zero_line
 
-# Named, not blanket: a bare ignore would also hide the convergence and numerical
-# warnings a reader needs to see.
+# 只按名称过滤指定警告。若笼统地忽略全部警告，读者需要看到的收敛与数值问题也会被掩盖。
 warnings.filterwarnings("ignore", category=FutureWarning, module="mlflow")
 
 CASE_DIR = get_case_study_dir(CASE_STUDY_ID)
@@ -93,29 +82,26 @@ REGISTRY_PATH = CASE_DIR / "run_log" / "registry.db"
 TRAINING_DIR = CASE_DIR / "run_log" / "training"
 PREDICTIONS_DIR = CASE_DIR / "run_log" / "predictions"
 
+# 显示文字：使用 MLflow 与案例研究登记表跟踪实验
 print("Experiment Tracking with MLflow and the Case-Study Registry")
 print("=" * 60)
 
 
 # %% [markdown]
-# ## 1. What the registry records
+# <a id="1-what-the-registry-records"></a>
 #
-# A run log has to carry five things before it can answer the three questions above:
-# provenance, the data and evaluation protocol, the configuration, the artifacts, and the
-# decision gates that were applied. The case-study pipeline in Chapters 11 to 16 records them
-# across three levels, each one a stage of the same experiment:
+# ## 1. 登记表记录什么？
+#
+# 运行日志要回答上述三个问题，必须记录五类信息：数据来源沿革、数据与评估约定、配置、生成文件，以及实际应用的决策门槛。第 11 到 16 章的案例流水线按三个层次记录它们，每层都是同一实验的一个阶段：
 #
 # $$\textrm{training run} \rightarrow \textrm{prediction set} \rightarrow \textrm{backtest run}$$
 #
-# A training run is a fitted model under one configuration. A prediction set is what that
-# model produced on one split. A backtest run is what a strategy built from those predictions
-# did. Each level is identified by a hash of its own canonical specification, and each carries
-# the identifier of the level above it, so a Sharpe ratio at the bottom resolves to the exact
-# configuration and data at the top.
+# 一次训练运行表示在一种配置下拟合的模型。一份预测集是该模型在某个数据划分上的输出。一次回测运行是依据这些预测构建的策略的表现。各层都以自身规范化规格的哈希作为标识符，并记录其上层标识符。因此位于底层的一个夏普比率，可以追溯到顶层完全确定的配置和数据。
 
 # %%
 from case_studies.utils.registry import REGISTRY_SCHEMA_SQL, canonical_json, compute_hash
 
+# 显示文字：登记表结构（数据表及索引）：
 print("Registry schema (tables and indexes):")
 for line in REGISTRY_SCHEMA_SQL.strip().split("\n"):
     stripped = line.strip()
@@ -123,11 +109,11 @@ for line in REGISTRY_SCHEMA_SQL.strip().split("\n"):
         print(f"  {stripped.split('(')[0]}")
 
 # %% [markdown]
-# ### The hash is the identifier
+# <a id="the-hash-is-the-identifier"></a>
 #
-# Canonicalizing the specification before hashing is what makes the identifier stable: the
-# same settings serialize to the same bytes whatever order they were written in, so two runs
-# of the same experiment collide by design rather than accumulating as separate rows.
+# ### 用哈希作标识符
+#
+# 先将规格规范化，再计算哈希，才能使标识符稳定。同一组设置不论以什么顺序写入，都会序列化为相同字节。因此，同一实验的两次运行会有意命中同一个标识，而不会不断积累成两行不同的记录。
 
 # %%
 example_config = {
@@ -142,18 +128,15 @@ print(f"Hash:    {example_hash}")
 print(f"Stable:  {example_hash == compute_hash(canonical_json(example_config))}")
 
 # %% [markdown]
-# MLflow's tracking database holds the same categories under different names: parameters,
-# metrics, artifact locations and run lineage. The difference is the interface, and the
-# sections below load the registry directly first so that the comparison in section 7 is
-# between two answers rather than between an answer and an assumption.
+# MLflow 的跟踪数据库以不同名称保存同类信息：参数、指标、文件位置和运行沿革。区别在于接口。下面先直接加载登记表，使第 7 节比较的是两个真正计算出的答案，而不是拿一个结果与一项未经证实的假设对照。
 
 
 # %% [markdown]
-# ## 2. Load the registry tables
+# <a id="2-load-the-registry-tables"></a>
 #
-# The registry stores the essential experiment-tracking payload across five
-# tables: `training_runs`, `prediction_sets`, `prediction_metrics`,
-# `backtest_runs`, and `backtest_metrics`.
+# ## 2. 加载登记表中的数据表
+#
+# 登记表将实验跟踪的核心数据存储在五张表中：`training_runs`、`prediction_sets`、`prediction_metrics`、`backtest_runs` 和 `backtest_metrics`。
 
 
 # %%
@@ -184,15 +167,18 @@ backtest_runs = query_table(
     (PRIMARY_LABEL, SECONDARY_LABEL),
 )
 
+# 显示文字：已加载训练运行：`{len(training_runs):,}` 次
 print(f"Training runs loaded: {len(training_runs):,}")
+# 显示文字：已加载回测运行：`{len(backtest_runs):,}` 次
 print(f"Backtest runs loaded: {len(backtest_runs):,}")
 
 
 # %% [markdown]
-# ## 3. Build the searchable experiment catalog
+# <a id="3-build-the-searchable-experiment-catalog"></a>
 #
-# Join training runs with their prediction metrics to reconstruct the
-# experiment catalog that would normally appear in an experiment tracker UI.
+# ## 3. 构建可检索的实验目录
+#
+# 将训练运行与各自的预测指标连接，重建通常在实验跟踪工具用户界面中看到的实验目录。
 
 
 # %%
@@ -220,6 +206,7 @@ run_catalog = query_table(
     (PRIMARY_LABEL, SECONDARY_LABEL),
 )
 
+# 显示文字：验证集预测集合数：`{len(run_catalog):,}`
 print(f"Validation prediction sets: {len(run_catalog):,}")
 run_catalog.head(10)
 
@@ -235,30 +222,19 @@ best_validation
 
 
 # %% [markdown]
-# The catalog answers the first question an experiment review asks: which configurations were
-# tried, and how did each one score.
+# 目录回答了实验复核中的第一个问题：试过哪些配置，每个配置的得分如何？
 #
-# What it does not answer is which one to deploy, and the distinction is worth holding onto.
-# The information coefficient is the rank correlation between a model's scores and the
-# returns they predicted, so ordering by it says which model ranked the cross-section best -
-# a description of the predictions. This pipeline selects on validation backtest Sharpe
-# instead, because a model can rank well and still produce a portfolio nobody would hold once
-# turnover and costs are charged. The catalog ranks; the selection happens elsewhere.
+# 它不能直接回答该部署哪个配置。信息系数（IC）是模型得分与其所预测收益的秩相关系数，按它排序可以说明哪个模型给横截面排得最好，描述的是预测质量。本流水线实际按验证期回测夏普比率选择，因为模型排序效果即使很好，计入换手和成本后也可能形成无人愿意持有的组合。目录负责排名，选择则在其他环节完成。
 
 
 # %% [markdown]
-# ## 4. What the predictions did as a portfolio
+# <a id="4-what-the-predictions-did-as-a-portfolio"></a>
 #
-# The backtest tables carry what happened when a strategy was built from each prediction set,
-# which is the evidence the section above cannot supply. Reading it here is also how a
-# catalog reports a gap: a prediction set with no backtest row is a run that was fitted and
-# never evaluated as a strategy, and a tracker that only listed what exists would not show
-# that.
+# ## 4. 将预测用于组合后表现如何？
 #
-# The query is restricted to the equal-weight baseline, which the registry stores under
-# `stage='signal'`. Every other stage varies an allocator, a cost assumption or a risk overlay
-# on top of that baseline, and a comparison across stages is a comparison of overlays rather
-# than of models.
+# 回测表记录了每一份预测集形成策略后的结果，这正是上一节无法给出的证据。读取它还能让目录揭示缺口：有预测集却没有回测行，意味着该运行已拟合，却从未作为策略评估。如果跟踪工具只列出现成的结果，就看不出哪里缺测。
+#
+# 查询限制在登记表以 `stage='signal'` 记录的等权基准上。其他阶段是在这一基准上改变配置器、成本假设或附加风险控制，因此跨阶段比较会把这些附加层的影响混入模型比较。
 
 
 # %%
@@ -290,12 +266,11 @@ backtest_pivot.head(10)
 
 
 # %% [markdown]
-# ## 5. Trace one run back to its files
+# <a id="5-trace-one-run-back-to-its-files"></a>
 #
-# This is the third question - can it be reproduced - and it is the one a metric in a table
-# cannot answer on its own. The manifest resolves one catalog row to the specification that
-# configured the fit and the predictions it produced, both addressed by the hashes the row
-# carries. A missing file here is what a reproducibility claim looks like when it fails.
+# ## 5. 将一次运行追溯到文件
+#
+# 这是第三个问题：能否复现？表格里的一项指标无法独自回答。通过文件清单，可以从目录中的一行找到控制模型拟合的规格及其产生的预测文件，两者都使用该行记录的哈希寻址。如果这里缺少所指向的文件，“能够复现”的说法就无法成立。
 
 
 # %%
@@ -329,31 +304,33 @@ manifest
 # %%
 if (training_dir / "spec.json").exists():
     spec = json.loads((training_dir / "spec.json").read_text())
+    # 显示文字：选定的训练运行：`{selected_training_hash}`
     print(f"Selected training run: {selected_training_hash}")
+    # 显示文字：模型家族：`{spec.get('family')}`；配置：`{spec.get('config_name')}`
     print(f"Family: {spec.get('family')}, Config: {spec.get('config_name')}")
+    # 显示文字：标签：`{spec.get('label')}`；随机种子：`{spec.get('seed')}`
     print(f"Label: {spec.get('label')}, Seed: {spec.get('seed')}")
+    # 显示文字：标识版本：`{spec.get('identity_version')}`；层级：`{spec.get('execution_tier')}`
     print(f"Identity version: {spec.get('identity_version')}, Tier: {spec.get('execution_tier')}")
+    # 显示文字：完整规格：
+    # `{json.dumps(spec, indent=2)}`
     print(f"\nFull spec:\n{json.dumps(spec, indent=2)}")
 
 if (prediction_dir / "predictions.parquet").exists():
     sample = pl.read_parquet(prediction_dir / "predictions.parquet").head(5)
+    # 显示文字：预测样例（`{selected_prediction_hash}`）：
     print(f"\nSample predictions ({selected_prediction_hash}):")
     display(sample)
 
 
 # %% [markdown]
-# ## 6. The catalog as a picture
+# <a id="6-the-catalog-as-a-picture"></a>
 #
-# Two things in the catalog are read from their shape rather than off a row. The first is how a
-# family's scores are distributed: whether its best run sits inside a tight cluster or stands
-# well above a spread, and how far apart the families are relative to their own spreads. The
-# second is how far baseline Sharpe ranges across configurations.
+# ## 6. 将目录画出来
 #
-# What either one supports is a question, not an answer. A configuration's score is not an
-# independent draw - configurations within a family share features, folds and much of their
-# fitted state, so a cluster can be several views of one overfit and an isolated high score can
-# be a real improvement. Reading the distribution tells you which of those to go and check; the
-# check itself is a held-out evaluation, and the holdout is spent once.
+# 目录中有两类信息需要从整体形状阅读，而非查看某一行。第一类是同一家族的得分分布：最佳运行是否位于紧密的集群内，或是远高于其他分散结果？家族间的差距相对各自内部的分散程度有多大？第二类是不同配置下基准夏普比率的变化范围。
+#
+# 这两类图能提示该调查什么，不能直接给出答案。每个配置的得分并非独立抽样。同一家族内的配置共享特征、时间折以及许多拟合状态，因此一个紧密集群可能只是同一过拟合结果的多个版本，一项孤立的高分也可能是真改进。读分布能帮助确定下一步要验证哪一种解释。真正的检验依靠留出评估，而留出集仅应使用一次。
 
 
 # %%
@@ -376,9 +353,7 @@ def family_label(name: str) -> str:
 # %%
 fig, axes = plt.subplots(1, 2, figsize=FIGSIZE["dual_h"], constrained_layout=True)
 
-# An empirical cumulative distribution rather than a strip plot: the families differ by an
-# order of magnitude in run count, and a cumulative curve compares their shapes without the
-# denser family covering the sparser one.
+# 使用经验累积分布代替点带图：各模型家族的运行次数可相差一个数量级。累积曲线可以对比分布形状，不会让样本较密的家族遮住较稀的家族。
 ax1 = axes[0]
 family_order = run_catalog.groupby("family")["ic_mean"].median().sort_values().index.tolist()
 family_colors = dict(zip(family_order, ml4t_palette(len(family_order), categorical=True)))
@@ -395,17 +370,23 @@ for family_name in family_order:
     )
 zero_line(ax1, axis="x")
 ax1.set_ylim(0, 1.02)
+# 显示文字：各模型家族的验证期信息系数分布
+# 显示文字：各家族运行得分不高于各取值的比例
 add_message_title(
     ax1,
     "Distribution of validation information coefficient by family",
     subtitle="Share of a family's runs at or below each value",
 )
+# 显示文字：日均 IC
 ax1.set_xlabel("Mean daily IC")
+# 显示文字：运行占比
 ax1.set_ylabel("Share of runs")
 ax1.legend(loc="lower right", fontsize=8, frameon=False)
 
 ax2 = axes[1]
 if backtest_pivot.empty or "sharpe" not in backtest_pivot.columns:
+    # 显示文字：对于本笔记本读取的标签，
+    # 登记表中没有基准回测记录
     ax2.text(
         0.5,
         0.5,
@@ -416,6 +397,7 @@ if backtest_pivot.empty or "sharpe" not in backtest_pivot.columns:
     )
     ax2.set_xticks([])
     ax2.set_yticks([])
+    # 显示文字：各配置的基准回测夏普比率
     add_message_title(ax2, "Baseline backtest Sharpe by configuration")
 else:
     shown = backtest_pivot.head(BACKTEST_PANEL_ROWS).sort_values("sharpe")
@@ -424,14 +406,17 @@ else:
         shown["sharpe"].fillna(0),
         color=COLORS["positive"],
     )
+    # 显示文字：从高到低，最多显示 `{BACKTEST_PANEL_ROWS}` 个配置
     add_message_title(
         ax2,
         "Baseline backtest Sharpe by configuration",
         subtitle=f"Highest first, at most {BACKTEST_PANEL_ROWS} configurations",
     )
+    # 显示文字：年化夏普比率
     ax2.set_xlabel("Annualized Sharpe ratio")
     ax2.tick_params(axis="y", labelsize=7)
 
+# 显示文字：左图为各模型家族的阶梯曲线：横轴为日均验证 IC，纵轴为该家族运行中 IC 小于或等于该值的比例；零点以竖虚线标出，各图例标签列出运行次数。右图按配置绘制基准回测夏普比率的水平条形图；如果登记表在这些标签下没有基准回测行，就显示说明文字。
 show_with_alt(
     fig,
     "Two panels. Left: one step curve per model family giving the share of that family's "
@@ -443,99 +428,96 @@ show_with_alt(
 
 
 # %% [markdown]
-# ### Best validation runs
+# <a id="best-validation-runs"></a>
+#
+# ### 验证期表现最佳的运行
 
 # %%
 best_validation[["training_hash", "family", "label", "config_name", "ic_mean"]]
 
 # %% [markdown]
-# One row per family and label, holding the run with the highest mean daily validation IC in
-# that slice. Grouping before ranking is what keeps the table readable as the catalog grows:
-# an ungrouped ranking of every run tends to be one family's grid several times over.
+# 每个家族与标签组合保留一行，记录其中日均验证 IC 最高的运行。先分组再排名，目录扩大后表格仍然可读；如果直接把全部运行放在一起排序，靠前结果往往只是同一家族参数网格的多个变体。
 
 # %% [markdown]
-# ### Training run counts by family and label
+# <a id="training-run-counts-by-family-and-label"></a>
+#
+# ### 各家族和标签的训练运行计数
 
 # %%
 family_counts
 
 # %% [markdown]
-# How many configurations each family was given, per label. This is the experiment budget, and
-# it is worth recording because a family tried a hundred ways and a family tried twice are not
-# comparable on their best score alone: the maximum of more draws is higher even when nothing
-# improved. How much higher depends on how correlated the configurations are, which the count
-# does not say - what the count does is make the asymmetry visible, where a catalog showing only
-# the top run per family hides it.
+# 按标签统计每个家族实际尝试多少种配置，这就是实验预算，值得单独记录。一个家族试了一百种方式，另一个只试两种，仅对比最佳得分并不公平：即使没有任何改进，抽得越多，最大值也容易更高。究竟高多少取决于配置之间的相关程度，计数本身无法告诉我们答案；但它能让这种不对称显现，而每家族只列最佳运行的目录会将其隐去。
 
 # %% [markdown]
-# ### Selected run manifest
+# <a id="selected-run-manifest"></a>
+#
+# ### 选定运行的文件清单
 
 # %%
 manifest
 
 
 # %% [markdown]
-# ## 7. MLflow experiment tracking
+# <a id="7-mlflow-experiment-tracking"></a>
 #
-# Everything above was assembled with SQL written for this schema. MLflow supplies the same
-# operations as a library - `log_params`, `log_metrics`, `log_artifact` and `search_runs` -
-# against a schema it owns, with a web interface over it.
+# ## 7. 使用 MLflow 跟踪实验
 #
-# The catalog is logged into a local MLflow store below and then queried through its API. The
-# comparison at the end is the reason to do it: if both return the same runs in the same
-# order, then what the tracker supplies is the interface and the infrastructure, and the
-# properties that make either one trustworthy - deterministic hashing, a manifest that
-# resolves, a recorded specification - came from the pipeline that wrote the runs.
+# 上方结果全部来自针对该结构编写的 SQL。MLflow 将相同操作作为库接口提供，包括 `log_params`、`log_metrics`、`log_artifact` 与 `search_runs`，并配有自有数据结构与 Web 界面。
+#
+# 下面将目录写入本地 MLflow 存储，再通过其 API 查询。关键在于最后的核对：如果两边返回同一批运行、顺序也相同，便能看到跟踪器提供的是接口与基础设施；真正使两套系统都值得信任的性质——确定性哈希、能落实到具体文件的清单，以及已记录的规格——来自最初写入这些运行的流水线。
 
 # %%
 import logging
 
 import mlflow
 
-# MLflow logs schema creation and experiment creation at INFO, on its own logger, and those
-# lines land in the committed render as stderr. Raised by name to WARNING, so anything MLflow
-# reports as a problem still reaches the reader.
+# MLflow 使用自己的记录器以 INFO 级别报告结构与实验的创建，这些消息会作为 stderr 出现在仓库保存的渲染中。这里仅按名称将该记录器提高到 WARNING，因此 MLflow 报告的实际问题仍能被读者看到。
 logging.getLogger("mlflow").setLevel(logging.WARNING)
 
+# 显示文字：MLflow `{mlflow.__version__}` 可用
 print(f"MLflow {mlflow.__version__} available")
 
 
 # %% [markdown]
-# ### Set up a local file-backed tracking store
+# <a id="set-up-a-local-file-backed-tracking-store"></a>
 #
-# MLflow writes to a local directory with no server, which is what makes it usable inside a
-# notebook. The store goes under the chapter's output directory so nothing is written beside
-# the source.
+# ### 建立以本地文件为后端的跟踪存储
+#
+# MLflow 可以直接写入本地目录而不启动服务器，因此适合在笔记本中使用。存储位于本章的输出目录下，避免在源码旁写入文件。
 
 # %%
 import shutil
 
 MLFLOW_DIR = get_output_dir(26, "mlflow_tracking")
-# A store left by an interrupted execution would return its runs from search_runs too, and
-# the parity check below would compare against rows this run never logged.
+# 如果保留了上次中断运行的存储，search_runs 也会返回其中的旧运行；下方一致性检查就会错误地与本次从未记录的行比较。
 shutil.rmtree(MLFLOW_DIR, ignore_errors=True)
 MLFLOW_DIR.mkdir(parents=True, exist_ok=True)
 
 mlflow.set_tracking_uri(f"sqlite:///{MLFLOW_DIR / 'mlflow.db'}")
 experiment = mlflow.set_experiment(CASE_STUDY_ID)
+# 显示文字：跟踪 URI：`{MLFLOW_DIR}`
 print(f"Tracking URI : {MLFLOW_DIR}")
+# 显示文字：实验：`{experiment.name}`（id=`{experiment.experiment_id}`）
 print(f"Experiment   : {experiment.name} (id={experiment.experiment_id})")
 
 
 # %% [markdown]
-# ### Log catalog runs into MLflow
+# <a id="log-catalog-runs-into-mlflow"></a>
 #
-# The sample is constructed rather than sliced. Every row that tops its family-label group
-# goes in first, and the remaining slots go to the highest-IC runs left over.
+# ### 将目录运行写入 MLflow
 #
-# The construction is what makes the check at the end mean something. Under a plain top-N
-# slice, a group whose best run sits outside the global top `MAX_MLFLOW_RUNS` reaches the
-# manual catalog and not MLflow, and the comparison then reports a difference the sampling
-# created.
+# 样本是有意构造的。每个“家族—标签”组的第一名先入选，剩余名额再从其他运行中按 IC 由高到低填充。
+#
+# 这样才能让最终核对有意义。若仅在全目录简单截取前 N 名，某组的最佳运行可能不在全局前 `MAX_MLFLOW_RUNS` 名，在手工目录中存在却不会进入 MLflow。比较报告出的差异就只是抽样造成的。
 
 
 # %%
 def log_catalog_to_mlflow(catalog: pd.DataFrame, max_runs: int = MAX_MLFLOW_RUNS) -> int:
+    # 中文说明
+    # 将目录各行写成 MLflow 运行，返回已写入的数量。
+    #
+    # 生产流水线会在每个训练任务结束时记录一次运行。这里设置上限仅为让笔记本尽快运行完。
     """Log catalog rows as MLflow runs, returning how many were logged.
 
     A production pipeline logs one run as each training job finishes, so the cap exists
@@ -575,22 +557,23 @@ catalog_sample = pd.concat([leaders, remaining], ignore_index=True).head(MAX_MLF
 assert leader_hashes.issubset(set(catalog_sample["training_hash"]))
 n_logged = log_catalog_to_mlflow(catalog_sample, max_runs=len(catalog_sample))
 assert n_logged == len(catalog_sample)
+# 显示文字：已将 `{n_logged}` 次运行写入 MLflow 实验“`{CASE_STUDY_ID}`”
 print(f"Logged {n_logged} runs into MLflow experiment '{CASE_STUDY_ID}'")
 
 
 # %% [markdown]
-# ### Query runs with `search_runs`
+# <a id="query-runs-with-search_runs"></a>
 #
-# `search_runs` returns a DataFrame whose columns are prefixed by `params.` and `metrics.`,
-# reflecting how MLflow stores them: parameters are strings it does not interpret, metrics are
-# numbers it can order and filter by. That split is a modelling decision the caller makes at
-# logging time, and it decides what can be queried later.
+# ### 使用 `search_runs` 查询运行
+#
+# `search_runs` 返回 DataFrame，其列名分别带有 `params.` 和 `metrics.` 前缀，反映 MLflow 的存储约定：参数是它不会解释的字符串，指标则是可以排序及筛选的数值。记录时由调用方决定如何区分二者，这一建模决定将影响今后能够怎样查询。
 
 # %%
 all_runs = mlflow.search_runs(
     experiment_names=[CASE_STUDY_ID],
     order_by=["metrics.ic_mean_daily DESC"],
 )
+# 显示文字：已跟踪运行总数：`{len(all_runs)}`
 print(f"Total runs tracked: {len(all_runs)}")
 all_runs[
     [
@@ -604,10 +587,11 @@ all_runs[
 
 
 # %% [markdown]
-# ### Filter by family
+# <a id="filter-by-family"></a>
 #
-# `filter_string` takes SQL-like predicates over the same parameters and metrics, which is the
-# operation the grouped ranking in section 3 performed with a `GROUP BY`.
+# ### 按模型家族筛选
+#
+# `filter_string` 支持对相同的参数和指标使用类似 SQL 的谓词；第 3 节分组排名以 `GROUP BY` 实现的就是这一操作。
 
 # %%
 gbm_runs = mlflow.search_runs(
@@ -615,6 +599,7 @@ gbm_runs = mlflow.search_runs(
     filter_string="params.family = 'gbm'",
     order_by=["metrics.ic_mean_daily DESC"],
 )
+# 显示文字：GBM 家族运行数：`{len(gbm_runs)}`
 print(f"GBM runs: {len(gbm_runs)}")
 gbm_runs[
     [
@@ -627,12 +612,11 @@ gbm_runs[
 
 
 # %% [markdown]
-# ### Verify ranking parity with the manual catalog
+# <a id="verify-ranking-parity-with-the-manual-catalog"></a>
 #
-# The comparison is an outer join on family and label, so a group present in one system and
-# absent from the other fails rather than being dropped. Both the identity of each group's
-# top run and its metric are checked, because agreeing on the number while disagreeing on
-# which run produced it is the more interesting failure.
+# ### 核验排名是否与手工目录一致
+#
+# 按家族与标签做外连接。若某一系统有一个组而另一系统没有，差异应使测试失败，不能让缺组在连接中消失。还要同时核对每组最佳运行的身份及其指标，因为数值相同、产生数值的运行却不同，是一种更值得关注的故障。
 
 # %%
 mlflow_best = (
@@ -668,63 +652,44 @@ comparison["ic_match"] = (
 comparison["hash_match"] = comparison["training_hash_mlflow"] == comparison["training_hash_manual"]
 assert (comparison["_merge"] == "both").all()
 assert comparison[["ic_match", "hash_match"]].all().all()
+# 显示文字：排名一致性检查（MLflow 与手工目录）：
 print("Ranking parity check (MLflow vs manual catalog):")
 comparison
 
 # %% [markdown]
-# The assertions above are what make this a check: the notebook stops if any group is missing
-# from either side, or if the two disagree about which run tops it or by how much.
+# 上面的断言使核对具有约束力。若任一侧有缺组，或双方对哪个运行第一、得分是多少有分歧，笔记本都会停止。
 #
-# What that establishes is that MLflow's query returns the catalog it was given. It is a test
-# of the logging and of the query, and it says nothing about whether the metric is the right
-# one to rank on - which section 3 already answered, and the answer was no.
+# 这只能证明 MLflow 查询正确返回了交给它的目录，检验的是写入和查询环节。它没有证明这个指标适合用来决定部署；正如第 3 节所述，单靠该指标并不合适。
 
 
 # %% [markdown]
-# ### Clean up
+# <a id="clean-up"></a>
 #
-# The tracking store was written under this chapter's output directory and is removed here. A
-# production store persists and is shared, which is most of what makes it a tracker rather
-# than a log file.
+# ### 清理
+#
+# 跟踪存储写入了本章输出目录，这里将其移除。生产存储则需要持久化并由多人共享，这也是跟踪工具区别于单份日志文件的重要功能。
 
 # %%
 shutil.rmtree(MLFLOW_DIR, ignore_errors=True)
+# 显示文字：已清理跟踪存储：`{MLFLOW_DIR}`
 print(f"Cleaned up tracking store: {MLFLOW_DIR}")
 
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. An experiment tracker has to answer three questions - what was run, what came out, and
-#    can it be reproduced - and the third is the one a table of metrics cannot answer alone.
-#    A row that resolves to the specification and the artifacts is the difference between a
-#    record and a claim.
-# 2. Identify a run by a hash of its specification. That makes the log idempotent, so
-#    re-running a pipeline cannot produce two rows describing the same experiment, and it
-#    makes a configuration change visible as a new identifier rather than as an edit.
-# 3. Record the experiment budget, not only the results. A family tried a hundred ways and a
-#    family tried twice are not comparable on their best score, because the maximum of more
-#    draws is higher even when nothing improved. The count does not say how much higher; it
-#    makes the asymmetry visible, which a table of top runs per family does not.
-# 4. Keep ranking separate from selection. Ordering the catalog by information coefficient
-#    says which model ranked the cross-section best; it is not what decides deployment, and a
-#    tracker that presents one ordering invites it to become the other.
-# 5. The tool supplies the interface and the infrastructure; the discipline supplies the
-#    trust. Deterministic identifiers, a manifest that resolves and a recorded specification
-#    are properties of the pipeline that writes the runs, and MLflow reproduces this catalog
-#    exactly because they were already there.
+# ## 要点回顾
 #
-# **Known limitations**
+# 1. 实验跟踪工具应能回答三个问题：运行过什么？得到了什么？能否复现？第三个问题是指标表本身回答不了的。一条记录能否解析到具体的规格与文件，决定了它是可核查的记录还是一句主张。
+# 2. 以实验规格的哈希标识一次运行。这让日志具备幂等性：重跑不会产生重复描述同一实验的两行；配置改变会生成新的标识，而不是改写旧记录。
+# 3. 除实验结果外，还要记录实验预算。一个家族尝试一百种方式，另一个只尝试两种，不能单凭最好成绩直接比较，因为抽样更多时，即使毫无改进，最大值也容易更高。计数无法说明会高多少，却能揭示这种不对称，而每家族只报最佳值会掩盖它。
+# 4. 保持排名与选择的区别。按信息系数排列目录，回答的是哪个模型的横截面排序效果最好；它不决定是否部署。如果跟踪界面只展示一种排序，很容易使人将前者当作后者。
+# 5. 工具提供接口与基础设施，可信度来自记录规范。确定性标识符、有对应文件的清单及已记录的规格，都是写入实验的流水线本身所具备的性质。正因为这些基础已经存在，MLflow 才能精确重现该目录。
 #
-# - The parity check covers the runs that were logged, on one case study, with one metric. It
-#   establishes that the query returns the catalog it was given, not that either system is
-#   correctly configured for a catalog with a different shape.
-# - The tracking store here is local, single-user and deleted at the end. Multi-user
-#   collaboration, access control and a persistent web interface are most of what MLflow is
-#   chosen for, and none of them is exercised.
-# - The catalog reads two labels from one case study. A registry-wide view would also have to
-#   reconcile runs across case studies, which have their own registries.
+# **已知局限**
 #
-# **Next**: This is the final notebook of Chapter 26. The chapter prose closes with the
-# three-layer governance model - detection, response, automated safety - which together with
-# the MLOps components in these notebooks keep a deployed strategy auditable.
+# - 一致性检查只涵盖单一案例中实际写入的运行，并使用一个指标。它能证明查询返回给定目录，不能证明任一系统对不同结构的目录也已正确配置。
+# - 跟踪存储仅在本地供单用户使用，结束时即删除。多用户协作、访问控制与持久化 Web 界面是选择 MLflow 的重要理由，本例未检验这些功能。
+# - 目录仅读取一个案例中的两个标签。如果要构建覆盖所有案例的视图，还需协调各自独立登记表中的运行。
+#
+# **下一步**：这是第 26 章的最后一本笔记本。本章正文结尾以检测、响应、自动化安全三个治理层次收束；它们与这些笔记本中的 MLOps 组件相配合，使已部署策略可被审计。

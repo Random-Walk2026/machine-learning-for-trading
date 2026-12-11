@@ -1,3 +1,7 @@
+# 中文说明
+# 在注册表写入后新增指标，不能导致所有选取该指标的查询都失败。
+#
+# `BacktestExplorer._query` 用 `sqlite3.Row` 映射构建数据框。Polars 根据前 `infer_schema_length` 行推断数据模式，默认取 100 行。因此，如果某列在开头这些行里全是 NULL，直到后面才出现浮点数，该列就会被推断为 `Null` 类型，随后无法接收浮点数。新增指标总会出现这种数据分布：`ruin` 随 #834 引入，此前记录的每次回测中，该指标均为 NULL。
 """A metric added after a registry was written must not break every query that selects it.
 
 `BacktestExplorer._query` builds a frame from `sqlite3.Row` mappings. Polars infers a schema
@@ -46,6 +50,8 @@ def explorer(tmp_path: Path) -> BacktestExplorer:
 def test_a_metric_null_for_more_than_a_schema_window_still_reads(
     explorer: BacktestExplorer,
 ) -> None:
+    # 中文说明
+    # `ruin` 列在首个浮点数之前有 180 行都是 NULL，正是这种情况导致生产环境中的 `etfs` 出错。
     """180 NULL `ruin` rows ahead of the first float is what broke `etfs` in production."""
     frame = explorer._query("SELECT * FROM backtest_metrics")
 
@@ -56,6 +62,8 @@ def test_a_metric_null_for_more_than_a_schema_window_still_reads(
 
 
 def test_a_column_null_in_every_row_stays_readable(explorer: BacktestExplorer) -> None:
+    # 中文说明
+    # 整列都是 NULL 时，查询也必须能正常运行：某个指标暂时在所有行中都没有值，并不算错误。
     """The all-NULL case must keep working: a metric no row has yet is not an error."""
     frame = explorer._query("SELECT backtest_hash, ruin FROM backtest_metrics LIMIT 180")
 

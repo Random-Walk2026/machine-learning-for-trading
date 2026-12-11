@@ -1,3 +1,11 @@
+# 中文说明
+# 聚合计算、校准与评估函数。
+#
+# 本模块仅包含数学运算，不包含智能体类。各智能体类均在相应的教学笔记本中逐步构建
+# （NB04 中的 ResearchAgent、NB07 中的 DebateAgent、NB08 中的 SupervisorAgent
+# 和 AIAForecaster），辅助模块中也提供了相同的实现，供后续复用：
+# ``agent_research`` 提供 ResearchAgent，``agent_specialists`` 提供 DebateAgent
+# 和 SupervisorAgent。
 """Aggregation math, calibration, and evaluation functions.
 
 Pure math only — no agent classes. Each agent class is built step-by-step in
@@ -46,11 +54,13 @@ def _validate_extremization(base: float, d: float | None, correlation: float) ->
 
 
 # ---------------------------------------------------------------------------
-# Probability clamping
+# 概率截断
 # ---------------------------------------------------------------------------
 
 
 def clamp_prob(p: float, eps: float = 1e-6) -> float:
+    # 中文说明
+    # 将概率限制在 (eps, 1-eps) 内，以避免计算 log(0)。
     """Clamp probability to (eps, 1-eps) to avoid log(0)."""
     validate_probabilities([p])
     if not 0 < eps < 0.5:
@@ -59,11 +69,19 @@ def clamp_prob(p: float, eps: float = 1e-6) -> float:
 
 
 # ---------------------------------------------------------------------------
-# Platt scaling / extremization
+# Platt 缩放 / 极端化
 # ---------------------------------------------------------------------------
 
 
 def platt_scale(p: float, a: float, d: float = 1.0) -> float:
+    # 中文说明
+    # AIA Forecaster 论文中描述的 Platt 缩放。
+    #
+    # $$p' = \frac{d \cdot p^a}{d \cdot p^a + (1-p)^a}$$
+    #
+    # - $a > 1$ 使概率远离 0.5（适用于置信度偏低的智能体）
+    # - $a < 1$ 使概率靠近 0.5（适用于置信度偏高的智能体）
+    # - $d$ 使中点发生非对称偏移
     r"""Platt scaling as described in the AIA Forecaster paper.
 
     $$p' = \frac{d \cdot p^a}{d \cdot p^a + (1-p)^a}$$
@@ -79,6 +97,12 @@ def platt_scale(p: float, a: float, d: float = 1.0) -> float:
 
 
 def logodds_extremize(p: float, a: float) -> float:
+    # 中文说明
+    # 在对数几率空间中进行校准的另一种方法。
+    #
+    # $$p' = \sigma(a \cdot \text{logit}(p))$$
+    #
+    # 效果与 Platt 缩放相同，但运算在对数几率空间中进行。
     r"""Alternative calibration in log-odds space.
 
     $$p' = \sigma(a \cdot \text{logit}(p))$$
@@ -90,11 +114,11 @@ def logodds_extremize(p: float, a: float) -> float:
     return float(1.0 / (1.0 + math.exp(-a * logit)))
 
 
-# Illustrative per-model calibration d values — starting points ONLY, not from
-# the AIA Forecaster paper. That paper (Alur et al. 2025) recommends a single
+# 以下各模型的校准参数 d 值仅供调参时作为起点，并非出自
+# AIA Forecaster 论文。该论文（Alur et al. 2025）建议统一采用
 # d = sqrt(3) for all forecasters (Neyman & Roughgarden 2022) and deliberately
-# avoids per-model tuning to prevent overfitting. Tune these on your own resolved
-# forecasts via find_optimal_d; the production path uses find_optimal_d or DEFAULT_D.
+# 避免逐个模型调参，以防止过拟合。对于你自己的预测，可在实际结果已知后
+# 使用 find_optimal_d 调整这些值。生产流程使用 find_optimal_d 或 DEFAULT_D。
 MODEL_CALIBRATION_D: dict[str, float] = {
     "claude-sonnet-4-20250514": 1.5,
     "claude-3-5-sonnet": 1.5,
@@ -107,10 +131,12 @@ MODEL_CALIBRATION_D: dict[str, float] = {
     "gpt-4.1-mini": 1.8,
 }
 
-DEFAULT_D = math.sqrt(3)  # ~1.732 (AIA paper recommendation)
+DEFAULT_D = math.sqrt(3)  # ~1.732（AIA 论文推荐值）
 
 
 def get_model_calibration_d(model: str) -> float:
+    # 中文说明
+    # 获取指定大语言模型的校准参数 d 的推荐值。
     """Get recommended calibration d value for a specific LLM model."""
     if model in MODEL_CALIBRATION_D:
         return MODEL_CALIBRATION_D[model]
@@ -121,7 +147,7 @@ def get_model_calibration_d(model: str) -> float:
 
 
 # ---------------------------------------------------------------------------
-# Neyman extremization (multi-agent aggregation)
+# Neyman 极端化（多智能体聚合）
 # ---------------------------------------------------------------------------
 
 
@@ -131,6 +157,18 @@ def neyman_extremize(
     d: float | None = None,
     correlation: float = 0.5,
 ) -> AggregationResult:
+    # 中文说明
+    # 用于聚合多个预测的 Neyman 极端化方法。
+    #
+    # 该方法考虑预测者之间的相关性，并在预测者意见一致时
+    # 使聚合概率进一步偏离基准率。
+    #
+    # $$d = \sqrt{\frac{n}{1 + (n-1)\rho}}$$
+    #
+    # $$p_{\text{extreme}} = (p_{\text{mean}} - \text{base}) \cdot d + \text{base}$$
+    #
+    # 当 $\rho = 0$（预测相互独立）时，$d = \sqrt{n}$。
+    # 当 $\rho = 1$（预测完全相同）时，$d = 1$（不做极端化处理）。
     r"""Neyman extremization for aggregating multiple forecasts.
 
     Accounts for correlation between forecasters and pushes the
@@ -174,6 +212,13 @@ def neyman_extremize_weighted(
     d: float | None = None,
     correlation: float = 0.5,
 ) -> AggregationResult:
+    # 中文说明
+    # 按置信度加权的 Neyman 极端化方法。
+    #
+    # 当各预测者的置信度不同时，
+    # 使用赫芬达尔指数计算有效样本量。
+    #
+    # $$\text{HI} = \sum w_i^2, \quad n_{\text{eff}} = \frac{1}{\text{HI}}$$
     r"""Weighted Neyman extremization using confidence weights.
 
     Uses the Herfindahl index for effective sample size when
@@ -188,11 +233,11 @@ def neyman_extremize_weighted(
     if any(not math.isfinite(w) or w < 0 for w in weights) or sum(weights) <= 0:
         raise ValueError("Weights must be finite, nonnegative, and have a positive sum")
 
-    # Normalize weights
+    # 将权重归一化
     total_w = sum(weights)
     norm_w = [w / total_w for w in weights] if total_w > 0 else [1.0 / len(weights)] * len(weights)
 
-    # Weighted mean
+    # 加权均值
     p_mean = sum(p * w for p, w in zip(probabilities, norm_w, strict=False))
 
     if d is None:
@@ -219,12 +264,14 @@ def neyman_extremize_weighted(
 
 
 # ---------------------------------------------------------------------------
-# Calibration optimization
+# 校准参数优化
 # ---------------------------------------------------------------------------
 
 
 @dataclass
 class CalibrationResult:
+    # 中文说明
+    # 校准参数的优化结果。
     """Result of calibration parameter optimization."""
 
     optimal_d: float
@@ -239,6 +286,10 @@ def find_optimal_d(
     d_range: tuple[float, float] = (0.5, 3.0),
     n_steps: int = 50,
 ) -> CalibrationResult:
+    # 中文说明
+    # 在历史数据上通过网格搜索找到最优校准参数 d。
+    #
+    # 已有实际结果明确的预测记录时，可用此函数调整校准参数。
     """Find optimal calibration d via grid search on historical data.
 
     Use this to tune calibration parameters when you have resolved forecasts.
@@ -281,11 +332,15 @@ def find_optimal_d(
 
 
 # ---------------------------------------------------------------------------
-# Evaluation metrics
+# 评估指标
 # ---------------------------------------------------------------------------
 
 
 def brier_score(predictions: Sequence[float], outcomes: Sequence[float]) -> float:
+    # 中文说明
+    # 预测概率与实际结果之间的均方误差。
+    #
+    # 完美预测的得分 = 0.0。随机预测（0.5）的得分 = 0.25。最差得分 = 1.0。
     """Mean squared error between predicted probabilities and outcomes.
 
     Perfect score = 0.0. Random (0.5) = 0.25. Worst = 1.0.
@@ -301,6 +356,12 @@ def brier_ci(
     alpha: float = 0.05,
     seed: int = 0,
 ) -> tuple[float, float]:
+    # 中文说明
+    # 用自助法估计 Brier 分数的置信区间。
+    #
+    # 仅凭少数已有明确结果的问题估计 Brier 分数，估计值的波动很大，
+    # 仅报告点估计容易让人据此做出数据无法支持的排名。对这些问题
+    # 进行有放回重采样，并同时报告分数和置信区间。
     """Bootstrap confidence interval for a Brier score.
 
     A Brier score on a handful of resolved questions is a very noisy estimate,
@@ -328,6 +389,12 @@ def brier_diff_ci(
     alpha: float = 0.05,
     seed: int = 1,
 ) -> tuple[float, float]:
+    # 中文说明
+    # 用自助法估计同一组问题上*配对* Brier 分数差（A − B）的置信区间。
+    #
+    # 配对很重要：每次重采样后，都用同一组问题为两种配置评分，
+    # 因此问题难度对两者的共同影响会抵消。如果置信区间包含零，
+    # 就意味着仅凭这组问题无法区分两种配置的表现。
     """Bootstrap CI for the *paired* Brier difference (A − B) on one panel.
 
     Pairing matters: both configurations are scored on the same resampled
@@ -352,6 +419,8 @@ def brier_diff_ci(
 
 
 def log_score(predictions: Sequence[float], outcomes: Sequence[float], eps: float = 1e-12) -> float:
+    # 中文说明
+    # 交叉熵损失。越低越好。完美预测的损失 = 0.0。
     """Cross-entropy loss. Lower is better. Perfect = 0.0."""
     _validate_scores(predictions, outcomes)
     if not 0 < eps < 0.5:
@@ -364,6 +433,8 @@ def log_score(predictions: Sequence[float], outcomes: Sequence[float], eps: floa
 
 
 def sharpness(predictions: Sequence[float]) -> float:
+    # 中文说明
+    # 预测概率与 0.5 的平均距离。值越大，预测越果断。取值范围为 [0, 0.5]。
     """Average distance from 0.5. Higher = more decisive. Range [0, 0.5]."""
     validate_probabilities(predictions)
     return sum(abs(p - 0.5) for p in predictions) / len(predictions)
@@ -374,6 +445,8 @@ def expected_calibration_error(
     outcomes: Sequence[float],
     n_bins: int = 10,
 ) -> float:
+    # 中文说明
+    # 期望校准误差，即各分箱的 |avg_pred - avg_observed| 的加权平均值。
     """Expected calibration error — weighted |avg_pred - avg_observed| per bin."""
     _validate_scores(predictions, outcomes)
     bins = reliability_bins(list(predictions), list(outcomes), n_bins)
@@ -386,6 +459,8 @@ def reliability_bins(
     outcomes: list[float],
     n_bins: int = 5,
 ) -> list[dict]:
+    # 中文说明
+    # 对预测概率进行分箱，以绘制可靠性曲线（校准曲线）。
     """Bin predictions for reliability/calibration curve."""
     _validate_scores(predictions, outcomes)
     if not isinstance(n_bins, int) or n_bins < 1:

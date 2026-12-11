@@ -35,21 +35,21 @@
 
 ### 3.3 从原始消息到限价订单簿
 
-将交易所原始消息转换为重建单一场所订单簿的工程流程：解析、标准化、回放、验证和分析。把消息流与订单簿状态联系起来，可以检验哪些约束必须始终成立，同时认清重建可见流动性的能力及其边界。本节进一步用具体的经验规律和可实际产出的研究结果验证重建过程。
+本节从交易所原始消息出发，依次解析、标准化并回放消息，验证和分析由此重建的单一交易场所订单簿。这一流程将消息流与订单簿状态联系起来，展示如何在状态更新时维持订单簿的不变量，并说明根据消息重建可见流动性能揭示什么、又有哪些局限。本节还将订单簿重建与具体的实证规律和实际研究产出联系起来，为本章提供实证依据。
 
-- [`01_itch_parser`](01_itch_parser.ipynb) — 演示如何解析纳斯达克 TotalView-ITCH 二进制协议。理解 MBO（逐订单消息）数据，是用市场微观结构构建机器学习特征的基础。（_运行约 22 分钟，约需 8 GB 内存_）
+- [`01_itch_parser`](01_itch_parser.ipynb) — 演示如何解析纳斯达克 TotalView-ITCH 二进制协议。理解 MBO（逐订单消息）数据，是根据市场微观结构构建机器学习特征的基础。（_运行约 22 分钟，约需 8 GB 内存_）
 - [`02_itch_lob_reconstruction`](02_itch_lob_reconstruction.ipynb) — 使用 itch_messages 数据，从 ITCH 消息重建限价订单簿（LOB）。
-- [`03_itch_lob_analysis`](03_itch_lob_analysis.ipynb) — 分析重建后的订单簿，用实证数据展示有预测能力的规律。这些规律为第 7 章的特征工程和第 19 章的执行成本建模提供依据。（_约需 13 GB 内存_）
-- [`04_itch_order_lifecycle_analysis`](04_itch_order_lifecycle_analysis.ipynb) — 利用纳斯达克 ITCH 数据分析限价订单从提交到结束的完整生命周期，揭示撤单率、订单随时间变化的特征，以及高频做市在现代市场中的作用。使用 message_type 与 nasdaq_itch 数据。（_约需 33 GB 内存_）
-- [`05_itch_trading_activity`](05_itch_trading_activity.ipynb) — 用 TotalView-ITCH 数据概览纳斯达克交易活动，考察消息类型的构成，以及成交量如何集中在部分证券上。（_约需 31 GB 内存_）
-- [`06_itch_intraday_patterns`](06_itch_intraday_patterns.ipynb) — 以纳斯达克 ITCH 数据分析日内成交量，展示文献中常见的 U 形规律。波动率方面的规律，包括价差动态和买卖价跳动，见 07_itch_stylized_facts.py。
+- [`03_itch_lob_analysis`](03_itch_lob_analysis.ipynb) — 分析重建后的订单簿数据，展示有实证依据且具有预测能力的规律。这些规律为第 7 章的特征工程和第 19 章的执行成本建模提供依据。（_约需 13 GB 内存_）
+- [`04_itch_order_lifecycle_analysis`](04_itch_order_lifecycle_analysis.ipynb) — 利用纳斯达克 ITCH 数据分析限价订单的完整生命周期，考察撤单率、订单随时间变化的特征，以及高频做市在现代市场中的作用。使用 message_type 与 nasdaq_itch 数据。（_约需 33 GB 内存_）
+- [`05_itch_trading_activity`](05_itch_trading_activity.ipynb) — 用 TotalView-ITCH 数据概览纳斯达克交易活动，考察消息构成及成交量在不同证券之间的集中程度。（_约需 31 GB 内存_）
+- [`06_itch_intraday_patterns`](06_itch_intraday_patterns.ipynb) — 以纳斯达克 ITCH 数据分析日内成交量，展示已有大量文献记录的 U 形规律。波动率方面的规律，包括价差动态和买卖价跳动，见 07_itch_stylized_facts.py。
 - [`07_itch_stylized_facts`](07_itch_stylized_facts.ipynb) — 展示基本的微观结构规律，包括订单到达与撤单动态、买卖价跳动现象，以及不同股票之间的流动性差异。使用 add_cancel_for_ticker 数据。
-- [`08_databento_lob_reconstruction`](08_databento_lob_reconstruction.ipynb) — 三部分系列的第 1 部分。顺序为重建订单簿、分析订单流、校准 K 线采样。本笔记本使用 mbo_data 数据。
-- [`09_databento_mbo_analysis`](09_databento_mbo_analysis.ipynb) — 三部分系列的第 2 部分。顺序为重建订单簿、分析订单流、校准 K 线采样。本笔记本使用 databento_day 与 mbo_data 数据。
-- [`10_iex_lob_reconstruction`](10_iex_lob_reconstruction.ipynb) — 使用 IEX 提供的免费历史行情重建订单簿。读者除运行前面的纳斯达克 ITCH 示例外，也可自行运行这套方案。本笔记本使用 iex_hist 数据。
+- [`08_databento_lob_reconstruction`](08_databento_lob_reconstruction.ipynb) — 三部分系列的第 1 部分。系列依次讲解订单簿重建、订单流分析和 K 线采样校准。本笔记本使用 mbo_data 数据。
+- [`09_databento_mbo_analysis`](09_databento_mbo_analysis.ipynb) — 三部分系列的第 2 部分。系列依次讲解订单簿重建、订单流分析和 K 线采样校准。本笔记本使用 databento_day 和 mbo_data 数据。
+- [`10_iex_lob_reconstruction`](10_iex_lob_reconstruction.ipynb) — 使用 IEX 的免费历史行情演示订单簿重建，为前面采用纳斯达克 ITCH 的示例提供读者可自行运行的替代方案。使用 iex_hist 数据。
 - [`11_algoseek_taq_eda`](11_algoseek_taq_eda.ipynb) — 2020 年 3 月 16 日，标普 500 指数下跌 12%，创 1987 年以来最大单日跌幅。开盘时指数下跌 7% 后触发熔断，交易暂停 15 分钟。（_约需 22 GB 内存_）
-- [`12_algoseek_taq_lob_reconstruction`](12_algoseek_taq_lob_reconstruction.ipynb) — 每笔成交都有买方和卖方，其中一方主动跨越买卖价差，换取立即成交。（_约需 22 GB 内存_）
-- [`13_algoseek_minute_bars_eda`](13_algoseek_minute_bars_eda.ipynb) — 全面考察 AlgoSeek 的 TAQ 分钟 K 线数据。与简单的 OHLCV 数据相比，TAQ K 线提供 61 个预先计算的字段，用来描述每个交易分钟的微观结构，包括报价变化、成交执行、主动方行为和流动性状况。
+- [`12_algoseek_taq_lob_reconstruction`](12_algoseek_taq_lob_reconstruction.ipynb) — 每笔成交都有买方和卖方，其中一方主动跨越买卖价差以立即成交。（_约需 22 GB 内存_）
+- [`13_algoseek_minute_bars_eda`](13_algoseek_minute_bars_eda.ipynb) — 全面考察 AlgoSeek 的 TAQ 分钟 K 线数据集。与简单的 OHLCV 数据相比，TAQ K 线包含 61 个预先计算的字段，用于描述每个交易分钟的微观结构，包括报价动态、成交执行、主动方行为和流动性状况。
 
 <a id="34-the-art-of-sampling-from-ticks-to-bars"></a>
 

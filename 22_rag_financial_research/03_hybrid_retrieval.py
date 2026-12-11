@@ -14,56 +14,47 @@
 # ---
 
 # %% [markdown]
-# # Hybrid Retrieval with Reciprocal Rank Fusion
+# <a id="hybrid-retrieval-with-reciprocal-rank-fusion"></a>
 #
-# **Docker image**: `ml4t-gpu`
+# # 使用倒数排名融合的混合检索
 #
-# **Chapter 22: RAG for Financial Research** (Section 22.5)
+# **Docker 镜像**：`ml4t-gpu`
 #
-# Four retrieval stacks over one corpus of 10-K passages: BM25, dense
-# embeddings, the two fused by reciprocal rank fusion, and that fusion
-# reranked by a cross-encoder.
+# **第 22 章：面向金融研究的 RAG**（第 22.5 节）
 #
-# The scores they are ranked by come from a term-overlap rule, because nobody
-# has annotated this corpus. That rule reads the same signal BM25 reads, and
-# the section that measures how much says so before any ranking is reported.
-# The result is not that one retriever wins. It is that a lexical label rule
-# cannot be used to choose between a lexical retriever and a semantic one, and
-# this notebook shows what that looks like from the inside.
+# 在同一个 10-K 文本段落语料库上比较四种检索流程：BM25、稠密嵌入检索、用倒数排名融合合并前两者的结果，以及用交叉编码器对融合结果重排序。
 #
-# **Learning objectives**
+# 由于这个语料库没有人工标注，四种流程的排名依据是按词项重合规则算出的评估分数。这条规则与 BM25 使用相同的信号。在报告任何排名之前，本文会先指出这一点，随后用一节量化两者的一致程度。实验的结论并非某个检索器胜出，而是不能用词项匹配规则生成的标签来决定该选词法检索器还是语义检索器。本笔记本将通过具体实现展示原因。
 #
-# After working through this notebook you will be able to:
+# **学习目标**
 #
-# - Implement BM25 from the formula, dense retrieval from a pinned encoder,
-#   and reciprocal rank fusion over the two, without a retrieval library.
-# - Say what reciprocal rank fusion does that a weighted score blend does not,
-#   and why that matters when two retrievers score on different scales.
-# - Measure the dependence between a proxy label rule and a retriever scored
-#   against it, and recognise the circularity when a benchmark has it.
-# - Read a Precision@k against its ceiling rather than against one.
-# - Say why a cross-encoder reranker can lower a benchmark score while
-#   improving the ranking.
+# 完成本笔记本后，你将能够：
 #
-# **Prerequisites**
+# - 不借助检索库，根据公式实现 BM25，使用固定版本的编码器实现稠密检索，并对两者的结果进行倒数排名融合。
+# - 说明倒数排名融合能做到哪些分数加权混合做不到的事，以及为什么这一点在两个检索器评分尺度不同时很重要。
+# - 衡量代理标签规则与按该规则评估的检索器之间的依赖程度，并识别基准评估中可能存在的循环论证。
+# - 以 Precision@k 自身的上限而非 1 为参照来解读该指标。
+# - 解释为什么交叉编码器重排序器可以改善排序，却同时降低基准得分。
 #
-# - The SP100 10-K corpus, read through `data.load_sec_filings`.
-#   [`01_sec_filing_pipeline`](01_sec_filing_pipeline.ipynb) establishes what
-#   the stored text is; these passages inherit it.
-# - `sentence-transformers` and a CUDA GPU. `REQUIRE_GPU` refuses a CPU run.
-# - [`02_domain_embeddings_comparison`](02_domain_embeddings_comparison.ipynb)
-#   builds the same kind of proxy and measures a different weakness in it.
+# **前提条件**
 #
-# **Book reference**: Section 22.5, on hybrid retrieval architectures, the RRF
-# derivation, and vector database selection criteria.
+# - 通过 `data.load_sec_filings` 读取的 SP100 10-K 语料库。
+#   [`01_sec_filing_pipeline`](01_sec_filing_pipeline.ipynb) 说明了所存文本的内容，本笔记本的段落取自这些文本。
+# - `sentence-transformers` 和一块支持 CUDA 的 GPU。`REQUIRE_GPU` 不允许在 CPU 上运行。
+# - [`02_domain_embeddings_comparison`](02_domain_embeddings_comparison.ipynb) 构建了同类代理标签，并衡量了这类标签的另一个弱点。
+#
+# **书中对应内容**：第 22.5 节介绍混合检索架构、RRF 的推导和向量数据库的选择标准。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
 #
-# These parameters control query count and retrieval depth so the comparison
-# stays reproducible across lexical, dense, fused, and reranked pipelines.
+# ## 设置
+#
+# 这些参数控制查询数量和检索深度，使词法检索、稠密检索、融合和重排序流程之间的比较可以复现。
 
 # %%
+# 中文说明
+# 混合检索 - 使用倒数排名融合结合 BM25 + 语义搜索。
 """Hybrid Retrieval - BM25 + semantic search with Reciprocal Rank Fusion."""
 
 import re
@@ -74,11 +65,11 @@ import plotly.graph_objects as go
 import polars as pl
 import torch
 
-# Visualization
+# 可视化
 from IPython.display import Markdown, display
 from plotly.subplots import make_subplots
 
-# ML4T configuration
+# ML4T 配置
 from data import load_sec_filings
 from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, ml4t_palette, show_plotly_with_alt
@@ -87,22 +78,21 @@ from utils.style import COLORS, ml4t_palette, show_plotly_with_alt
 MAX_QUERIES = 0
 MAX_DOCUMENTS = 0
 TOP_K = 10
-BM25_K1 = 1.5  # how fast repeated terms stop adding score
-BM25_B = 0.75  # how much a long document is penalised for its length
-RRF_K = 60  # rank offset in the fusion; larger flattens the top of each list
+BM25_K1 = 1.5  # 词项重复出现时，其得分贡献趋于饱和的速度
+BM25_B = 0.75  # 长文档因篇幅较长而受到的惩罚程度
+RRF_K = 60  # 融合时的名次偏移量，值越大，各列表前几名之间的贡献差距越小
 RERANK_CANDIDATES = 50
 FINAL_TOP_K = 5
 REQUIRE_GPU = True
 SEED = 42
-# Pinned so a re-run cannot silently change the encoder underneath the scores.
+# 固定版本，避免重新运行时用于评分的编码器在不知不觉中发生变化。
 DENSE_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 DENSE_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
 CROSS_ENCODER_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 CROSS_ENCODER_REVISION = "c5ee24cb16019beea0893ab7796b1df96625c6b8"
 
 # %% [markdown]
-# The seeding stays immediately after the parameters cell: a papermill `SEED`
-# override has to take effect before anything consumes randomness.
+# 设置随机种子的代码紧跟在参数单元格之后，因为 papermill 对 `SEED` 的覆盖必须在任何随机操作之前生效。
 
 # %%
 set_global_seeds(SEED)
@@ -110,32 +100,29 @@ set_global_seeds(SEED)
 if REQUIRE_GPU and not torch.cuda.is_available():
     raise RuntimeError("This production retrieval benchmark requires a CUDA-capable GPU.")
 RETRIEVAL_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+# 显示文字：稠密检索设备：`{RETRIEVAL_DEVICE}`
 print(f"Dense retrieval device: {RETRIEVAL_DEVICE}")
 
 # %%
+# 显示文字：查询数量上限：`{(MAX_QUERIES if MAX_QUERIES > 0 else 'all configured queries')}`
 print(f"Query cap: {MAX_QUERIES if MAX_QUERIES > 0 else 'all configured queries'}")
+# 显示文字：Top-K 检索深度：`{TOP_K}`
 print(f"Top-K retrieval: {TOP_K}")
 
 # %% [markdown]
-# `RERANK_CANDIDATES` is the pool the cross-encoder scores and `FINAL_TOP_K` is
-# the cut a production pipeline would hand to generation, following the
-# chapter's retrieve-rerank-generate pattern. The single-stage retrievers are
-# still evaluated at `TOP_K`, so all four
-# methods are scored at the same depth whatever the production cut would be.
+# `RERANK_CANDIDATES` 指定交叉编码器要评分的候选池大小，`FINAL_TOP_K` 指定生产流程会将多少条排名靠前的结果交给生成环节，这遵循本章的检索、重排序、生成模式。单阶段检索器仍按 `TOP_K` 评估，因此无论生产流程最终保留多少条结果，四种方法的评估深度都相同。
 
 # %% [markdown]
-# ## 1. The corpus and the labels
+# <a id="1-the-corpus-and-the-labels"></a>
 #
-# We load real 10-K filing text from the SP100 corpus and chunk it into
-# retrieval-ready passages. The chunks naturally contain exact terms (symbol
-# symbols, accession numbers), conceptual content (risk factors, competition),
-# and mixed language - matching how analysts actually search filings.
+# ## 1. 语料库与标签
 #
-# `TOP_K` decides how much room each retriever has to surface a labelled
-# document, and therefore how forgiving every metric below is.
+# 我们从 SP100 语料库加载真实的 10-K 申报文件文本，并将其切分成可供检索的段落。这些段落自然包含精确词项（股票代码、申报受理编号）、概念性内容（风险因素、竞争），以及两者混用的表述，与分析师实际检索申报文件的方式一致。
+#
+# `TOP_K` 决定每个检索器有多少个结果位置可用于返回带标签的文档，因而也决定了下文各项指标的宽松程度。
 
 # %%
-# Load real 10-K filing chunks from SP100 corpus via the canonical loader
+# 通过标准加载器从 SP100 语料库加载真实的 10-K 申报文件文本块
 SAMPLE_SYMBOLS = ["AAPL", "MSFT", "AMZN", "JNJ", "BA", "ADBE", "ABT", "AMGN"]
 filings_df = (
     load_sec_filings(form_type="10-K", universe="sp100", symbols=SAMPLE_SYMBOLS)
@@ -156,20 +143,24 @@ for row in filings_df.iter_rows(named=True):
         if 80 < len(chunk) < 600:
             raw_chunks.append({"symbol": symbol, "text": f"[{symbol}] {chunk}"})
 
+# 显示文字：已从申报文件语料库切分出 `{len(raw_chunks)}` 个段落
 print(f"Chunked {len(raw_chunks)} passages from filing corpus")
 
 
 # %% [markdown]
-# ### Select a reproducible document sample
+# <a id="select-a-reproducible-document-sample"></a>
 #
-# This helper isolates seeded sampling and stable document-ID assignment from
-# the corpus materialization step that follows.
+# ### 抽取可复现的文档样本
+#
+# 这个辅助函数负责按给定种子抽样并分配稳定的文档 ID，将这两项操作与随后生成语料库的步骤分开。
 
 
 # %%
 def sample_document_corpus(
     chunks: list[dict], max_documents: int, seed: int
 ) -> list[dict[str, str]]:
+    # 中文说明
+    # 按给定的随机种子抽取语料，并按原文顺序分配稳定的 ID。
     """Select a seeded corpus and assign stable IDs in source order."""
     rng = np.random.default_rng(seed)
     n_docs = min(max_documents if max_documents > 0 else 200, len(chunks))
@@ -181,12 +172,11 @@ def sample_document_corpus(
 
 
 # %% [markdown]
-# ### Materialize the retrieval corpus
+# <a id="materialize-the-retrieval-corpus"></a>
 #
-# Apply the seeded selector once, then expose aligned text and document-ID
-# arrays to every retrieval method. Two hundred passages is enough for both
-# retrievers to have somewhere to be wrong, and small enough that the
-# cross-encoder pass stays under a minute.
+# ### 生成检索语料库
+#
+# 使用给定种子的抽样函数抽取一次样本，然后向所有检索方法提供一一对应的文本数组和文档 ID 数组。两百个段落足以让两种检索器都有选错的余地，同时规模又足够小，交叉编码器不到一分钟就能处理完一遍。
 
 
 # %%
@@ -195,41 +185,42 @@ DOCUMENT_CORPUS = sample_document_corpus(raw_chunks, MAX_DOCUMENTS, SEED)
 documents = [d["text"] for d in DOCUMENT_CORPUS]
 doc_ids = [d["id"] for d in DOCUMENT_CORPUS]
 
+# 显示文字：文档语料库：`{len(documents)}` 篇文档
 print(f"Document corpus: {len(documents)} documents")
 
 
 # %% [markdown]
-# ### The labels, and what they are made of
+# <a id="the-labels-and-what-they-are-made-of"></a>
 #
-# Nobody has annotated this corpus, so relevance is a rule: count the query
-# tokens longer than three characters that appear in a document, and call the
-# three highest-scoring documents relevant, breaking ties on the document id.
+# ### 标签及其生成规则
 #
-# Read that rule next to BM25, which the notebook builds two sections below.
-# BM25 also counts query tokens appearing in a document; it weights them by
-# inverse document frequency and normalises for document length, and that is
-# the whole of the difference. The label rule is an unweighted BM25.
+# 这个语料库没有人工标注，因此我们用一条规则判定相关性：统计文档中出现了多少个长度超过三个字符的查询词元，将得分最高的三篇文档标为相关，同分时按文档 ID 排序。
 #
-# So one of the four retrievers about to be compared is a simplification of
-# the thing scoring them. A section after the evaluation measures how much
-# that is worth, and it is worth a lot.
+# 可以把这条规则与本笔记本在两节之后实现的 BM25 对照起来看。BM25 同样统计文档中出现的查询词元，区别仅在于它按逆文档频率加权，并按文档长度做归一化。标签规则相当于不加权的 BM25。
+#
+# 因此，在即将比较的四个检索器中，有一个本身就是评估它们所用机制的简化形式。评估之后有一节专门衡量这种关系带来的优势，结果表明优势很大。
 
 
 # %%
 def lexical_token_set(text: str) -> set[str]:
+    # 中文说明
+    # 返回代理标签规则使用的规范化词元集合。
     """Return normalized lexical tokens used by the proxy-label contract."""
     return {token for token in re.findall(r"\b\w+\b", text.lower()) if len(token) > 3}
 
 
 # %% [markdown]
-# ### Rank documents by exact token overlap
+# <a id="rank-documents-by-exact-token-overlap"></a>
 #
-# The selector uses the shared token contract and an immutable document-ID
-# tie-break to create at most three proxy-relevant documents per query.
+# ### 按完全匹配的词元数对文档排序
+#
+# 筛选函数使用统一的词元规则，同分时按固定的文档 ID 排序，为每个查询选出最多三篇按代理规则判定为相关的文档。
 
 
 # %%
 def find_proxy_docs(query: str, corpus: list[dict]) -> list[str]:
+    # 中文说明
+    # 在词项重合数大于零的文档中，返回重合数最高的至多三篇。
     """Return up to three documents with the highest positive lexical overlap."""
     query_terms = lexical_token_set(query)
     scored = []
@@ -242,29 +233,29 @@ def find_proxy_docs(query: str, corpus: list[dict]) -> list[str]:
 
 
 # %% [markdown]
-# ### Build the labelled query set
+# <a id="build-the-labelled-query-set"></a>
 #
-# The three query types (exact, conceptual, mixed) are paired with their
-# pseudo-relevance labels so each retriever can be scored against the same
-# proxy ground truth.
+# ### 构建带标签的查询集
+#
+# 为三类查询（精确型、概念型、混合型）配上各自的伪相关性标签，以便按同一套代理真值评估每个检索器。
 
 # %%
-# Test queries grounded in real 10-K filing content
+# 基于真实 10-K 申报文件内容的测试查询
 TEST_QUERIES = []
 query_specs = [
-    # Queries naming a company or a concrete artefact.
+    # 明确提及公司名称或具体事物的查询。
     ("How does Apple compete against low-cost competitors?", "exact"),
     ("What intellectual property protections does the company have?", "exact"),
     ("What are the company's product development capabilities?", "exact"),
     ("pharmaceutical products and regulatory requirements", "exact"),
     ("aircraft defense manufacturing operations", "exact"),
-    # The same subject matter phrased without a name to key on.
+    # 换一种说法表达相同主题，不提供可供匹配的名称。
     ("What competitive threats does the company face?", "conceptual"),
     ("How does the company protect against imitation?", "conceptual"),
     ("What risks affect the company's technology strategy?", "conceptual"),
     ("How does the company develop innovative products?", "conceptual"),
     ("What operational challenges exist in manufacturing?", "conceptual"),
-    # Keyword-style fragments rather than questions.
+    # 采用关键词片段，而非问句。
     ("company hardware software integration strategy", "mixed"),
     ("customer acquisition costs and retention", "mixed"),
     ("supply chain risk management approach", "mixed"),
@@ -282,46 +273,47 @@ if MAX_QUERIES > 0:
     TEST_QUERIES = TEST_QUERIES[:MAX_QUERIES]
 
 N_QUERIES = len(TEST_QUERIES)
+# 显示文字：测试查询数：`{N_QUERIES}`
 print(f"Test queries: {N_QUERIES}")
 
 # %% [markdown]
-# The three registers are a design choice about phrasing, not a property of the
-# queries that anything here verifies. They are grouped this way because the
-# usual expectation is that literal phrasing suits BM25 and paraphrase suits a
-# dense encoder. Whether the numbers bear that out is the question section 7
-# asks, and the answer is no.
+# 这三类表述是设计查询时按措辞划分的，本笔记本没有验证它们是否确实具有相应特性。这样分组是因为人们通常预期，按字面表述的查询适合 BM25，而换一种说法的查询适合稠密编码器。第 7 节考察了数据是否支持这一预期，答案是否定的。
 
 # %% [markdown]
-# ## 2. BM25 Implementation
+# <a id="2-bm25-implementation"></a>
 #
-# BM25 (Best Matching 25) is a bag-of-words retrieval function that ranks
-# documents based on term frequency and inverse document frequency.
+# ## 2. BM25 的实现
 #
-# It has two constants, both declared in the parameters cell:
+# BM25（Best Matching 25）是一种基于词袋的检索函数，根据词频和逆文档频率对文档排序。
 #
-# - `BM25_K1` decides how quickly a repeated term stops adding score. Low
-#   values mean a second occurrence is worth much less than the first.
-# - `BM25_B` decides how much a long document is penalised for its length,
-#   from none at zero to fully proportional at one.
+# 它有两个常量，都在参数单元格中声明：
+#
+# - `BM25_K1` 决定词项重复出现时得分贡献趋于饱和的速度。取值较小时，第二次出现带来的分数增量远小于第一次。
+# - `BM25_B` 决定长文档因篇幅较长受到多大惩罚，取零时不惩罚，取一时惩罚完全与文档长度成正比。
 
 
 # %%
 def bm25_tokenize(text: str) -> list[str]:
+    # 中文说明
+    # 按单词边界切分并转为小写，这是 BM25 评分所用的分词规则。
     """Split on word boundaries and lowercase - the token contract BM25 scores on."""
     return re.findall(r"\b\w+\b", text.lower())
 
 
 # %% [markdown]
-# ### Corpus statistics for BM25
+# <a id="corpus-statistics-for-bm25"></a>
 #
-# Precompute token counts and document frequencies once so scoring stays simple.
+# ### BM25 所需的语料库统计量
 #
+# 预先一次性算好词元数和文档频率，简化后续评分。
 
 
 # %%
 def build_bm25_index(
     documents: list[str],
 ) -> tuple[list[list[str]], set[str], dict[str, int], list[int], float]:
+    # 中文说明
+    # 对语料库分词并统计文档频率。
     """Tokenize the corpus and compute document-frequency statistics."""
     doc_tokens = [bm25_tokenize(doc) for doc in documents]
     vocab: set[str] = set()
@@ -340,11 +332,11 @@ def build_bm25_index(
 
 
 # %% [markdown]
-# ### BM25 scoring
+# <a id="bm25-scoring"></a>
 #
-# Score one query against the whole corpus using the standard BM25 formula and
-# keep the scoring mechanics visible for later debugging.
+# ### BM25 评分
 #
+# 使用标准 BM25 公式，为一个查询计算整个语料库中每篇文档的得分，并明确展示评分过程，便于后续调试。
 
 
 # %%
@@ -357,6 +349,8 @@ def compute_bm25_scores(
     k1: float,
     b: float,
 ) -> np.ndarray:
+    # 中文说明
+    # 使用 BM25 公式，针对一个查询为语料库中的所有文档评分。
     """Score the full corpus for one query using the BM25 formula."""
     query_tokens = bm25_tokenize(query)
     n_docs = len(doc_tokens)
@@ -382,29 +376,34 @@ def compute_bm25_scores(
 
 
 # %% [markdown]
-# ### Build compact display previews
+# <a id="build-compact-display-previews"></a>
 #
-# This helper truncates only the reader-facing preview. The full passage remains
-# available for retrieval evaluation and downstream cross-encoder scoring.
+# ### 生成简短的展示预览
 #
+# 这个辅助函数只截短向读者展示的预览。检索评估和后续的交叉编码器评分仍使用完整段落。
 
 
 # %%
 def passage_preview(text: str, limit: int = 100) -> str:
+    # 中文说明
+    # 返回简短的展示预览，保留评分文本原样。
     """Return a compact display preview without altering scoring text."""
     suffix = "..." if len(text) > limit else ""
     return text[:limit] + suffix
 
 
 # %% [markdown]
-# ### Preserve full retrieval records
+# <a id="preserve-full-retrieval-records"></a>
 #
-# Retrieval results carry full scoring text and a separate compact preview so
-# display formatting cannot alter later model inputs.
+# ### 保留完整的检索记录
+#
+# 检索结果既保留评分所需的完整文本，也单独提供简短预览，因此展示格式不会改变后续模型的输入。
 
 
 # %%
 def make_retrieval_result(rank: int, doc_id: str, score: float, text: str) -> dict:
+    # 中文说明
+    # 保留完整段落供后续评分，并添加展示预览。
     """Keep the full passage for downstream scoring and add a display preview."""
     return {
         "rank": rank,
@@ -416,14 +415,17 @@ def make_retrieval_result(rank: int, doc_id: str, score: float, text: str) -> di
 
 
 # %% [markdown]
-# ### Wrap the BM25 scoring primitives
+# <a id="wrap-the-bm25-scoring-primitives"></a>
 #
-# The retriever stores corpus statistics, applies deterministic document-ID
-# tie-breaks, and emits the shared full-text result schema.
+# ### 封装 BM25 的基础评分操作
+#
+# 检索器保存语料库统计量，同分时按文档 ID 确定次序，并以统一格式输出含全文的检索结果。
 
 
 # %%
 class BM25Retriever:
+    # 中文说明
+    # 用于精确词项匹配的 BM25 检索实现。
     """BM25 retrieval implementation for exact lexical matching."""
 
     def __init__(self, documents: list, k1: float = BM25_K1, b: float = BM25_B):
@@ -451,34 +453,37 @@ class BM25Retriever:
 
 
 # %%
-# Initialize BM25 retriever
+# 初始化 BM25 检索器
 bm25 = BM25Retriever(documents)
+# 显示文字：BM25 索引已建好：共 `{len(bm25.vocab)}` 个不同词项
 print(f"BM25 index built: {len(bm25.vocab)} unique terms")
 
-# Test query
+# 测试查询
 test_result = bm25.retrieve("AAPL revenue Q4 2023", top_k=3)
+# 显示文字：BM25 测试查询：'AAPL 2023 年 Q4 营收'
 print("\nBM25 test query: 'AAPL revenue Q4 2023'")
 for r in test_result:
+    # 显示文字：`{r['rank']}`. `{r['doc_id']}`（得分：`{r['score']:.3f}`）
     print(f"  {r['rank']}. {r['doc_id']} (score: {r['score']:.3f})")
 
 # %% [markdown]
-# A term the corpus contains rarely gets a high inverse document frequency, so
-# a query carrying one pulls the passages containing it to the top. That is
-# what makes BM25 hard to replace for filings, where a form number or a ticker
-# is often the whole of what distinguishes the right passage.
+# 在语料库中少见的词项具有较高的逆文档频率，因此，只要查询包含这样的词，含有该词的段落就会排到前面。这正是 BM25 在申报文件检索中难以替代的原因：区分目标段落与其他段落的线索往往只有一个表格编号或股票代码。
 
 # %% [markdown]
-# ## 3. Semantic Retrieval with Embeddings
+# <a id="3-semantic-retrieval-with-embeddings"></a>
 #
-# Semantic search uses dense embeddings to capture meaning beyond
-# exact keyword matches. Useful for:
-# - Paraphrased queries
-# - Conceptual similarity
-# - Cross-lingual retrieval
+# ## 3. 使用嵌入进行语义检索
+#
+# 语义搜索使用稠密嵌入来捕捉关键词精确匹配之外的含义。它适用于：
+# - 换一种说法的查询
+# - 概念相似性匹配
+# - 跨语言检索
 
 
 # %%
 def build_semantic_index(documents: list[str], model_name: str) -> tuple[object, np.ndarray]:
+    # 中文说明
+    # 使用 sentence-transformers 生成稠密文档嵌入。
     """Create dense document embeddings via sentence-transformers."""
     from sentence_transformers import SentenceTransformer
 
@@ -487,24 +492,25 @@ def build_semantic_index(documents: list[str], model_name: str) -> tuple[object,
     if REQUIRE_GPU and parameter_device.type != "cuda":
         raise RuntimeError(f"Dense encoder parameters are on {parameter_device}, not CUDA.")
     embeddings = model.encode(documents, show_progress_bar=False)
+    # 显示文字：语义索引已建好：`{embeddings.shape}`；参数所在设备=`{parameter_device}`
     print(f"Semantic index built: {embeddings.shape}; parameters={parameter_device}")
     return model, embeddings
 
 
 # %% [markdown]
-# The device line is a check, not decoration: a model that silently fell back
-# to CPU would still produce numbers, and `REQUIRE_GPU` refuses that rather
-# than letting the run take an hour and go unremarked.
+# 显示设备的这一行用于核查运行环境：即使模型悄悄回退到 CPU，也照样会输出数值。`REQUIRE_GPU` 会阻止这种运行，以免耗上一小时还没人察觉。
 # %% [markdown]
-# ### Semantic similarity scoring
+# <a id="semantic-similarity-scoring"></a>
 #
-# Compare one query embedding to the precomputed corpus embeddings so the dense
-# retriever remains transparent about how its similarity scores are formed.
+# ### 语义相似度评分
 #
+# 将一个查询的嵌入与预先算好的语料库文档嵌入比较，明确展示稠密检索器如何计算相似度分数。
 
 
 # %%
 def semantic_similarity_scores(query: str, model, embeddings: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 计算一个查询的嵌入与语料库中各文档嵌入之间的余弦相似度。
     """Compute cosine similarity between one query and the embedded corpus."""
     query_embedding = model.encode([query], show_progress_bar=False)[0]
     doc_norms = np.linalg.norm(embeddings, axis=1)
@@ -513,15 +519,17 @@ def semantic_similarity_scores(query: str, model, embeddings: np.ndarray) -> np.
 
 
 # %% [markdown]
-# ### Semantic Retriever Wrapper
+# <a id="semantic-retriever-wrapper"></a>
 #
-# The wrapper keeps the notebook API parallel to BM25 while the embedding and
-# scoring helpers make the dense retrieval steps explicit.
+# ### 封装语义检索器
 #
+# 封装后的语义检索器与 BM25 在本笔记本中的 API 保持一致，嵌入和评分辅助函数则明确展示稠密检索的各个步骤。
 
 
 # %%
 class SemanticRetriever:
+    # 中文说明
+    # 使用稠密嵌入和余弦相似度进行语义检索。
     """Semantic retrieval using dense embeddings and cosine similarity."""
 
     def __init__(self, documents: list, model_name: str = DENSE_MODEL):
@@ -544,49 +552,58 @@ class SemanticRetriever:
 
 
 # %%
-# Initialize semantic retriever
+# 初始化语义检索器
 semantic = SemanticRetriever(documents)
 
-# Test query
+# 测试查询
 test_result = semantic.retrieve("What are the main risks facing the company?", top_k=3)
+# 显示文字：语义检索测试查询：'公司面临哪些主要风险？'
 print("\nSemantic test query: 'What are the main risks facing the company?'")
 for r in test_result:
+    # 显示文字：`{r['rank']}`. `{r['doc_id']}`（得分：`{r['score']:.3f}`）
     print(f"  {r['rank']}. {r['doc_id']} (score: {r['score']:.3f})")
 
 # %% [markdown]
-# The dense retriever returns passages that share no distinctive term with the
-# query. Whether that is better is what the evaluation is for; what it is, is
-# different, and a fusion of two retrievers is only worth building when they
-# disagree.
+# 稠密检索器会返回与查询没有任何共同特征词的段落。这样做是否更好，要由评估来判断。可以确定的是，它给出了不同的结果；只有两个检索器的结果存在分歧，才值得将它们融合。
 
 # %% [markdown]
-# ## 4. Reciprocal Rank Fusion (RRF)
+# <a id="4-reciprocal-rank-fusion-rrf"></a>
 #
-# RRF combines ranked lists from multiple retrievers into a single
-# ranking. The key formula:
+# ## 4. 倒数排名融合（RRF）
+#
+# RRF 将多个检索器的排名列表合并为一个排名。核心公式为：
 #
 # $$\text{RRF}(d) = \sum_{r \in R} \frac{1}{k + \text{rank}_r(d)}$$
 #
-# Where:
-# - $R$ is the set of retrieval methods
-# - $k$ is a constant (typically 60) that dampens the influence of high ranks
-# - $\text{rank}_r(d)$ is the rank of document $d$ in retriever $r$
+# 其中：
+# - $R$ 是检索方法的集合
+# - $k$ 是一个常数（通常为 60），用于减弱靠前名次的影响
+# - $\text{rank}_r(d)$ 是文档 $d$ 在检索器 $r$ 中的名次
 #
-# **Benefits of RRF:**
-# - No learned fusion weights; this notebook fixes k=60
-# - Robust to score scale differences
-# - Handles non-overlapping results gracefully
+# **RRF 的优点：**
+# - 无需学习融合权重，本笔记本固定取 k=60
+# - 不易受评分尺度差异的影响
+# - 即使各列表的结果没有重合，也能顺利融合
 
 # %% [markdown]
-# ### RRF Scoring Function
+# <a id="rrf-scoring-function"></a>
 #
-# The core fusion algorithm: for each document, sum the reciprocal of its
-# rank across all retriever lists. The constant $k=60$ dampens the influence
-# of top-ranked results, making the fusion more robust.
+# ### RRF 评分函数
+#
+# 融合算法的核心是对每篇文档，将它在各检索器列表中名次加上偏移量后的倒数求和。常数 $k=60$ 减弱了靠前结果的影响，使融合更稳健。
 
 
 # %%
 def reciprocal_rank_fusion(ranked_lists: list[list], k: int = RRF_K) -> list:
+    # 中文说明
+    # 使用倒数排名融合合并多个排名列表。
+    #
+    # 参数：
+    #     ranked_lists：由各个有序文档 ID 列表组成的列表 [[doc1, doc2, ...], ...]
+    #     k：平滑常数（默认值为 60）
+    #
+    # 返回值：
+    #     融合后的排名，以 (doc_id, rrf_score) 元组列表表示
     """
     Combine multiple ranked lists using Reciprocal Rank Fusion.
 
@@ -608,15 +625,17 @@ def reciprocal_rank_fusion(ranked_lists: list[list], k: int = RRF_K) -> list:
 
 
 # %% [markdown]
-# ### Hybrid Retriever
+# <a id="hybrid-retriever"></a>
 #
-# Combines BM25 and semantic retrieval by running both, then fusing their
-# ranked lists via RRF. Each retriever fetches `2 * top_k` candidates to
-# ensure sufficient overlap for meaningful fusion.
+# ### 混合检索器
+#
+# 分别运行 BM25 和语义检索，再用 RRF 融合两者的排名列表。每个检索器取回 `2 * top_k` 个候选结果，确保两个列表有足够的重合，使融合有意义。
 
 
 # %%
 def format_fused_results(fused: list[tuple[str, float]], top_k: int) -> list:
+    # 中文说明
+    # 为融合排名中的文档 ID 附上完整的评分文本和单独的预览。
     """Attach full scoring text and separate previews to fused identities."""
     results = []
     for doc_id, rrf_score in fused[:top_k]:
@@ -633,14 +652,17 @@ def format_fused_results(fused: list[tuple[str, float]], top_k: int) -> list:
 
 
 # %% [markdown]
-# ### Combine lexical and semantic rankings
+# <a id="combine-lexical-and-semantic-rankings"></a>
 #
-# The hybrid retriever runs both first-stage methods over the same corpus and
-# applies fixed-k reciprocal-rank fusion to their ordered document identities.
+# ### 合并词法检索和语义检索的排名
+#
+# 混合检索器在同一语料库上运行两种第一阶段检索方法，再对它们各自排好序的文档 ID 列表进行倒数排名融合，其中 k 取固定值。
 
 
 # %%
 class HybridRetriever:
+    # 中文说明
+    # 使用 RRF 将 BM25 与语义搜索结合起来进行混合检索。
     """
     Hybrid retrieval combining BM25 and semantic search with RRF.
     """
@@ -656,78 +678,82 @@ class HybridRetriever:
         self.rrf_k = rrf_k
 
     def retrieve(self, query: str, top_k: int = 5) -> list:
+        # 中文说明
+        # 使用 RRF 融合进行混合检索。
         """
         Retrieve using hybrid RRF fusion.
         """
-        # Get rankings from both retrievers
+        # 获取两个检索器各自的排名
         bm25_results = self.bm25.retrieve(query, top_k=top_k * 2)
         semantic_results = self.semantic.retrieve(query, top_k=top_k * 2)
 
-        # Extract ranked doc IDs
+        # 按排名顺序提取文档 ID
         bm25_ranking = [r["doc_id"] for r in bm25_results]
         semantic_ranking = [r["doc_id"] for r in semantic_results]
 
-        # Apply RRF
+        # 应用 RRF
         fused = reciprocal_rank_fusion([bm25_ranking, semantic_ranking], k=self.rrf_k)
         return format_fused_results(fused, top_k)
 
 
 # %%
-# Initialize hybrid retriever
+# 初始化混合检索器
 hybrid = HybridRetriever(bm25, semantic)
 
-# Test query - should benefit from both methods
+# 测试查询：预计两种方法都能发挥作用
 test_result = hybrid.retrieve("Apple supply chain concentration Asia", top_k=3)
+# 显示文字：混合检索测试查询：'苹果 供应链 集中度 亚洲'
 print("\nHybrid test query: 'Apple supply chain concentration Asia'")
 for r in test_result:
+    # 显示文字：`{r['rank']}`. `{r['doc_id']}`（得分：`{r['score']:.4f}`）
     print(f"  {r['rank']}. {r['doc_id']} (score: {r['score']:.4f})")
 
 # %% [markdown]
-# The fused scores are small and close together, which is the point of the
-# construction: RRF never looks at either retriever's score, only at the rank,
-# so a BM25 score in the single digits and a cosine below one contribute the
-# same amount from the same position. Nothing has to be calibrated, and neither
-# retriever can dominate the fusion by using a larger scale.
+# 融合后的分数很小，彼此也很接近，这正是这种设计的用意：RRF 只看名次，从不使用任何一个检索器的原始分数。因此，无论 BM25 给出的是个位数分数，还是语义检索给出小于一的余弦值，只要名次相同，对融合分数的贡献就相等。整个过程无需校准，任何一个检索器都无法仅凭较大的评分尺度主导融合结果。
 
 # %% [markdown]
-# ## 5. Re-ranking the Candidate Set
+# <a id="5-re-ranking-the-candidate-set"></a>
 #
-# RRF is a strong first-stage fusion method, but the top-k list can still mix
-# relevant and tangential passages. A second-stage re-ranker takes the query
-# and each candidate passage together, then scores them for fine-grained
-# relevance. In production this is often a cross-encoder; here we use one when
-# available and otherwise fall back to a deterministic lexical-semantic proxy.
+# ## 5. 对候选集重排序
 #
-# ### Cross-Encoder Style Re-ranker
+# RRF 是一种很有效的第一阶段融合方法，但前 k 个结果中仍可能混有相关段落和仅与主题略有关系的段落。第二阶段的重排序器将查询与每个候选段落配对，再对每一对的相关性进行更细致的评分。在生产环境中，这一步常用交叉编码器。这里在交叉编码器可用时使用它，否则回退到一条结合词法与语义信息的确定性代理规则。
 #
-# The re-ranker consumes the hybrid candidate list and reorders it using either:
-# - a sentence-transformers cross-encoder, or
-# - a fallback scoring rule that rewards query-term coverage, exact numeric
-#   matches, and candidate passages that already ranked well in the first stage.
+# <a id="cross-encoder-style-re-ranker"></a>
+#
+# ### 交叉编码器式重排序器
+#
+# 重排序器接收混合检索的候选列表，并用以下两种方式之一重新排序：
+# - 使用 sentence-transformers 的交叉编码器，或
+# - 使用备用评分规则，对覆盖查询词项、精确匹配数值以及在第一阶段排名靠前的候选段落给予加分。
 
 
 # %%
 def reranker_tokenize(text: str) -> list[str]:
+    # 中文说明
+    # 启发式备用评分所用的分词规则。
     """Token contract for the heuristic fallback score."""
     return re.findall(r"\b\w+\b", text.lower())
 
 
 # %% [markdown]
-# ### Optional cross-encoder backend
+# <a id="optional-cross-encoder-backend"></a>
 #
-# Prefer a real cross-encoder when available, otherwise fall back to a
-# deterministic heuristic so the notebook remains runnable.
+# ### 可选的交叉编码器后端
 #
+# 优先使用真正的交叉编码器；若不可用，则回退到确定性的启发式方法，以便本笔记本仍可运行。
 
 
 # %%
 def load_cross_encoder(model_name: str):
+    # 中文说明
+    # 加载交叉编码器重排序器。仅在缺少 sentence-transformers 时回退到确定性的启发式方法。如果模型加载失败，则抛出异常，让用户看到错误，避免悄然降级。
     """Load a cross-encoder reranker. Falls back to a deterministic heuristic
     only when sentence-transformers is missing - model-loading failures
     raise so the user sees them rather than silently degrading."""
     try:
         from sentence_transformers import CrossEncoder
     except ImportError:
+        # 显示文字：重排序器后端：启发式备用方案（缺少 sentence-transformers）
         print("Re-ranker backend: heuristic fallback (sentence-transformers missing)")
         return None, "heuristic"
 
@@ -735,19 +761,18 @@ def load_cross_encoder(model_name: str):
     parameter_device = next(model.model.parameters()).device
     if REQUIRE_GPU and parameter_device.type != "cuda":
         raise RuntimeError(f"Cross-encoder parameters are on {parameter_device}, not CUDA.")
+    # 显示文字：重排序器后端：cross_encoder（`{model_name}`）；参数所在设备=`{parameter_device}`
     print(f"Re-ranker backend: cross_encoder ({model_name}); parameters={parameter_device}")
     return model, "cross_encoder"
 
 
-# The heuristic path exists so the notebook is readable without the model, and
-# the cell that builds the reranker raises if it is taken, so no number in this
-# notebook can come from it.
+# 保留启发式分支，是为了让读者在没有模型时也能读懂本笔记本。一旦进入这个分支，构建重排序器的单元格就会抛出异常，因此本笔记本中的数值都不可能来自该分支。
 # %% [markdown]
-# ### Heuristic fallback score
+# <a id="heuristic-fallback-score"></a>
 #
-# Reward query-term overlap, exact numeric matches, and better first-stage
-# ranks so the fallback still approximates what a reranker is trying to learn.
+# ### 启发式备用评分
 #
+# 对查询词项重合、数值精确匹配和第一阶段名次靠前的情况给予加分，让备用规则也能近似反映重排序器试图学习的相关性。
 
 
 # %%
@@ -766,15 +791,17 @@ def heuristic_rerank_score(query: str, candidate: dict) -> float:
 
 
 # %% [markdown]
-# ### Re-ranking Wrapper
+# <a id="re-ranking-wrapper"></a>
 #
-# The class chooses between a true cross-encoder and a deterministic heuristic,
-# then normalizes the candidate format for downstream evaluation.
+# ### 封装重排序器
 #
+# 这个类在真正的交叉编码器和确定性的启发式方法之间作出选择，然后统一候选结果的格式，供后续评估使用。
 
 
 # %%
 class CrossEncoderReranker:
+    # 中文说明
+    # 交叉编码器可用时，用它对检索到的候选结果重排序。
     """Re-rank retrieved candidates with a cross-encoder when available."""
 
     def __init__(self, model_name: str = CROSS_ENCODER_MODEL):
@@ -815,18 +842,17 @@ class CrossEncoderReranker:
 
 
 # %% [markdown]
-# ### Two-Stage Retriever
+# <a id="two-stage-retriever"></a>
 #
-# This wrapper follows the §22.5 pattern: hybrid retrieval gathers a broad
-# candidate pool of `n_candidates` (default `RERANK_CANDIDATES=50`), the
-# re-ranker scores each query-candidate pair, and only the final top-k is
-# returned. Production passes `FINAL_TOP_K=5` chunks to the LLM, while the
-# comparative evaluation below reranks the same 50-candidate pool and reports
-# the top-`TOP_K` cut so all four methods are scored at the same depth.
+# ### 两阶段检索器
+#
+# 这个封装遵循 §22.5 的模式：混合检索先广泛收集 `n_candidates` 个候选结果（默认为 `RERANK_CANDIDATES=50`），重排序器为每个查询与候选结果的组合评分，最后仅返回前 k 项。生产流程将 `FINAL_TOP_K=5` 个文本块传给大语言模型，而下文的对比评估对同一个含 50 个候选结果的池进行重排序，再报告前 `TOP_K` 项的结果，确保四种方法的评估深度相同。
 
 
 # %%
 class TwoStageRetriever:
+    # 中文说明
+    # 先执行混合检索，再进行交叉编码器式重排序。
     """Hybrid retrieval followed by cross-encoder-style reranking."""
 
     def __init__(
@@ -850,41 +876,38 @@ if reranker.backend != "cross_encoder":
     raise RuntimeError("Production completeness requires the cross-encoder reranker.")
 two_stage = TwoStageRetriever(hybrid, reranker, n_candidates=RERANK_CANDIDATES)
 
-# Production cut: 50-candidate pool reranked down to FINAL_TOP_K chunks.
+# 生产流程的截取方式：对 50 个候选结果重排序，保留前 FINAL_TOP_K 个文本块。
 test_result = two_stage.retrieve("Apple supply chain concentration Asia", top_k=FINAL_TOP_K)
+# 显示文字：两阶段检索测试查询：'苹果 供应链 集中度 亚洲'
 print("\nTwo-stage test query: 'Apple supply chain concentration Asia'")
+# 显示文字：（重排序候选池大小=`{RERANK_CANDIDATES}`，最终保留数量=`{FINAL_TOP_K}`）
 print(f"(rerank pool={RERANK_CANDIDATES}, final cut={FINAL_TOP_K})")
 for r in test_result:
+    # 显示文字：`{r['rank']}`. `{r['doc_id']}`（得分：`{r['score']:.4f}`）
     print(f"  {r['rank']}. {r['doc_id']} (score: {r['score']:.4f})")
 
 # %% [markdown]
-# The cross-encoder reads the query and the passage together, which is what a
-# bi-encoder cannot do: an embedding is computed once per document with no
-# query in view. The cost is that it cannot be precomputed, which is why it
-# runs over 50 candidates rather than over the corpus.
+# 交叉编码器同时读取查询和段落，而双编码器做不到这一点：它为每篇文档计算一次嵌入，计算时看不到查询。交叉编码器为此付出的代价是无法预先计算相关性分数，所以它只处理 50 个候选结果，而非整个语料库。
 
 # %% [markdown]
-# ## 6. Comparative Evaluation
+# <a id="6-comparative-evaluation"></a>
 #
-# We evaluate the three first-stage retrieval methods plus the two-stage
-# retriever that adds reranking, using the lexical-proxy labels defined above.
-# Because the labels are selected by term overlap rather than human judgments,
-# the comparison is a mechanics diagnostic, not production evidence. Every
-# candidate should be re-tested against human labels before
-# deployment.
+# ## 6. 对比评估
+#
+# 我们使用上文定义的词法代理标签，评估三种第一阶段检索方法，以及加入重排序的两阶段检索器。由于标签依据词项重合情况确定，并非来自人工判断，这项比较只能用于诊断检索机制，不能作为生产部署的依据。部署之前，应使用人工标签重新测试每种候选方法。
 
 # %% [markdown]
-# ### The three metrics, and the ceiling on one of them
+# <a id="the-three-metrics-and-the-ceiling-on-one-of-them"></a>
 #
-# Precision@k is the share of the k retrieved documents that carry a label.
-# There are at most three labels per query against a `TOP_K` of ten, so
-# precision cannot exceed three in ten however good the retrieval is. Recall
-# and MRR both reach one. Read the precision column against that ceiling, which
-# the results section prints, and prefer the other two metrics.
+# ### 三项指标及其中一项的上限
+#
+# Precision@k 是检索到的前 k 篇文档中带相关标签的文档所占的比例。每个查询最多只有三个相关标签，而 `TOP_K` 为十，因此无论检索效果多好，精确率都不可能超过十分之三。召回率和 MRR 则都可以达到一。解读精确率这一列时，应以结果部分输出的上限为参照，并优先参考另外两项指标。
 
 
 # %%
 def evaluate_retriever(retriever, queries: list, top_k: int = 5) -> pl.DataFrame:
+    # 中文说明
+    # 根据代理标签评估检索器，为每个查询计算 Precision@k、召回率和 MRR。
     """Score a retriever against the proxy labels: Precision@k, recall and MRR per query."""
     results = []
 
@@ -892,12 +915,12 @@ def evaluate_retriever(retriever, queries: list, top_k: int = 5) -> pl.DataFrame
         retrieved = retriever.retrieve(query, top_k=top_k)
         retrieved_ids = [r["doc_id"] for r in retrieved]
 
-        # Compute metrics
+        # 计算指标
         hits_at_k = len(set(retrieved_ids) & set(relevant_docs))
         precision = hits_at_k / top_k
         recall = hits_at_k / len(relevant_docs) if relevant_docs else 0
 
-        # MRR - reciprocal rank of first relevant result
+        # MRR：取首个相关结果名次的倒数
         mrr = 0.0
         for rank, doc_id in enumerate(retrieved_ids, 1):
             if doc_id in relevant_docs:
@@ -919,9 +942,10 @@ def evaluate_retriever(retriever, queries: list, top_k: int = 5) -> pl.DataFrame
 
 
 # %%
+# 显示文字：=== 评估检索方法 ===
 print("=== Evaluating Retrieval Methods ===\n")
 
-# Evaluate each method
+# 评估各个方法
 bm25_results = evaluate_retriever(bm25, TEST_QUERIES, top_k=TOP_K)
 bm25_results = bm25_results.with_columns(pl.lit("BM25").alias("method"))
 
@@ -934,14 +958,16 @@ hybrid_results = hybrid_results.with_columns(pl.lit("Hybrid (RRF)").alias("metho
 two_stage_results = evaluate_retriever(two_stage, TEST_QUERIES, top_k=TOP_K)
 two_stage_results = two_stage_results.with_columns(pl.lit("Hybrid + Rerank").alias("method"))
 
-# Combine results
+# 合并结果
 all_results = pl.concat([bm25_results, semantic_results, hybrid_results, two_stage_results])
 
 # %% [markdown]
-# ## 7. Results, and what the label rule did to them
+# <a id="7-results-and-what-the-label-rule-did-to-them"></a>
+#
+# ## 7. 评估结果及标签规则对结果的影响
 
 # %%
-# Overall comparison
+# 总体比较
 overall = (
     all_results.group_by("method")
     .agg(
@@ -952,6 +978,7 @@ overall = (
     .sort(["avg_mrr", "method"], descending=[True, False])
 )
 
+# 显示文字：=== 总体表现 ===
 print("=== Overall Performance ===\n")
 overall
 
@@ -959,9 +986,7 @@ overall
 best_proxy_row = overall.row(0, named=True)
 proxy_mrr = dict(zip(overall["method"], overall["avg_mrr"], strict=True))
 proxy_precision = dict(zip(overall["method"], overall["avg_precision"], strict=True))
-# A query with fewer labels than TOP_K cannot fill the cut, and one with more
-# labels than TOP_K cannot exceed 1. Average the per-query ceiling rather than
-# assuming three labels against a cut of ten.
+# 如果一个查询的标签数少于 TOP_K，带标签的文档就无法占满所有返回位置；即使标签数多于 TOP_K，精确率也不能超过 1。应先求每个查询的精确率上限，再取平均值，不要假定每个查询都是三个标签对应十个返回位置。
 precision_ceiling = float(
     np.mean([min(len(relevant), TOP_K) / TOP_K for _, _, relevant in TEST_QUERIES])
 )
@@ -984,7 +1009,7 @@ retrievers.
 )
 
 # %%
-# Breakdown by query type
+# 按查询类型细分
 by_type = (
     all_results.group_by(["method", "query_type"])
     .agg(
@@ -994,26 +1019,24 @@ by_type = (
     .sort(["query_type", "avg_mrr", "method"], descending=[False, True, False])
 )
 
+# 显示文字：=== 各查询类型的表现 ===
 print("\n=== Performance by Query Type ===\n")
 by_type
 
 # %% [markdown]
-# ### The label rule reads BM25's signal
+# <a id="the-label-rule-reads-bm25s-signal"></a>
 #
-# The evaluation ranks four retrievers. One of them, BM25, scores documents by
-# a weighted count of shared query tokens; the label rule scores them by an
-# unweighted count of the same tokens. If the two agree closely, then BM25's
-# position in that table is a measure of how similar it is to the rule, and
-# says nothing about retrieval.
+# ### 标签规则与 BM25 使用相同的信号
 #
-# The cell below measures the agreement directly: for every query it ranks the
-# whole corpus twice, once by the label rule's overlap count and once by BM25's
-# score, and takes the Spearman correlation between the two orderings. The same
-# correlation for the dense retriever is the control.
+# 这项评估对四个检索器进行排名。其中的 BM25 按查询与文档共有词元的加权计数为文档打分，而标签规则对同一批词元做不加权计数。如果两者高度一致，那么 BM25 在表中的名次衡量的只是它与这条规则有多相似，说明不了检索效果。
+#
+# 下面的单元格直接衡量这种一致性：对于每个查询，分别按标签规则的词元重合数和 BM25 得分对整个语料库排序，然后计算两种排序之间的 Spearman 秩相关系数。对稠密检索器也计算它与标签规则之间的相关系数，作为对照。
 
 
 # %%
 def spearman(a: np.ndarray, b: np.ndarray) -> float:
+    # 中文说明
+    # 计算秩相关系数，并列项取平均名次。两种评分中都有大量文档同得零分。
     """Rank correlation, ties averaged - both scores are heavily tied at zero."""
     ranked = [pl.Series(values).rank(method="average").to_numpy() for values in (a, b)]
     centred = [values - values.mean() for values in ranked]
@@ -1095,11 +1118,11 @@ scoring by another separates the two columns like this whenever the two notions 
 )
 
 # %% [markdown]
-# ## 8. The four methods as a chart
+# <a id="8-the-four-methods-as-a-chart"></a>
 #
-# The same MRR figures, overall and split by query register. Both panels run to
-# 1 because that is the scale MRR can reach, and the method colours are shared
-# across the two so a method can be followed from one to the other.
+# ## 8. 四种方法的图形比较
+#
+# 下图展示前面相同的 MRR 数值，分别给出总体结果和按查询表述类型细分的结果。两幅子图的纵轴上限都是 1，因为这是 MRR 可达到的上限。同一种方法在两图中使用相同颜色，方便对照。
 
 # %%
 method_order = ["BM25", "Semantic", "Hybrid (RRF)", "Hybrid + Rerank"]
@@ -1136,6 +1159,7 @@ for method in method_order:
         col=2,
     )
 
+# 显示文字：各检索方法在不同查询表述类型下相对于词法代理标签的平均倒数排名
 fig.update_layout(
     title="Mean reciprocal rank against the lexical proxy, by method and register",
     height=500,
@@ -1144,8 +1168,10 @@ fig.update_layout(
     barmode="group",
     margin=dict(t=90, b=100),
 )
+# 显示文字：相对于代理标签的 MRR
 fig.update_yaxes(title_text="MRR against the proxy labels", range=[0, 1], row=1, col=1)
 fig.update_yaxes(title_text="MRR against the proxy labels", range=[0, 1], row=1, col=2)
+# 显示文字：两幅柱状图的纵轴均为平均倒数排名，刻度从零到一。左图汇总所有查询：RRF 融合最高，BM25 略低，加入重排序的流程明显低于 BM25，稠密检索器最低。右图按查询表述类型比较同样的四种方法：在概念型查询中，BM25 和融合方法均达到纵轴上限；在精确型查询中，所有方法的得分都下降，BM25 降幅最大，融合方法得分最高；在混合型查询中，BM25 与融合方法得分接近，均高于其余两种方法。稠密检索器在三组中的柱子都最低。
 show_plotly_with_alt(
     fig,
     "Two bar panels on a mean-reciprocal-rank scale running from zero to one. Left, over all "
@@ -1158,131 +1184,108 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# The left panel is the ordering the previous section explained: the two
-# retrievers closest to the label rule stand highest, and the cross-encoder
-# pipeline stands below the fusion it reranks. The right panel is the same
-# ordering register by register, which is where the register names stop
-# describing what they were named for.
+# 左图展示了上一节解释过的排名：与标签规则最接近的两个检索器位居前两位，交叉编码器对融合结果重排序后，得分反而低于重排序之前。右图按查询表述类型分别展示排名。从这里可以看出，各类型的名称并不能反映命名时预期的检索表现。
 
 # %% [markdown]
-# ## 9. Query Enhancement: HyDE
+# <a id="9-query-enhancement-hyde"></a>
 #
-# **Hypothetical Document Embeddings (HyDE)** generates a hypothetical answer to
-# the query using an LLM, then embeds that answer instead of the raw query.
-# This bridges the vocabulary gap between how analysts phrase questions and how
-# documents express the same information.
+# ## 9. 查询增强：HyDE
 #
-# **HyDE Workflow**:
-# 1. **Query**: "What are the supply chain risks?"
-# 2. **LLM generates hypothetical answer**: "The company faces significant supply
-#    chain risks including geographic concentration in Asia..."
-# 3. **Embed the hypothetical answer** (not the original query)
-# 4. **Retrieve documents** similar to the hypothetical answer
+# **假设文档嵌入（HyDE）**先用大语言模型为查询生成一个假设性答案，再对该答案而非原始查询进行嵌入。这能弥合分析师提问时的措辞与文档表达同一信息时所用词汇之间的差距。
 #
-# **Intended benefit**: bridge a vocabulary gap by embedding an answer-shaped
-# query representation. **This notebook does not implement or measure HyDE**,
-# so nothing above bears on whether it works.
+# **HyDE 工作流程**：
+# 1. **查询**：“有哪些供应链风险？”
+# 2. **大语言模型生成假设性答案**：“公司面临重大供应链风险，包括供应链在地理上集中于亚洲...”
+# 3. **对假设性答案进行嵌入**（而非对原始查询进行嵌入）
+# 4. **检索文档**，找出与假设性答案相似的文档
 #
-# **Trade-offs**: it puts a generation call in the retrieval path, so latency
-# rises and a hallucinated hypothetical steers the search. A lexical fallback
-# alongside it bounds that.
+# **预期收益**：用答案的形式来表示查询，再对其进行嵌入，以弥合用词差异。**本笔记本没有实现或评测 HyDE**，因此上文的结果无法说明它是否有效。
+#
+# **权衡**：这种方法在检索过程中增加了一次生成调用，因此延迟会上升，而假设性答案中的幻觉还会影响搜索方向。同时保留词法检索作为备用方案，可以限制这种影响。
 
 # %% [markdown]
-# ## 10. Key Insights
+# <a id="10-key-insights"></a>
 #
-# ### What each method is for
+# ## 10. 主要见解
 #
-# This table is a statement about mechanism, not a ranking derived from the run
-# above - the run cannot support a ranking, for the reason section 7 measures.
+# <a id="what-each-method-is-for"></a>
 #
-# | Query pattern | Mechanism that handles it | Examples |
+# ### 各种方法的用途
+#
+# 下表说明各种方法的工作机制。第 7 节已通过测量揭示了原因：上面的运行结果不足以判断哪种检索方法更好，因此表中的方法并非按实验表现排列。
+#
+# | 查询模式 | 适用机制 | 示例 |
 # |---|---|---|
-# | Tickers, form numbers, accession numbers | BM25: a rare token carries high inverse document frequency | "AAPL 10-K", "Form 8-K" |
-# | Exact figures and dates | BM25: the digits are tokens | "Q4 2023 revenue" |
-# | Questions with no distinctive term | Dense: the embedding does not need a shared token | "What are the risks?" |
-# | Paraphrase | Dense: two phrasings land near each other | "profit margins" against "gross margin" |
-# | Both at once | Fusion: neither retriever has to win outright | "Apple supply chain Asia risk" |
+# | 股票代码、表格编号、申报受理编号 | BM25：稀有词元的逆文档频率高 | “AAPL 10-K”、“8-K 表格” |
+# | 精确数值和日期 | BM25：数字本身就是词元 | “2023 年 Q4 营收” |
+# | 没有显著特征词的问题 | 稠密检索：嵌入匹配无需共有词元 | “有哪些风险？” |
+# | 同义改写 | 稠密检索：两种表述在嵌入空间中彼此接近 | 用“利润率”匹配“毛利率” |
+# | 同时包含两类需求 | 融合：无需让某一个检索器全面胜出 | “苹果 供应链 亚洲 风险” |
 #
-# ### What to do with this in production
+# <a id="what-to-do-with-this-in-production"></a>
 #
-# 1. **Get labels before choosing anything.** Section 7 is what a benchmark
-#    looks like when its labels come from one of the candidates. A hundred
-#    query-document pairs judged by someone who knows the domain outranks any
-#    quantity of proxy-scored comparison.
+# ### 在生产环境中如何应用
 #
-# 2. **Fuse before you tune.** RRF has one parameter and needs no calibration,
-#    so it is the cheapest thing to put between two retrievers that disagree.
-#    Tune k against judged labels, never against a proxy.
+# 1. **先取得标签，再选择方法。** 第 7 节展示了当基准标签来自某个候选方法时，评估会是什么样子。由熟悉该领域的人评判的一百个查询与文档配对，比再多基于代理标签评分的比较都更有参考价值。
 #
-# 3. **Expect a reranker to cost latency and to need its own evidence.** It
-#    scores each query-candidate pair, so it cannot be precomputed, and here it
-#    lowered the proxy score. Only judged relevance can say whether that
-#    reordering is an improvement.
+# 2. **先融合，再调参。** RRF 只有一个参数，且无需校准。因此，当两个检索器给出不同结果时，使用 RRF 融合的成本最低。应依据人工评判的标签调整 k，切勿依据代理标签调参。
+#
+# 3. **重排序会增加延迟，其效果也需要单独验证。** 重排序器对每个查询与候选段落的组合评分，因此无法预先算好分数。在本例中，它还降低了代理评分。只有人工相关性判断才能说明这样的重排序是否有所改善。
 
 # %%
+# 显示文字：=== 本次运行结果汇总 ===
 print("=== The run, in one place ===\n")
 for method in method_order:
     row = overall.filter(pl.col("method") == method).row(0, named=True)
     hits = int(all_results.filter(pl.col("method") == method)["hits"].sum())
+    # 显示文字：`{method:<16}` MRR `{row['avg_mrr']:.3f}`  召回率 `{row['avg_recall']:.3f}`  P@`{TOP_K}` `{row['avg_precision']:.3f}`（上限 `{precision_ceiling:.2f}`）  已检出 `{hits}` 篇，共 `{total_labels}` 篇标记为相关的文档
     print(
         f"{method:<16} MRR {row['avg_mrr']:.3f}  recall {row['avg_recall']:.3f}  "
         f"P@{TOP_K} {row['avg_precision']:.3f} (ceiling {precision_ceiling:.2f})  "
         f"{hits} of {total_labels} labelled documents retrieved"
     )
+# 显示文字：RRF 常数 k=`{hybrid.rrf_k}`；重排候选数 `{RERANK_CANDIDATES}`；重排器后端 `{reranker.backend}`
 print(
     f"\nRRF constant k={hybrid.rrf_k}; rerank pool {RERANK_CANDIDATES}; "
     f"reranker backend {reranker.backend}"
 )
+# 显示文字：`{len(documents)}` 篇文档，`{len(TEST_QUERIES)}` 个查询，`{total_labels}` 个标签
 print(f"{len(documents)} documents, {len(TEST_QUERIES)} queries, {total_labels} labels")
+# 显示文字：标签规则的排序与 BM25 排序的相关系数：`{bm25_agreement:.2f}`；与稠密检索排序的相关系数：`{dense_agreement:.2f}`
 print(
     f"Label rule vs BM25 ordering: {bm25_agreement:.2f}; vs dense ordering: {dense_agreement:.2f}"
 )
 
 # %% [markdown]
-# ### Production Vector Database Support
+# <a id="production-vector-database-support"></a>
 #
-# | Database | Hybrid Support | Notes |
+# ### 生产环境中向量数据库对混合检索的支持
+#
+# | 数据库 | 混合检索支持方式 | 说明 |
 # |----------|----------------|-------|
-# | Pinecone | Native | sparse_values + dense vectors |
-# | Weaviate | Native | BM25F + vector with alpha blend |
-# | Qdrant | Native | Sparse + dense with RRF fusion |
-# | Milvus | Native | Sparse-dense hybrid index |
-# | ChromaDB | Manual | Requires external BM25 + fusion |
-# | pgvector | Manual | Combine with pg_trgm for keywords |
+# | Pinecone | 原生支持 | sparse_values + 稠密向量 |
+# | Weaviate | 原生支持 | 用 alpha 加权融合 BM25F 与向量检索的得分 |
+# | Qdrant | 原生支持 | 用 RRF 融合稀疏检索与稠密检索的排名 |
+# | Milvus | 原生支持 | 稀疏与稠密向量的混合索引 |
+# | ChromaDB | 手动实现 | 需外接 BM25 并融合排名 |
+# | pgvector | 手动实现 | 结合 pg_trgm 实现关键词检索 |
 #
-# LlamaIndex and LangChain provide abstractions for hybrid search
-# that work across multiple backends.
+# LlamaIndex 和 LangChain 为混合检索提供了统一的抽象接口，
+# 可用于多种后端。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **A proxy label rule that shares a retriever's mechanism cannot rank that
-#    retriever.** Section 7 measures the correlation between the label rule's
-#    document ordering and each retriever's. The lexical rule and BM25 agree
-#    far more closely than the rule and the dense encoder, so the table's
-#    ordering is partly a similarity measurement wearing the clothes of a
-#    benchmark. This is the most transferable thing in the notebook: it happens
-#    to any evaluation whose labels are generated by one of the things being
-#    evaluated.
+# ## 要点总结
 #
-# 2. **The register names describe phrasing, not behaviour.** BM25 scores
-#    higher on the register named for paraphrase than on the one named for
-#    literal matching. Naming a slice after the retriever you expect to win it
-#    is a hypothesis, and this run does not support it.
+# 1. **若代理标签规则与某个检索器采用相同的机制，就不能用它来评定该检索器的名次。** 第 7 节测量了标签规则给出的文档排序与各检索器排序之间的相关性。词项匹配规则与 BM25 的一致程度远高于它与稠密编码器的一致程度。因此，表中的名次虽以基准测试结果的形式呈现，却在一定程度上衡量了检索器与标签规则的相似性。这是本笔记本中最具普适性的结论：只要评估标签由某个参评对象生成，就会出现这种情况。
 #
-# 3. **Reciprocal rank fusion needs no calibration.** It reads ranks, never
-#    scores, so a retriever emitting values in the single digits and one
-#    emitting cosines contribute equally from equal positions. The constant
-#    $k=60$ damps the top of each list; it is the only thing to tune, and it
-#    should be tuned against judged labels.
+# 2. **查询类别的名称描述的是措辞，并不能说明检索器的实际表现。** BM25 在“改写”类查询上的得分高于“字面匹配”类查询。按预期会胜出的检索器来命名一组查询，体现的是一种假设，而本次实验并不支持它。
 #
-# 4. **Precision@k is bounded by the number of labels.** Three labels against
-#    a top-ten cut puts the ceiling at three in ten. A precision column read
-#    against one makes every method here look like a failure.
+# 3. **倒数排名融合无需校准。** 它只使用名次，不使用原始得分，因此，无论检索器输出的是个位数的分值还是余弦相似度，相同名次对融合得分的贡献都相等。常数 $k=60$ 减弱了各列表中靠前名次的影响。它是唯一需要调节的参数，应依据人工判定的相关性标签来调节。
 #
-# 5. **HyDE is described and not measured.** Section 9 says what it would do
-#    and this notebook does not implement it, so nothing here supports or
-#    contradicts it.
+# 4. **Precision@k 的上限取决于标签数量。** 如果只有三篇文档标记为相关，而检索结果取前十篇，精确率最高只能达到十分之三。如果以一为上限来解读精确率这一列，这里的每种方法看起来都会像是失败了。
 #
-# **Next**: [`04_ragas_evaluation`](04_ragas_evaluation.ipynb) evaluates whole
-# RAG pipelines on retrieval, grounding and abstention.
+# 5. **本笔记本介绍了 HyDE，但没有评测它。** 第 9 节说明了 HyDE 的工作方式。本笔记本没有实现它，因此这里的结果既不能支持也不能否定它的效果。
+#
+# **下一篇**：[`04_ragas_evaluation`](04_ragas_evaluation.ipynb) 从检索、回答是否有据可依以及是否恰当拒答三个方面评估完整的 RAG 流程。

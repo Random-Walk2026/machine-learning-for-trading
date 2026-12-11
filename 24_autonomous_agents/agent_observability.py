@@ -1,3 +1,27 @@
+# 中文说明
+# 智能体的可观测性：完整运行轨迹的采集、持久化与回放。
+#
+# 只有能看清自主智能体做了什么，才能信任它们。本模块为预测笔记本的每次运行
+# 生成一份可审计的记录，涵盖预测问题、智能体收到的每条提示、模型给出的每条
+# 原始回复、每次搜索的查询及其返回的文档，以及最终生成的结构化预测。
+#
+# 本模块包含三个彼此独立的部分：
+#
+# 1. ``TracingLLMClient`` 可以包装*任意* ``LLMClient``，逐次记录发送的消息原文和返回的原始文本，
+#    无需改动一行智能体逻辑。本章的所有智能体（研究、辩论和监督智能体）
+#    都通过同一个 ``complete_with_usage`` 接口与模型交互，
+#    因此只需包装客户端，就能记录完整对话。
+#
+# 2. ``RunTrace`` 将预测问题、结构化产物和模型的原始输入输出打包成一个对象，
+#    可将其序列化为 JSON（``save``），也可重新加载（``load``）。
+#    该文件可长期保存并回放特定时点的运行过程。当审阅者要求“让我看看智能体当时
+#    究竟看到了什么、说了什么”时，就可以把这份记录交给对方。
+#
+# 3. ``show_*`` 系列渲染函数将内存中的产物（或重新加载的轨迹）按时间顺序
+#    清晰、完整地展示出来，让读者可以逐步了解每个智能体如何推进任务。
+#
+# 采集到的 JSON 文件存放在 ``forecast_traces/`` 中（Git 忽略此目录，重新运行笔记本即可重新生成文件），
+# 与 ``operator_artifacts/`` 的约定一致。
 """Agent observability: full-trace capture, persistence, and replay.
 
 Autonomous agents are only trustworthy if you can see what they did. This
@@ -58,15 +82,15 @@ from agent_schemas import (
     TokenUsage,
 )
 
-# This module lives in ``notebooks/utils/`` but the pinned trace fixtures sit in
-# ``notebooks/forecast_traces/`` next to the notebooks, so resolve one level up
+# 本模块位于 ``notebooks/utils/``，但固定的轨迹样本与笔记本相邻，存放在
+# ``notebooks/forecast_traces/`` 中，因此解析路径时要从包目录向上一级
 # from the package directory.
 TRACES_DIR = Path(__file__).resolve().parent / "forecast_traces"
 
-# A process-wide monotonic counter so calls captured by *different* tracers
-# (e.g. one per agent thread in NB06) can still be merged back into the true
-# chronological order. ``itertools.count`` is not atomic across threads, so we
-# guard it with a lock.
+# 使用进程内共享的单调递增计数器，使*不同*跟踪器捕获的调用
+# （例如 NB06 为每个智能体线程各设一个跟踪器）在合并时仍能恢复
+# 实际的时间顺序。``itertools.count`` 在多线程环境下不保证操作的原子性，
+# 因此用锁保护计数器。
 _SEQ = itertools.count()
 _SEQ_LOCK = threading.Lock()
 
@@ -81,11 +105,13 @@ def _now_iso() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Serialization helper
+# 序列化辅助函数
 # ---------------------------------------------------------------------------
 
 
 def to_serializable(obj: Any) -> Any:
+    # 中文说明
+    # 将数据类实例、枚举和容器递归转换为可序列化为 JSON 的类型。
     """Recursively convert dataclasses, enums, and containers to JSON-safe types."""
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
         return to_serializable(dataclasses.asdict(obj))
@@ -99,20 +125,22 @@ def to_serializable(obj: Any) -> Any:
 
 
 # ---------------------------------------------------------------------------
-# LLM call capture
+# 大语言模型调用采集
 # ---------------------------------------------------------------------------
 
 
 @dataclass(slots=True)
 class LLMCall:
+    # 中文说明
+    # 一次模型调用的全部输入和返回内容。
     """One model invocation: everything sent in, everything returned."""
 
     seq: int
     label: str
     model: str
     json_mode: bool
-    messages: list[dict[str, str]]  # the full prompt: [{"role", "content"}, ...]
-    response: str  # raw model output, untruncated
+    messages: list[dict[str, str]]  # 完整提示：[{"role", "content"}, ...]
+    response: str  # 未经截断的模型原始输出
     input_tokens: int
     output_tokens: int
     total_tokens: int
@@ -120,6 +148,20 @@ class LLMCall:
 
 
 class TracingLLMClient:
+    # 中文说明
+    # 包装任意 ``LLMClient`` 并记录每次调用。
+    #
+    # 可直接替换被包装的客户端。它遵循相同的 ``LLMClient`` 协议
+    # （``model_name``、``complete``、
+    # ``complete_with_usage``），将调用转发给内部客户端，
+    # 并在每次生成回复后追加一条 ``LLMCall`` 记录。
+    #
+    # 该类是线程安全的。在 CPython 的全局解释器锁（GIL）下，``list.append`` 是原子操作，
+    # 序号计数器也受锁保护，因此多个线程可以共用一个跟踪器。
+    # 实际使用时（例如在 NB06 的 ``ThreadPoolExecutor`` 中），更清晰的做法是
+    # 为每个智能体分配独立的跟踪器，设置各不相同的 ``label``，
+    # 然后用 :func:`merge_calls` 合并调用记录。
+    # 这样就能识别每次调用由哪个智能体发起。
     """Wraps any ``LLMClient`` and records every call.
 
     Drop-in replacement for the wrapped client — it satisfies the same
@@ -168,11 +210,15 @@ class TracingLLMClient:
 
 
 def trace_llm(inner: LLMClient, label: str = "") -> TracingLLMClient:
+    # 中文说明
+    # 便捷构造函数：``llm = trace_llm(create_llm_client(...))``。
     """Convenience constructor: ``llm = trace_llm(create_llm_client(...))``."""
     return TracingLLMClient(inner, label=label)
 
 
 def merge_calls(*sources: TracingLLMClient | list[LLMCall]) -> list[LLMCall]:
+    # 中文说明
+    # 将多个跟踪器的调用日志合并为一个按时间排序的列表。
     """Combine call logs from several tracers into one chronological list."""
     calls: list[LLMCall] = []
     for src in sources:
@@ -181,12 +227,18 @@ def merge_calls(*sources: TracingLLMClient | list[LLMCall]) -> list[LLMCall]:
 
 
 # ---------------------------------------------------------------------------
-# Run trace: the durable, replayable record
+# 运行轨迹：可长期保存和回放的记录
 # ---------------------------------------------------------------------------
 
 
 @dataclass
 class RunTrace:
+    # 中文说明
+    # 一次预测运行的完整记录，可序列化。
+    #
+    # 同时保存结构化产物（运行结果）和模型的原始输入输出
+    # （发送与返回的内容），即使当时使用的在线服务早已发生变化，
+    # 仍可检查、回放和分析这次运行。
     """A complete, serializable record of one forecasting run.
 
     Holds the structured artifacts (what came out) alongside the raw model I/O
@@ -199,7 +251,7 @@ class RunTrace:
     question: dict[str, Any] | None = None
     params: dict[str, Any] = field(default_factory=dict)
 
-    # Structured artifacts (any subset may be present)
+    # 结构化产物（可包含其中任意子集）
     agents: list[dict[str, Any]] = field(default_factory=list)
     aggregation: dict[str, Any] | None = None
     debate: dict[str, Any] | None = None
@@ -211,7 +263,7 @@ class RunTrace:
     execution_mode: str = "legacy_capture"
     duration_seconds: float | None = None
 
-    # Raw model conversation, chronological
+    # 按时间顺序排列的模型原始对话
     llm_calls: list[dict[str, Any]] = field(default_factory=list)
 
     notes: str = ""
@@ -239,6 +291,8 @@ class RunTrace:
         execution_mode: str | None = None,
         duration_seconds: float | None = None,
     ) -> RunTrace:
+        # 中文说明
+        # 根据内存中的产物和采集到的调用日志构建 RunTrace。
         """Build a RunTrace from in-memory artifacts and a captured call log."""
         return cls(
             notebook=notebook,
@@ -277,6 +331,8 @@ class RunTrace:
         llm_calls: list[LLMCall] | None = None,
         notes: str = "",
     ) -> RunTrace:
+        # 中文说明
+        # 根据完整预测流水线生成的 ``ForecastResult`` 构建 RunTrace（NB08）。
         """Build a RunTrace from a full pipeline ``ForecastResult`` (NB08)."""
         return cls.capture(
             notebook=notebook,
@@ -300,6 +356,8 @@ class RunTrace:
         return json.dumps(to_serializable(self), indent=2, default=str, allow_nan=False)
 
     def save(self, directory: Path | str = TRACES_DIR) -> Path:
+        # 中文说明
+        # 将轨迹写入 ``<notebook>_<timestamp>_<run_id>.json``。
         """Write the trace to ``<notebook>_<timestamp>_<run_id>.json``."""
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
@@ -316,46 +374,65 @@ class RunTrace:
 
     @classmethod
     def load(cls, path: Path | str) -> RunTrace:
+        # 中文说明
+        # 从磁盘重新加载轨迹，以供回放或分析。
         """Reload a trace from disk for replay/analysis."""
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         known = {f.name for f in dataclasses.fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known})
 
     def call_log(self) -> list[LLMCall]:
+        # 中文说明
+        # 根据已保存的字典重建 ``LLMCall`` 对象（供回放使用）。
         """Reconstruct ``LLMCall`` objects from the stored dicts (for replay)."""
         return [LLMCall(**c) for c in self.llm_calls]
 
     def total_tokens(self) -> int:
         return sum(c.get("total_tokens", 0) for c in self.llm_calls)
 
-    # -- Rehydration: stored dicts → typed artifacts -----------------------
-    # ``load`` returns ``agents``/``aggregation``/``debate``/``supervisor`` as
-    # plain dicts (JSON has no dataclasses). The notebook display cells expect
-    # the same typed objects a live run produces, so these methods rebuild them.
-    # That is what makes replay a drop-in substitute for a live run: the cells
-    # downstream cannot tell whether the artifacts came from the model or disk.
+    # -- 对象还原：已保存的字典 → 带类型的产物 -----------------------
+    # ``load`` 以普通字典的形式返回 ``agents``/``aggregation``/``debate``/``supervisor``
+    # （JSON 没有数据类）。笔记本的展示单元需要与实时运行产物类型相同的对象，
+    # 因此这些方法会重建相应的对象。
+    # 这样，回放就可以直接替代实时运行：下游单元无法区分
+    # 产物是来自模型还是从磁盘加载的。
 
     def question_obj(self) -> ForecastQuestion | None:
+        # 中文说明
+        # 根据已保存的字典重建 ``ForecastQuestion``。
         """Rebuild the ``ForecastQuestion`` from the stored dict."""
         return _rehydrate_question(self.question)
 
     def agent_artifacts(self) -> list[AgentForecastArtifact]:
+        # 中文说明
+        # 根据已保存的字典重建 ``AgentForecastArtifact`` 对象列表。
         """Rebuild the list of ``AgentForecastArtifact`` from stored dicts."""
         return [_rehydrate_agent(a) for a in self.agents]
 
     def aggregation_obj(self) -> AggregationResult | None:
+        # 中文说明
+        # 根据已保存的字典重建 ``AggregationResult``。
         """Rebuild the ``AggregationResult`` from the stored dict."""
         return AggregationResult(**self.aggregation) if self.aggregation else None
 
     def debate_obj(self) -> DebateArtifact | None:
+        # 中文说明
+        # 根据已保存的字典重建 ``DebateArtifact``。
         """Rebuild the ``DebateArtifact`` from the stored dict."""
         return _rehydrate_debate(self.debate)
 
     def supervisor_obj(self) -> SupervisorArtifact | None:
+        # 中文说明
+        # 根据已保存的字典重建 ``SupervisorArtifact``。
         """Rebuild the ``SupervisorArtifact`` from the stored dict."""
         return _rehydrate_supervisor(self.supervisor)
 
     def forecast_result(self) -> ForecastResult:
+        # 中文说明
+        # 根据轨迹重建完整的 ``ForecastResult``（NB08 流水线）。
+        #
+        # 旧版记录缺少运行时长和状态，因此时长仍不可用，状态则明确标记为旧版记录。
+        # 词元总数由已保存的各阶段用量相加得出。
         """Rebuild a full ``ForecastResult`` (NB08 pipeline) from the trace.
 
         Legacy records lack duration and status; those remain unavailable or
@@ -388,11 +465,13 @@ class RunTrace:
 
 
 # ---------------------------------------------------------------------------
-# Sanitization for version control
+# 纳入版本控制前的轨迹清理
 # ---------------------------------------------------------------------------
 
 
 def _trim(text: Any, limit: int) -> Any:
+    # 中文说明
+    # 将自由文本正文截取至 ``limit`` 个字符，并在截断处添加省略号。非字符串值原样返回。
     """Trim a free-text body to ``limit`` chars with an ellipsis; pass non-strings."""
     if isinstance(text, str) and len(text) > limit:
         return text[:limit].rstrip() + "…"
@@ -405,6 +484,17 @@ def sanitize_trace_for_commit(
     snippet_chars: int = 280,
     content_chars: int = 800,
 ) -> dict[str, Any]:
+    # 中文说明
+    # 返回已加载轨迹字典的一个副本，其中的文本已裁剪，便于纳入版本控制。
+    #
+    # 为使本章每次回放的结果一致，仓库中提交了一份固定的轨迹记录，其中也包含
+    # 第三方网页搜索服务（Tavily）返回的正文片段和模型的原始对话。
+    # 此函数只裁剪这些自由文本，即搜索结果中的片段和 ``llm_calls`` 中的提示与回复，
+    # 将其裁剪到笔记本展示单元实际呈现的长度。
+    # 展示单元依赖的所有内容均原样保留，包括结构化预测、辩论双方的论证、
+    # 监督智能体的判断依据、搜索结果的标题、URL 和日期，以及全部词元计数。
+    # 使用默认值时，裁剪前后的显示结果相同（时间线显示的片段长度 ≤``snippet_chars`` 个字符，
+    # ``replay_llm_calls`` 显示的文本长度 ≤700 个字符）。
     """Return a copy of a loaded trace dict trimmed for version control.
 
     A pinned trace is committed so the chapter replays deterministically, but it
@@ -417,7 +507,7 @@ def sanitize_trace_for_commit(
     the rendered output identical (the timeline shows ≤``snippet_chars`` and
     ``replay_llm_calls`` shows ≤700 chars).
     """
-    d = json.loads(json.dumps(data))  # deep copy, JSON-safe in/out
+    d = json.loads(json.dumps(data))  # 深拷贝，输入和输出均兼容 JSON
     for agent in d.get("agents", []):
         for trace in agent.get("traces", []):
             for result in trace.get("results", []):
@@ -435,7 +525,7 @@ def sanitize_trace_for_commit(
 
 
 # ---------------------------------------------------------------------------
-# Rehydration helpers (JSON dicts → typed schema objects)
+# 对象还原辅助函数（JSON 字典 → 模式定义的带类型对象）
 # ---------------------------------------------------------------------------
 
 
@@ -520,7 +610,7 @@ def _rehydrate_supervisor(d: dict[str, Any] | None) -> SupervisorArtifact | None
 
 
 # ---------------------------------------------------------------------------
-# Display / replay renderers
+# 展示 / 回放渲染函数
 # ---------------------------------------------------------------------------
 
 _WIDTH = 78
@@ -555,6 +645,13 @@ def show_agent_timeline(
     *,
     snippet_chars: int = 280,
 ) -> str:
+    # 中文说明
+    # 以时间线形式完整展示单个智能体的运行过程。
+    #
+    # 按顺序列出每一步：先显示每次搜索的查询及其返回的文档（标题、
+    # 日期、URL 和正文片段），再显示预测结果及其完整依据、
+    # 主要发现和不确定因素。通过这个单智能体视图，读者一眼就能看出
+    # 这个智能体是如何一步步推进任务的。
     """Render one agent's run as a chronological, untruncated timeline.
 
     Every step in order: each search query, the documents it returned (title,
@@ -606,12 +703,19 @@ def show_agent_timeline(
 
 
 def show_agents(artifacts: list[AgentForecastArtifact], **kwargs: Any) -> str:
+    # 中文说明
+    # 按 agent_id 顺序展示小组中每个智能体的时间线。
     """Timeline for every agent in a panel, in agent_id order."""
     ordered = sorted(artifacts, key=lambda a: a.agent_id)
     return "\n\n".join(show_agent_timeline(a, **kwargs) for a in ordered)
 
 
 def show_debate_transcript(debate: DebateArtifact, *, show_evidence: bool = True) -> str:
+    # 中文说明
+    # 逐轮完整展示多空双方的辩论，不截断内容。
+    #
+    # 每轮均展示双方的完整论证、各自引用的关键证据、各自给出的概率及两者的差距。
+    # 读者既能看到*分歧依然存在*，也能了解双方*为何*坚持各自的判断。
     """Render the full bull/bear debate, round by round, with no truncation.
 
     Each round shows both sides' complete arguments and the key evidence they
@@ -650,6 +754,8 @@ def show_debate_transcript(debate: DebateArtifact, *, show_evidence: bool = True
 
 
 def show_supervisor(supervisor: SupervisorArtifact) -> str:
+    # 中文说明
+    # 展示监督智能体的工作过程，包括发现的分歧、后续搜索和最终判断。
     """Render the supervisor phase: disagreements, follow-up searches, verdict."""
     lines = [
         _rule("="),
@@ -676,6 +782,13 @@ def replay_llm_calls(
     *,
     content_chars: int | None = None,
 ) -> str:
+    # 中文说明
+    # 按时间顺序回放模型的原始对话。
+    #
+    # 这是最底层的审计视图，逐次展示模型调用时收到的提示原文
+    # （包括其中的每条消息）和生成的原始文本。传入
+    # ``content_chars`` 可限制过长消息的显示长度，保留 ``None``
+    # 则可查看完整、可回放的记录。
     """Replay the raw model conversation in chronological order.
 
     This is the lowest-level audit view: for every call, the exact prompt the

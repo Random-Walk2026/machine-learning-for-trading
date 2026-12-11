@@ -14,71 +14,47 @@
 # ---
 
 # %% [markdown]
-# # ETF momentum: a causal estimate, not a forecast
+# <a id="etf-momentum-a-causal-estimate-not-a-forecast"></a>
 #
-# Every model from [`06_linear`](06_linear.ipynb) to
-# [`11e_supervised_autoencoder`](11e_supervised_autoencoder.ipynb) answers the same question: given
-# this fund's features today, what is its return going to be. This notebook asks a different one.
-# Skip-recent momentum - `skip_recent_6_1`, the six-month return that skips the most recent month -
-# is one column of that feature matrix. **If two otherwise identical funds differed only in that
-# column, how much would their next 21-day returns differ?**
+# # ETF 动量：估计因果效应
 #
-# That is not what a predictive model estimates, and the gap matters. Momentum moves with
-# volatility and with the risk-on/risk-off cycle, and so does the forward return. A regression of
-# return on momentum absorbs all of that into the momentum coefficient. Double machine learning
-# separates them: it fits one flexible model for the return given the confounders, another for the
-# treatment given the same confounders, and estimates the effect from what neither model could
-# explain. What is left is the part of the momentum-return relationship the confounders cannot
-# account for.
+# 从 [`06_linear`](06_linear.ipynb) 到 [`11e_supervised_autoencoder`](11e_supervised_autoencoder.ipynb)，所有模型都在回答同一个问题：给定某只基金今天的特征，它未来的收益会是多少？本篇的问题不同。跳过最近一个月的动量 `skip_recent_6_1`，是特征矩阵中的一列，衡量剔除最近一个月后的六个月收益。**如果两只基金在其他方面完全相同，只在这一列上有差别，它们接下来 21 天的收益会相差多少？**
 #
-# **The confounders are declared in `config/setup.yaml`, not chosen here**: realized volatility at
-# 21 and 126 days, a regime indicator, and the yield-curve slope. Each one moves both the treatment
-# and the outcome, which is what makes it a confounder rather than a control.
+# 预测模型不直接估计这种效应。动量会随波动率以及市场风险偏好周期变动，未来收益同样如此。仅用动量回归收益，会将这些影响都吸收到动量系数中。双重机器学习把它们分开：用灵活模型根据混杂变量预测收益，另用模型根据同样的混杂变量预测处理变量，再从两者均无法解释的部分估计效应。剩下的是这些混杂变量不能解释的动量与收益关系。
 #
-# **Learning objectives**
+# **混杂变量在 `config/setup.yaml` 中预先声明**：21 日和 126 日已实现波动率、市场状态指标、收益率曲线斜率。每一个都影响处理变量与结果，因此作为混杂变量，而非仅为控制而加入。
 #
-# - Say what a causal estimand adds to a specification that a predictive one does not carry.
-# - Read the analysis population, the temporal geometry and the refutation design out of the
-#   resolved identity before anything is fitted.
-# - Read a Driscoll-Kraay standard error against a block-permutation p-value, and say which to
-#   believe when they disagree.
-# - Say why a causal row is registered separately from every prediction set and selects nothing.
+# **学习目标**
 #
-# **Book reference**: Chapter 15, Section 15.6 (cross-dataset causal evidence).
+# - 说明因果估计目标给规格增加了哪些预测目标没有的要求。
+# - 在拟合前，从解析后的计算标识读出分析总体、时间划分与证伪设计。
+# - 对照 Driscoll–Kraay 标准误与分块置换 p 值，在二者不一致时解释应如何取舍。
+# - 解释为何因果记录须与所有预测集分开登记，并且不参与选择。
 #
-# **Prerequisites**: [`03_financial_features`](03_financial_features.ipynb) for the treatment and
-# the confounders, [`04_model_based_features`](04_model_based_features.ipynb) for the rest of the
-# panel, and [`05_evaluation`](05_evaluation.ipynb) for the holdout boundary this analysis stays
-# behind.
+# **书中对应内容**：第 15 章第 15.6 节（跨数据集的因果证据）。
 #
-# **What it writes**: one row in `causal_runs`, for the primary label, carrying the estimate, its
-# Driscoll-Kraay standard error, the naive comparison and the refutation p-value, under a hashed
-# identity derived from the estimand, the analysis population and the refutation design.
-# [`13_model_analysis`](13_model_analysis.ipynb) reads that row as causal evidence and keeps it out
-# of the predictive comparison. **It selects nothing**: selection is validation backtest Sharpe in
-# [`14_backtest`](14_backtest.ipynb), and a causal estimate is not a candidate.
+# **准备工作**：[`03_financial_features`](03_financial_features.ipynb) 提供处理变量及混杂变量，[`04_model_based_features`](04_model_based_features.ipynb) 提供面板的其余部分，[`05_evaluation`](05_evaluation.ipynb) 定义本分析不得越过的留出期边界。
+#
+# **写入内容**：在 `causal_runs` 中为主标签写入一条记录，包含效应估计、Driscoll–Kraay 标准误、朴素参照及证伪检验的 p 值。记录的哈希标识由估计目标、分析总体和证伪设计推导。[`13_model_analysis`](13_model_analysis.ipynb) 把该行作为因果证据读取，排除在预测比较之外。**本篇不选模型**：[`14_backtest`](14_backtest.ipynb) 按验证期回测夏普比率筛选，因果估计不属于候选项。
 
 # %% [markdown]
-# ## Identifying assumptions
+# <a id="identifying-assumptions"></a>
 #
-# DML estimates a causal effect under three assumptions, and none of them is tested here:
+# ## 识别假设
 #
-# 1. **Conditional ignorability**: every backdoor path between treatment and outcome is blocked by
-#    the declared confounders. There is no unobserved third thing driving both.
-# 2. **Overlap**: every fund could have carried any level of the treatment, given its confounders.
-# 3. **SUTVA**: one fund's momentum does not change another fund's return.
+# DML 在三项假设下估计因果效应，本篇没有直接检验其中任何一项：
 #
-# The refutation test in section 4 is indirect evidence about the estimator, not about these. It
-# asks whether the estimate stands once the treatment's timing is destroyed, which a spurious
-# estimate often does not - but standing there is not the same as the assumptions holding.
+# 1. **条件可忽略性**：处理与结果之间的每条后门路径都被声明的混杂变量阻断，没有未观测的第三个因素同时驱动两者。
+# 2. **重叠性**：给定混杂变量的取值，每只基金都有可能处于所研究的任一处理水平。
+# 3. **稳定单元处理值假设（SUTVA）**：某只基金的动量不会改变另一只基金的收益。
 #
-# **Research-design limitations.** This is a stability analysis on the fixed ETF research universe
-# and the materialized feature panel. `regime` and `yield_curve_slope` are finalized FRED values
-# rather than point-in-time vintages, and their feature timestamps are used as recorded. The
-# analysis does not claim those macro observations were available at the same close. That narrows
-# the reading to this retrospective panel, which is what it is for.
+# 第 4 节的证伪检验为估计器提供间接证据，但不能验证这些假设。它询问的是，破坏处理变量的时间顺序后，原估计还能否成立。虚假效应往往经不起这种扰动，但通过检验也不等于识别假设成立。
+#
+# **研究设计局限。** 这项稳定性分析基于固定的 ETF 研究标的和已生成的特征面板。`regime` 与 `yield_curve_slope` 使用最终版 FRED 数值，而非各历史时点的发布版本，特征时间戳按原记录处理。本分析不主张这些宏观观测一定在当日收盘时便已可得，结论只适用于这份回溯构建的面板。
 
 # %%
+# 中文说明
+# 解析、估计并登记 ETF 的因果 DML 规格。
 """Resolve, estimate and register the ETF causal DML specification."""
 
 import plotly.graph_objects as go
@@ -96,40 +72,22 @@ MAX_SYMBOLS = 0
 CV_FOLDS = 0
 MAX_SAMPLES = 0
 N_PLACEBO = 0
-# The tier is declared rather than inferred from whether a reduction happens to be set. Inferring
-# it left a reduced run writing into the case study's own artifacts, which is the production path.
-# WORKSPACE is the other half: a preview has nowhere else to write.
+# 显式声明执行层级。以前根据是否设置数据缩减参数推断层级，曾导致精简运行把数据写入案例正式产物。还必须设置 WORKSPACE，为预览提供独立写入位置。
 EXECUTION_TIER = "canonical"
 WORKSPACE: str = ""
-# Incrementing the causal runner's semantic version moves this notebook's causal identity, and
-# the registering write then refuses a second current identity for the same label. This names the
-# one to retire: the 126-block fit, whose refutation p was computed on raw placebo effects rather
-# than on their t-statistics. Section 2 says what that comparison did and why the block length is a
-# separate question.
-# The hash is committed source and so is wrong for every reader, whose gitignored `run_log/` holds
-# no causal rows at all. `causal_supersedes` resolves it against the registry in hand and
-# withholds it where there is nothing to retire, which is what makes one declaration right for
-# both. Passing it as a run-time override instead cannot work: the provenance gate requires the
-# committed notebook to be the source executed clean, so an override-only value is never stamped.
-# Retired by this run: the block-permutation refutation now compares the HAC t-statistic
-# rather than the raw effect, so CAUSAL_RUNNER_VERSION moved and every causal identity with
-# it. The rows named here hold a p-value computed on the shrunken placebo effects; this run
-# supersedes them rather than correcting them, because the statistic is different, not the
-# arithmetic. Read out of each registry's current canonical identity per label, 2026-09-10.
+# 提升因果执行器的语义版本会改变本笔记本的因果标识，登记系统会拒绝为同一标签写入第二个当前标识。这里指定需要停用的旧标识：采用 126 长度分块的拟合，其证伪 p 值根据安慰剂的原始效应计算，而非根据 t 统计量计算。第 2 节解释这一比较以及为何分块长度是另一个问题。
+# 该哈希写在已提交的源码中，并不适用于读者自己的登记库，因为其被 Git 忽略的 `run_log/` 完全没有因果记录。`causal_supersedes` 会根据手边的登记系统解析该哈希，没有要停用的记录时就不传入，因此同一声明可以兼容两种场景。运行时临时覆盖无法实现这一点：溯源检查要求实际执行的是已提交、无本地修改的笔记本，因此只在运行时覆盖的值不会进入溯源记录。
+# 本轮停用的记录如下：分块置换证伪改为比较 HAC t 统计量，因而 CAUSAL_RUNNER_VERSION 改变，所有因果标识也随之变化。这里点名的行，其 p 值基于分布被压缩的安慰剂效应计算。本轮替代旧结果，因为变的是统计量的定义，旧结果并非算术错误。各标签的当前正式标识从相应登记库中读取于 2026-09-10。
 SUPERSEDES_CAUSAL: str = "aa9ef9f7264a"
 
 # %% [markdown]
-# ## 1. Declaring the request
+# <a id="1-declaring-the-request"></a>
 #
-# Nothing about the estimand is written here. The treatment, the confounders and the method come
-# from `config/setup.yaml`; the fold count, the placebo count and the seed come from the shared
-# `causal_dml` configuration. What this cell declares is which label to estimate the effect on and
-# under which execution tier.
+# ## 1. 声明请求
 #
-# A nonzero fold, sample, symbol or placebo limit is a **preview**: a reduced run that writes to a
-# throwaway workspace and is excluded from canonical evidence. A canonical run cannot carry one,
-# and a preview must declare every one of them - a preview missing `max_samples` would otherwise
-# resolve the full population, which is the opposite of what the tier is for.
+# 估计目标的内容不在此处重写。处理、混杂变量与方法来自 `config/setup.yaml`，折数、安慰剂重复次数及随机种子来自共享 `causal_dml` 配置。此单元只声明要估计哪个标签的效应，以及使用哪个执行层级。
+#
+# 折数、样本数、标的数或安慰剂次数的上限只要非零，就是**预览**：精简运行写入临时工作区，不纳入正式证据。正式运行不能带这些限制，预览则必须全部明确声明。若预览缺少 `max_samples`，可能反而解析出完整总体，有违该层级的目的。
 
 # %%
 set_global_seeds(RANDOM_SEED)
@@ -161,45 +119,34 @@ request = study.causal(
         study, SUPERSEDES_CAUSAL, label, labels=[label], execution_tier=tier.value
     ),
 )
+# 显示文字：`{CASE_STUDY_ID}`：对 `{label}` 进行因果 DML 估计，层级 `{tier.value}`
 print(f"{CASE_STUDY_ID}: causal DML on {label}, tier {tier.value}")
 
 # %% [markdown]
-# ## 2. What resolving the request settles
+# <a id="2-what-resolving-the-request-settles"></a>
 #
-# **Resolving** goes and finds everything the declaration left open: it loads the label and feature
-# artifacts, checks the treatment and every confounder is present, computes the fold boundaries and
-# the embargo from the panel's own observed cadence, and works out the exact set of fund-date pairs
-# the estimate is taken over. It fits nothing, so all of it can be read before any cost is paid.
+# ## 2. 解析请求会确定什么
 #
-# The three things worth reading in it:
+# **解析**会查明声明中未确定的细节：加载标签及特征产物，核对处理变量和每个混杂变量是否存在，根据面板自身的实际观测频率计算各折边界和隔离期，确定估计覆盖的确切基金—日期对。该步骤不拟合模型，读者可以在支付训练成本之前检查所有内容。
 #
-# - **The estimand.** Outcome, treatment, confounders, the horizon the outcome runs over, and
-#   `holdout_endpoint_cutoff` - the last decision date whose outcome resolves before the holdout
-#   begins. Every row after it is dropped. The cutoff is computed **per fund** against that fund's
-#   own observation count rather than by stepping back a calendar duration, because a 21-day buffer
-#   is about fifteen sessions on a five-session week and subtracting it as calendar time leaves the
-#   last few retained rows resolving inside the holdout.
-# - **The temporal controls.** Cross-fitting groups whole decision timestamps rather than rows, so
-#   no date is split across a fold boundary and the cross-section stays intact. The embargo is at
-#   least the outcome horizon, which is what stops a training fold from containing the return a
-#   validation row is still earning.
-# - **The refutation design.** The placebo permutes **contiguous blocks within each fund**, not
-#   rows, so some of the treatment's serial dependence is carried into the null rather than
-#   destroyed by the shuffle. How much depends on how long the blocks are, which the subsection
-#   after the table takes up - and it is the difference between a null that means what it reads as
-#   and one that does not.
+# 值得查看三方面：
 #
-# All of it goes into the hashed identity, so an estimate made under a different population, a
-# different embargo or a different placebo design registers beside this one rather than over it.
+# - **估计目标。** 结果变量、处理变量、混杂变量、结果的收益期限，以及 `holdout_endpoint_cutoff`，即结果能在留出期开始前完全实现的最后一个决策日期。之后的行全部丢弃。截止点须**按基金**用其实际观测数计算。若简单倒推日历时间，每周五个交易日时，21 个日历日仅约十五个交易日，会让末尾保留行的收益延伸至留出期。
+# - **时间控制。** 交叉拟合以完整决策时间戳分组，不逐行切割，因此同日记录不会跨越折边界，可保留完整截面。隔离期至少覆盖结果期限，防止训练折包含某一验证行仍在实现的收益。
+# - **证伪设计。** 安慰剂在**每只基金内置换连续的块**，保留处理变量的一部分序列依赖。保留多少取决于块的长度，表后的下一小节会详述。它决定零假设下的分布是否具有读者所期待的含义。
+#
+# 上述内容全部进入哈希标识。改变总体、隔离期或安慰剂设计所得到的估计会另行登记，与本次结果并列。
 
 # %%
 resolved = request.resolve()
 computation = resolved.spec["computation"]
 estimand = computation["estimand"]
 
+# 显示文字：结果变量：`{estimand['outcome']}`，期限 `{estimand['outcome_horizon']}`
 print(f"Outcome:     {estimand['outcome']} over {estimand['outcome_horizon']}")
 print(f"Treatment:   {estimand['treatment']}")
 print(f"Confounders: {', '.join(estimand['confounders'])}")
+# 显示文字：最后一个合资格的决策日期：`{estimand['holdout_endpoint_cutoff'][:10]}`
 print(f"Last admissible decision date: {estimand['holdout_endpoint_cutoff'][:10]}")
 print(f"Identity:    {resolved.identity}")
 
@@ -238,105 +185,62 @@ _settled = pl.DataFrame(
         ],
     }
 )
-# Every row and every value in full. Polars elides the middle of a frame longer than ten rows -
-# which is where the block size and the scale that set it fall - and truncates a value wider than
-# the default, which is where the placebo method's name falls.
+# 完整显示所有行与每个值。Polars 会省略超过十行的数据表中部，而块大小及决定它的尺度恰好位于中部；超过默认宽度的值也会被截断，包括安慰剂方法名称。
 with pl.Config(tbl_rows=_settled.height, fmt_str_lengths=60):
     print(_settled)
 
 # %% [markdown]
-# ### What the block size has to cover
+# <a id="what-the-block-size-has-to-cover"></a>
 #
-# A block permutation preserves serial dependence for as long as its blocks span, and there are two
-# sources of that dependence here. The labels overlap: consecutive rows of a 21-day forward return
-# share twenty of their twenty-one days, which is what `label_buffer_steps` measures. The treatment
-# overlaps too, and by much more: `skip_recent_6_1` is `close.shift(21) / close.shift(126) - 1`, so
-# the oldest price it reads is 126 sessions back and two of its values a month apart are far from
-# independent.
+# ### 分块长度必须覆盖什么
 #
-# The block spans the longer of the two, and `placebo_block_basis` names which one bound it. That
-# field is not decoration: at the same block size the two bases mean different things about what
-# the null preserved, and a reader who has only the number cannot tell them apart.
+# 分块置换能够保留的序列依赖受块长度限制，此处依赖有两个来源。首先标签重叠：相邻两行的 21 日远期收益共享二十一天中的二十天，`label_buffer_steps` 衡量的就是这一尺度。其次，处理变量的重叠程度大得多：`skip_recent_6_1` 等于 `close.shift(21) / close.shift(126) - 1`，它读取的最早价格在 126 个交易日前，因此相隔一个月的两个处理值远非独立。
 #
-# **A block long enough to span the treatment window cannot move every row.** A fund whose history
-# has a gap shorter than two blocks has nowhere to permute to, so those rows are held at their
-# observed values and contribute no variation to the null. That makes the placebo distribution
-# narrower than it would otherwise be in a direction that is *conservative* - the p-value is biased
-# toward 1, not toward 0 - and the run warns with the frozen share whenever it is nonzero. It is the
-# price of the longer block, and it is the right way round: a refutation that under-rejects is a
-# weaker claim, not a false one.
+# 块长度取两者中的较长者，`placebo_block_basis` 记录由哪个尺度决定。即使块大小相同，两种依据对零假设下保留了什么依赖有不同含义，仅看数值无法分辨。
 #
-# **An estimate registered two generations back used the shorter of the two.** It permuted the
-# treatment in blocks of 21 observations against a construction window of 126, which is close to an
-# independent shuffle of a column whose values are anything but. That narrows the placebo
-# distribution, so its empirical p-value read as more refutation than the evidence supported. It
-# was retired rather than corrected - the fit was valid for the block it declared, and the block
-# was the wrong one - by the run this one supersedes, not by this one.
+# **足以覆盖处理构造窗口的长分块，无法挪动每一行。** 基金历史中若某段可置换区间不足两个块，就无处交换；这些行会保持观测值，在零假设分布中不产生变化。这会使安慰剂分布变窄，按原文的诊断，其方向偏*保守*：p 值偏向 1，而不是 0。只要有被冻结的行，运行便会报告其占比。这是较长分块的代价，其方向可以接受：较少拒绝意味着证伪结论较弱。
 #
-# **`SUPERSEDES_CAUSAL` above names that successor**, the 126-block fit, and this run retires it
-# for a different reason: the refutation now compares HAC t-statistics rather than raw effects.
-# Block-permuting the treatment frees it from the controls, so its residual keeps nearly all its
-# variance, and that variance is the denominator of the second-stage effect. Every placebo effect
-# was divided by a larger number than the observed one, which narrowed the placebo distribution in
-# the direction that makes a refutation read as passed. Section 4 reads the current diagnostics
-# knowing both earlier nulls were too tight, for two unrelated reasons.
+# **两代之前登记的一次估计使用了较短尺度。** 相对于长度为 126 的构造窗口，那次把处理变量按 21 条观测分块置换，接近于独立打乱一个实际上高度依赖的序列。这会收窄安慰剂分布，使经验 p 值显得比证据实际支持的更有力。后来该次估计被停用：拟合对所声明块长是有效的，问题出在所选块长。执行停用操作的是本次运行所替代的上一代。
+#
+# **上文的 `SUPERSEDES_CAUSAL` 指的是那个后继版本**，即使用 126 长度分块的拟合。本次停用它另有原因：证伪改为比较 HAC t 统计量。按块置换处理变量会解除它与控制项的联系，使其残差保留几乎全部方差，而该方差正是第二阶段效应估计的分母。各次安慰剂效应的分母因而都比观测效应更大，安慰剂分布被压窄，导致证伪容易显示为通过。第 4 节解读当前诊断时，要记得前两代的零假设分布都过窄，但原因不同。
 
 # %% [markdown]
-# ## 3. Estimating and registering
+# <a id="3-estimating-and-registering"></a>
 #
-# `run()` fits the two nuisance models with cross-fitting and the embargo above, estimates the
-# effect from the residuals, runs the placebo draws, and registers one row - **only after** the fit
-# returns a finite effect and a finite standard error. A missing treatment, a missing confounder or
-# an empty analysis population fails before anything is written.
+# ## 3. 估计并登记
 #
-# The registration goes through the resolver's own path rather than a convenience wrapper, and that
-# is not a stylistic choice. A row written by the wrapper carries no `identity_version`, and
-# `current_causal_identities` - the set `CausalResult.one` resolves and the ambiguity check is
-# computed from - skips exactly those rows. Such a row is written, sits in the table, and answers
-# nothing. This notebook's single row was one of them until this conversion.
+# `run()` 使用上述交叉拟合和隔离期训练两个辅助模型，从残差估计效应、进行安慰剂抽样，并登记一行——**只有在**拟合返回有限的效应与标准误后才会写入。缺少处理变量、缺少混杂变量或分析总体为空，都会在任何内容写入前失败。
 #
-# **A second run of this notebook fits nothing.** The identity is re-derived from the inputs, the
-# registry already holds the matching row, and the cache answers. That is why everything reported
-# below is read back from the registered row rather than from the return value of a fit: a reader
-# re-running this notebook has to see the same numbers, and a cached run has no placebo draws to
-# show.
+# 登记须通过解析器自身的路径。若用便捷封装写入，记录不带 `identity_version`；而 `current_causal_identities`，即 `CausalResult.one` 所解析且用于检查歧义的集合，会恰好略过这些行。这样的记录虽存在于表中，却无法被上述流程使用。本篇的那条记录在转换前就属于这种情况。
 #
-# `SUPERSEDES_CAUSAL` names the causal identity this run retires. A label resolves to exactly one
-# current identity, so a refit under changed code produces a second and the registry refuses it
-# until it is told which one it replaces. Leave it empty when nothing is being retired; the error
-# raised on the attempt names the hash to give it.
+# **第二次运行本篇无需重新拟合。** 从输入重新推导标识后，登记系统已经保存匹配的行，直接从缓存返回。因此下文所有数字都从登记行读回，而不依赖本次拟合返回值：重跑的读者应看到同样的数字，且命中缓存的运行没有新的安慰剂抽样可展示。
+#
+# `SUPERSEDES_CAUSAL` 指明本次停用的因果标识。每个标签只能解析到一个当前标识，修改代码后重新拟合产生第二个标识时，登记系统会要求指明它替代哪一个。没有要停用的记录时留空；需要时，尝试写入导致的错误会列出应传入的哈希。
 
 # %% tags=["results"]
 result = resolved.run()
 if not result.complete:
     raise RuntimeError(f"the registered causal result for {label} is incomplete")
-# The identity-bearing computation, not the whole spec. `provenance` records the commit of the run
-# that registered the row, so comparing whole specs would assert that nothing had been committed
-# since - which is not a property of the estimate.
+# 比较的是决定计算标识的内容。`provenance` 记录当初登记该行的提交；若比较完整规格，就等于要求自那时起没有发生过任何提交，而这与估计量本身无关。
 if result.spec["computation"] != resolved.spec["computation"]:
     raise RuntimeError(f"the registered causal computation for {label} differs from the resolved")
 if request.resolve().run().hash != result.hash:
     raise RuntimeError("re-resolving the same request changed its identity")
 
 metrics = result.metrics
+# 显示文字：已登记的因果标识：`{result.hash}`
 print(f"Registered causal identity: {result.hash}")
 
 # %% [markdown]
-# ## 4. What came out
+# <a id="4-what-came-out"></a>
 #
-# Four numbers, all read back from the registered row.
+# ## 4. 估计结果
 #
-# `naive_effect` is the coefficient on the treatment with the confounders entered linearly and
-# nothing orthogonalized. `dml_effect` is the same quantity after both the outcome and the
-# treatment have had the confounders' flexible predictions removed. The distance between them is
-# what adjustment moved, and `confounding_bias_pct` normalizes it - by the DML estimate, so when
-# that estimate is near zero the percentage is unstable and can run past the whole of it with both
-# raw effects tiny. Read the raw effects.
+# 从已登记行中读回以下四个数字。
 #
-# `dml_se_hac` is a Driscoll-Kraay standard error: it allows the residuals to be correlated across
-# funds on the same date and correlated over time within a fund. Both matter here. Every ETF in the
-# panel loads on the same market, and the overlapping 21-day label makes consecutive residuals
-# dependent by construction, so an ordinary standard error would be far too small.
+# `naive_effect` 是线性纳入混杂变量、未经正交化时的处理系数。`dml_effect` 代表同一对象，但先分别从结果和处理变量中扣除了混杂变量的灵活模型预测值。两者之差刻画调整造成的移动，`confounding_bias_pct` 将该差值除以 DML 估计值。因此，当 DML 估计接近零时，即使两项原始效应都很小，百分比也可能不稳定、超过原估计的全部幅度。解读时应看原始效应值。
+#
+# `dml_se_hac` 是 Driscoll–Kraay 标准误，允许同日不同基金的残差相关，也允许同一基金的残差随时间相关。这两点在此都很重要：面板中所有 ETF 都受同一市场影响，而 21 日标签重叠的构造还使相邻残差彼此依赖。普通标准误会严重偏小。
 
 # %% tags=["results"]
 summary = pl.DataFrame(
@@ -370,12 +274,11 @@ summary = pl.DataFrame(
 summary
 
 # %% [markdown]
-# ### The estimate against zero, and against the unadjusted one
+# <a id="the-estimate-against-zero-and-against-the-unadjusted-one"></a>
 #
-# The interval is the conventional two-sided ninety-five percent one, taken on the Driscoll-Kraay
-# standard error. The naive coefficient is marked as a point because no comparable standard error
-# is registered for it - it is there to show how far adjustment moved the estimate, not to be
-# tested.
+# ### 将估计值与零及未经调整的结果对照
+#
+# 区间以 Driscoll–Kraay 标准误构造，采用常规双侧百分之九十五置信水平。朴素系数仅以一个点标示，因为登记库没有可比的标准误。它用来显示调整令估计移动多远，不用于显著性检验。
 
 # %%
 effect = float(metrics["dml_effect"])
@@ -412,7 +315,10 @@ fig.add_trace(
     )
 )
 fig.add_vline(x=0, line_width=1, line_dash="dash", line_color=COLORS["negative"])
+# 显示文字：`{estimand['treatment']}` 对 `{estimand['outcome']}` 的效应
 fig.update_xaxes(title_text=f"Effect of {estimand['treatment']} on {estimand['outcome']}")
+# 显示文字：调整后效应的区间包含零
+# 显示文字：调整后效应的区间不含零
 fig.update_layout(
     title=(
         "The adjusted effect's interval spans zero"
@@ -423,6 +329,7 @@ fig.update_layout(
     width=800,
     margin=dict(t=90),
 )
+# 显示文字：水平区间图展示跳过最近一个月的动量对 21 日远期收益的因果效应，以虚线标出零点。已登记结果：DML 效应 `{effect:+.4f}`，95% Driscoll–Kraay 区间从 `{low:+.4f}` 到 `{high:+.4f}`，未经调整的 OLS 系数为 `{naive:+.4f}`。
 show_plotly_with_alt(
     fig,
     "Horizontal interval plot of the causal effect of skip-recent momentum on the 21-day forward "
@@ -432,37 +339,17 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## 5. What to notice
+# <a id="5-what-to-notice"></a>
 #
-# **The two diagnostics answer the same question under different assumptions, and both now hold
-# the same dependence.** The Driscoll-Kraay standard error allows residuals to be correlated across
-# funds on a date and over time within a fund; the block permutation reproduces whatever its blocks
-# are long enough to span. Section 2's table names which scale bound the block, and it is the
-# treatment's construction window rather than the label horizon - the longer of the two. Where an
-# earlier estimate for this label used the shorter, its placebo distribution was too narrow and its
-# permutation p-value too small, so the two diagnostics were not comparable and the covariance
-# estimator was the only one worth quoting. They are comparable here.
+# ## 5. 阅读结果时要注意什么
 #
-# **A small estimate relative to its standard error says the data do not locate the effect.** Read
-# the two raw effects in the table rather than the bias percentage: adjustment moves the estimate,
-# and how far it moved is informative, but neither the direction nor the size means anything while
-# the interval covers zero.
+# **两项诊断在不同假设下回答同一个问题，如今都考虑了同类依赖。** Driscoll–Kraay 标准误允许同日不同基金间及同一基金在时间上的残差相关；分块置换则保留其块长足以容纳的依赖。第 2 节的表指明最终决定块长的尺度：是处理变量的构造窗口，比标签期限更长。此标签早先使用较短尺度做估计时，安慰剂分布过窄，置换 p 值也过小，两种诊断不可直接比较，只有协方差估计器值得报告。这里已可将两者比较。
 #
-# **The causal row is not a model candidate and cannot become one.** It carries no prediction set,
-# it enters no population, and [`14_backtest`](14_backtest.ipynb) never sees it.
-# [`13_model_analysis`](13_model_analysis.ipynb) reports it beside the predictive families and
-# explicitly outside their ranking, because "which model orders the cross-section best" and "does
-# this feature move the return" are different questions and a single table answering both would be
-# answering neither.
+# **估计值相对于标准误很小，说明数据无法精确确定效应。** 应阅读表中两个原始效应，而非偏差百分比。调整确实改变了估计，变化幅度也有信息；但在区间覆盖零时，效应方向和大小都没有确定结论。
 #
-# **Known limitations.** The three identifying assumptions above are untestable and the refutation
-# does not address them. The confounder set is declared rather than discovered, so an unobserved
-# driver of both momentum and returns would sit inside the estimate with nothing here to reveal it.
-# The macro confounders are finalized rather than point-in-time. And the block permutation
-# preserves dependence at the scale its blocks span and no finer, so it is evidence about serial
-# structure rather than about whether the confounder set is complete.
+# **因果结果不是候选模型。** 这条记录没有预测集，不进入任何候选总体，[`14_backtest`](14_backtest.ipynb) 也读不到它。[`13_model_analysis`](13_model_analysis.ipynb) 将其与预测模型族并列报告，但明确排除在排名之外。“哪个模型最能给截面排序”和“这个特征是否会改变收益”是不同问题，如果用同一排名回答两个问题，哪个也答不好。
+#
+# **已知局限。** 上述三项识别假设不可直接检验，证伪设计也未解决它们。混杂变量是预设的，若存在未观测因素同时影响动量与收益，它会混在估计中，本篇无法揭示。宏观混杂变量用的是最终版数值。分块置换所能保留的依赖受分块尺度限制，因此它提供关于序列结构的证据，不能证明已纳入所有混杂因素。
 
 # %% [markdown]
-# **Next**: [`13_model_analysis`](13_model_analysis.ipynb) puts every family's published population
-# in one place, reads this causal row beside them as separate evidence, and states the rule
-# [`14_backtest`](14_backtest.ipynb) selects by.
+# **下一步**：[`13_model_analysis`](13_model_analysis.ipynb) 汇集各模型族已发布的总体，并列读取这项独立的因果证据，并说明 [`14_backtest`](14_backtest.ipynb) 按什么规则选择模型。

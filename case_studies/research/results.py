@@ -19,11 +19,7 @@ from case_studies.utils.registry.specs import (
 
 from .contracts import ExecutionTier
 
-# Digest verification reads the artifact off disk, and `complete` is evaluated in loops
-# over whole populations - CandidateSet.members and OfficialPopulation both re-check
-# every member, and members is a property, so an unmemoized check re-reads two parquet
-# files per member on every access. Published artifacts are immutable, and the key
-# carries size and nanosecond mtime, so a file that is replaced misses the cache.
+# 校验摘要要从磁盘读取产物，而程序经常会遍历整个总体，逐个判断结果是否 `complete`。CandidateSet.members 和 OfficialPopulation 都会复查每个成员，且 members 是一个属性。如果不缓存校验结果，每次访问都要为每个成员重读两份 parquet 文件。已发布的产物不可变，缓存键还包括文件大小和精确到纳秒的修改时间，因此文件若被替换，就不会命中旧缓存。
 _VERIFIED_ARTIFACT_DIGESTS: dict[tuple[str, int, int], str] = {}
 
 
@@ -90,12 +86,7 @@ def _stored_source(
     return ("released", Path(row[0]).resolve()) if row is not None else (default, None)
 
 
-# The fields of :meth:`Result.protocol` that a return horizon is entitled to change. Its
-# complement - `split` and `execution_tier` - must match across any set of results being
-# compared, and a candidate set refuses a member that disagrees on either. This list is a
-# property of what `protocol` returns rather than of any one case study, so it lives beside
-# it; a case study comparing across horizons declares these as `comparable_fields` instead
-# of keeping its own copy.
+# 这里列出 :meth:`Result.protocol` 中允许因收益预测跨度而改变的字段。其余字段，即 `split` 和 `execution_tier`，在同一组待比较结果中必须一致。一个成员只要在其中任何一项上不符，候选集就会拒绝它。这份清单取决于 `protocol` 的返回内容，与具体案例无关，因此放在该方法旁边。跨预测跨度做比较的案例可以直接将这份清单声明为 `comparable_fields`，无须自留一份副本。
 HORIZON_DEPENDENT_PROTOCOL_FIELDS: tuple[str, ...] = (
     "cv",
     "feature_artifacts",
@@ -215,13 +206,7 @@ class Result:
                         backtest["identity_version"],
                         origin,
                     )
-        # A causal hash is a real row in the same registry file, and saying "unknown" about
-        # it sends the reader looking for a run that is sitting right there. `Result` models
-        # training, prediction and backtest; causal runs are registered by
-        # `register_causal_run` into `causal_runs` and read through
-        # `case_studies.research.causal.CausalResult`, which is a separate model because a
-        # causal identity has no training hash to hang off. Checked only on the way out, so
-        # the found path pays nothing for it.
+        # 因果哈希对应同一个注册库文件里的一条真实记录。如果报告“未知”，就会误导读者继续查找一项其实近在眼前的运行。`Result` 表示训练、预测和回测。因果运行由 `register_causal_run` 登记在 `causal_runs` 中，并通过 `case_studies.research.causal.CausalResult` 读取。之所以单独建模，是因为因果标识没有可依附的训练哈希。这个检查只在原本将以未找到结束时进行，正常找到结果的路径无需承担额外成本。
         for root, _namespace, _origin in roots:
             db_path = root / "run_log" / "registry.db"
             if not db_path.exists():
@@ -254,6 +239,10 @@ class Result:
 
     @property
     def complete(self) -> bool:
+        # 中文说明
+        # 判断这项结果是否完整，即注册库记录、规格和产物是否彼此吻合。
+        #
+        # 所有调用共用这一个判断入口。`completeness` 回答的是同一个问题，并在结果不完整时说明原因，便于调用方报告哪一个成员在哪一方面不合格。各子类覆盖的都是 `completeness`，而不是本方法。
         """Whether this result is whole: registry rows, spec, and artifacts all agree.
 
         The one predicate. `completeness` answers the same question and says why not,
@@ -263,6 +252,8 @@ class Result:
         return self.completeness() is None
 
     def completeness(self) -> str | None:
+        # 中文说明
+        # 完整时返回 None，否则用一行文字说明缺了什么，或哪些内容不一致。
         """None when complete, otherwise one line naming what is missing or disagrees."""
         return f"{self.kind} {self.hash} has no completeness rule"
 
@@ -353,6 +344,16 @@ class Result:
 
 
 def normalized_feature_artifacts(value: Any) -> Any:
+    # 中文说明
+    # 将 `computation.feature_artifacts` 解释为它所列出的输入集合，无论原先采用哪种表示形式。
+    #
+    # 七种生成器会写入这个字段，其中六种写入的是 `mds.input_lineage["artifacts"]`，格式为 `{role: {"sha256": <hex>, "size": <int>}}`。潜因子适配器写入的却是 `case.input_data_spec["files"]`，格式为由 `{"role": ..., "sha256": "sha256:<hex>"}` 构成的列表。两者表达的是同一件事。2026-09-07，在 `etfs` 上实测了使用 `fwd_ret_21d` 的一次潜因子运行和一次线性模型运行：角色均为 financial、label、model_based，三个角色对应的 sha256 值也完全一致。差别仅在于一种写法带前缀、不附文件大小，另一种附大小、不带前缀。
+    #
+    # 因此，一个跨这两个模型族的候选集会因为 `feature_artifacts` 不一致而拒绝两个实际使用相同文件进行拟合的成员。此前唯一的绕过方法，是声明允许该字段不同，而这又会让本来可以有效比较的成员失去这项检查。
+    #
+    # 比较要回答的是两个成员是否使用了相同输入进行拟合。这取决于文件内容是否相同，与生成器如何序列化这一事实无关。因此以 `{role: <content hash>}` 为依据。省略 `size`，因为文件长度由其内容决定，不能提供 sha256 已表达的信息之外的新依据。
+    #
+    # 如果遇到不认识的结构，就原样返回。这样，未知形式仍要精确比较，不会悄然被判为与任何输入都相等。
     """`computation.feature_artifacts` as the set of inputs it names, whatever its shape.
 
      Seven producers write this field and six of them write `mds.input_lineage["artifacts"]` -
@@ -387,6 +388,8 @@ def normalized_feature_artifacts(value: Any) -> Any:
 
 
 def _content_hash(value: Any) -> Any:
+    # 中文说明
+    # 不论 sha256 原先是否带有 `sha256:` 前缀，均返回不含前缀的摘要。
     """A sha256 with or without its `sha256:` prefix, as the bare digest."""
     if isinstance(value, str) and value.startswith("sha256:"):
         return value[len("sha256:") :]
@@ -396,6 +399,10 @@ def _content_hash(value: Any) -> Any:
 @dataclass(frozen=True)
 class TrainingResult(Result):
     def fitted_states(self) -> list[Any]:
+        # 中文说明
+        # 按分折顺序返回本次运行存储的各折拟合状态。
+        #
+        # 运行会写出对应模型族复现预测所需的状态，使后续不必重新拟合。不同模型族有自己的保存格式，例如线性模型运行器保存的映射包含 `model`、`preprocessor` 和 `feature_names`。这里原样返回对象，不对其重新解释，因为请求拟合状态的调用方已经知道涉及哪个模型族。这是受支持的读取方式。`run_log/training/<hash>/models/` 下的布局是实现细节；笔记本若自行打开这些文件，就是直接作出了未经注册库确认的假设。
         """The per-fold fitted state this run stored, in fold order.
 
         A run writes what its family needs to reproduce a prediction without refitting, and the
@@ -409,8 +416,7 @@ class TrainingResult(Result):
         import joblib
 
         models = self.root / "run_log" / "training" / self.hash / "models"
-        # Fold order, not filename order: a lexicographic sort puts fold_10 before fold_2, and
-        # `us_equities_panel` declares sixteen splits.
+        # 要按分折编号排序。按文件名的字典顺序， fold_10 会排在 fold_2 前面，而 `us_equities_panel` 声明了十六个分折。
         paths = sorted(models.glob("fold_*.joblib"), key=lambda path: int(path.stem.split("_")[1]))
         if not paths:
             raise FileNotFoundError(
@@ -503,29 +509,14 @@ class PredictionResult(Result):
             return f"prediction_coverage.status is {coverage['status']!r}, not 'complete'"
         if not prediction_file.is_file():
             return f"{prediction_file} is missing"
-        # artifact_digest arrived as a nullable column on an existing table, so rows
-        # registered before it exists carry NULL and there is nothing to compare
-        # against. register_prediction_set reads that NULL as "legacy, backfill it"
-        # rather than as a conflict; completeness has to agree, or every prediction in
-        # a pre-existing registry reports incomplete and Lifecycle.lock refuses a
-        # backtest whose artifacts are all present. Rows written since always carry a
-        # digest and are held to it.
+        # artifact_digest 是后来加在现有表上的可空列。新增前登记的记录为 NULL，没有可供比对的值。register_prediction_set 将 NULL 解释为“旧记录，需要补填”，不会认定为冲突。完整性判断也要采用相同解释，否则只要使用旧注册库，每份预测都会被判为不完整，Lifecycle.lock 便会拒绝实际产物齐全的回测。此后新写的行都有摘要，必须按摘要核验。
         recorded_digest = coverage.get("artifact_digest")
         if recorded_digest:
             try:
-                # The same digest `register_prediction_set` recorded: the frame's `label`
-                # column states which declaration a coverage check should apply to it and is
-                # not part of its content identity, so a labelled
-                # artifact and the unlabelled one written before the column existed digest
-                # alike and neither reports incomplete.
+                # 使用与 `register_prediction_set` 登记时相同的摘要。数据表的 `label` 列指示覆盖率检查应采用哪个声明，它不参与内容标识的计算。因此，带标签的产物应与新增该列前写出的无标签产物得到相同的摘要，两者都不会被误报为不完整。
                 from case_studies.utils.artifact_digest import published_prediction_digest
 
-                # `pl.read_parquet` and not `self.load`: the recorded digest describes the
-                # frame the writer registered, and `load` widens a `Date` decision-time
-                # column so every family presents one dtype. `value_digest` separates
-                # `Date` from `Datetime`, so verifying through `load` compares the
-                # normalized frame against a digest taken before normalization and reports
-                # every artifact those three families wrote as not matching.
+                # 应使用 `pl.read_parquet`，因为登记的摘要描述的是写入方登记的原始数据表。`self.load` 会拓宽类型为 `Date` 的决策时间列，使所有模型族对外使用同一数据类型。而 `value_digest` 区分 `Date` 与 `Datetime`。如果通过 `load` 校验，相当于拿规范化后的数据表比对规范化前计算的摘要，就会将那三个模型族写出的每份产物都误报为不匹配。
                 if (
                     _verified_digest(
                         prediction_file,
@@ -554,6 +545,10 @@ class PredictionResult(Result):
         return None
 
     def load(self):
+        # 中文说明
+        # 读取这份预测集的产物，并为所有模型族统一决策时间的数据类型。
+        #
+        # 除时间戳列外，按写入时的样子返回 parquet。gbm、linear 和 tabular_dl 写入的是 `Date`，而 deep_learning 和 latent_factors 写入的是 `Datetime(us, 'UTC')`。尽管表示的是同一批决策时刻，而且所有带时区的值都在午夜，直接以 (timestamp, symbol) 为键连接两者却得不到匹配行。因此，`_timestamps_as_utc` 在此拓宽为带时区的时间戳。若反向缩窄为日期，日内案例中的具体时刻便会悄然丢失。此转换仅用于读取。拓宽会改变 `value_digest`，所以磁盘中的产物及其所有已登记摘要都保留原貌。无论采用哪种读法，`normalize_prediction_columns` 最终为引擎生成的数据表都相同（已于 2026-09-14 在一份含 7.1M 行的 gbm 产物上核验）。
         """Read this prediction set's artifact, with one decision-time dtype for every family.
 
         The parquet is returned as written except for the timestamp column, which arrives on
@@ -574,6 +569,10 @@ class PredictionResult(Result):
         return _timestamps_as_utc(pl.read_parquet(path), widen_dates=True)
 
     def folds(self):
+        # 中文说明
+        # 返回为这份预测集登记的逐折指标。
+        #
+        # 摘要中的 `ic_mean` 是这些指标的平均值。如果笔记本要讨论指标在各折之间如何分布，例如符号多常变化、各折离自身均值多远、随着窗口前移横截面分布是否收窄，就需要取得计算这个平均值所用的各行记录。将这些记录读回来，读者便能从发布的产物复核论点，无须依靠对某次拟合输出的记忆。毕竟，后来再运行时常会直接复用该拟合结果。
         """Return the per-fold metrics registered for this prediction set.
 
         The headline `ic_mean` is an average over these, so a notebook arguing from the
@@ -621,10 +620,7 @@ class BacktestResult(Result):
             metrics = db.execute(
                 "SELECT 1 FROM backtest_metrics WHERE backtest_hash = ?", (self.hash,)
             ).fetchone()
-        # As with prediction_coverage.artifact_digest, artifact_digests_json is NULL on
-        # every backtest_runs row that predates the column. Treat that as "nothing
-        # recorded to verify" and fall back to requiring the returns file, rather than
-        # reporting every pre-existing backtest incomplete.
+        # 与 prediction_coverage.artifact_digest 相同，凡是在新增该列前写入的 backtest_runs 记录，其 artifact_digests_json 都是 NULL。应将其理解为“没有登记可供校验的摘要”，退回到检查收益文件是否存在，以免将已有的每项回测都误报为不完整。
         recorded_digests = record.get("artifact_digests_json")
         if not recorded_digests:
             if metrics is None:
@@ -666,6 +662,14 @@ class ResultsCatalog:
         runtime_provenance: dict[str, Any] | None = None,
         started_at: str | None = None,
     ) -> TrainingResult:
+        # 中文说明
+        # 登记一个训练标识。``started_at`` 记录这项工作何时开始。
+        #
+        # 训练运行在拟合前登记，因为必须先有标识，才能在其名下写入任何内容。``elapsed_s`` 会在完成后由 :func:`record_training_cost` 补填。在这两个时刻之间，仅凭记录无从判断拟合正在运行、已经结束，还是已经卡住。有一项 nasdaq 配置在这个阶段已超过七小时。
+        #
+        # ``started_at`` 填补了这段信息空白。即便某行的 ``elapsed_s`` 仍为 NULL，也可以按实际经过的时间看出该配置已经运行多久，并与其他配置比较。若无起始时间，只能等结束后用 ``created_at - started_at`` 逆推耗时，过去整套记录都只能这样处理。
+        #
+        # 与 ``entry_point`` 一样，这个时间是**表中的一列，不属于 ``spec``**，记录它不会改变任何训练哈希。这里不得改动 ``computation``。
         """Register a training identity. ``started_at`` records when work on it began.
 
         A training run is registered before it is fitted, because the identity has to exist
@@ -709,31 +713,14 @@ class ResultsCatalog:
             self.study.case_study,
             resolved,
             case_dir=case_dir,
-            # A table column, not part of `resolved`, so recording it moves no training hash.
-            # `spec_json.provenance.entry_point` is a different field naming the runner module
-            # (`case_studies.utils.linear`); this one names the notebook.
+            # 这是表列，不属于 `resolved`，所以记录它不会改变训练哈希。`spec_json.provenance.entry_point` 是另一个字段，指的是运行器模块（`case_studies.utils.linear`）。此处的字段记录笔记本。
             #
-            # Falls back to the request's own `notebook_path` when the Study was not told. Those
-            # are the same fact declared in two places - `open_study(entry_point=...)` sets the
-            # column, `build_requests(notebook=...)` sets the provenance field - and a notebook
-            # that declares one and not the other is the common state rather than the exception:
-            # measured 2026-09-12 over the 53 notebooks calling `run_model_population`, 20 declare
-            # `entry_point`, 13 declare only `notebook`, and 20 declare neither. Without this the
-            # 13 register a NULL column while carrying the answer in the row they are writing.
-            # The column is NULL on 785 of the 1160 training rows across the nine production
-            # registries; only nasdaq100_microstructure and sp500_equity_option_analytics, whose
-            # notebooks all declare `entry_point`, are clean.
+            # 如果 Study 没收到这一信息，就回退到请求自己的 `notebook_path`。两处声明其实讲的是同一件事：`open_study(entry_point=...)` 设置表列，`build_requests(notebook=...)` 设置来源字段。笔记本往往只声明其中之一。2026-09-12 检查了 53 份调用 `run_model_population` 的笔记本，其中 20 份声明了 `entry_point`，13 份只声明了 `notebook`，另有 20 份两者都未声明。如果没有这一回退，上述 13 份笔记本就会在写入的行中已经携带答案时，仍把该列登记为 NULL。九个生产注册库的 1160 条训练记录中，有 785 条的该列为空；只有 nasdaq100_microstructure 和 sp500_equity_option_analytics 完整，因为它们的所有笔记本都声明了 `entry_point`。
             #
-            # The direction is fixed by the decision recorded in `tests/test_model_registry.py`
-            # (2026-08-25): the COLUMN is the half that survives when the migration finishes, and
-            # `json_extract(runtime_json, '$.notebook_path')` is the half that goes. So provenance
-            # fills the column, never the reverse. An explicit `entry_point` still wins, because a
-            # Study told which notebook it serves was told deliberately.
+            # 填充方向由 `tests/test_model_registry.py` 中记录的决定（2026-08-25）确定。迁移完成后保留下来的是表列，被移除的是 `json_extract(runtime_json, '$.notebook_path')`。因此，来源信息用于补填表列，不作反向补填。显式指定的 `entry_point` 仍优先，因为调用方刻意告诉了 Study 它服务于哪份笔记本。
             entry_point=self.study.entry_point or (runtime_provenance or {}).get("notebook_path"),
             runtime_provenance=runtime_provenance,
-            # Defaulted here rather than at every call site: a caller that forgets it should
-            # still leave a legible row, and "when the identity was registered" is within
-            # seconds of "when work on it began" on every path that registers before fitting.
+            # 在这里统一给出默认值。即使调用方忘了填写，记录也仍可解读。对于所有先登记后拟合的路径，“标识登记时刻”和“工作开始时刻”仅相差几秒。
             started_at=started_at or datetime.now(UTC).isoformat(),
         )
         result = Result.open(
@@ -796,6 +783,12 @@ class ResultsCatalog:
     def partial_members(
         self, result_hashes, *, include_preview: bool = False
     ) -> list[tuple[str, str]]:
+        # 中文说明
+        # 返回 `result_hashes` 中不完整的哈希，并逐项给出原因。
+        #
+        # 冻结前用这里的方法把关。`table()` 的 `complete` 列只从注册库推导：它确认标识为当前版本、覆盖记录说明结果完整、指标行齐全、折数匹配，并且产物文件存在。`Result.complete` 除了核验这些条件，还会读取磁盘，将 spec.json 与注册库规格核对，并将每一项已登记的产物摘要与实际文件比对。若是回测，它也会对所用预测执行同样的核验。因此该列只是必要条件。笔记本若只看该列，检查虽能通过，几格之后 `CandidateSet.create` 却可能拒绝同一批记录。
+        #
+        # 此处读取磁盘不会增加总成本，因为不久之后冻结时本就要读取同一批文件，而 `_VERIFIED_ARTIFACT_DIGESTS` 会缓存各项校验结果。好处在于可以在还能点明问题记录的单元格中直接报错。
         """The hashes among `result_hashes` that are not whole, each with its reason.
 
         Guard a freeze with this, not with the `complete` column that `table()` carries.
@@ -821,6 +814,12 @@ class ResultsCatalog:
         return partial
 
     def open(self, result_hash: str, *, include_preview: bool | None = None) -> Result:
+        # 中文说明
+        # 在本研究自身的执行层级中，从其注册库解析一个哈希。
+        #
+        # `include_preview` 的默认值取决于研究的 `execution_tier`，并非固定为 False。所有调用方传来的哈希都取自*本项*研究的注册库。因此在预览研究中，这个哈希只存在于预览注册库。如果固定为 False，所有请求便只会到正式和已发布的注册库中查找，导致 `open_selection_field` 在实时排名中，甚至对刚刚排出的第一个成员都会抛出 KeyError。`declare_official_population` 此前已经在自己的调用点通过传入 True 绕过了问题。在这里统一决定取值，也就覆盖了尚未作此处理的其他三处。
+        #
+        # 对正式研究，默认值仍与原来一样是 False。即使为 True，`Result.open` 也只会在正式和已发布的根目录*之后*追加预览根目录。因此原本能在正式层级解析的哈希，仍会在正式层级解析。
         """Resolve a hash out of this study's registry, in this study's own tier.
 
         `include_preview` defaults to the study's `execution_tier`, not to False. Every

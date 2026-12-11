@@ -109,7 +109,7 @@ fx_4h.head()
 #
 # ### 统一货币对代码
 #
-# 原文件在两种货币之间使用下划线（`EUR_USD`）。后续流程统一使用连写形式（`EURUSD`），以便连接不同数据表时能够匹配同一主键。
+# 原文件用下划线分隔两种货币的代码（`EUR_USD`）。所有后续流程都采用连写的标准形式（`EURUSD`），使各表用于连接的键值能够匹配。
 
 # %%
 fx = fx_4h.with_columns(pl.col("symbol").str.replace_all("_", "").alias("symbol"))
@@ -152,7 +152,7 @@ vol_rank = (
 )
 
 _majors = ["EURUSD", "USDJPY", "GBPUSD"]
-# 显示文字：按平均指示性交易量排名，共 `{vol_rank.height}` 个货币对：
+# 显示文字：按每根行情柱的平均报价更新次数排名，共 `{vol_rank.height}` 个货币对：
 print(f"Rank by average indicative volume, of {vol_rank.height}:")
 for row in vol_rank.filter(pl.col("symbol").is_in(_majors)).iter_rows(named=True):
     # 显示文字：`{row['symbol']}`：排名第 `{row['rank']}`，每根行情柱平均更新报价 `{row['avg_volume']:,.0f}` 次
@@ -168,15 +168,15 @@ fig = go.Figure(
         marker_color=COLORS["slate"],
     )
 )
-# 显示文字：各货币对每根 4 小时行情柱的平均指示性交易量
-# 显示文字：每根 4 小时行情柱的指示性交易量
+# 显示文字：各货币对每根 4 小时行情柱的平均报价更新次数
+# 显示文字：每根 4 小时行情柱的报价更新次数
 fig.update_layout(
     title="Average indicative volume per 4h bar, by pair",
     xaxis_title="Indicative volume per 4h bar",
     yaxis=dict(autorange="reversed"),
     height=520,
 )
-# 显示文字：水平条形图按每根四小时行情柱的平均指示性交易量，给二十个货币对排序。GBPAUD 最长，约为两万八千次；各条逐渐缩短，到 USDCHF 约为五千次。USDJPY、GBPUSD 和 EURUSD 均位于排名的后半段，离榜首很远。
+# 显示文字：这张水平条形图按每根四小时行情柱的平均报价更新次数对二十个货币对排序。GBPAUD 的条形最长，约为两万八千次。各条依次缩短，排在末尾的 USDCHF 约为五千次。USDJPY、GBPUSD 和 EURUSD 均位于排名的后半段，远离榜首。
 show_plotly_with_alt(
     fig,
     "A horizontal bar chart of twenty currency pairs ranked by average indicative volume per "
@@ -324,11 +324,11 @@ print(
 )
 
 # %% [markdown]
-# 第三组反映了节假日日历。平安夜和除夕占主导，两者都在样本的大多数年份反复出现，剩余间隔又多集中于它们前后几天。
+# 第三组间隔反映了节假日安排。平安夜和 12 月 31 日是最常见的两个日期，两者在样本的大多数年份都反复出现。其余间隔也多集中在这两个日期前后几天。
 #
-# 最值得分清的是正常休市和数据故障，受影响的货币对数量有助于作出判断。大约一半这样的日期会同时影响整个标的池，而且正是这些日期每年反复出现，因此它们解释了绝大多数异常间隔。如果原因是下载故障，就意味着二十个独立报价的品种恰好同时中断，而且总挑 12 月 24 日出问题。其余日期只影响部分货币对，才是值得作为可能故障排查的残余。由此需要调查的范围远小于文件里的全部长间隔。
+# 要区分正常休市与数据故障，可以看有多少个货币对同时受到影响。在大约一半的这些日期，全部货币对的数据都同时中断。由于这些日期反复出现，它们合计占了这类间隔的绝大多数。若用下载故障来解释平安夜的现象，就得假定故障同时影响了二十个独立报价的品种，而且偏偏发生在 12 月 24 日。其余日期只涉及部分货币对，这些间隔值得作为潜在故障排查。这样一来，需要调查的范围比文件中的全部长间隔小得多。
 #
-# 所以，虽然按次数来看，“长间隔只是周末”已很接近实际，却仍不是完整描述。剩余部分虽小，但有系统性，可以从日历预测。如果流程把每个长间隔都按周末处理，每逢年末仍会把节假日休市误报为数据缺失。
+# 因此，尽管按间隔数量看，“只有周末休市”已很接近实际，这一概括仍有误。剩余间隔数量虽少，却有规律可循，也可以根据日历预测。把所有长间隔都按周末处理的流程，每年都会将年末节假日休市误判为数据缺失。
 
 # %%
 gap_hours = stepped.filter(pl.col("gap_hours") <= GAP_HIST_MAX_HOURS)["gap_hours"].to_list()
@@ -450,9 +450,9 @@ for label, frame in [("UTC calendar day", utc_daily), ("5PM New York session", s
     )
 
 # %% [markdown]
-# 按 UTC 自然日聚合，会凭空造出数千个只含一根行情柱的“交易日”。纽约市场在周日傍晚开盘，换成 UTC，随季节不同已经是周日深夜或周一清晨。按 UTC 分日后，周日只收到一根柱，其余被划入周一。数据没有缺失，只是边界放错了位置，每周有两次把本应连续的交易时段切开。
+# 按 UTC 自然日聚合，会凭空造出数千个只含一根行情柱的交易日。交易时段从纽约时间周日傍晚开始，换算成 UTC，依季节而定，已是周日夜间或周一清晨。于是，按 UTC 划分的周日只分到一根行情柱，其余都归入周一。数据并无缺失，只是分日边界放错了位置，每周两次切开了本属同一交易时段的数据。
 #
-# 即便只看两种约定都覆盖的日期，对哪一笔算作当天收盘，两者往往也不一致。
+# 即便在两种约定都覆盖的日期，两者得出的当日收盘价也有差异。
 
 # %%
 _compare = utc_daily.with_columns(pl.col("timestamp").dt.date().alias("day")).join(

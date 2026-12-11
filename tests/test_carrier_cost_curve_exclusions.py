@@ -1,3 +1,12 @@
+# 中文说明
+# 跨案例的成本图必须说明，每个未出现在图中的案例研究究竟被哪项检查排除。
+#
+# `load_carrier_cost_curves` 过去对四种不同的检查结果都只用一条
+# `continue` 跳过，因此，当某个案例研究没有出现在 `20_strategy_synthesis/06_cost_survival`
+# 中时，原因无从查起。曾有三个案例研究同时缺失，原因各不相同，
+# 要弄清各自的原因，必须为每个案例研究手写一条注册库查询。
+# 这些测试要求加载器报告它已经查明的原因，并按选择规则解析每个策略载体，
+# 而不是直接使用粘贴进来的哈希值。
 """A cross-study cost chart has to say which check dropped each absent case study.
 
 `load_carrier_cost_curves` used to answer four different questions with a bare
@@ -26,6 +35,8 @@ CARRIER_TRAINING = "carrier_training"
 
 
 def _spec(method: str, *, commission_bps: float = 0.0) -> str:
+    # 中文说明
+    # 一份规范的回测规格，指定在某一成本水平下使用的一种交易方案。
     """A canonical backtest spec naming one trading scheme at one cost level."""
     return json.dumps(
         {
@@ -47,6 +58,13 @@ def _registry(
     cost_levels: tuple[float, ...] = (0.0, 5.0, 10.0),
     carrier_backtest_row: bool = True,
 ) -> None:
+    # 中文说明
+    # 一个注册库，其中包含一次策略载体回测，也可以包含一组成​​本扫描回测。
+    #
+    # `sweep_method` 为 None 时，不登记任何成本扫描回测；指定方法名时，
+    # 则在每个成本水平下登记一次采用该交易方案的成本敏感性回测。注册库只包含
+    # 加载器会读取的列，因为如果测试夹具照搬生产库的模式，
+    # 就等于又实现了一遍同一套模式。
     """A registry holding one carrier backtest and an optional cost sweep beside it.
 
     `sweep_method` None registers no cost sweep at all; a method name registers one
@@ -99,6 +117,11 @@ def _registry(
 
 @pytest.fixture
 def case_study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    # 中文说明
+    # 一个用作测试夹具的案例研究，有独立的注册库，能够解析出已知的策略载体。
+    #
+    # 这里直接替换解析器，不向它提供输入数据，因为要测试的是加载器如何处理
+    # 传给它的策略载体，而不是如何通过排名选出载体。
     """One fixture case study with its own registry, resolving to a known carrier.
 
     The resolver is replaced rather than fed, because what is under test is what the
@@ -131,10 +154,10 @@ def _only_exclusion(case_study: str) -> dict[str, str]:
 def test_an_absent_registry_is_reported_rather_than_skipped(case_study: str) -> None:
     row = _only_exclusion(case_study)
     assert row["reason"] == "no registry"
-    # The path it looked at, so a reader can tell a missing registry from one the
-    # process resolved somewhere else. `_cs_dir` falls back to the checkout when
-    # `ML4T_OUTPUT_DIR` holds no registry for this case study, and that fallback is
-    # exactly what a reader needs to see named.
+    # 报告实际查找的路径，让读者能分清注册库确实缺失，还是进程
+    # 把路径解析到了别处。当 `ML4T_OUTPUT_DIR` 下没有该案例研究的注册库时，
+    # `_cs_dir` 会回退到检出的代码目录，而读者恰恰需要看到
+    # 这个回退路径。
     assert row["detail"].endswith(f"{case_study}/run_log/registry.db does not exist")
 
 
@@ -181,6 +204,14 @@ def test_a_lineage_with_no_cost_sweep_names_the_carrier_it_looked_for(
 def test_a_sweep_on_another_strategy_is_distinguished_from_no_sweep_at_all(
     case_study: str, tmp_path: Path
 ) -> None:
+    # 中文说明
+    # 整个文件要区分的就是下面两种情况。
+    #
+    # 一个策略载体的谱系用另一种交易方案做过成本扫描，另一个载体的谱系
+    # 从未做过成本扫描。两者都不会出现在图中，但结论不同：
+    # 前者针对错误的策略做了扫描，后者则根本没有运行扫描。
+    # NASDAQ-100 和 ETF 案例各属其中一种情况，
+    # 而当时这一章无法区分两者。
     """The distinction this whole file exists for.
 
     A carrier whose lineage was swept under a different trading scheme and one whose
@@ -217,6 +248,11 @@ def test_a_carrier_with_its_own_sweep_draws_a_curve_and_is_not_excluded(
 def test_every_case_study_asked_for_is_either_drawn_or_explained(
     case_study: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 这项不变量让读者能看出案例缺失的原因，无须猜测。
+    #
+    # 如果一个案例研究在两个数据框中都找不到，说明某项检查排除了它，
+    # 却没有报告任何信息。这个加载器以前就是如此。
     """The invariant that makes an absence readable rather than a guess.
 
     A case study that is in neither frame has been dropped by a check that reports
@@ -247,6 +283,14 @@ def test_every_case_study_asked_for_is_either_drawn_or_explained(
 
 
 def test_the_loader_resolves_every_carrier_and_names_none_of_them() -> None:
+    # 中文说明
+    # 加载器不对个别案例研究做特殊处理，也不硬编码谱系标识。
+    #
+    # `_NASDAQ_ENSEMBLE_TRAINING_HASH = "a9f04b886b9a"` 原先定义在这个函数旁边，
+    # 使一个案例研究绕过了解析器。2026-09-05 的注册库重置替换了它所指的谱系，
+    # 此后这个字面量匹配不到任何记录，NASDAQ-100 就悄然从图中消失了。
+    # 哈希值标识的是某个谱系，而非选择规则，因此下次重建还会使它失效。
+    # 这项检查防的是这种写法，而不只是那一个值。
     """No case-study special case and no pasted lineage inside the loader.
 
     `_NASDAQ_ENSEMBLE_TRAINING_HASH = "a9f04b886b9a"` sat beside this function and
@@ -263,9 +307,9 @@ def test_the_loader_resolves_every_carrier_and_names_none_of_them() -> None:
         if isinstance(node, ast.FunctionDef) and node.name == "load_carrier_cost_curves"
     )
 
-    # Module-wide, because the two dead literals were module-level constants the
-    # loader referenced by name. Scanning only the function body reads as green while
-    # the pin sits ten lines above it.
+    # 检查范围覆盖整个模块，因为那两个失效的字面量都是加载器按名称引用的
+    # 模块级常量。如果只扫描函数体，测试就会通过，
+    # 尽管硬编码的哈希值就在函数上方十行处。
     hex_literals = sorted(
         {
             node.value
@@ -293,6 +337,13 @@ def test_the_loader_resolves_every_carrier_and_names_none_of_them() -> None:
 
 
 def test_a_load_that_draws_nothing_still_carries_the_reasons(case_study: str) -> None:
+    # 中文说明
+    # 所有案例都被排除的情形。全新克隆的仓库没有任何注册库时，就会出现这种情况。
+    #
+    # `06_cost_survival` 在一条曲线也加载不到时会抛出异常。以前，异常消息只说
+    # 什么也没找到，而打印原因的语句写在抛出异常的下一行，永远不会执行。
+    # 这些原因就是诊断结果，加载器已经逐一查明，因此异常消息中应当包含
+    # 这些原因。笔记本抛出异常时使用的就是 `exclusion_lines`。
     """The all-excluded case, which is what a clean clone with no registries reaches.
 
     `06_cost_survival` refuses when no curve loads, and the refusal used to carry only that
@@ -307,8 +358,8 @@ def test_a_load_that_draws_nothing_still_carries_the_reasons(case_study: str) ->
     assert lines[0].startswith("  no curve for ")
     assert "no registry" in lines[0]
 
-    # The shape the notebook builds. A refusal that named the failure and dropped the reasons
-    # is the defect; this asserts they survive into it.
+    # 这是笔记本构造异常消息的格式。原先的缺陷是消息只报告失败，却丢掉了原因；
+    # 这条断言检查消息中是否保留了这些原因。
     refusal = "\n".join(
         ["No Ch18 cost-sensitivity backtests found for any deployed carrier", *lines]
     )
@@ -319,6 +370,8 @@ def test_a_load_that_draws_nothing_still_carries_the_reasons(case_study: str) ->
 def test_exclusion_lines_is_empty_when_every_case_study_drew_a_curve(
     case_study: str, tmp_path: Path
 ) -> None:
+    # 中文说明
+    # 阴性对照：没有案例被排除，就没有原因要报告，也不应凭空生成一行说明。
     """Negative control: nothing excluded, nothing to say, and no line invented for it."""
     _registry(
         tmp_path / case_study / "run_log" / "registry.db",

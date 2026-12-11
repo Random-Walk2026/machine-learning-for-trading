@@ -15,71 +15,48 @@
 # ---
 
 # %% [markdown]
-# # Crypto Funding Deployment Loop
+# <a id="crypto-funding-deployment-loop"></a>
 #
-# **Book Reference**: Chapter 25, Section 25.6 (Ensuring technical parity through pipeline
-# verification)
+# # 加密资产资金费率策略的部署循环
 #
-# **Requires**: the `live` optional dependency group (`uv sync --extra live`), which supplies
-# `python-okx` for the data plane and `alpaca-py` for the execution plane.
+# **对应书中内容**：第 25 章第 25.6 节（通过流水线验证确保技术一致性）。
 #
-# This notebook is the chapter's crypto deployment-loop demonstration. The
-# *Chapter 12* funding-rate case study trains on Binance-derived perpetuals;
-# this notebook re-enacts the deployment cycle for that strategy across two
-# distinct venues: OKX provides the live data plane (OHLCV bars and 8-hour
-# funding rates for the currently available subset of the 19-perp research
-# universe), and Alpaca paper trading provides the execution plane on the
-# subset of symbols Alpaca lists as USD-quoted spot crypto. The cycle has six
-# steps:
+# **依赖**：需要 `live` 可选依赖组（`uv sync --extra live`），其中 `python-okx` 用于获取数据，`alpaca-py` 用于订单执行。
 #
-# 1. **Connect** to the OKX public API (data) and Alpaca paper account (execution).
-# 2. **Train** a LightGBM 3-class direction model on the historical
-#    Binance-derived 8-hour panel using the same 13-feature schema the live
-#    pipeline computes.
-# 3. **Persist** the deployment artefacts separately from the case-study
-#    research registry.
-# 4. **Predict** the latest cross-section by fetching live OKX bars and funding,
-#    computing features, and scoring every currently available perp.
-# 5. **Trade** the resulting basket via Alpaca paper crypto on the eleven
-#    USD-quoted spot pairs Alpaca lists; log the remaining perps as
-#    signal-only.
-# 6. **Persist** the run as a JSON record for monitoring and audit.
+# 本笔记本演示加密资产策略的部署循环。*第 12 章*的资金费率案例使用源自 Binance 的永续合约数据训练。这里在两个不同的场所重现策略的部署周期：OKX 提供实时数据通道，包括研究所用 19 个永续合约中目前仍可获取的品种的 OHLCV K 线及 8 小时资金费率；Alpaca 模拟账户则为其上市的、以美元报价的加密资产现货交易对提供执行通道。循环分六步：
 #
-# **Venue split** (Binance research → OKX live data → Alpaca execution) and
-# the eight-name coverage gap on USD-quoted spot pairs: see §25.3 and §25.6
-# for the rationale.
+# 1. **连接** OKX 公共 API（数据）与 Alpaca 模拟账户（执行）。
+# 2. **训练**三分类（3 类）LightGBM 方向模型：在源自 Binance 的 8 小时历史面板上，使用与实时流水线一致的 13 项特征结构。
+# 3. **保存**部署文件，与案例研究登记表中的研究文件分开。
+# 4. **预测**最新横截面：从 OKX 获取当前 K 线与资金费率，计算特征，给所有当前可用的永续合约评分。
+# 5. **交易**所得篮子：在 Alpaca 模拟账户上使用其列出的十一个美元报价的现货交易对。对于其余永续合约，只记录信号。
+# 6. **记录**本次运行，以 JSON 形式保存供监控与审计。
 #
-# **Important framing.** This notebook is a deployment-engineering rehearsal,
-# not investment advice. Paper trading on Alpaca exercises the real broker
-# session under real account credentials; it does not commit capital. The
-# notebook is structured to teach the operational mechanics of the deployment
-# loop. It is not a recommendation to trade real money on this strategy.
+# **场所分工**（Binance 研究数据 → OKX 实时数据 → Alpaca 执行），以及美元报价现货少覆盖的八个品种，其原因见第 25.3 和 25.6 节。
 #
-# **Cross-References**
-# - Chapter 12: Funding-rate case study (model training and registry)
-# - Chapter 7: Triple-barrier and direction labels
-# - Chapter 25.3: Integrating with Alpaca
-# - Chapter 25.6: Ensuring technical parity through pipeline verification
-# - Chapter 26: Repeated model serving and monitoring
+# **本例的定位。** 本笔记本演练部署工程，不提供投资建议。Alpaca 模拟交易会用真实账户凭证连接实际经纪商会话，但不动用资金。这里讲解部署循环的运行机制，不代表建议以实资交易这项策略。
 #
-# **Learning Objectives**
-# - Run a real retrain-and-deploy cycle on the funding-rate strategy with no
-#   mock components.
-# - Separate the data-plane venue (OKX) from the execution-plane venue
-#   (Alpaca paper) and reason about each independently.
-# - Surface the coverage cost of a research universe that does not align with
-#   live execution capabilities.
+# **交叉参考**
+# - 第 12 章：资金费率案例（模型训练与登记）。
+# - 第 7 章：三重障碍与方向标签。
+# - 第 25.3 节：接入 Alpaca。
+# - 第 25.6 节：通过流水线验证确保技术一致性。
+# - 第 26 章：多次运行的模型服务与监控。
 #
-# **Prerequisites**
-# - OKX public API reachable (no key required for OHLCV and funding endpoints).
-# - Alpaca paper credentials are needed only for an operator-authorized run
-#   with `SUBMIT_PAPER_ORDERS=True`; the publication run is dry-run.
-# - Historical 8-hour perp data under `ML4T_DATA_PATH/crypto_perps` and
-#   premium index data under `ML4T_DATA_PATH/crypto_premium`.
-# - Direction-label parquet at
-#   `case_studies/crypto_perps_funding/labels/fwd_dir_8h_3c.parquet`.
+# **学习目标**
+# - 为资金费率策略运行一个包含真实组件的再训练与部署周期，无须使用模拟组件代替。
+# - 区分数据来源（OKX）及执行场所（Alpaca 模拟账户），并分别分析各自的运行状况。
+# - 识别研究资产范围与实际执行能力不匹配造成的覆盖代价。
+#
+# **预备条件**
+# - 能访问 OKX 公共 API，OHLCV 和资金费率端点均无需密钥。
+# - 仅在操作员授权并配置 `SUBMIT_PAPER_ORDERS=True` 时才需要 Alpaca 模拟账户凭证；生成发布结果时只做演练。
+# - `ML4T_DATA_PATH/crypto_perps` 下备有历史 8 小时永续合约数据，`ML4T_DATA_PATH/crypto_premium` 下备有溢价指数数据。
+# - 方向标签 parquet 文件位于 `case_studies/crypto_perps_funding/labels/fwd_dir_8h_3c.parquet`。
 
 # %%
+# 中文说明
+# 加密资产资金费率部署循环：更新数据、重新拟合、生成预测、执行模拟交易及持久化。
 """Crypto Funding Deployment Loop: refresh, refit, predict, paper-trade, persist."""
 
 import hashlib
@@ -124,30 +101,30 @@ logger = logging.getLogger("crypto_funding_deployment")
 logging.getLogger("ml4t").setLevel(logging.WARNING)
 
 # %% tags=["parameters"]
-TRAIN_END_DATE = "2024-12-31"  # historical training cut
+TRAIN_END_DATE = "2024-12-31"  # 历史训练数据截止点
 NUM_BOOST_ROUND = 200
 LEARNING_RATE = 0.05
 NUM_LEAVES = 31
 NUM_THREADS = 4
 SEED = 42
-TRAIN_DEVICE = "cpu"  # deterministic CPU training; a reader reproduces the artifact bit for bit
+TRAIN_DEVICE = "cpu"  # 在 CPU 上确定性训练，以便读者逐比特复现生成的模型文件
 PROB_LONG_THRESHOLD = (
-    0.30  # any non-trivial probability mass on P(up); soft for demo (production: ≥0.45)
+    0.30  # P(up) 有一定概率质量即可；演示的上行门槛较宽松（生产设置：≥0.45）
 )
 PROB_SHORT_THRESHOLD = (
-    0.30  # any non-trivial probability mass on P(down); soft for demo (production: ≥0.45)
+    0.30  # P(down) 有一定概率质量即可；演示的下行门槛较宽松（生产设置：≥0.45）
 )
-NOTIONAL_PER_LEG_USD = 100.0  # paper notional per symbol
-SUBMIT_PAPER_ORDERS = False  # explicit opt-in only; publication execution is dry-run
+NOTIONAL_PER_LEG_USD = 100.0  # 每个品种的模拟交易名义金额
+SUBMIT_PAPER_ORDERS = False  # 仅显式启用时提交；发布结果采用空运行
 MIN_OKX_LIVE_COVERAGE = 0.75
-MAX_FUNDING_AGE_HOURS = 8.0  # funding settles every 8h; one missed settlement is the limit
+MAX_FUNDING_AGE_HOURS = 8.0  # 资金费率每 8h 结算；最多容许错过一次结算
 
 # %% [markdown]
-# ## 1. Setup and Venue Connections
+# <a id="1-setup-and-venue-connections"></a>
 #
-# Two venues, each with a distinct role. The notebook fails loudly if either
-# is unreachable rather than degrading silently. A deployment loop that hides
-# its failure modes teaches the wrong lesson.
+# ## 1. 设置与连接交易场所
+#
+# 两个场所各司其职。所需场所若不可达，笔记本会明确报错，避免静默降级。隐藏失败情景的部署演示会让读者误解实际运行机制。
 
 # %%
 CHAPTER_DIR = get_chapter_dir(25)
@@ -159,10 +136,7 @@ RUNS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 # %% [markdown]
-# The requested deployment universe is fixed to the nineteen perpetuals used
-# by the research case study. The live venue may retire an instrument, so the
-# cycle records and gates the available subset instead of silently changing the
-# research universe.
+# 部署请求的品种固定为研究案例中使用的十九个永续合约。交易场所可能下架品种，因此循环会明确记录当前可用的子集并检查覆盖率，不会悄悄更换研究资产池。
 
 
 # %%
@@ -188,24 +162,18 @@ CASE_STUDY_UNIVERSE = [
     "XRPUSDT",
 ]
 
-# Mapping from case-study perp symbol to OKX instrument ID
+# 将案例研究中的永续合约代码映射至 OKX 工具 ID
 OKX_INSTRUMENT = {sym: f"{sym[:-4]}-USDT-SWAP" for sym in CASE_STUDY_UNIVERSE}
 
 
 # %% [markdown]
-# The demo carries an explicit eleven-pair mapping for its paper-execution rehearsal.
+# 模拟执行演练使用显式列出的十一个交易对映射。
 
 
 # %% [markdown]
-# The mapping is written out rather than queried, and both halves of that choice matter. USD
-# pairs rather than USDT ones, because the paper account is funded in USD and a quote-currency
-# mismatch is a different instrument. And a fixed list rather than a live catalogue lookup,
-# because a venue's listings change and a notebook that silently tracked them would produce a
-# different universe on every run with nothing recording which one it used.
+# 采用明列映射而不是查询实时目录，这个选择有两层含义。首先选择 USD 而非 USDT 报价，因为模拟账户以 USD 入金，计价货币不同就是另一种工具。其次采用固定清单，因为场所上架品种会变；若笔记本自动追随这些变化，每次运行可能都使用不同的资产池，却没有留下实际使用范围的记录。
 #
-# The cost is that the list goes stale, which is the right cost to pay here: a stale mapping
-# fails visibly against a symbol the venue no longer lists, where a silent one changes the
-# strategy underneath the reader.
+# 代价是清单可能过时，但在这里值得承担：显式映射遇到已下架的品种会产生可见的错误，静默映射则会在读者没有察觉时改变策略。
 
 # %%
 ALPACA_USD_PAIR = {
@@ -224,7 +192,7 @@ ALPACA_USD_PAIR = {
 
 
 # %% [markdown]
-# The serialized feature order is also the model input contract.
+# 序列化保存的特征顺序，也是模型输入的约定。
 
 
 # %%
@@ -246,45 +214,45 @@ FEATURE_COLS = [
 
 
 # %% [markdown]
-# The startup banner exposes the research, data, execution, artifact, and mutation boundaries.
+# 启动摘要明确列出研究、数据、执行、输出文件及可能改变账户状态的范围。
 
 
 # %%
 print("=" * 70)
 print("CRYPTO FUNDING DEPLOYMENT LOOP")
 print("=" * 70)
+# 显示文字：策略资产池：`{len(CASE_STUDY_UNIVERSE)}` 个永续合约（采用 Binance 风格、以 USDT 报价）
 print(f"Strategy universe: {len(CASE_STUDY_UNIVERSE)} perps (Binance-style USDT-quoted)")
+# 显示文字：数据通道：OKX 公共 API（请求 `{len(CASE_STUDY_UNIVERSE)}` 个 *-USDT-SWAP 合约）
 print(
     f"  Data plane:      OKX public API "
     f"(requesting {len(CASE_STUDY_UNIVERSE)} *-USDT-SWAP instruments)"
 )
+# 显示文字：执行通道：Alpaca 模拟账户美元报价的加密现货（`{len(ALPACA_USD_PAIR)}`/`{len(CASE_STUDY_UNIVERSE)}` 个品种）
 print(
     f"  Execution plane: Alpaca paper crypto on USD pairs "
     f"({len(ALPACA_USD_PAIR)}/{len(CASE_STUDY_UNIVERSE)} symbols)"
 )
 unmatched = sorted(set(CASE_STUDY_UNIVERSE) - set(ALPACA_USD_PAIR))
+# 显示文字：只记录信号：`{len(unmatched)}` 个永续合约在 Alpaca 没有对应的 USD 品种
 print(f"  Signal-only:     {len(unmatched)} perps with no Alpaca USD listing")
 print(f"                   {', '.join(unmatched)}")
+# 显示文字：输出文件目录：`{display_path(ARTIFACTS_DIR)}`
 print(f"Artifacts dir:     {display_path(ARTIFACTS_DIR)}")
+# 显示文字：是否提交订单：`{('ENABLED' if SUBMIT_PAPER_ORDERS else 'DISABLED (dry-run)')}`
 print(f"Order submission:  {'ENABLED' if SUBMIT_PAPER_ORDERS else 'DISABLED (dry-run)'}")
 
 set_global_seeds(SEED)
 
 # %% [markdown]
-# Eight of the nineteen case-study perps are absent from the
-# demo's fixed Alpaca mapping. The strategy was researched on a universe chosen
-# for funding-data depth, while the execution rehearsal uses a narrower spot
-# universe. That declared gap illustrates the research/deployment alignment
-# cost discussed in §25.6 without claiming a current exhaustive venue catalogue.
+# 十九个研究用永续合约中有八个未列入本演示的 Alpaca 固定映射。研究资产池按资金费率历史数据的深度选取，执行演练却使用范围较窄的现货资产池。这项预先披露的缺口说明了第 25.6 节讨论的研究与部署对齐成本，清单并不声称完整反映该交易场所当前的全部品种。
 
 # %% [markdown]
-# ### 1a. OKX Data Plane
+# <a id="1a-okx-data-plane"></a>
 #
-# OKX is the live data source for funding rates and OHLCV bars. The notebook
-# uses public REST endpoints; no OKX API key is required. If the OKX SDK is
-# missing or the API is unreachable, the notebook stops here rather than
-# falling back to historical data. The live cross-section is the whole point
-# of the predict step.
+# ### 1a. OKX 数据通道
+#
+# 实时资金费率与 OHLCV K 线均来自 OKX。笔记本访问公开 REST 端点，无需 OKX API 密钥。缺少 OKX SDK 或 API 不可达时，流程在此停止，不会拿历史数据顶替；预测步骤的重点正是最新实时横截面。
 
 # %%
 try:
@@ -301,15 +269,17 @@ OKX_CANDLE_AUDIT: list[dict] = []
 OKX_FUNDING_AUDIT: list[dict] = []
 
 # %% [markdown]
-# #### Fetch 1H OHLCV bars
+# <a id="fetch-1h-ohlcv-bars"></a>
 #
-# OKX's v5 API supports `1H`, `4H`, and `1D` candles for the SWAP product but
-# not `8H`. We pull hourly bars and aggregate downstream so the live cadence
-# matches the strategy's 8-hour funding-aligned decision schedule.
+# #### 获取 1H OHLCV K 线
+#
+# OKX v5 API 的 SWAP 产品支持 `1H`、`4H` 和 `1D` 蜡烛图，不支持 `8H`。因此先获取小时线，再在下游聚合，使实时数据的频率匹配策略按 8 小时资金费率结算安排的决策时点。
 
 
 # %%
 def audit_okx_candle_payload(inst_id: str, rows: list[list[str]]) -> dict:
+    # 中文说明
+    # 在解析前汇总一份 OKX 原始 K 线响应。
     """Summarize one raw OKX candle payload before parsing."""
     well_formed = [row for row in rows if len(row) > 8]
     confirmed = [row for row in well_formed if row[8] == "1"]
@@ -327,11 +297,13 @@ def audit_okx_candle_payload(inst_id: str, rows: list[list[str]]) -> dict:
 
 
 # %% [markdown]
-# The parser records raw conservation counts and a payload hash before converting confirmed candles.
+# 在转换已确认的 K 线之前，解析器记录原始行数核对信息与响应内容哈希。
 
 
 # %%
 def fetch_okx_candles_1h(inst_id: str, limit: int = 300) -> pl.DataFrame:
+    # 中文说明
+    # 获取一个 OKX 永续合约的 1H OHLCV K 线；`limit` 上限为 300。
     """Fetch 1H OHLCV bars for an OKX perpetual swap. `limit` capped at 300."""
     result = market_api.get_candlesticks(instId=inst_id, bar="1H", limit=str(min(limit, 300)))
     if result.get("code") != "0":
@@ -371,15 +343,17 @@ def fetch_okx_candles_1h(inst_id: str, limit: int = 300) -> pl.DataFrame:
 
 
 # %% [markdown]
-# #### Aggregate 1H bars to 8H windows
+# <a id="aggregate-1h-bars-to-8h-windows"></a>
 #
-# The window label is the *start* of the 8-hour interval, matching the
-# case-study panel convention where each row's timestamp is the funding
-# settlement at which the strategy makes a decision.
+# #### 将 1H K 线聚合为 8H 窗口
+#
+# 窗口标签是 8 小时区间的*起点*，与案例研究面板的约定一致；面板每一行的时间戳表示策略作出决策的资金费率结算时点。
 
 
 # %%
 def aggregate_to_8h(bars_1h: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 将 1H OHLCV K 线聚合为按 UTC 00/08/16 时对齐的 8H 窗口。
     """Aggregate 1H OHLCV bars into 8H windows aligned with UTC 00/08/16."""
     if len(bars_1h) == 0:
         return bars_1h
@@ -402,15 +376,17 @@ def aggregate_to_8h(bars_1h: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# #### Fetch funding-rate history
+# <a id="fetch-funding-rate-history"></a>
 #
-# Realized funding rates are published every 8 hours on OKX. The notebook
-# joins the most recent funding rate to each 8H bar via a backward as-of
-# join when the live panel is built in §4.
+# #### 获取资金费率历史
+#
+# OKX 每 8 小时公布已实现的资金费率。第 4 节构建实时面板时，会按时点向后匹配，为每根 8H K 线连接最近一期已公布的费率。
 
 
 # %%
 def audit_okx_funding_payload(inst_id: str, rows: list[dict]) -> dict:
+    # 中文说明
+    # 在解析前汇总一份 OKX 原始资金费率响应。
     """Summarize one raw OKX funding payload before parsing."""
     well_formed = [
         row
@@ -430,11 +406,13 @@ def audit_okx_funding_payload(inst_id: str, rows: list[dict]) -> dict:
 
 
 # %% [markdown]
-# The funding parser applies the same raw-payload identity and conservation boundary as the candle parser.
+# 与 K 线解析器一样，资金费率解析器也记录原始响应标识并检查行数是否对得上。
 
 
 # %%
 def fetch_okx_funding_history(inst_id: str, limit: int = 100) -> pl.DataFrame:
+    # 中文说明
+    # 获取一个 OKX 永续合约已实现的历史资金费率。
     """Fetch realized funding-rate history for a single OKX perpetual swap."""
     result = public_api.funding_rate_history(instId=inst_id, limit=str(limit))
     if result.get("code") != "0":
@@ -466,17 +444,21 @@ def fetch_okx_funding_history(inst_id: str, limit: int = 100) -> pl.DataFrame:
 
 
 # %% [markdown]
-# A single-symbol connectivity probe fails early before the full cross-section begins.
+# 在开始获取完整横截面之前，先用单一品种进行连接探测，以便及早发现故障。
 
 
 # %%
-# OKX connectivity check on a single symbol
+# 以单个品种检查 OKX 连接
+# 显示文字：正用 BTC-USDT-SWAP 检查 OKX 连接……
 print("\nOKX connectivity check on BTC-USDT-SWAP ...")
 test_1h = fetch_okx_candles_1h("BTC-USDT-SWAP", limit=24)
 test_8h = aggregate_to_8h(test_1h)
 test_funding = fetch_okx_funding_history("BTC-USDT-SWAP", limit=5)
+# 显示文字：1H K 线：`{len(test_1h)}` 根，聚合为 `{len(test_8h)}` 根 8H K 线
 print(f"  1H candles: {len(test_1h)} bars; aggregated to {len(test_8h)} 8H bars")
+# 显示文字：最新 8H 收盘价为 $`{test_8h['close'][-1]:,.2f}`，时间 `{test_8h['timestamp'][-1]}`
 print(f"  latest 8H close = ${test_8h['close'][-1]:,.2f} at {test_8h['timestamp'][-1]}")
+# 显示文字：资金费率：`{len(test_funding)}` 条记录；最新费率 = `{test_funding['funding_rate'][-1]:.4%}`
 print(
     f"  funding:    {len(test_funding)} entries; latest funding = "
     f"{test_funding['funding_rate'][-1]:.4%}"
@@ -485,12 +467,11 @@ OKX_CANDLE_AUDIT.clear()
 OKX_FUNDING_AUDIT.clear()
 
 # %% [markdown]
-# ### 1b. Alpaca Paper Execution Plane
+# <a id="1b-alpaca-paper-execution-plane"></a>
 #
-# The execution plane is Alpaca paper crypto. Publication mode does not load or
-# inspect credentials because submission is disabled. An operator-authorized
-# submission run loads credentials from the environment; missing credentials
-# then produce an explicit `no_credentials` disposition.
+# ### 1b. Alpaca 模拟账户执行通道
+#
+# 执行渠道为 Alpaca 加密资产模拟账户。发布模式禁用提交，因而不加载或查看凭证。操作员授权提交时才从环境中读取凭证；如果缺失，会记录明确的 `no_credentials` 处置结果。
 
 # %%
 if SUBMIT_PAPER_ORDERS:
@@ -514,20 +495,20 @@ if HAS_ALPACA and SUBMIT_PAPER_ORDERS:
         secret_key=ALPACA_SECRET_KEY,
         paper=True,
     )
+    # 显示文字：已检测到 Alpaca 模拟账户凭证，且已明确启用提交。
     print("\nAlpaca paper credentials detected and explicit submission enabled.")
 else:
     broker = None
     reason = "submission disabled" if HAS_ALPACA else "credentials not set"
+    # 显示文字：Alpaca 执行通道仅作演练（`{reason}`）。
     print(f"\nAlpaca execution plane will dry-run only ({reason}).")
 
 # %% [markdown]
-# ## 2. Build Training Panel
+# <a id="2-build-training-panel"></a>
 #
-# The training panel is the historical 8-hour Binance-derived perp data
-# joined with the case-study direction label. We compute features at the
-# strategy's decision cadence (every 8 hours, aligned with funding settlement)
-# so that the same feature pipeline can be applied to OKX live data without
-# any cadence translation.
+# ## 2. 构建训练面板
+#
+# 训练面板将源自 Binance 的历史 8 小时永续合约数据与案例研究的方向标签连接起来。特征按策略决策频率计算（每 8 小时一次，对齐资金费率结算），因此同一套特征流程可直接应用于 OKX 实时数据，无须变换频率。
 
 # %%
 print("\n" + "=" * 70)
@@ -548,23 +529,29 @@ premium = (
 funding_proxy = premium.with_columns((pl.col("premium") / 3.0).alias("funding_rate")).select(
     ["symbol", "timestamp", "funding_rate"]
 )
+# 显示文字：已加载价格数据：`{prices.shape}`
 print(f"Loaded prices : {prices.shape}")
+# 显示文字：已加载溢价数据：`{premium.shape}`
 print(f"Loaded premium: {premium.shape}")
 panel = prices.join(premium, on=["symbol", "timestamp"], how="left").join(
     funding_proxy, on=["symbol", "timestamp"], how="left"
 )
+# 显示文字：连接后的面板：`{panel.shape}`
 print(f"Joined panel  : {panel.shape}")
 
 
 # %% [markdown]
-# ### Feature Computation
+# <a id="feature-computation"></a>
 #
-# Thirteen features at 8-hour cadence combine premium shape, returns, volatility, RSI,
-# and VWAP distance. Small expression builders keep the train and live paths identical.
+# ### 计算特征
+#
+# 在 8 小时频率上构造十三项特征，组合溢价形态、收益、波动率、RSI 与距 VWAP 的偏离。使用小型表达式构造函数，让训练与实时路径采用相同计算。
 
 
 # %%
 def rolling_zscore_expression(column: str, alias: str, window: int = 21) -> pl.Expr:
+    # 中文说明
+    # 返回逐品种计算滚动 z 分数的表达式。
     """Return a per-symbol rolling z-score expression."""
     values = pl.col(column)
     center = values.rolling_mean(window_size=window).over("symbol")
@@ -573,11 +560,13 @@ def rolling_zscore_expression(column: str, alias: str, window: int = 21) -> pl.E
 
 
 # %% [markdown]
-# RSI uses average gain divided by total average movement, which keeps the result in the 0-100 range.
+# RSI 使用平均上涨幅度除以平均总变动幅度，使结果保持在 0-100 之间。
 
 
 # %%
 def crypto_rsi_expression(window: int = 14) -> pl.Expr:
+    # 中文说明
+    # 返回逐品种计算滚动 RSI 的表达式。
     """Return the per-symbol rolling RSI expression."""
     change = pl.col("close") - pl.col("close").shift(1).over("symbol")
     avg_gain = change.clip(lower_bound=0).rolling_mean(window_size=window).over("symbol")
@@ -586,11 +575,13 @@ def crypto_rsi_expression(window: int = 14) -> pl.Expr:
 
 
 # %% [markdown]
-# A three-bar VWAP makes the price-distance feature use the same 24-hour window as short volatility.
+# 用三根 K 线计算 VWAP，使价格偏离特征与短期波动率同样使用 24 小时窗口。
 
 
 # %%
 def vwap_distance_expression(window: int = 3) -> pl.Expr:
+    # 中文说明
+    # 返回各品种收盘价相对其滚动 VWAP 的偏离。
     """Return close relative to rolling per-symbol VWAP."""
     value = (pl.col("close") * pl.col("volume")).rolling_sum(window_size=window).over("symbol")
     volume = pl.col("volume").rolling_sum(window_size=window).over("symbol").clip(lower_bound=1e-8)
@@ -598,11 +589,13 @@ def vwap_distance_expression(window: int = 3) -> pl.Expr:
 
 
 # %% [markdown]
-# Feature construction applies each expression in dependency order: returns before volatility.
+# 按依赖次序应用各项表达式构造特征：先算收益，再算波动率。
 
 
 # %%
 def compute_features_8h(panel: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 在 8 小时面板上计算部署所需的 13 项特征。
     """Compute the 13-feature deployment schema on an 8-hour panel."""
     shape = [
         rolling_zscore_expression("premium", "premium_zscore"),
@@ -636,28 +629,28 @@ def compute_features_8h(panel: pl.DataFrame) -> pl.DataFrame:
 
 # %%
 panel_features = compute_features_8h(panel)
+# 显示文字：已计算的特征：`{panel_features.shape}`
 print(f"Features computed: {panel_features.shape}")
 
-# Join the 3-class direction label. Anchor on CHAPTER_DIR.parent so the
-# notebook resolves the labels regardless of the launching cwd (matches the
-# convention used by 02_etfs_deployment_loop).
+# 连接 3 类方向标签。以 CHAPTER_DIR.parent 为定位基准，使笔记本不论从哪个工作目录启动都能找到标签，这也与 02_etfs_deployment_loop 采用的约定一致。
 labels_path = CASE_STUDIES_ROOT / "crypto_perps_funding" / "labels" / "fwd_dir_8h_3c.parquet"
 labels = pl.read_parquet(labels_path)
 labels_sha256 = hashlib.sha256(labels_path.read_bytes()).hexdigest()
+# 显示文字：已加载标签：`{labels.shape}`
 print(f"Labels loaded: {labels.shape}")
+# 显示文字：标签 SHA-256：`{labels_sha256}`
 print(f"Label SHA-256: {labels_sha256}")
 
 train_panel = panel_features.join(labels, on=["symbol", "timestamp"], how="inner")
+# 显示文字：连接标签后：`{train_panel.shape}`
 print(f"After label join: {train_panel.shape}")
 
 # %% [markdown]
-# ## 3. Train and Persist
+# <a id="3-train-and-persist"></a>
 #
-# A 3-class LightGBM classifier on the historical panel through the train-end
-# cut, scored against the case study's `fwd_dir_8h_3c` label (next-bar
-# direction terciled into {down, flat, up} → relabelled as {0, 1, 2}). The
-# model is small enough to refit per cycle in seconds; the deployment-loop
-# pattern.
+# ## 3. 训练并持久化
+#
+# 在截止日之前的历史面板上训练 3 类 LightGBM 分类器，依据案例研究的 `fwd_dir_8h_3c` 标签评分，即将下一根 K 线的方向按三分位划为 {down, flat, up}（跌、平、涨），再重新编码为 {0, 1, 2}。模型足够小，每个循环都能在数秒内重新拟合，这也是本部署循环的设计方式。
 
 # %%
 TRAIN_CUTOFF_EXCLUSIVE = datetime.fromisoformat(TRAIN_END_DATE).replace(tzinfo=UTC) + timedelta(
@@ -666,21 +659,21 @@ TRAIN_CUTOFF_EXCLUSIVE = datetime.fromisoformat(TRAIN_END_DATE).replace(tzinfo=U
 train_full = train_panel.filter(
     pl.col("timestamp") + pl.duration(hours=8) < TRAIN_CUTOFF_EXCLUSIVE
 ).drop_nulls(subset=FEATURE_COLS + ["fwd_dir_8h_3c"])
+# 显示文字：8H 标签终点早于 `{TRAIN_CUTOFF_EXCLUSIVE.date()}` 的训练行数：`{train_full.shape[0]:,}`
 print(
     f"\nTraining rows with 8H label endpoints before "
     f"{TRAIN_CUTOFF_EXCLUSIVE.date()}: {train_full.shape[0]:,}"
 )
 
 X_train = train_full.select(FEATURE_COLS).to_numpy()
-y_train = (train_full["fwd_dir_8h_3c"].to_numpy() + 1).astype(int)  # remap {-1,0,1} → {0,1,2}
+y_train = (train_full["fwd_dir_8h_3c"].to_numpy() + 1).astype(int)  # 将 {-1,0,1} 重新映射为 {0,1,2}
 
 scaler = StandardScaler().fit(X_train)
 X_train_scaled = scaler.transform(X_train)
 
 
 # %% [markdown]
-# LightGBM trains on the CPU with fixed seeds, and the feature scaler is fit on the training rows
-# alone so no validation or live row contributes to the mean and scale it applies.
+# 使用固定随机种子在 CPU 上训练 LightGBM；特征标准化器只在训练行上拟合，因此验证行和实时行都不会影响所用均值及尺度。
 
 
 # %%
@@ -706,17 +699,15 @@ model = lgb.train(
     train_dataset,
     num_boost_round=NUM_BOOST_ROUND,
 )
+# 显示文字：模型已训练：`{NUM_BOOST_ROUND}` 轮，`{NUM_LEAVES}` 个叶节点
 print(f"Model trained: {NUM_BOOST_ROUND} rounds, {NUM_LEAVES} leaves")
 
 
 # %% [markdown]
-# `deterministic` and `force_col_wise` fix LightGBM's histogram construction order, so the same
-# inputs in the same pinned environment produce the same booster on a re-run. A different platform
-# or a differently compiled LightGBM can still differ, and a CUDA build differs between runs of
-# itself, so anything that crosses environments is verified by comparing predictions, not hashes.
+# `deterministic` 与 `force_col_wise` 固定 LightGBM 构建直方图的顺序，使相同输入在同一个锁定环境中重新运行能得到相同的 booster。换平台或换用不同编译方式的 LightGBM 仍可能有差异；CUDA 构建甚至在同一环境的两次运行间也可能不同。因此跨环境核验应比较预测结果，而非文件哈希。
 
 # %% [markdown]
-# The model, scaler, and feature order form one deployment artifact contract.
+# 模型、标准化器与特征顺序共同构成一套部署文件约定。
 
 
 # %%
@@ -733,7 +724,7 @@ with open(features_path, "w") as f:
 
 
 # %% [markdown]
-# Metadata records the exact temporal boundary, device, seed, and research-to-live data-source change.
+# 元数据记录确切的时间边界、设备、随机种子，以及从研究到实时部署时数据来源的变化。
 
 
 # %%
@@ -758,26 +749,18 @@ metadata = {
 }
 with open(metadata_path, "w") as f:
     json.dump(metadata, f, indent=2)
+# 显示文字：已将部署文件保存至 `{display_path(ARTIFACTS_DIR)}`
 print(f"Persisted artefacts to {display_path(ARTIFACTS_DIR)}")
 
 # %% [markdown]
-# The deployment artefact is a *separate fit* from the case
-# study's research artefact. Same data, same labels, but a different feature
-# subset (the thirteen the live pipeline can compute) and a different code
-# path (this notebook's `compute_features_8h`, not
-# `case_studies/crypto_perps_funding/03_financial_features.py`). Hyperparameter
-# choices are inherited; trained weights are not. This separation is the
-# right architecture: research artefacts live in the registry; deployment
-# artefacts live under `25_live_trading/output/crypto_funding_deployment/`.
+# 部署模型与案例研究模型是*分别拟合*的。数据和标签相同，但特征子集不同（部署只取实时流水线能计算的十三项），代码路径也不同（使用本笔记本的 `compute_features_8h`，而非 `case_studies/crypto_perps_funding/03_financial_features.py`）。承接研究阶段的是超参数选择，训练出的权重不会直接复用。按照这一架构，研究文件保存在登记表中，部署文件存放在 `25_live_trading/output/crypto_funding_deployment/` 下。
 
 # %% [markdown]
-# ## 4. Live Cross-Section from OKX
+# <a id="4-live-cross-section-from-okx"></a>
 #
-# Fetch the most recent eight-hour bars and funding rates from OKX for the
-# requested research universe, record unavailable instruments, stitch the
-# available subset into a panel, and compute the same 13-feature schema.
-# The longest rolling window needs 21 complete eight-hour bars. Fetching 250
-# hourly bars provides roughly 31 complete groups plus a partial-group buffer.
+# ## 4. 从 OKX 构建实时横截面
+#
+# 为研究资产池请求 OKX 最近的八小时 K 线与资金费率，记录不可用的合约，将可用子集合并为面板，并计算相同的 13 项特征。最长滚动窗口需要 21 根完整的八小时 K 线。获取 250 根小时线约可构成 31 个完整分组，并为不完整分组留出余量。
 
 # %%
 print(f"\n{'=' * 70}\nSTEP 4: LIVE CROSS-SECTION FROM OKX\n{'=' * 70}")
@@ -810,11 +793,13 @@ for sym, inst_id in OKX_INSTRUMENT.items():
         logger.info("OKX venue coverage skip for %s: %s", sym, e)
 
 coverage = len(available_symbols) / len(CASE_STUDY_UNIVERSE)
+# 显示文字：OKX 场所覆盖：请求的 `{len(CASE_STUDY_UNIVERSE)}` 个永续合约中可用 `{len(available_symbols)}` 个（`{coverage:.1%}`）
 print(
     f"OKX venue coverage: {len(available_symbols)} of "
     f"{len(CASE_STUDY_UNIVERSE)} requested perps ({coverage:.1%})"
 )
 if fetch_errors:
+    # 显示文字：在 OKX 不可用的品种：
     print("Unavailable at OKX: " + ", ".join(sym for sym, _ in fetch_errors))
 if coverage < MIN_OKX_LIVE_COVERAGE:
     raise RuntimeError(
@@ -824,7 +809,7 @@ if coverage < MIN_OKX_LIVE_COVERAGE:
 
 
 # %% [markdown]
-# Raw, confirmed, parsed, and aggregated counts must reconcile before the live panel is accepted.
+# 接受实时面板前，必须核对原始、已确认、已解析及聚合后的记录数。
 
 
 # %%
@@ -859,7 +844,7 @@ print(
 )
 
 # %% [markdown]
-# Funding payloads must likewise conserve every raw row and contain unique publication timestamps.
+# 资金费率响应也须使每条原始记录都有去向，每个发布时间戳均唯一。
 
 # %%
 funding_audit_frame = pl.DataFrame(OKX_FUNDING_AUDIT)
@@ -891,25 +876,23 @@ if not live_frames:
 
 
 # %% [markdown]
-# Concatenation preserves the symbol-level fetch boundary and reports coverage before feature computation.
+# 拼接时保留各品种的获取边界，并在计算特征前报告覆盖情况。
 
 
 # %%
 live_prices = pl.concat(live_frames).sort(["symbol", "timestamp"])
+# 显示文字：实时 K 线：`{live_prices['symbol'].n_unique()}` 个永续合约共 `{live_prices.shape}` 根
 print(f"Live bars: {live_prices.shape} across {live_prices['symbol'].n_unique()} perps")
 
 live_funding = pl.DataFrame()
 if live_funding_frames:
     live_funding = pl.concat(live_funding_frames).sort(["symbol", "timestamp"])
+    # 显示文字：实时资金费率：`{live_funding['symbol'].n_unique()}` 个永续合约共 `{live_funding.shape}` 条
     print(f"Live funding: {live_funding.shape} across {live_funding['symbol'].n_unique()} perps")
 
 
 # %% [markdown]
-# Funding settles every eight hours and bars arrive far more often, so the two have to be aligned
-# before either can be a feature. The join is backward and per symbol: each bar takes the most
-# recent funding rate at or before its own timestamp, which is the only rate that existed when
-# that bar closed. A forward or nearest join would put a funding print into a bar that preceded
-# it, and the resulting feature would be a small, invisible piece of the future.
+# 资金费率每八小时结算一次，而 K 线的到达频率更高，必须先在时间上对齐才能用作特征。按品种向后匹配，每根 K 线只取与自身时间戳相同或更早的最近一笔费率，因为那才是该 K 线收盘时已存在的费率。向前或按最近距离匹配，可能将较晚发布的费率放入较早的 K 线，使特征不知不觉包含一点未来信息。
 
 
 # %%
@@ -945,14 +928,7 @@ else:
 
 
 # %% [markdown]
-# The latest fully populated row per symbol is the only live observation eligible for inference,
-# and populated is not the same as current. The as-of join carries the last funding print forward
-# for as long as the feed stays silent, so `funding_rate` and the `premium` derived from it are
-# never null once a single rate has arrived: a symbol whose funding stopped publishing a week ago
-# still produces a complete feature row, and the null check cannot distinguish it from a live one.
-# A null count answers when the series began, never whether it kept going. The age of the matched
-# print against the eight-hour settlement grid answers the second question, and a symbol reading a
-# rate older than `MAX_FUNDING_AGE_HOURS` leaves the cross-section rather than being scored.
+# 每个品种只有最新且特征齐全的行能候选进入实时推断，但字段齐全不代表数据仍然新鲜。按时点连接会在数据源停止更新后一直延用最后一个费率，因此只要收到过一条记录，`funding_rate` 与由其派生的 `premium` 就不再为空。即便某个品种一周前就不再发布资金费率，仍能生成完整特征行，检查空值分辨不出它与正常行情的区别。空值计数只反映序列何时开始，无法说明它是否持续更新。将匹配费率的年龄与八小时结算时间表比较，才可判断后者；读取到的费率若早于 `MAX_FUNDING_AGE_HOURS` 的容忍界限，该品种就退出横截面，不再评分。
 
 
 # %%
@@ -962,19 +938,21 @@ live_features = compute_features_8h(live_panel).with_columns(
     )
 )
 
-# The latest valid feature row per symbol is the prediction candidate
+# 每个品种的最新有效特征行是候选预测输入
 latest_candidates = (
     live_features.filter(pl.all_horizontal([pl.col(c).is_not_null() for c in FEATURE_COLS]))
     .group_by("symbol")
     .agg(pl.all().last())
     .sort("symbol")
 )
+# 显示文字：最新有效特征行：`{len(CASE_STUDY_UNIVERSE)}` 个永续合约中有 `{latest_candidates.shape[0]}` 个
 print(
     f"Latest valid feature rows: {latest_candidates.shape[0]} of {len(CASE_STUDY_UNIVERSE)} perps"
 )
 assert set(latest_candidates["symbol"]) == set(available_symbols)
 
 funding_age = latest_candidates["funding_age_hours"]
+# 显示文字：推断行所用资金费率的年龄：中位数 `{funding_age.median():.1f}` 小时，最大值 `{funding_age.max():.1f}` 小时（容许 `{MAX_FUNDING_AGE_HOURS:.0f}` 小时）
 print(
     f"Funding age at the inference row: median {funding_age.median():.1f}h, "
     f"max {funding_age.max():.1f}h (tolerance {MAX_FUNDING_AGE_HOURS:.0f}h)"
@@ -984,11 +962,13 @@ is_fresh = pl.col("funding_age_hours").is_not_null() & (
 )
 stale_funding = latest_candidates.filter(~is_fresh).select("symbol", "funding_age_hours")
 if len(stale_funding) > 0:
+    # 显示文字：因资金费率过期而剔除：
     print("Dropped for stale funding: " + ", ".join(stale_funding["symbol"]))
     print(stale_funding)
 
 latest_features = latest_candidates.filter(is_fresh)
 fresh_coverage = len(latest_features) / len(CASE_STUDY_UNIVERSE)
+# 显示文字：推断横截面：请求的 `{len(CASE_STUDY_UNIVERSE)}` 个永续合约中保留 `{len(latest_features)}` 个（`{fresh_coverage:.1%}`）
 print(
     f"Inference cross-section: {len(latest_features)} of "
     f"{len(CASE_STUDY_UNIVERSE)} requested perps ({fresh_coverage:.1%})"
@@ -1000,11 +980,11 @@ if fresh_coverage < MIN_OKX_LIVE_COVERAGE:
     )
 
 # %% [markdown]
-# ## 5. Predict Direction Probabilities
+# <a id="5-predict-direction-probabilities"></a>
 #
-# Score the latest cross-section through the freshly trained model. The
-# output is a `P(down) / P(flat) / P(up)` distribution per symbol. The trade
-# step uses `P(up)` and `P(down)` against the configured thresholds.
+# ## 5. 预测方向概率
+#
+# 用刚训练的模型为最新横截面评分，对每个品种输出一个 `P(down) / P(flat) / P(up)` 分布。交易步骤将 `P(up)` 和 `P(down)` 分别与配置阈值比较。
 
 # %%
 print("\n" + "=" * 70)
@@ -1018,13 +998,13 @@ if len(latest_features) == 0:
 
 X_live = latest_features.select(FEATURE_COLS).to_numpy()
 X_live_scaled = scaler.transform(X_live)
-probs = model.predict(X_live_scaled)  # shape (n, 3) → [P(down), P(flat), P(up)]
+probs = model.predict(X_live_scaled)  # 形状 (n, 3) → [P(down), P(flat), P(up)]，即下跌、持平、上涨概率
 assert np.isfinite(probs).all()
 assert np.allclose(probs.sum(axis=1), 1.0, rtol=0, atol=1e-6)
 
 
 # %% [markdown]
-# The probability frame keeps symbol and timestamp identity beside all three class probabilities.
+# 概率表为每行保留品种与时间戳，并同时列出三种类别的概率。
 
 
 # %%
@@ -1038,10 +1018,7 @@ predictions = latest_features.select(["symbol", "timestamp", "close"]).with_colu
 assert predictions.select(pl.struct(["symbol", "timestamp"]).n_unique()).item() == len(predictions)
 
 # %% [markdown]
-# Both directional thresholds can fire at once, which happens whenever the flat probability is
-# small enough that the two tails together clear it. The intent then goes to whichever tail is
-# larger, so the position follows the model's own ranking of the two directions rather than the
-# order the conditions happen to be written in.
+# 当持平概率足够小、两端概率分别满足各自门槛时，多空阈值可能同时触发。此时采用概率较高的方向，使头寸反映模型自身对两种方向的排序，而不由代码先检查哪个条件来决定。
 
 
 # %%
@@ -1057,8 +1034,7 @@ predictions = predictions.with_columns(
 print(predictions.sort(pl.col("p_up"), descending=True).head(10))
 
 # %% [markdown]
-# The probability edge shows direction and strength in one view. Positive
-# values favour an upward move; negative values favour a downward move.
+# 方向概率差将方向与强度集中在一个视图中。正值更倾向上涨，负值更倾向下跌。
 
 # %%
 plot_predictions = predictions.with_columns(
@@ -1081,6 +1057,9 @@ for intent in ["short", "flat", "long"]:
         orientation="h",
         marker_color=intent_colors[intent],
     )
+# 显示文字：交易意图取决于各类概率，而不单取决于方向概率差的大小
+# 显示文字：P(up) 减去 P(down)
+# 显示文字：永续合约
 fig.update_layout(
     title="Intent follows class probability, not the size of the directional edge",
     xaxis_title="P(up) minus P(down)",
@@ -1088,6 +1067,7 @@ fig.update_layout(
     barmode="stack",
     legend_title_text="Intent",
 )
+# 显示文字：水平条形图展示实时横截面中各永续合约的方向概率差，即 P(up) 减去 P(down)，按值排序，并按其产生的交易意图着色。
 show_plotly_with_alt(
     fig,
     "Horizontal bar chart of the directional edge, P(up) minus P(down), for each perpetual in "
@@ -1100,17 +1080,11 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## 6. Trade: Alpaca Paper Crypto
+# <a id="6-trade-alpaca-paper-crypto"></a>
 #
-# Map intent to Alpaca paper crypto orders for the eleven USD-quoted spot
-# pairs. The unmatched eight perps are logged as signal-only. Alpaca trades
-# *spot* in *USD* whereas the strategy was researched on *perps* in *USDT*
-# with funding-rate carry, so the paper-execution leg is a wiring rehearsal
-# (order semantics under a real broker session), not a faithful PnL
-# reproduction of the funding strategy. Two frictions are deliberate:
-# spot/perp (no funding flow on Alpaca), and USD/USDT (paper accounts
-# auto-fund USD but not USDT, so USDT-pair orders fail with insufficient
-# balance until the operator manually funds USDT).
+# ## 6. 交易：Alpaca 加密资产模拟账户
+#
+# 将交易意图映射到 Alpaca 模拟账户的十一个美元报价现货交易对。其余八个无对应品种的永续合约仅记录信号。Alpaca 交易的是以 *USD* 报价的*现货*，原研究则交易以 *USDT* 报价且带有资金费率收益的*永续合约*。因此这一步是在实际经纪商会话中演练订单语义，不能忠实复现资金费率策略的损益。演示有意保留两类执行差异：现货与永续不同，Alpaca 上没有资金费率现金流；USD 与 USDT 也不同，模拟账户自动获得 USD 而不会自动获得 USDT，操作员手工转入 USDT 前，USDT 交易对的订单会因余额不足而失败。
 
 # %%
 print("\n" + "=" * 70)
@@ -1119,11 +1093,13 @@ print("=" * 70)
 
 
 # %% [markdown]
-# Classification distinguishes model inactivity, venue mismatch, disabled execution, and unsupported shorts.
+# 状态分类区分模型本身不行动、交易场所无匹配品种、禁用执行，以及无法支持的做空意图。
 
 
 # %%
 def classify_crypto_intent(row: dict) -> dict:
+    # 中文说明
+    # 构建审计记录，为所有未提交的情况标注原因。
     """Build the audit record and classify all non-submission outcomes."""
     symbol, intent = row["symbol"], row["intent"]
     record = {
@@ -1153,11 +1129,13 @@ def classify_crypto_intent(row: dict) -> dict:
 
 
 # %% [markdown]
-# Only an authorized long intent reaches the broker; every publication-default record returns earlier.
+# 只有获授权的多头意图才会抵达经纪商；发布默认配置中的每条记录都会提前返回。
 
 
 # %%
 async def submit_crypto_intent(row: dict) -> dict:
+    # 中文说明
+    # 为一个加密资产意图生成计划，或提交相应订单。
     """Plan or submit one crypto intent."""
     record = classify_crypto_intent(row)
     if "status" in record:
@@ -1182,11 +1160,13 @@ async def submit_crypto_intent(row: dict) -> dict:
 
 
 # %% [markdown]
-# The venue session opens only when credentials and explicit paper-order authorization are both present.
+# 仅在具备凭证且明确获准提交模拟订单时，才开启该场所的会话。
 
 
 # %%
 async def submit_basket(intents: list[dict]) -> list[dict]:
+    # 中文说明
+    # 在有明确生命周期边界的经纪商会话中处理整个预测横截面。
     """Process the full prediction cross-section with a bounded broker session."""
     if broker is not None:
         await broker.connect()
@@ -1207,10 +1187,12 @@ status_counts: dict[str, int] = {}
 for r in exec_results:
     status_counts[r["status"]] = status_counts.get(r["status"], 0) + 1
 
+# 显示文字：执行汇总：
 print("\nExecution summary:")
 for status, n in sorted(status_counts.items()):
     print(f"  {status:<22} {n}")
 
+# 显示文字：逐品种明细：
 print("\nPer-symbol detail:")
 for r in exec_results:
     extras = []
@@ -1226,18 +1208,14 @@ for r in exec_results:
     print(f"  {r['symbol']:<10} {r['intent']:<6} p_up={r['p_up']:.2f} → {r['status']:<20} {extra}")
 
 # %% [markdown]
-# The execution summary distinguishes flat intent, an absent
-# mapping, an unsupported spot short, an intentional dry run, and a missing
-# credential. Each status has a different operator response. Publication mode
-# should contain no `submitted` record because order submission is disabled.
+# 执行汇总将空仓意图、缺少映射、不支持现货做空、刻意空运行及凭证缺失逐一区分。它们需要操作员采取不同响应。发布模式下关闭了订单提交，因此不应出现任何 `submitted` 记录。
 
 # %% [markdown]
-# ## 7. Persist Run JSON
+# <a id="7-persist-run-json"></a>
 #
-# The run record is the per-cycle audit trail. It captures the model
-# fingerprint, the predict cross-section, and the execution disposition for
-# every symbol. Run JSONs are gitignored under the output directory and
-# accumulate as the deployment loop runs.
+# ## 7. 保存运行 JSON
+#
+# 每个周期的运行记录构成审计轨迹，包含模型指纹、参与预测的横截面，以及每个品种的执行处置结果。运行 JSON 保存在输出目录下，由 Git 忽略，并随部署循环持续累积。
 
 # %%
 print("\n" + "=" * 70)
@@ -1283,41 +1261,18 @@ run = {
 run_path = RUNS_DIR / f"{run_ts.strftime('%Y%m%dT%H%M%SZ')}.json"
 with open(run_path, "w") as f:
     json.dump(run, f, indent=2, default=str)
+# 显示文字：运行记录已保存：`{display_path(run_path)}`
 print(f"Run persisted: {display_path(run_path)}")
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Two venues, two roles, two risks.** OKX provides the funding-rate
-#    signal that drives the strategy; Alpaca paper crypto provides the
-#    execution rehearsal. The notebook surfaces failures in either plane
-#    distinctly: a missing OKX response is a different operational event
-#    from a missing Alpaca pair.
-# 2. **Research universes do not always match deployment universes.** The
-#    fixed teaching map routes eleven perps to Alpaca paper and records the
-#    remaining eight as signal-only. The OKX data plane separately records
-#    instruments retired by the live venue and stops if coverage falls below
-#    the declared floor. A symbol can also drop out while still returning
-#    data: the funding as-of join carries the last print forward for as long
-#    as the feed is silent, so freshness is checked as an age against the
-#    eight-hour settlement grid rather than as a null. All three gaps are
-#    explicit deployment inputs.
-# 3. **The deployment artefact is not the research artefact.** Same data,
-#    same labels, different feature subset (the thirteen the live pipeline
-#    can compute), different code path. Hyperparameters cross over from
-#    research to deployment; trained weights do not.
-# 4. **Spot-vs-perp and USD-vs-USDT are measured caveats.** Alpaca paper
-#    trades spot crypto in USD; the case study trades USDT-quoted perpetual
-#    swaps with funding carry. Two real frictions: spot has no funding flow,
-#    and Alpaca paper accounts auto-fund USD but not USDT (USDT-pair orders
-#    fail with insufficient balance until manually funded). The paper
-#    execution exercises real broker-session mechanics under real
-#    credentials; it is not a faithful PnL reproduction of the funding
-#    strategy.
-# 5. **Order submission is explicit opt-in.** The publication run leaves
-#    `SUBMIT_PAPER_ORDERS=False`, records dry-run dispositions, and never
-#    connects to Alpaca. Paper execution is a separate operator decision.
+# ## 要点回顾
 #
-# **Next**: see `08_pipeline_verification.ipynb` for systematic parity
-# testing across pipeline stages, and `10_safety_risk_demo.ipynb` for the
-# SafeBroker controls that would wrap this loop in a production deployment.
+# 1. **两个场所、两种职能、两类风险。** OKX 提供策略依赖的资金费率信号，Alpaca 模拟账户负责加密资产执行演练。笔记本分别显示两个通道的故障：OKX 没有回应与 Alpaca 缺少交易对，是不同的运维事件。
+# 2. **研究资产池未必等于部署资产池。** 固定的教学映射把十一个永续合约对应到 Alpaca 模拟账户，其余八个仅记录信号。OKX 数据通道还会单独记录实时场所已下架的合约，覆盖低于声明下限时停止。此外，有些品种虽然还返回数据，也可能不再可用：按时点连接会在费率停止发布后继续延用最后一个值，因此需要相对八小时结算网格检查数据年龄，而不能只查空值。这三种缺口都是显式的部署输入。
+# 3. **部署模型与研究模型分别拟合。** 数据和标签相同，但实时可计算的十三项特征形成了不同子集，代码路径也不同。研究端的超参数可以沿用，训练权重则不直接复用。
+# 4. **现货与永续、USD 与 USDT 的差别确实影响执行。** Alpaca 模拟账户用 USD 交易加密现货，案例策略交易带资金费率收入的 USDT 报价永续合约。现货没有资金费率现金流；而模拟账户自动获得 USD、不会自动获得 USDT，手工入金前提交 USDT 交易对订单会因余额不足而失败。模拟执行用真实凭证检验实际经纪商会话机制，并不能忠实复现资金费率策略的损益。
+# 5. **订单提交必须显式启用。** 生成发布结果时保留 `SUBMIT_PAPER_ORDERS=False`，记录各项演练结果，不连接 Alpaca。是否用模拟账户执行由操作员另外决定。
+#
+# **下一步**：`08_pipeline_verification.ipynb` 在流水线各阶段系统检验一致性；`10_safety_risk_demo.ipynb` 展示生产部署中会用来封装此循环的 SafeBroker 风控。

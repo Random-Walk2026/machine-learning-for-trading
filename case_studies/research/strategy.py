@@ -63,6 +63,8 @@ def _cadence_delta(value: str) -> timedelta:
 
 
 def _last_at_or_before(timestamps: pl.Series, moment: object) -> object | None:
+    # 中文说明
+    # 观测时间网格上某一时点正在生效的权重记录。
     """The weight row in force at a moment on the observation grid."""
     earlier = timestamps.filter(timestamps <= moment)
     return earlier[-1] if earlier.len() else None
@@ -76,6 +78,10 @@ def apply_state_transition_policy(
     price_keys: pl.DataFrame | None = None,
     timeline: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 保留目标权重，并让分折边界和时间断点处的状态重置能实际执行。
+    #
+    # `cadence` 描述的是制定策略时所依据的时间轴，也就是观测时间网格。对于决策产物，观测网格和权重表的时间戳一致，因此 `timeline` 默认采用权重表自身的时间戳。对于生成的权重，两者并不一致，因为 `precompute_weights` 只保留互不重叠的调仓时点。举例来说，如果声明的观测间隔为 8h，标签的 `rebalance_step` 为 3，权重就会每隔 24h 才有一行。若按权重表判断，每次正常调仓都会被误认为时间断点。在这种情况下，调用方应明确传入观测时间轴。
     """Preserve targets while making fold and temporal state resets executable.
 
     `cadence` describes the timeline the policy is written against - the observation grid, not
@@ -108,10 +114,7 @@ def apply_state_transition_policy(
 
     transition_at: set[object] = set()
     flat_frames: list[pl.DataFrame] = []
-    # A fold boundary and a temporal gap can resolve to the same off-grid moment. The on-grid
-    # path dedupes through `transition_at`; without this the flat-row path would append the row
-    # twice and `_target_weights_by_timestamp` rejects duplicate (symbol, timestamp) pairs, so
-    # the reset would abort the backtest instead of executing.
+    # 分折边界和时间断点可能落在网格以外的同一时刻。对于网格内的时刻，`transition_at` 会去重。若不做类似处理，插入空仓记录的路径就会把同一行追加两次，而 `_target_weights_by_timestamp` 会拒绝重复的 (symbol, timestamp) 组合，重置尚未执行，回测便已中止。
     flat_moments: set[object] = set()
     price_timestamps = (
         set(price_keys.get_column("timestamp").unique().to_list())
@@ -127,6 +130,10 @@ def apply_state_transition_policy(
         )
 
     def _mark(moment: object, *, previous_moment: object, reason: str) -> None:
+        # 中文说明
+        # 在声明指定的时刻标记重置。
+        #
+        # 若这一时刻落在权重网格上，只需标记对应记录。若没有落在网格上（例如权重表相对观测网格经过抽稀），则在那个准确时刻插入一条零权重记录，对此前实际持有的头寸执行清仓。如果将标记顺延到下一条权重记录，旧状态就会跨过边界，并且平仓与正常调仓会挤在同一根行情柱上，在风险敞口没有变化的情况下额外付出一轮往返交易成本。
         """Mark a declared reset at the moment it is declared for.
 
         If the moment is on the weight grid, marking the row is enough. If it is not - which
@@ -447,6 +454,12 @@ class Strategy:
         return ensure_conformal_calibration_identity(spec)
 
     def _require_validation_calibrated_widths(self, spec: dict[str, Any]) -> None:
+        # 中文说明
+        # 如果共形方法在留出集上使用的区间宽度没有用验证集残差校准，就拒绝运行。
+        #
+        # 共形配置方法依据区间宽度确定仓位，而宽度取决于当初用于校准的残差分位数。用留出集自身的残差校准，相当于用正在接受评估的结果来定仓。这恰恰是留出集必须避免的情况。
+        #
+        # 不能只看产物是否缺失，因为缺失时不会自然地安全退出。如果找不到文件，``load_conformal_widths`` 会根据传给它的预测集合自动生成宽度。因此，尚未写入宽度的留出集会悄然用自身数据校准。``compute_holdout_conformal_widths`` 在写出的记录上标记 ``fold_id = -1``。这是区分“取自验证集残差”和“取自留出集自己的残差”的唯一标记，所以要检查这个标记，而不能仅检查文件是否存在。
         """Refuse a conformal holdout whose widths were not calibrated on validation residuals.
 
         A conformal allocator sizes by an interval width, and a width is a quantile of the
@@ -481,12 +494,7 @@ class Strategy:
                 "load them would calibrate on the holdout's own residuals."
             )
         widths = pl.read_parquet(widths_path)
-        # An artifact may hold several alphas: `_write_widths` merges rather than replaces, so
-        # a recomputation at one alpha leaves the others in place. The allocator consumes only
-        # the alpha its spec asks for, so that is the only one whose provenance decides this
-        # run. Validating across all of them rejects a correct recomputation because some other
-        # alpha's rows are older, and - the direction that matters - it would also let a
-        # single-alpha check pass on rows nothing reads.
+        # 同一产物可能保存多个 alpha 的结果，因为 `_write_widths` 会合并记录。重新计算某个 alpha 时，其他 alpha 的结果仍保留。配置方法只使用规格中指定的 alpha，因此只有这个 alpha 的数据来源关系到本次运行。若对所有 alpha 一起检查，可能因为其他 alpha 的记录较旧而拒绝一次正确的重算。还有更要紧的一面：只针对一个 alpha 做检查，却检查了根本不会被读取的那些行，也可能错误地报告通过。
         alpha = float(allocation.get("alpha", DEFAULT_ALPHA))
         if "alpha" in widths.columns:
             widths = widths.filter(pl.col("alpha") == alpha)
@@ -504,12 +512,7 @@ class Strategy:
                 "residuals rather than on validation. Recompute with "
                 "compute_holdout_conformal_widths."
             )
-        # The calibration version has to be CURRENT, not merely present. `fold_id` alone is not
-        # sufficient: `load_conformal_widths` regenerates an artifact that carries no row at the
-        # current version, and it regenerates through `compute_conformal_widths`, which
-        # self-calibrates on the prediction set it is handed. So widths stamped `fold_id = -1`
-        # under a superseded version pass a fold check here and are then silently replaced,
-        # during the run, by holdout-calibrated ones. Checking the version closes that.
+        # 校准必须使用**当前版本**，仅有版本记录还不够。单看 `fold_id` 并不充分。如果产物中没有当前版本的记录，`load_conformal_widths` 会重新生成，而它调用的 `compute_conformal_widths` 又会用收到的预测集合自行校准。于是，旧版本下标有 `fold_id = -1` 的宽度可以通过这里的分折检查，却在运行时悄然被换成用留出集校准的宽度。检查版本才能堵住这个缺口。
         versions = (
             set(widths.get_column("calibration_version").unique().to_list())
             if "calibration_version" in widths.columns
@@ -522,12 +525,7 @@ class Strategy:
                 "allocator's loader would regenerate them from the holdout's own residuals "
                 "rather than refuse. Recompute with compute_holdout_conformal_widths."
             )
-        # `fold_id = -1` and a current version are true of ANY validation-calibrated widths
-        # file, so together they answer "were these taken from validation" and nothing else.
-        # They do not say WHICH validation prediction produced them, which is the question
-        # that decides whether the interval sizing this holdout belongs to the model being
-        # evaluated. `compute_holdout_conformal_widths` takes `val_prediction_hash` and
-        # `embargo_steps` and now writes both, so the artifact can be asked directly.
+        # 任何使用验证集校准的宽度文件都满足 `fold_id = -1` 且版本为当前版本。这两个条件合在一起也只能回答“是否取自验证集”，不能回答“取自哪份验证集预测”。后一个问题才决定留出集定仓时用的区间是否属于正在评估的模型。`compute_holdout_conformal_widths` 接收 `val_prediction_hash` 和 `embargo_steps`，如今也把两者都写入，因此可以直接从产物查证。
         for column in ("calibration_source", "calibration_embargo_steps"):
             if column not in widths.columns:
                 raise ValueError(
@@ -544,11 +542,7 @@ class Strategy:
                 "sources, so no single validation prediction sized these positions"
             )
         source = sources.pop()
-        # The configuration check below asks "same model", and a holdout prediction of THIS
-        # configuration answers yes. So configuration alone admits the artifact self-calibrating
-        # on the outcome being evaluated - the one thing the guard exists to refuse - and does it
-        # by the shortest path: pass the holdout's own hash as `val_prediction_hash`. The split
-        # is what separates them, so it is read before the configuration is compared.
+        # 下方的配置检查回答的是“是否为同一模型”。本配置产生的留出集预测也会给出肯定答案。如果只看配置，只需把留出集自身的哈希当作 `val_prediction_hash` 传入，就能让产物用待评估结果自我校准，恰好绕过这道检查要防范的问题。区分两者的是数据划分，所以先读取预测属于哪一部分，再比较配置。
         source_split = self._prediction_split(source)
         if source_split is None:
             raise ValueError(
@@ -592,11 +586,7 @@ class Strategy:
                 "decides how much of the calibration set can see the holdout window, so one "
                 "artifact cannot hold two"
             )
-        # One embargo is not the same as the right embargo. `compute_holdout_conformal_widths`
-        # takes the value from its caller and accepts zero, so widths whose last calibration
-        # residuals overlap the holdout window are single-valued and leak. The reviewed value
-        # per case study and label is what the label's own horizon requires, so that is what is
-        # compared against.
+        # 所有记录使用了同一个隔离期，并不代表这一隔离期就正确。`compute_holdout_conformal_widths` 使用调用方给出的值，也接受零。因此，哪怕记录中只有一个隔离期取值，只要最后的校准残差与留出窗口有重叠，宽度就会泄漏信息。每个案例、每个标签经核定的隔离期取决于该标签的预测跨度，应以这个值为准做比较。
         observed_embargo = int(embargoes.pop())
         label = self._prediction_label(self.prediction.hash)
         declared_embargo = (
@@ -623,6 +613,16 @@ class Strategy:
             )
 
     def _prediction_configuration(self, prediction_hash: str) -> str | None:
+        # 中文说明
+        # 查明生成某一预测集时实际拟合的配置。如果本注册库中没有这份预测集，则返回 None。
+        #
+        # 这里不能用训练哈希。留出集预测来自为留出窗口重新拟合的模型，所以不可能与用于校准的验证集预测具有相同的训练哈希。应匹配的是配置，即在不同窗口上拟合相同标签、相同模型族、相同名称的配置和相同的模型定义。
+        #
+        # 仅凭 `label`、`family` 和 `config_name` 仍不足以区分模型。两个不同模型可能三个字段都相同。例如，``tests/test_research_flow.py`` 中的测试样例在 ``linear`` 族下登记了 Ridge 和 Lasso，两者都没有配置名称。只检查这三个字段时，程序竟允许将 Lasso 的宽度用于 Ridge 的留出集。因此，模型定义块也要纳入比较。
+        #
+        # 检查点同样属于模型选择的对象，也必须一并比较。提升模型可以在每次迭代后发布一份预测集；例如，``us_firm_characteristics`` 为 ``gbm/leaves_63_mse/fwd_ret_1m`` 保存了十份预测集。它们共用一个配置名称，却对应十个不同的模型。留出集重新拟合会记录使用的检查点，因此校准用的预测也必须来自同一检查点。
+        #
+        # 规格中依赖窗口的部分应排除。两边的 ``cv`` 依照设计就会不同。如果案例为留出集所在的分折重新拟合 ``model_based`` 特征，两边的 ``feature_artifacts`` 也会不同。随窗口变化的是产物的标识，配置本身并没有改变。
         """What a prediction set was fitted as, or None if this registry does not hold it.
 
         Not the training hash: a holdout prediction is a refit to the holdout window, so it never
@@ -679,10 +679,14 @@ class Strategy:
         )
 
     def _calibration_source_configuration(self) -> str | None:
+        # 中文说明
+        # 用于校准的验证集预测所必须匹配的配置。
         """The configuration the calibrating validation prediction has to share."""
         return self._prediction_configuration(self.prediction.hash)
 
     def _prediction_column(self, prediction_hash: str, sql: str) -> str | None:
+        # 中文说明
+        # 查询某预测集的一项标量属性。如果本注册库没有这份预测集，则返回 None。
         """One scalar about a prediction set, or None if this registry does not hold it."""
         registry = self.study.root / "run_log" / "registry.db"
         if not registry.is_file():
@@ -692,6 +696,8 @@ class Strategy:
         return None if row is None or row[0] is None else str(row[0])
 
     def _prediction_split(self, prediction_hash: str) -> str | None:
+        # 中文说明
+        # 确定这份预测集是基于哪一部分数据生成的。
         """Which split a prediction set was produced on."""
         return self._prediction_column(
             prediction_hash,
@@ -699,6 +705,8 @@ class Strategy:
         )
 
     def _prediction_label(self, prediction_hash: str) -> str | None:
+        # 中文说明
+        # 生成这份预测集时，拟合的是哪个标签。
         """The label a prediction set was fitted against."""
         return self._prediction_column(
             prediction_hash,
@@ -713,7 +721,7 @@ class Strategy:
     def _funding_rates(self, prices: pl.DataFrame) -> pl.DataFrame | None:
         if self.study.case_study != "crypto_perps_funding":
             return None
-        # One implementation, so a holdout run keyed to its own price window cannot drift
+        # 只保留一套实现，防止按自身价格窗口取数的留出集运行偏离与它作比较的验证集运行。
         # from the validation runs it is compared against.
         from case_studies.crypto_perps_funding.funding_data import funding_rates_for_prices
 
@@ -845,9 +853,7 @@ class Strategy:
             price_keys=prices.select("symbol", "timestamp")
             .unique()
             .with_columns(pl.col("timestamp").cast(weights.schema["timestamp"])),
-            # The declared cadence describes the observation grid. precompute_weights thins to
-            # the rebalance schedule, so for a label with rebalance_step > 1 the weight frame is
-            # coarser than the cadence and every ordinary rebalance would read as a gap.
+            # 声明的时间间隔描述的是观测网格。precompute_weights 仅保留调仓时点，因此标签的 rebalance_step > 1 时，权重表的时间分辨率低于观测网格。如果按权重表判断，每一次正常调仓都会被误认为时间断点。
             timeline=fold_map.sort("timestamp"),
         )
 
@@ -856,6 +862,10 @@ class Strategy:
         return backtest_hash_from_parts(self.prediction.hash, spec, identity_version=2)
 
     def _require_lifecycle_covers_decision(self, option_lifecycle: pl.DataFrame) -> None:
+        # 中文说明
+        # 如果预加载的生命周期数据未涵盖这项决策持有的全部合约，就拒绝使用。
+        #
+        # 数据表的来源可以信赖，因为它按本次回测标识中记录的文件摘要查找，确实出自那些文件。但这并不保证覆盖范围。预加载时针对的是某一轮运行中各项决策所需合约的并集。如果请求中的决策超出该并集，程序只会为覆盖到的合约定价，其余合约就会被悄然丢弃。
         """Refuse a primed lifecycle that does not span the contracts this decision holds.
 
         The frame is trustworthy by construction - it is looked up by the digest of the files
@@ -880,6 +890,10 @@ class Strategy:
             )
 
     def run(self, *, prices: pl.DataFrame | None = None) -> BacktestResult:
+        # 中文说明
+        # 执行本策略并登记结果。
+        #
+        # 如果要针对同一组决策处理多个期权请求，调用方先通过 :func:`case_studies.sp500_options._htm_backtest.prime_option_lifecycle` 预加载共享的期权生命周期数据。本方法按其自身标识中记录的摘要查找该表，因此用来定价的一定是所声明文件生成的数据。接口不提供可供传入另一张数据表的参数。
         """Execute this strategy and register the result.
 
         A caller running many option requests over one decision set primes the shared option

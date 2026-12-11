@@ -6,9 +6,11 @@ from utils.paths import get_case_study_source_dir
 
 
 def normalize_demo_predictions(df: pl.DataFrame, asset_column: str) -> pl.DataFrame:
+    # 中文说明
+    # 将预测文件统一转换为 ``timestamp``, ``asset_column``, ``prediction`` 结构。
     """Normalize prediction artifacts to ``timestamp``, ``asset_column``, ``prediction``."""
     rename_map = {}
-    # Normalize entity column: accept "asset" or "symbol" as source
+    # 统一实体列名称：输入接受“asset”或“symbol”
     if asset_column not in df.columns:
         if "asset" in df.columns:
             rename_map["asset"] = asset_column
@@ -16,7 +18,7 @@ def normalize_demo_predictions(df: pl.DataFrame, asset_column: str) -> pl.DataFr
             rename_map["symbol"] = asset_column
     if "prediction" not in df.columns and "y_score" in df.columns:
         rename_map["y_score"] = "prediction"
-    # Normalize legacy "date" column to canonical "timestamp"
+    # 将旧版“date”列统一为标准“timestamp”列
     if "date" in df.columns and "timestamp" not in df.columns:
         rename_map["date"] = "timestamp"
     if rename_map:
@@ -43,6 +45,10 @@ def normalize_demo_predictions(df: pl.DataFrame, asset_column: str) -> pl.DataFr
 
 
 def load_demo_predictions(strategy_id: str, horizon: int, asset_column: str) -> pl.DataFrame | None:
+    # 中文说明
+    # 为实盘演示笔记本加载预测文件。
+    #
+    # 先搜索已纳入版本控制的模型目录，找不到时再使用按内容寻址的登记表（run_log/predictions/），该登记表是模型训练流程的主要输出。备用路径只返回封存的**留出集（holdout）**预测，即仅在最后使用一次的样本外数据。这样部署导出不会夹带用于选择模型的验证集预测。
     """Load prediction artifacts for live-demo notebooks.
 
     Searches committed model directories first, then falls back to the
@@ -65,7 +71,7 @@ def load_demo_predictions(strategy_id: str, horizon: int, asset_column: str) -> 
         models_dir / "tabular_dl" / f"fwd_ret_{horizon}d" / "predictions.parquet",
     ]
 
-    # Also check seeded predictions in ML4T_OUTPUT_DIR (CI / test mode)
+    # 同时检查 ML4T_OUTPUT_DIR 中为 CI 或测试模式预置的预测
     output_dir = os.environ.get("ML4T_OUTPUT_DIR", "")
     if output_dir:
         seeded_dir = Path(output_dir) / strategy_id / "models"
@@ -82,22 +88,9 @@ def load_demo_predictions(strategy_id: str, horizon: int, asset_column: str) -> 
             continue
         return normalize_demo_predictions(df, asset_column)
 
-    # Fall back to registry — export the sealed HOLDOUT prediction set, never
-    # validation. A deployment bridge that exported validation predictions would
-    # be backtesting on the data used to select the model (leakage). The holdout
-    # is the once-touched out-of-sample set, so it is the only honest thing to
-    # ship to an external backtester.
+    # 退回到登记表时，只导出封存的 HOLDOUT 预测集。若部署桥接程序导出验证集预测，外部回测就会在用于选择模型的同一批数据上进行，造成泄漏。留出集是仅在最后使用一次的样本外数据，才适合交给外部回测器。
     #
-    # Pick that holdout by the *selected winner*, not by raw IC: the selected configuration is
-    # the cross-stage validation-Sharpe rank-1 config, pooling the selection
-    # stages (signal/allocation/risk_overlay). cost_sensitivity is a
-    # perturbation, not a selection axis, and the holdout stage is the sealed
-    # set itself, so both are excluded. The winner's training run owns exactly
-    # one holdout prediction set (the "one holdout per case study" rule), which
-    # is what we export. This also derives the label/horizon from the winner
-    # rather than trusting the caller's `horizon`. The IC-sorted query is kept
-    # only as a fallback for case studies that have predictions but no backtest
-    # stages recorded.
+    # 根据*已选定的胜出配置*选择对应留出集。把选择阶段（signal/allocation/risk_overlay）放在一起，按跨阶段验证夏普比率排序，选出第 1 名，而非按原始 IC 排名。cost_sensitivity 属于扰动分析；holdout 阶段则是封存集本身，二者都不参与选择。胜出配置对应的训练运行恰好拥有一组留出预测，符合“每个案例仅一组留出集”的约定，导出的正是这一组。标签与期限也从胜出配置推导，不直接采信调用方传来的 `horizon`。只有当案例已有预测却没有回测阶段记录时，才退回到按 IC 排序的查询。
     registry_db = source_dir / "run_log" / "registry.db"
     if registry_db.exists():
         conn = sqlite3.connect(str(registry_db))

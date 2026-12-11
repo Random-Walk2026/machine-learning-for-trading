@@ -14,44 +14,33 @@
 # ---
 
 # %% [markdown]
-# # Multi-Agent Research
+# <a id="multi-agent-research"></a>
 #
-# **Docker image**: `ml4t`
+# # 多智能体研究
 #
-# One research agent gives one answer with no way to tell a considered probability from a
-# lucky search. Running several is the cheapest available check, and it only works if they
-# disagree: three agents returning the same number are one agent charged for three times.
+# **Docker 镜像**：`ml4t`
 #
-# This notebook runs three copies of the agent from
-# [`04_research_agent`](04_research_agent.ipynb) on one question, in parallel, and looks at
-# what came back. Nothing distinguishes the three except their identifiers, which is the point:
-# no roles, no settings, nothing assigned to make them differ. Two things can still make them
-# differ anyway - the model samples its replies, and each agent's searches return different
-# documents - and this run separates neither.
+# 一个研究智能体只给一个答案，无法据此区分深思熟虑的概率与碰巧搜到合适材料的结果。多运行几个是成本最低的检查方式，但前提是它们确实有所不同。如果三个智能体给出同一个数值，就可能只是为同一名智能体付了三次费用。
 #
-# **What this run establishes, and what it does not.** The numbers below are one live capture
-# (`claude-sonnet-4`, Tavily search) taken on 2026-06-09 and replayed by default, so the
-# figures are the same whenever the notebook runs. One capture on one question is a
-# demonstration that a panel of identical agents is not degenerate. It is not an experiment:
-# nothing here varies temperature, retrieval, or question wording independently, so the spread
-# cannot be attributed to any of them. And the market's own probability was in every prompt,
-# which rules out reading the agents' closeness to the market as skill.
+# 本笔记本针对同一个问题，并行运行 [`04_research_agent`](04_research_agent.ipynb) 中的三个智能体副本，检查它们返回什么。三者除了标识符之外完全相同，没有分配不同角色或设置，也没有刻意制造差异。不过，它们仍可能因两种机制而不同：模型回复有采样随机性，每个智能体的搜索也会取回不同文档。本次运行无法分离这两种影响。
 #
-# **Learning Objectives**:
-# - Run several agents concurrently and keep each one's conversation separately attributable
-# - Read a panel's timelines to tell genuine disagreement from one agent run three times
-# - Exclude agents that never produced a forecast before aggregating
-# - Show how far the assumed correlation moves an aggregate, relative to how far the agents
-#   are apart
-# - Say what a single dated capture of a multi-agent run does and does not establish
+# **本次运行能说明什么、又不能说明什么。**下方数据来自 2026-06-09 的一次真实在线采集（`claude-sonnet-4`，Tavily 搜索），默认回放这份存档，所以每次运行看到的图都相同。对一个问题的一次采集，能展示配置相同的智能体构成的小组并非必然给出完全相同的答案；但这不是受控实验，没有单独改变温度、检索或问题措辞，因此不能把分歧归因于其中任何一项。此外，每条提示都包含市场自身的概率，模型接近市场并不能视为预测能力的证据。
 #
-# **Book Reference**: Chapter 24, Section 24.7 (Multi-Agent Forecasting Systems -
-# Agent Ensemble)
+# **学习目标**
 #
-# **Prerequisites**: [`04_research_agent`](04_research_agent.ipynb) (the agent),
-# [`05_aggregation_math`](05_aggregation_math.ipynb) (the aggregation rules).
+# - 并发运行多个智能体，并让每个智能体的对话都能单独归属到自身。
+# - 阅读预测小组的时间线，区分真正的判断分歧和同一智能体运行三次的重复结果。
+# - 在聚合前排除从未给出预测的智能体。
+# - 对比相关性假设使聚合概率移动的幅度与各智能体预测本身的间距。
+# - 说明一次有日期的多智能体存档能够证明什么，还有哪些问题无法回答。
+#
+# **书中位置**：第 24 章第 24.7 节（多智能体预测系统：智能体集成）。
+#
+# **预备知识**：[`04_research_agent`](04_research_agent.ipynb)（研究智能体）、[`05_aggregation_math`](05_aggregation_math.ipynb)（聚合规则）。
 
 # %%
+# 中文说明
+# 多智能体研究：多个智能体并行回答同一问题。
 """Multi-Agent Research - parallel agents on one shared question."""
 
 import sys
@@ -80,42 +69,26 @@ from agent_tools import create_search_client
 
 # %% tags=["parameters"]
 # RUN_LIVE=False (the default) replays the pinned trace named in PINNED_TRACE:
-# the notebook reloads that saved run and makes no API calls, so the outputs are
-# stable and match the chapter. Set RUN_LIVE=True to forecast a current question
-# live; that path needs API keys and produces different numbers.
+# 笔记本重新加载已保存的运行记录，不调用 API，因此输出稳定且与章节一致。将 RUN_LIVE=True 可在线预测当前问题，这一模式需要 API 密钥，并将产生不同的数值。
 RUN_LIVE = False
 PINNED_TRACE = "06_multi_agent_research_20260609T141413Z_9fc4a2655471.json"
 
-# Live-run settings (ignored when RUN_LIVE=False). Blank reads the provider from
-# your .env (LLM_PROVIDER + LLM_API_KEY); the captured run used claude-sonnet-4.
-# Set LLM_PROVIDER="openrouter" with LLM_MODEL="deepseek/deepseek-chat-v3.1" to
-# drive an open model instead (raise MAX_STEPS for open models, which tend to
-# issue more searches before forecasting). LLM_PROVIDER="mock" is a deterministic
-# CI smoke-test only and does not reproduce the captured forecasts.
+# 在线设置（RUN_LIVE=False 时忽略）。留空会从 .env 读取提供方（LLM_PROVIDER 与 LLM_API_KEY）；存档运行使用 claude-sonnet-4。若要改用开放模型，可设 LLM_PROVIDER="openrouter" 和 LLM_MODEL="deepseek/deepseek-chat-v3.1"。开放模型预测前往往进行更多搜索，应提高 MAX_STEPS。LLM_PROVIDER="mock" 仅供持续集成进行确定性的冒烟测试，不能复现存档预测。
 LLM_PROVIDER = ""
 N_AGENTS = 3
 MAX_STEPS = 5
 MAX_SEARCH_RESULTS = 5
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
 #
-# All three agents share one model client and one search client. Each gets a distinct
-# `agent_id` and nothing else: the same prompt, the same tools, the same sampling temperature.
-# Nothing is built in to make them disagree. Two channels remain open: the model's own
-# sampling, and the different documents each agent's searches return. The timelines below show
-# the second; nothing here separates the two.
+# ## 设置
 #
-# The question is `CHAPTER_CLEAR_QUESTION` from `agent_fixtures.py`, *"Will the US enter a
-# recession by the end of 2026?"*, carrying the prediction-market probability recorded on
-# 2026-06-09.
+# 三个智能体共用一个模型客户端和一个搜索客户端，唯一不同是各自有不同的 `agent_id`。它们的提示、工具与采样温度均相同，设计中没有强迫它们产生分歧。差异仍可经两个途径产生：模型自身采样，以及每个智能体的搜索所返回的不同文档。下面的时间线呈现了后者，但无法分离二者的作用。
 #
-# **That market probability was included in every prompt.** It is passed to `agent.run` as
-# `market_price` below, so each agent saw the market's answer before it searched. That makes
-# the comparison between the agents and the market circular, and it is why the market line in
-# the chart further down is labelled as context rather than as a benchmark. A run designed to
-# test the agents against the market would withhold it, as
-# [`04_research_agent`](04_research_agent.ipynb) does.
+# 问题来自 `agent_fixtures.py` 中的 `CHAPTER_CLEAR_QUESTION`，即*“美国是否会在 2026 年底之前陷入衰退？”*，附带 2026-06-09 记录的预测市场概率。
+#
+# **每条提示都包含这个市场概率。**下方将它作为 `market_price` 传给 `agent.run`，所以智能体在搜索前就看到了市场的答案。用模型接近市场的程度评价模型会构成循环论证。因此，下图中的市场线标为背景参照，而非基准。如果想测试智能体相对市场的能力，就应像 [`04_research_agent`](04_research_agent.ipynb) 那样不向其提供该值。
 
 # %%
 if RUN_LIVE:
@@ -125,7 +98,7 @@ if RUN_LIVE:
     provider_name = llm.model_name
     n_agents = N_AGENTS
 else:
-    # Replay: load the pinned trace and rebuild the question it forecast.
+    # 回放：加载固定轨迹，重建当时预测的问题。
     pinned_run = RunTrace.load(TRACES_DIR / PINNED_TRACE)
     question = pinned_run.question_obj()
     provider_name = pinned_run.provider
@@ -138,14 +111,21 @@ print(f"Market p_yes: {question.current_market_price}")
 print(f"Agents:       {n_agents}")
 
 # %% [markdown]
-# ## Running Agents in Parallel
+# <a id="running-agents-in-parallel"></a>
 #
-# `ThreadPoolExecutor` runs agents concurrently. Each agent independently
-# decides what to search and when to forecast.
+# ## 并行运行智能体
+#
+# `ThreadPoolExecutor` 并发运行多个智能体。每个智能体独立决定搜索什么以及何时提交预测。
 
 
 # %%
 def run_agent(agent_id: str):
+    # 中文说明
+    # 在专属追踪器下运行一个研究智能体。
+    #
+    # 线程池让各工作线程共享一个 `llm` 和一个 `search` 客户端，因此线程安全取决于这些提供方是否支持安全并发调用。Anthropic 和 Tavily 的客户端满足此条件；若换用不满足的提供方，应在本函数内部构造客户端。
+    #
+    # 每个智能体用自己的 `TracingLLMClient` 包装共享客户端，并以 `agent_id` 标记。这样可记录它发送的每条提示与收到的全部原始回复，即完整对话，而不仅是已解析的预测结果。专属追踪器让捕获过程线程安全、归属清晰，最后再合并各自的调用日志。
     """Run a single research agent under its own tracer.
 
     The pool shares one `llm` and one `search` client across worker threads,
@@ -182,20 +162,19 @@ if RUN_LIVE:
             tracers.append(tracer)
     llm_calls = merge_calls(*tracers)
 else:
-    # Replay: rehydrate the saved artifacts and the raw model conversation. The
-    # display cells below cannot tell these apart from a live run's outputs.
+    # 回放：恢复保存的预测记录与原始模型对话。从下方用于展示的单元看，它们与在线运行产生的输出具有相同结构。
     artifacts = pinned_run.agent_artifacts()
     llm_calls = pinned_run.call_log()
 
-# Sort by agent_id for consistent display
+# 按 agent_id 排序，以保持展示顺序一致
 artifacts.sort(key=lambda a: a.agent_id)
 
 # %% [markdown]
-# ## What Each Agent Returned
+# <a id="what-each-agent-returned"></a>
 #
-# Probability, confidence, sentiment, and how much evidence each one gathered getting there.
-# The last two columns are worth as much as the first: two agents landing on the same
-# probability after two searches and after six searches did not do the same thing.
+# ## 每个智能体返回了什么？
+#
+# 这里列出各智能体的概率、置信度、倾向，以及为得出结果收集了多少证据。最后两列和第一列同样值得阅读：一个智能体搜索两次，另一个搜索六次，即使落在相同概率上，做过的工作也不同。
 
 # %%
 total_tokens = TokenUsage()
@@ -216,43 +195,38 @@ panel_df = pl.DataFrame(
         for a in artifacts
     ]
 )
+# 显示文字：市场“是”的概率 p_yes（Polymarket）：`{question.current_market_price:.2f}`
 print(f"Market p_yes (Polymarket):  {question.current_market_price:.2f}")
+# 显示文字：全部智能体的词元总数：`{total_tokens.total_tokens:,}`
 print(f"Total agent tokens:         {total_tokens.total_tokens:,}\n")
 panel_df
 
 # %% [markdown]
-# ## Reading the Agents, Not the Aggregate
+# <a id="reading-the-agents-not-the-aggregate"></a>
 #
-# The table gives each agent's answer and none of its reasoning. `show_agents` renders the full
-# captured timeline for all three: every query, the documents it returned with title, date, URL
-# and a snippet, and the untruncated rationale, key findings and uncertainties. Each artifact
-# carries this in its `traces`, the `AgentTrace` records built in
-# [`04_research_agent`](04_research_agent.ipynb).
+# ## 先读各智能体的记录，再读聚合值
 #
-# Read side by side, the timelines answer the question the bar chart cannot. Three agents
-# reaching similar numbers by different search paths is three observations. Three agents
-# pulling the same documents and reasoning in step is one observation printed three times, and
-# aggregating it produces confidence that nothing earned. The second case is what a panel of
-# identical agents drifts toward, and it is worth checking before any aggregation is trusted.
+# 表格只给出答案，没有展示各智能体的推理。`show_agents` 完整呈现三名智能体的存档时间线：每条查询、返回文档的标题、日期、URL 和摘要片段，以及未截断的理由、主要发现与不确定性。这些数据保存在每份预测记录的 `traces` 中，由 [`04_research_agent`](04_research_agent.ipynb) 所构造的 `AgentTrace` 记录承载。
+#
+# 并排阅读时间线，可以回答柱状图回答不了的问题。三名智能体经不同搜索路径得到相似概率，形成三份观测；若取回的文档完全相同、推理也步调一致，就只是同一份观测被打印三次，聚合会制造没有依据的信心。相同配置的智能体容易向后一种情况靠拢，所以在相信聚合值之前应先核查这一点。
 
 # %%
 print(show_agents(artifacts))
 
 # %% [markdown]
-# ## Aggregating the Panel
+# <a id="aggregating-the-panel"></a>
 #
-# Three ways to turn three probabilities into one, from
-# [`05_aggregation_math`](05_aggregation_math.ipynb):
+# ## 聚合预测小组的意见
 #
-# | Method | What it assumes |
+# [`05_aggregation_math`](05_aggregation_math.ipynb) 提供三种把三个概率合成一个的方法：
+#
+# | 方法 | 假设 |
 # |---|---|
-# | Simple mean | Nothing beyond the forecasts themselves |
-# | Neyman | A pairwise correlation, supplied rather than estimated |
-# | Weighted Neyman | That correlation, plus that the confidence values mean something |
+# | 简单平均 | 除已有预测之外，不再引入其他假设 |
+# | Neyman 聚合 | 使用外部指定、并非本例估计的两两相关系数 |
+# | 加权 Neyman | 除相关性外，还假定置信度数值有意义 |
 #
-# Only artifacts that actually produced a forecast may enter any of the three. An agent that
-# exhausted its step budget carries the loop's fallback probability, and averaging that in
-# would pull the panel toward even odds on the strength of an agent that never answered.
+# 三种方法都只接受实际提交了预测的记录。耗尽轮数预算的智能体可能携带循环的回退概率，若一起平均，一个从未回答的智能体也能把整个小组拉向五五开。
 
 # %%
 forecast_artifacts = [a for a in artifacts if a.p_yes is not None]
@@ -298,17 +272,14 @@ agg_df = pl.DataFrame(
 agg_df
 
 # %% [markdown]
-# Both Neyman variants sit further from the base rate than the mean, which is what
-# extremization does. The gap between them is the whole contribution of the confidence
-# weights, and those weights are a function of how far each probability sits from even odds
-# rather than of anything measured, so the two lines being close is not reassurance.
+# 两种 Neyman 变体都比均值更加偏离基础发生率，这正是极端化的作用。两种变体之间的全部差距都来自置信度权重，而这些权重只是各概率离五五开有多远的函数，并非实测所得。因此，两条线很接近也不能令人更放心。
 
 # %% [markdown]
-# ## How Much the Correlation Assumption Decides
+# <a id="how-much-the-correlation-assumption-decides"></a>
 #
-# $\rho$ is the one input to Neyman extremization that nothing in this run measures, and it is
-# the input the answer is most sensitive to. Sweeping it over the same three forecasts shows
-# how much of the aggregate is evidence and how much is assumption.
+# ## 相关性假设对结果有多大影响？
+#
+# $\rho$ 是 Neyman 极端化中本次运行完全没有测量的输入，却也是结果最敏感的那个输入。固定三项预测，只扫描一系列相关系数，就能看到聚合值有多少来自证据、又有多少取决于假设。
 
 # %%
 correlation_rows = []
@@ -327,54 +298,32 @@ correlation_df = pl.DataFrame(correlation_rows)
 correlation_df
 
 # %% [markdown]
-# At the dependent end the panel is credited with barely more than one observation and the
-# aggregate settles onto the mean. At the independent end it is credited with three, the
-# formula pushes so far below the base rate that it leaves the unit interval, and what the
-# chart shows there is the floor. The agents' own forecasts never move along any of these
-# curves. Everything that does move is the assumption.
+# 在高度相关的一端，模型认为小组所含的信息量仅略高于一份观测，聚合值接近均值。在彼此独立的一端，小组被计作三份观测；公式将预测推向远低于基础值的位置，甚至跌出单位区间，此时图中显示的是截断下限。三名智能体的原始预测沿整条曲线都没有改变；变化的只有假设。
 #
-# A clamp that carries the answer is worth naming rather than tolerating. It is not part of
-# the theory: it exists so the function always returns something a downstream consumer can
-# treat as a probability, and where it binds, the method has failed on this panel rather than
-# answered it. The reading to take from the left of this chart is that a three-agent panel this
-# far from even odds, under an independence assumption, is mapped outside the unit interval by
-# this formula, which therefore has no answer to give: not that the aggregate is whatever the
-# floor happens to be set to, and not that these three agents are in fact correlated.
+# 既然截断可能直接决定答案，就应明确说明它的作用。它不是理论的一部分，只是为了让函数总能返回下游可当作概率使用的数。当结果碰到下限，说明方法在这个小组上无法给出有效答案，而非成功预测。图的左侧应这样读：若假定三者独立，而它们的判断又都如此偏离五五开，这个公式会把聚合值送出单位区间，因而无法作答。不能把人为设定的下限解读成真实概率，也不能由此断定三个智能体实际上一定相关。
 #
-# Nothing in this run estimates $\rho$, and the confidence values feeding the weighted variant
-# are the extremity heuristic from [`04_research_agent`](04_research_agent.ipynb) rather than
-# measured skill. So the mean is the number to report, and the curve is what says how much
-# would be at stake in estimating the correlation properly.
+# 本次运行没有估计 $\rho$，加权变体的置信度也只是 [`04_research_agent`](04_research_agent.ipynb) 中依据概率极端程度的启发式指标，并非实测能力。因此应报告平均值，而曲线用来判断准确估计相关性可能会让答案改变多少。
 
 # %% [markdown]
-# ## What the Next Stages Receive
+# <a id="what-the-next-stages-receive"></a>
 #
-# Debate and supervisor reconciliation do not read the artifacts directly. They read this
-# summary: the agent's id, its probability and confidence, the opening of its rationale, and,
-# where the model enumerated any, its first few key findings. None of these three rationales
-# enumerates anything - all three are continuous prose - so no findings block appears below,
-# which is what [`04_research_agent`](04_research_agent.ipynb) means when it says the field
-# records how the model chose to present its reasons. Everything else - the full search trail,
-# the evidence, the uncertainties - stays in the record and out of the next prompt, which is a
-# context budget decision as much as a design one.
+# ## 下一阶段接收什么？
+#
+# 辩论与监督者协调阶段不直接读取完整预测记录，而使用这里的摘要：智能体 ID、概率、置信度、理由开头，以及模型若有逐条列举时的前几项主要发现。这三个理由都是连续行文，没有枚举，因此下方不会出现主要发现区块。正如 [`04_research_agent`](04_research_agent.ipynb) 所说，该字段只记录模型选择如何呈现理由。其他内容，包括完整搜索轨迹、证据和不确定性，仍留在存档中，不进入下一条提示。这既是设计选择，也受上下文预算约束。
 
 # %% [markdown]
-# The correlation values are illustrative assumptions, not measured dependence
-# among these models. Confidence weights are model-reported or heuristic and are
-# not calibrated reliability estimates. Use the sensitivity sweep to see how those
-# assumptions change the arithmetic, not to establish a performance advantage.
+# 相关系数是说明性的假设，不是这些模型依赖关系的实测值。置信度权重由模型报告或启发式规则推断，没有校准为可靠性估计。应使用敏感性扫描了解假设如何改变算术结果，而不能据此确立性能优势。
 
 # %%
 all_summaries = "\n\n---\n\n".join(format_agent_summary(a) for a in forecast_artifacts)
 print(all_summaries)
 
 # %% [markdown]
-# ## Search Execution Audit
+# <a id="search-execution-audit"></a>
 #
-# Rolling every agent's search steps into one table shows the panel's evidence-gathering at a
-# glance: who asked what, and how much came back. Queries appearing in more than one agent's
-# rows are shared retrieval, which is one of the two things that could explain agreement; the
-# table shows the overlap and does not, on its own, attribute the spread to it.
+# ## 搜索执行审计
+#
+# 将各智能体的全部搜索步骤汇入一张表，可以一眼看到研究小组如何取证：谁问了什么、取回多少结果。多个智能体行中出现同一查询，表明共享检索，这是能够解释意见一致的两个因素之一。表格显示重叠情况，单凭它不能把预测差异归因于这种重叠。
 
 # %%
 audit_df = pl.DataFrame(
@@ -393,26 +342,14 @@ audit_df = pl.DataFrame(
 audit_df
 
 # %% [markdown]
-# Both counts bound what this run can be used for. Every prompt carried the market price, so
-# the agents were told the answer the market had reached before they searched, and their
-# closeness to it says nothing about their skill. No result carries a publication date, so
-# nothing establishes that a document was available before the question was asked; the trace
-# reproduces what the agents saw and cannot date it.
+# 两项计数界定了本次运行可以说明什么。每条提示都包含市场价格，所以智能体搜索前就知道市场给出的答案，接近市场不能证明它的能力。返回结果也没有发布日期，因此无法证明某个文档在提问前已经可读。轨迹能复现智能体读到了什么，却不能为这些材料确定日期。
 
 # %% [markdown]
-# ## Persisting the Full Run Trace
+# <a id="persisting-the-full-run-trace"></a>
 #
-# Auditing an agent means being able to reconstruct exactly what it saw and
-# said. `RunTrace.capture` bundles the question, the parameters, every agent's
-# structured artifact, the aggregation result, and the complete raw model
-# conversation (`llm_calls` - every prompt sent and every response received,
-# captured by the per-agent `TracingLLMClient`s above) into one object, and
-# `save()` writes it to `forecast_traces/` as JSON. That saved file is exactly
-# what the replay path above reloads: it is the durable record of this
-# point-in-time run, which a reviewer can reopen long after the live market and
-# web evidence have moved on. A live run (`RUN_LIVE = True`) writes a fresh trace
-# here; the default replay run reports the pinned trace it loaded instead of
-# overwriting it.
+# ## 持久保存完整运行轨迹
+#
+# 审计智能体需要精确重建它看到什么、说了什么。`RunTrace.capture` 将问题、参数、各智能体的结构化记录、聚合结果以及完整的原始模型对话打包到一个对象中。对话位于 `llm_calls`，包含各自的 `TracingLLMClient` 捕获的每条提示和每次回复。`save()` 将该对象以 JSON 写入 `forecast_traces/`。这份文件正是上方回放路径重新加载的内容，也是该历史时点运行的持久记录。即使在线市场和网页证据早已变化，审阅者仍能重新打开检查。在线运行（`RUN_LIVE = True`）在此写入新轨迹；默认回放仅报告加载了哪一份固定轨迹，保留原文件。
 
 # %%
 if RUN_LIVE:
@@ -432,67 +369,47 @@ if RUN_LIVE:
         llm_calls=llm_calls,
     )
     trace_path = run.save()
+    # 显示文字：已保存 `{len(run.llm_calls)}` 次模型调用（`{run.total_tokens():,}` 个词元）→ `{trace_path.relative_to(trace_path.parents[1])}`
     print(
         f"Saved {len(run.llm_calls)} model calls "
         f"({run.total_tokens():,} tokens) → {trace_path.relative_to(trace_path.parents[1])}"
     )
 else:
-    # Replay: report the pinned trace we loaded rather than writing a new file.
+    # 回放：报告已加载的固定轨迹，无须另写文件。
     run = pinned_run
     trace_path = TRACES_DIR / PINNED_TRACE
+    # 显示文字：从 `{trace_path.name}` 回放了 `{len(run.llm_calls)}` 次模型调用（`{run.total_tokens():,}` 个词元）
     print(
         f"Replayed {len(run.llm_calls)} model calls "
         f"({run.total_tokens():,} tokens) from {trace_path.name}"
     )
 
 # %% [markdown]
-# ## The Raw Conversation
+# <a id="the-raw-conversation"></a>
 #
-# The timeline above is the parsed trace. This is what the model actually received and sent.
-# For the first agent, `replay_llm_calls` prints each message in order - the system prompt, the
-# question, and every tool result fed back in - beside the untruncated JSON returned at each
-# step.
+# ## 原始对话
 #
-# This is where an audit ends up when a forecast looks wrong. The parsed rationale, the search
-# queries and the probability are all derived from these responses, so a disagreement between
-# the summary and the source is settled here. Pass `content_chars=None` for the complete
-# payloads.
+# 上方时间线来自解析后的轨迹，这里展示模型实际接收和发送的内容。对第一名智能体，`replay_llm_calls` 逐条按顺序打印系统提示、问题以及反馈的每个工具结果，并在旁边展示每一步返回的完整、未截断 JSON。
+#
+# 当预测看起来有误时，审计最终要回到这里。解析后的理由、查询和概率全都出自这些回复；摘要与源记录不一致时，应回到原始回复判定。传入 `content_chars=None` 可查看完整消息内容。
 
 # %%
 agent_0_calls = [c for c in llm_calls if c.label == "agent_0"]
 print(replay_llm_calls(agent_0_calls, content_chars=600))
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Identical agents diverge, and that is the panel's entire value.** Nothing distinguishes
-#    these three: same prompt, same tools, same client, same sampling temperature. Three
-#    different answers come out anyway, from the model's sampling and from what each agent's
-#    searches returned, in proportions this run does not separate.
-# 2. **A panel is only worth aggregating if its members are worth aggregating separately.**
-#    Read the timelines before the aggregate. Agents converging by different routes is evidence;
-#    agents pulling identical documents and reasoning in step is one agent run three times, and
-#    the aggregate will report false confidence.
-# 3. **Extremization moves the answer more than the panel does.** Sweeping the correlation
-#    assumption over the same three forecasts moves the aggregate further than the forecasts
-#    themselves are apart. With no estimate of that correlation, the mean is the number to
-#    report and the Neyman values are a sensitivity analysis around it.
-# 4. **An agent handed the market's own probability is not an independent check on it.** This
-#    capture put the market price in every prompt, so the agents' proximity to it is not
-#    evidence about their skill.
-# 5. **Parallelism is a thread pool and a per-agent tracer.** Agents share the model client and
-#    the search client, so both have to be safe under concurrent calls; each gets its own
-#    tracer, which is what keeps the captured conversations correctly attributed.
+# ## 要点回顾
 #
-# **Known limitations of what is built here.** One capture, one question, three agents: the
-# spread has no error bar and nothing establishes it would recur. The confidence values feeding
-# the weighted aggregate are the extremity heuristic from
-# [`04_research_agent`](04_research_agent.ipynb), not measured skill. No retrieved result
-# carries a publication date, so nothing here can be scored as a point-in-time forecast. And
-# the agents differ only by sampling: a panel built to be diverse would vary the model, the
-# search index, or the framing of the question.
+# 1. **相同配置的智能体仍可产生分歧，这正是小组的价值。**三者使用相同提示、工具、客户端和采样温度，却得到三个不同答案。差异来自模型采样和各智能体取回的材料，本次运行没有分离两者所占比例。
+# 2. **只有各成员确实带来可分别考察的信息，聚合才有意义。**先读时间线，再看聚合值。不同路径汇合是一种证据；若各自取回完全相同的文档，推理也步调一致，就相当于同一智能体运行三次，聚合会报告虚假的信心。
+# 3. **极端化带来的移动比小组意见间的差距更大。**固定三个预测，改变相关性假设，聚合值的变化范围超过原预测彼此的间距。在没有相关系数估计时，应报告均值，把 Neyman 结果作为围绕均值的敏感性分析。
+# 4. **已获知市场概率的智能体不能独立核验它。**该存档把市场价格放入每条提示，所以智能体接近市场不能说明预测能力。
+# 5. **并行机制由线程池和每个智能体的专属追踪器组成。**智能体共享模型客户端和搜索客户端，两者必须支持安全并发调用。各自独立的追踪器确保能够准确识别每段对话所属的智能体。
 #
-# **Next**: [`07_adversarial_debate`](07_adversarial_debate.ipynb) takes a panel that disagrees
-# and makes the disagreement do work, by having the agents argue the two sides.
+# **当前实现的已知局限。**一次采集、一道问题、三名智能体：这个离散程度没有误差线，也不能证明再次运行还会出现。加权聚合的置信度来自 [`04_research_agent`](04_research_agent.ipynb) 中的概率极端程度启发式规则，并非实测能力。检索结果没有发布日期，不能据此作为严格历史时点预测进行评分。智能体在设计上仅因抽样而不同；若有意打造多样化小组，就应改变模型、搜索索引或问题表述。
 #
-# **Book**: Section 24.7 presents multi-agent forecasting systems.
+# **下一步**：[`07_adversarial_debate`](07_adversarial_debate.ipynb) 选择意见不一致的小组，让智能体分别为两方辩论，检查分歧能发挥什么作用。
+#
+# **书中位置**：第 24.7 节介绍多智能体预测系统。

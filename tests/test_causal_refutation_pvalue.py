@@ -1,3 +1,12 @@
+# 中文说明
+# 分块置换证伪检验所依赖的两个性质。
+#
+# 这两个性质曾同时遭到破坏，导致检验很容易通过，
+# 却能给出本不可能得到的结果：`block_size` 取自 `embargo_periods`，因此在常见的
+# `embargo_periods = 1` 设置下，所谓的“分块”置换退化为独立同分布的随机打乱，
+# 破坏的恰恰是安慰剂置换本应保留的序列依赖性。另外，计算 p 值时
+# 遗漏了加一校正，因此当所有安慰剂效应都未达到观测效应时，
+# 运行竟报告了 `p = 0.000`。
 """The two properties the block-permutation refutation rests on.
 
 Both were broken together, and the pair is what made the test easy to pass and
@@ -26,6 +35,8 @@ from case_studies.utils.causal import (
 
 class TestEmpiricalPermutationP:
     def test_no_placebo_reaches_the_effect_reports_the_resolution_not_zero(self) -> None:
+        # 中文说明
+        # 100 次置换无法证实 p = 0，但可以证实 p <= 1/101。
         """100 permutations cannot establish p = 0; they can establish p <= 1/101."""
         placebo = np.full(100, 0.01)
 
@@ -43,10 +54,14 @@ class TestEmpiricalPermutationP:
         assert many < few
 
     def test_every_placebo_reaching_the_effect_reports_one(self) -> None:
+        # 中文说明
+        # 每次置换都能重现的效应不能作为证据。
         """An effect the permutation reproduces every time is not evidence."""
         assert empirical_permutation_p(np.full(20, 1.0), observed_effect=0.5) == 1.0
 
     def test_the_count_is_two_sided(self) -> None:
+        # 中文说明
+        # 绝对值相同的负安慰剂效应和正安慰剂效应同样极端。
         """A negative placebo of the same magnitude is as extreme as a positive one."""
         placebo = np.array([-2.0, -2.0, 0.0, 0.0])
 
@@ -54,6 +69,8 @@ class TestEmpiricalPermutationP:
         assert empirical_permutation_p(placebo, observed_effect=-1.0) == pytest.approx(3.0 / 5.0)
 
     def test_the_fraction_is_otherwise_the_plain_one(self) -> None:
+        # 中文说明
+        # 远离边界时，与直接计算比例相比，唯一的差别就是这项校正。
         """Away from the boundary the correction is the only difference."""
         placebo = np.array([3.0, 3.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
 
@@ -61,6 +78,8 @@ class TestEmpiricalPermutationP:
 
 
 class TestBlockSizePreservesDependence:
+    # 中文说明
+    # 为什么按一期隔离期设置 block_size 会使证伪检验失去意义。
     """Why taking block_size from a unit embargo emptied the refutation."""
 
     @staticmethod
@@ -70,6 +89,8 @@ class TestBlockSizePreservesDependence:
         return np.arange(n, dtype=float), dates, units
 
     def test_block_size_one_leaves_no_contiguous_pair(self) -> None:
+        # 中文说明
+        # 退化情形：当 block_size = 1 时，置换就是独立同分布的随机打乱。
         """The degenerate case: block_size = 1 is an iid shuffle."""
         arr, dates, units = self._one_symbol()
 
@@ -87,6 +108,8 @@ class TestBlockSizePreservesDependence:
         assert adjacent <= 2, "a unit block size left the series essentially in order"
 
     def test_a_horizon_sized_block_keeps_the_series_locally_intact(self) -> None:
+        # 中文说明
+        # 置换的目的是打乱块的位置，同时保留局部结构。
         """What the permutation is for: shuffle position, keep local structure."""
         arr, dates, units = self._one_symbol()
         block = 6
@@ -102,24 +125,26 @@ class TestBlockSizePreservesDependence:
 
         adjacent = np.sum(np.diff(permuted) == 1.0)
         assert sorted(permuted) == sorted(arr)
-        # Four blocks of six: five of every six steps stay contiguous.
+        # 共四块，每块六个元素：每六步中有五步仍按原顺序相邻。
         assert adjacent >= len(arr) - len(arr) // block - 1
 
 
 class TestUnderpoweredRefutation:
+    # 中文说明
+    # 加一校正为 p 值设定了下限，因此抽样次数太少就无法拒绝原假设。
     """The plus-one correction floors the p-value, so few draws cannot reject."""
 
     def test_nineteen_draws_cannot_reach_the_alpha_the_classifier_tests(self) -> None:
-        # The most extreme result 19 draws can produce: no placebo reaches the observed
-        # effect. Even then the reported p-value is at the threshold, not below it.
+        # 19 次抽样能产生的最极端结果是，没有一个安慰剂效应达到观测效应。
+        # 即便如此，报告的 p 值也恰好等于阈值，并未低于阈值。
         strongest = empirical_permutation_p(np.zeros(19), observed_effect=1.0)
 
         assert strongest == 1 / 20
         assert not strongest < REFUTATION_ALPHA
 
     def test_a_draw_count_that_cannot_reject_is_reported_as_underpowered(self) -> None:
-        # "Fails" here would be untrue by construction - the same defect as p = 0.000
-        # at the other end of the range - because no data could have produced "Passes".
+        # 按照检验的设计，在这里给出 "Fails" 就不符合事实，因为无论数据如何，
+        # 都不可能得出 "Passes"。这与取值范围另一端出现 p = 0.000 是同一种缺陷。
         assert classify_refutation(1 / 20, n_successful=19) == "Underpowered"
         assert classify_refutation(1.0, n_successful=10) == "Underpowered"
 
@@ -133,7 +158,7 @@ class TestUnderpoweredRefutation:
 
 
 # ---------------------------------------------------------------------------
-# The margin between what a run requests and what the test needs.
+# 运行请求的抽样次数相对于检验所需次数的余量。
 # ---------------------------------------------------------------------------
 
 
@@ -151,6 +176,11 @@ def test_the_boundary_is_where_one_failed_draw_costs_the_whole_test() -> None:
 
 
 def test_every_declared_test_reduction_can_produce_a_refutation() -> None:
+    # 中文说明
+    # 这个缺陷可以在测试规模缩减配置文件所设定的环境中触发。
+    #
+    # 如果只锁定常量，`tests/overrides.yaml` 中的配置仍可能逐渐退回到
+    # 边界值，而它当初正是这样落到边界上的。
     """The reduction file is the environment this defect was reachable in.
 
     Pinning the constant alone would leave `tests/overrides.yaml` free to drift back
@@ -169,15 +199,15 @@ def test_every_declared_test_reduction_can_produce_a_refutation() -> None:
     overrides = yaml.safe_load((Path(__file__).resolve().parent / "overrides.yaml").read_text())
 
     def walk(node):
-        # Case-insensitive, and by suffix, because the same quantity is declared under
-        # three names: `n_placebo` inside PREVIEW_REDUCTIONS, and the Papermill
-        # parameters `N_PLACEBO` and `PREVIEW_N_PLACEBO` for the stages that have not
-        # migrated. Matching only the lowercase key found two declarations and missed
-        # nine, five of which requested fewer draws than the test needs at all.
+        # 匹配时忽略大小写，并按后缀查找，因为同一个量有三种声明名称：
+        # PREVIEW_REDUCTIONS 中的 `n_placebo`，以及尚未迁移的阶段所用的两个 Papermill
+        # 参数 `N_PLACEBO` 和 `PREVIEW_N_PLACEBO`。
+        # 如果只匹配小写键，就只能找到两处声明，还会漏掉九处；
+        # 漏掉的声明中，有五处请求的抽样次数连检验的最低要求都达不到。
         #
-        # N_PLACEBO_PERMUTATIONS is deliberately not matched: the chapter-15 notebooks
-        # run their own permutation loop and never reach run_dml_analysis's threshold,
-        # so the boundary this checks is not theirs.
+        # 这里特意不匹配 N_PLACEBO_PERMUTATIONS：第 15 章的笔记本
+        # 自行执行置换循环，从不使用 run_dml_analysis 的阈值，
+        # 因此这里检查的边界不适用于它们。
         if isinstance(node, dict):
             for key, value in node.items():
                 lowered = str(key).lower()
@@ -199,12 +229,12 @@ def test_every_declared_test_reduction_can_produce_a_refutation() -> None:
         f"{MIN_PLACEBO_DRAWS + PLACEBO_REQUEST_MARGIN}, or 0 to declare no refutation."
     )
 
-    # Above the boundary the refutation is computed; that is a lower bar than being able
-    # to answer. The plus-one correction floors the empirical p at 1/(n+1), so a verdict
-    # below alpha needs ceil(1/alpha) successful draws - twenty at alpha = 0.05, and
-    # classify_refutation returns "Underpowered" for anything less whatever the data
-    # showed. Nine declarations sat at 5, 10 and 15 and none of them could ever have
-    # passed. The margin is the same one: one draw may fail without taking the verdict.
+    # 超过边界就会计算证伪检验结果，但这比能够作出判定的要求低。
+    # 加一校正将经验 p 值的下限设为 1/(n+1)，因此要得到低于 alpha 的 p 值，
+    # 需要 ceil(1/alpha) 次成功抽样；当 alpha = 0.05 时，需要二十次。
+    # 少于这个次数，无论数据如何，classify_refutation 都会返回 "Underpowered"。
+    # 有九处声明的次数取值为 5、10 或 15，没有一处可能通过检验。
+    # 这里保留的余量相同：即使一次抽样失败，仍能作出判定。
     answerable = math.ceil(1.0 / REFUTATION_ALPHA)
     unanswerable = [value for value in declared if 0 < value < answerable + PLACEBO_REQUEST_MARGIN]
     assert not unanswerable, (

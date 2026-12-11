@@ -1,3 +1,5 @@
+# 中文说明
+# 因果分析结果注册的幂等性约定。
 """Idempotence contract for causal-result registration."""
 
 from __future__ import annotations
@@ -9,9 +11,9 @@ import pytest
 from case_studies.utils.causal import REFUTATION_ALPHA, classify_refutation
 from case_studies.utils.registry.registration import register_causal_run
 
-# A spec whose identity_version is supported is what puts a row on the immutable path;
-# without one, register_causal_run overwrites freely and an immutability test proves
-# nothing.
+# 只有规格中的 identity_version 受支持，记录才会进入不可变注册流程；
+# 缺少这样的规格，register_causal_run 就可以任意覆盖记录，不可变性测试也就
+# 证明不了什么。
 IMMUTABLE_SPEC = '{"family":"causal_dml","identity_version":3}'
 
 
@@ -62,6 +64,8 @@ def test_identical_causal_result_does_not_refresh_execution_provenance(tmp_path)
 
 
 def _causal_hash(case_dir, **identity) -> str:
+    # 中文说明
+    # 注册一个因果分析结果，并返回由其规格生成的哈希值。
     """Register one causal result and return the hash its specification produced."""
     from case_studies.utils.causal import register_causal_run as register_with_spec
 
@@ -91,6 +95,11 @@ def _causal_hash(case_dir, **identity) -> str:
 
 
 def test_registration_writes_a_registry_file(tmp_path) -> None:
+    # 中文说明
+    # 这是旧参数测试中唯一未被替代测试保留的断言。
+    #
+    # 参数测试比较的是哈希值，而即使什么也没写入磁盘，两个哈希值也可能不同。
+    # 这条断言确认注册操作确实写入了磁盘。
     """The only assertion the superseded knob test carried that its replacement does not.
 
     A knob test compares hashes, and two hashes can differ with nothing written to disk.
@@ -102,6 +111,13 @@ def test_registration_writes_a_registry_file(tmp_path) -> None:
 
 
 def _register_immutable(case_dir, **overrides) -> None:
+    # 中文说明
+    # 通过不可变注册流程进行注册，上面的 `_register` 不会进入这一流程。
+    # `register_causal_run` 只在规格包含它能识别的
+    # `identity_version` 时才强制执行不可变性，因此缺少这类版本的规格会被接受，记录也会被静默
+    # 覆盖。使用这种规格构建的测试，无论检查做了什么，甚至什么都没做，都会
+    # 通过。凡是要断言应当报告冲突，或断言某种情况下确实不应报告冲突，
+    # 都必须经过这里。
     """Registers through the immutable path, which `_register` above does not reach.
     `register_causal_run` enforces immutability only when the spec carries an
     `identity_version` it recognises, so a spec without one is accepted and silently
@@ -140,6 +156,12 @@ def _stored(case_dir, column: str):
 
 
 def test_the_draw_count_is_persisted_so_the_verdict_can_be_recomputed(tmp_path) -> None:
+    # 中文说明
+    # 只拿到 `refutation_p` 的读者无法区分两种运行：一种未通过检验，另一种的
+    # 抽样次数根本不足以拒绝原假设。加一校正将 p 值的下限设为
+    # 1 / (n + 1)，因此抽样十次的预览运行最低只能报告 0.09。如果仅按
+    # 阈值判断，就会把它当作数据从未支持的判定再次发布。只有保存抽样次数，
+    # 每位读者才能按同一规则得出相同的判定。
     """A reader holding only `refutation_p` cannot tell a run that failed from one whose
     draws could never have rejected. The plus-one correction floors the p-value at
     1 / (n + 1), so a preview run of ten draws reports 0.09 at best and any bare
@@ -150,11 +172,16 @@ def test_the_draw_count_is_persisted_so_the_verdict_can_be_recomputed(tmp_path) 
 
     assert _stored(case_dir, "refutation_n_successful") == 10
     assert classify_refutation(_stored(case_dir, "refutation_p"), 10) == "Underpowered"
-    # The two-way rule a reader would otherwise apply to the same p-value.
+    # 如果没有抽样次数，读者就会对同一个 p 值应用这条只有两种判定结果的规则。
     assert (_stored(case_dir, "refutation_p") < REFUTATION_ALPHA) is False
 
 
 def test_filling_a_column_that_did_not_exist_yet_is_not_a_conflict(tmp_path) -> None:
+    # 中文说明
+    # 在添加 `refutation_n_successful` 之前写入的记录，其对应列为 NULL。重新注册
+    # 完全相同的结果时，补记抽样次数不能被视为结果
+    # 发生了变化。如果升级后连未变的结果都无法重新注册，就和
+    # 一个数值都没变却强制重新拟合的修复犯了同样的错误。
     """Rows written before `refutation_n_successful` existed carry NULL there. Recording
     the count on a re-registration of the identical result must not read as the result
     having changed: an upgrade that breaks re-registration of unchanged results is the
@@ -197,6 +224,12 @@ def test_a_registry_written_before_the_draw_count_existed_gains_the_column(tmp_p
 
 
 def test_a_nullable_column_gaining_a_value_is_still_a_conflict(tmp_path) -> None:
+    # 中文说明
+    # 只要证伪检验中成功的安慰剂抽样次数太少，`refutation_p` 就为 NULL，
+    # 所以此处存储的 NULL 表示“这次运行无法作出判定”，而非“注册表
+    # 没有地方存这个值”。后续运行如果得出了 p 值，结果就已经改变。只有
+    # 迁移时新增的列才允许在值为 NULL 时回填。如果把这一规则扩大到所有允许 NULL 的列，
+    # 就会把已改变的结果写入不可变记录。
     """`refutation_p` is NULL whenever the refutation produced too few successful
     placebos, so a stored NULL there means "this run could not answer", not "the registry
     had nowhere to put it". A later run that does produce a p-value has changed. Only a
@@ -214,6 +247,12 @@ def test_a_nullable_column_gaining_a_value_is_still_a_conflict(tmp_path) -> None
 
 
 def test_a_migrated_column_that_changes_from_a_stored_value_names_itself(tmp_path) -> None:
+    # 中文说明
+    # 回填针对的是 NULL，而非整列。如果迁移新增的列已有存储值，
+    # 而新值与它不同，无论是记录方式改变导致计数变化，还是
+    # 重新注册时在原本存有数字的位置传入 None，都是真实差异。
+    # 如果按列名将它排除在错误消息之外，抛出的异常就不会指明任何冲突字段。
+    # 这种没有指出字段的消息，本文件此前已经针对 NULL 的情形修复过一次。
     """The backfill exists for NULL, not for the column. A migrated column whose stored
     value is present and different - a recording convention that changes the count, or a
     re-registration passing None where a number was stored - is a real difference, and
@@ -255,10 +294,10 @@ _BASE = {
     "config_name": "dml_250k",
 }
 
-# One entry per knob that changes the estimate, with a value that differs from the
-# baseline. A knob outside the identity lets two different estimates share one
-# causal_hash, and registration then takes its ON CONFLICT DO UPDATE branch, so the
-# second run replaces the first in place instead of landing beside it.
+# 每个会改变估计结果的参数各占一项，取值与基准值
+# 不同。如果标识漏掉了某个这样的参数，两个不同的估计结果就会共用一个
+# causal_hash，注册时便会进入 ON CONFLICT DO UPDATE 分支，导致
+# 第二次运行的结果就地覆盖第一次的结果，而不是另存一条记录。
 _VARIANTS = {
     "label": "fwd_class_1m",
     "treatment_col": "ST_REV",
@@ -307,6 +346,8 @@ def test_registering_under_two_identities_keeps_both_rows(tmp_path) -> None:
 
 
 def _wrapper_hash(case_dir, **knobs) -> str:
+    # 中文说明
+    # 通过供笔记本调用的封装函数注册，并返回该函数计算出的标识。
     """Register through the notebook-facing wrapper and return the identity it computed."""
     from case_studies.utils.causal import register_causal_run as wrapper
 
@@ -331,6 +372,8 @@ def _wrapper_hash(case_dir, **knobs) -> str:
 
 
 def test_entity_cap_is_part_of_the_causal_identity(tmp_path) -> None:
+    # 中文说明
+    # 将面板缩减到 N 个实体后，得到的是不同的估计结果，并非对同一估计的重复运行。
     """A panel thinned to N entities is a different estimate, not the same one re-run."""
     case_dir = tmp_path / "test_case"
     full = _wrapper_hash(case_dir, max_symbols=0)
@@ -339,6 +382,8 @@ def test_entity_cap_is_part_of_the_causal_identity(tmp_path) -> None:
 
 
 def test_wrapper_writes_the_registry_where_it_was_told(tmp_path) -> None:
+    # 中文说明
+    # 封装函数曾接收 `case_dir` 却未将其传下去，结果回退到了实际的案例目录。
     """The wrapper accepted `case_dir` and dropped it, falling back to the real case directory."""
     case_dir = tmp_path / "test_case"
     _wrapper_hash(case_dir)

@@ -118,7 +118,7 @@ def load_trades(data_dir: Path, max_days: int = 10) -> tuple[pl.DataFrame | None
             ((_et.dt.hour() > 9) | ((_et.dt.hour() == 9) & (_et.dt.minute() >= 30)))
             & (_et.dt.hour() < 16)
         )
-        # Trade（T）记录中，DataBento 的 `side` 表示成交主动方：B=买方发起（+1），A=卖方发起（-1）。只有委托成交 `F` 记录才按原挂单方向解读，`T` 不适用这种解读。
+        # Trade（T）记录的主动方：DataBento 将 `side` 设为成交主动方，B 表示买方发起（+1），A 表示卖方发起（-1）。（在 Fill `F` 记录中，`side` 表示原挂单方向；这一解读不适用于 `T` 记录。）
         df = df.with_columns(
             pl.when(pl.col("side") == "B")
             .then(1)

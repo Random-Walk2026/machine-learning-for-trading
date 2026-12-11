@@ -14,69 +14,50 @@
 # ---
 
 # %% [markdown]
-# # Drift Monitoring on Real Case-Study Artifacts
+# <a id="drift-monitoring-on-real-case-study-artifacts"></a>
 #
-# **Chapter 26: MLOps and Governance**
-# **Docker image**: `ml4t`
-# **Book Reference**: Chapter 26, Sections 26.2-26.3
-# **Prerequisites**: Chapter 25 deployment verification and basic performance metrics.
+# # 使用真实案例产物监测漂移
 #
-# **Learning Objectives**:
-# - Measure how far a feature's distribution has moved since a model went live, using the
-#   population stability index and the two-sample Kolmogorov-Smirnov test.
-# - Tell a broken data feed apart from a genuine change in the market, by validating the
-#   incoming feature panel before any drift statistic is computed.
-# - Track whether a live model's predictions are still informative, by recomputing its rank
-#   correlation with realized returns over a rolling window.
-# - Assemble those measurements into one dashboard a desk can read before deciding whether
-#   to investigate, reduce exposure, or retrain.
+# **第 26 章：MLOps 与治理**
+# **Docker 镜像**：`ml4t`
+# **书中对应章节**：第 26 章，第 26.2-26.3 节
+# **预备知识**：第 25 章的部署验证，以及基本性能指标。
+#
+# **学习目标**：
+# - 使用总体稳定性指数和双样本 Kolmogorov-Smirnov 检验，
+#   衡量模型上线以来特征分布的变化幅度。
+# - 在计算任何漂移统计量之前验证传入的特征面板，
+#   区分数据源故障与真实的市场变化。
+# - 在滚动窗口内重新计算模型预测值与实际收益率的秩相关系数，
+#   跟踪线上模型的预测是否仍有信息价值。
+# - 将这些测量结果汇集到一个仪表板中，供交易团队查看，
+#   再决定是否排查问题、降低风险敞口或重新训练模型。
 
 # %%
+# 中文说明
+# 使用真实案例产物监测漂移：在真实留出集窗口上监测分布漂移和性能漂移。
 """Drift Monitoring on Real Case-Study Artifacts: distribution and performance drift on a real holdout window."""
 
 # %% [markdown]
-# ## Settings
+# <a id="settings"></a>
 #
-# `CASE_STUDY_ID` names the case study whose deployed model is being monitored.
+# ## 参数设置
 #
-# `LABEL` is the return the model predicts. Left unset it is read from the registry: whichever
-# label has a holdout prediction set on disk, preferring the case study's configured primary
-# label when more than one qualifies. It is read rather than typed because only a holdout
-# prediction set will do here, and which labels have one changes as a case study is rebuilt. A
-# validation prediction set covers the sessions the model was selected on, so monitoring one
-# would measure the window the model was chosen to fit and call the result drift.
+# `CASE_STUDY_ID` 指定要监测哪个案例中已部署的模型。
 #
-# Set it to a label and that label is required: the notebook stops rather than monitoring a
-# different return horizon than the one asked for.
+# `LABEL` 指模型预测的收益率。留空时，从注册表中读取标签：选择磁盘上已有留出集预测结果的标签，如果多个标签符合条件，则优先采用案例配置的主标签。之所以读取而不手动填写，是因为这里只有留出集预测结果可用，而重建案例后，具备这类结果的标签可能会变。验证集预测结果覆盖的是选择模型时所用的交易日。如果监测这些结果，就会在模型正是为适应该窗口而被选中的那段时期做测量，并把结果称为漂移。
 #
-# `REFERENCE_START` is the beginning of the distribution that everything is compared against.
-# Left unset, it is derived from the case study's own fold geometry rather than typed. A date
-# typed here would be a claim about where a fold boundary falls, and fold boundaries move when a
-# case study is rebuilt: the same literal then lands wherever the new geometry puts it, silently,
-# with the notebook still reporting a reference window. Set it to a date string to pin one by
-# hand.
+# 如果显式设置标签，就必须使用该标签。如果找不到相应预测结果，笔记本会停止运行，以免监测的收益期限与要求不符。
 #
-# `LOOKBACK_DAYS` is the width of both the baseline and the current window, in sessions. Sixty
-# three is a quarter, long enough for a rolling information coefficient to mean anything and
-# short enough to notice a change within a monitoring cycle.
+# `REFERENCE_START` 指定参考分布的起始日期，各项比较都以该分布为参照。留空时，起始日期由案例自身的折叠划分推导得出，无须手动填写。手动填入日期，相当于认定某一折的边界就在这一天。但重建案例时，各折边界会移动，同一个日期常量在新划分中的位置随之改变，笔记本却仍会照常报告参考窗口，不会提示变化。要手动固定起始日期，可将此参数设为日期字符串。
 #
-# `PSI_WATCH` and `PSI_ALERT` are the population-stability thresholds. They are the conventional
-# pair and they are conventions, not estimates: the population stability index has no
-# distribution under a null hypothesis, so no threshold on it is a significance level. They rank
-# features by how far a distribution moved and say where to start looking.
+# `LOOKBACK_DAYS` 指定基线窗口和当前窗口的宽度，单位为交易日。63 个交易日相当于一个季度，既足以让滚动信息系数有参考价值，又足够短，可以在一个监测周期内察觉变化。
 #
-# `KS_WATCH_PVALUE` is a significance level, and the Kolmogorov-Smirnov test does have a null.
-# Against tens of thousands of daily observations it will reject on differences too small to act
-# on, which is why it is read beside the stability index rather than instead of it.
-# `PSI_KS_FLOOR` is how the two are read together: a K-S rejection only raises a feature to watch
-# when the stability index has also moved off zero. Without a floor the test's sensitivity at this
-# sample size would put every feature on watch on almost every cycle, and a monitor that always
-# alerts is a monitor nobody reads.
+# `PSI_WATCH` 和 `PSI_ALERT` 是总体稳定性指数的两个常用阈值。两者都是约定值，并非估计值：总体稳定性指数没有零假设下的分布，因此它的任何阈值都不代表显著性水平。这些阈值可按分布变化的幅度给特征划分优先级，提示从哪里开始排查。
 #
-# `IC_WATCH_DROP` and friends are absolute drops from the launch baseline for the information
-# coefficient and the hit rate, and relative increases for mean squared error. Absolute for the
-# first two because a coefficient near zero makes a relative change meaningless, relative for the
-# third because squared error has no natural scale.
+# `KS_WATCH_PVALUE` 是显著性水平，Kolmogorov-Smirnov 检验有明确的零假设。面对数万条日频观测，即使差异小到不足以采取行动，该检验也会拒绝零假设。因此，要把它与稳定性指数结合起来看，不能用它取代后者。`PSI_KS_FLOOR` 决定如何结合两者：只有稳定性指数也已偏离零、达到这一最低值时，K-S 检验拒绝零假设才会将特征列为关注对象。如果没有这个下限，在这样的样本量下，检验会敏感到几乎每个周期都将所有特征列为关注对象，而一个总在报警的监测系统最终无人查看。
+#
+# `IC_WATCH_DROP` 等参数规定了相对上线基线的变化阈值：信息系数和命中率看绝对降幅，均方误差看相对增幅。前两者采用绝对降幅，是因为系数接近零时，相对变化没有意义。第三项采用相对增幅，是因为平方误差没有天然的尺度。
 
 # %% tags=["parameters"]
 CASE_STUDY_ID = "us_equities_panel"
@@ -116,8 +97,8 @@ from utils.paths import get_case_study_dir, get_output_dir
 from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, FIGSIZE, add_message_title, format_pct_axis, show_with_alt
 
-# Named, not blanket: a bare ignore would also hide the convergence and numerical
-# warnings a reader needs to see.
+# 只忽略指定的警告。如果一概忽略，读者需要看到的收敛警告和数值警告
+# 也会被隐藏。
 warnings.filterwarnings("ignore", category=FutureWarning, module="seaborn")
 
 set_global_seeds(SEED)
@@ -134,19 +115,17 @@ FEATURE_COLUMNS = [
     "garch_cond_vol",
 ]
 
+# 显示文字：使用真实留出集数据监测漂移
 print("Drift Monitoring on Real Holdout Data")
 print("=" * 60)
 
 
 # %% [markdown]
-# ## 1. Load the real monitoring boundary
+# <a id="1-load-the-real-monitoring-boundary"></a>
 #
-# The *holdout* is the stretch of history a case study reserves and never reads while models
-# are being chosen. It is the closest thing an offline notebook has to live production data: the
-# model saw none of it, so its behaviour there is what its behaviour after deployment would look
-# like. Both ends of that window and the case study's primary label come from its own
-# `setup.yaml`, so the monitoring boundary is the one the case study declares rather than one
-# this notebook asserts.
+# ## 1. 加载实际监测边界
+#
+# *留出集*是案例预留的一段历史数据，在选择模型时始终不读取。对离线笔记本而言，这是最接近线上生产数据的数据：模型从未见过这段数据，因此它在这段时间的表现可以反映部署后的表现。窗口的起止日期和案例的主标签都取自案例自身的 `setup.yaml`，因此监测边界由案例声明，无须在本笔记本中另行指定。
 
 
 # %%
@@ -161,14 +140,22 @@ def load_holdout_window(setup_path: Path) -> tuple[pd.Timestamp, pd.Timestamp, s
 
 
 # %% [markdown]
-# ### Load the holdout prediction artifact
-# Find the content-addressed prediction hash for the holdout model run.
+# <a id="load-the-holdout-prediction-artifact"></a>
+#
+# ### 加载留出集预测产物
+# 查找模型在留出集上运行所得预测结果的内容寻址哈希值。
 
 
 # %%
 def load_holdout_prediction_hash(
     registry_path: Path, preferred: str, required: bool
 ) -> tuple[str, str, str]:
+    # 中文说明
+    # 返回磁盘上某个留出集预测结果集的标签、预测哈希值和模型族。
+    #
+    # 只有在注册表中记为 ``split='holdout'`` 且已写入 Parquet 文件的预测结果集才符合条件。
+    #
+    # 当 *required* 为真时，表示调用方显式指定了 *preferred*，只能使用该标签。监测其他收益期限，即使仪表板上的结果正确，回答的也不是调用方提出的问题。当该参数为假时，*preferred* 来自案例配置，只表示优先选择。因此，任何已有留出集预测结果的标签都可接受，配置中的标签若符合条件则优先使用。
     """The label, prediction hash and model family of a holdout prediction set on disk.
 
     Only a prediction set the registry records as ``split='holdout'`` qualifies, and only
@@ -231,16 +218,18 @@ assert (_pred_start, _pred_end) == (_label_start, _label_end), (
     f"not all label-eligible sessions {_label_start.date()} to {_label_end.date()}"
 )
 
+# 显示文字：留出集窗口：`{holdout_start.date()}` 至 `{holdout_end.date()}`
 print(f"Holdout window: {holdout_start.date()} to {holdout_end.date()}")
+# 显示文字：留出集预测运行：`{holdout_run_hash}` (`{holdout_model_family}`, `{monitored_label}`)
 print(f"Holdout prediction run: {holdout_run_hash} ({holdout_model_family}, {monitored_label})")
 
 
 # %% [markdown]
-# ## 2. Validate incoming features before measuring drift
+# <a id="2-validate-incoming-features-before-measuring-drift"></a>
 #
-# A broken join or null-filled feature column can look like drift. Validation
-# happens first so monitoring is not diagnosing a pipeline failure as a market
-# change.
+# ## 2. 在测量漂移前验证传入的特征
+#
+# 数据连接出错，或某个特征列全为空值，都可能呈现出类似漂移的现象。先验证数据，才能避免监测系统把数据管道故障误判为市场变化。
 
 
 # %%
@@ -248,26 +237,26 @@ def validate_feature_data(features_df: pl.DataFrame, required_columns: list[str]
     validator = DataFrameValidator(features_df)
     validator.check_empty().check_min_rows(min_rows=100).require_columns(required_columns)
     validator.check_nulls(columns=required_columns, allow_nulls=False)
+    # 显示文字：已验证 `{len(features_df):,}` 行数据，涵盖 `{len(required_columns)}` 个受监测特征。
     print(f"Validated {len(features_df):,} rows across {len(required_columns)} monitored features.")
 
 
 # %% [markdown]
-# ### Restrict the panel to the sessions the model was evaluated on
+# <a id="restrict-the-panel-to-the-sessions-the-model-was-evaluated-on"></a>
 #
-# A walk-forward split divides the history into folds: each fold fits on the sessions before
-# a cut-off and is scored on the sessions just after it, its *validation window*. Only those
-# windows and the holdout are sessions on which this model ever produced an out-of-sample
-# number, so they are the only sessions a drift measurement can be taken over. Everything
-# else in the file is a session the model trained on.
+# ### 将面板限定在评估模型所用的交易日内
 #
-# `model_based.parquet` carries one row per stock-date. Where it also carries a `fold`
-# column, the same stock-date appears once per fold with the value that fold's transform
-# produced, and the window and the fold have to be applied together; where it does not, the
-# date range alone selects the row.
+# 前推划分将历史数据分为若干折。在每一折中，模型用截止点之前的交易日数据拟合，再用紧随其后的交易日数据评分，后面这段时间就是该折的*验证窗口*。模型只在这些窗口和留出集内的交易日生成过样本外预测值，因此也只能在这些交易日上测量漂移。文件中的其余交易日都用于训练模型。
+#
+# `model_based.parquet` 为每个股票与日期的组合保存一行数据。如果文件还含有 `fold` 列，同一股票与日期的组合就会在每折各出现一次，取值由该折的变换产生，因此必须同时按窗口和折筛选。如果没有该列，仅凭日期范围即可选出相应行。
 
 
 # %%
 def evaluation_spans() -> tuple[list[tuple[object, object]], tuple[object, object]]:
+    # 中文说明
+    # 以日期范围表示的各个验证窗口和留出集。
+    #
+    # 这些范围由 `generate_cv_splits` 推导得出，建模笔记本也使用同一函数划分数据，无须在此手动填写。把边界写成常量，相当于对案例的折叠划分作了一个不会被复核的假设。如果重建案例时改用不同的折数，每个边界都会移动。
     """The validation windows and the holdout, as date ranges.
 
     Derived from `generate_cv_splits`, which is the same function the modelling
@@ -295,6 +284,10 @@ FOLD_KEYED_ARTIFACT = "fold" in pl.scan_parquet(MODEL_BASED_PATH).collect_schema
 
 # %%
 def folds_by_coverage(path, windows: list[tuple]) -> list[object]:
+    # 中文说明
+    # 按日期将每个评估窗口与产物中覆盖该窗口的折配对。
+    #
+    # 折标识符是写入方选定的标签，并非数据自身的属性。两种工具可能按相反的顺序为相同的折编号。这时，按标识符将已保存的折与新生成的折连接，会把每个日期配到错误的拟合状态，但由于两边的标识符都存在，连接仍会成功。按覆盖日期对两边分别排序再配对，无论文件写入时如何编号，结果都正确。
     """Pair each evaluation window with the artifact fold that covers it, by date.
 
     A fold id is a label the writer chose, not a property of the data, and two tools can
@@ -327,26 +320,32 @@ def folds_by_coverage(path, windows: list[tuple]) -> list[object]:
 
 VALIDATION_SPANS, HOLDOUT_SPAN = evaluation_spans()
 EVALUATION_SPANS = [*VALIDATION_SPANS, HOLDOUT_SPAN]
-# Fold ids are resolved only where the artifact carries them.
+# 仅当产物中含有折标识符时才解析这些标识符。
 EVALUATION_FOLDS = (
     folds_by_coverage(MODEL_BASED_PATH, EVALUATION_SPANS)
     if FOLD_KEYED_ARTIFACT
     else [None] * len(EVALUATION_SPANS)
 )
-# By date, not by list position: which end of the list holds the latest window depends on
-# the numbering convention, and the dates do not.
+# 按日期确定最新窗口。它在列表的哪一端取决于编号惯例，
+# 日期本身则不受影响。
 LAST_VALIDATION_SPAN = max(VALIDATION_SPANS)
+# 显示文字：`{len(VALIDATION_SPANS)}` 个验证窗口，`{min(VALIDATION_SPANS)[0]}` 至 `{LAST_VALIDATION_SPAN[1]}`；留出集起始日期 `{HOLDOUT_SPAN[0]}`
 print(
     f"{len(VALIDATION_SPANS)} validation windows, "
     f"{min(VALIDATION_SPANS)[0]} to {LAST_VALIDATION_SPAN[1]}; holdout {HOLDOUT_SPAN[0]}"
 )
 
 reference_start = REFERENCE_START or str(LAST_VALIDATION_SPAN[0])
+# 显示文字：参考窗口始于 `{reference_start}`（最近一个验证窗口）
 print(f"Reference window starts {reference_start} (latest validation window)")
 
 
 # %%
 def window_terms(clipped: list[tuple]) -> list[pl.Expr]:
+    # 中文说明
+    # 每个评估窗口对应一个判断条件，将它们用逻辑或合并为一个筛选条件。
+    #
+    # 如果产物不含折标识列，窗口只需一个日期范围即可确定。如果含有该列，窗口还要指定使用哪一折的拟合状态来评估这段日期，两项条件必须同时应用。同一股票在同一日期的值由每一折分别保存，仅按日期范围筛选会为每一折返回一行，却无法判断该选哪一行。
     """One predicate per evaluation window, to be OR-ed into a single filter.
 
     Where the artifact carries no fold column a window is a date range and nothing else.
@@ -365,6 +364,10 @@ def window_terms(clipped: list[tuple]) -> list[pl.Expr]:
 
 # %%
 def load_temporal_panel(start_date: object, end_date: object, columns: list[str]) -> pl.DataFrame:
+    # 中文说明
+    # 返回指定日期范围内基于模型生成的特征，仅保留评估所用的交易日。
+    #
+    # 对所有窗口的并集只筛选一次，不逐个窗口取出数据框再拼接。拼接会悄无声息地重复计入两个窗口共同覆盖的日期，下面检查重复键的断言只能事后报告问题。使用单一筛选条件时，这个断言就能直接验证其原本要检查的条件：每个股票与日期的组合只对应一行。
     """Model-based features over the requested range, restricted to evaluated sessions.
 
     One filter over the union of the windows, not one frame per window concatenated. A
@@ -398,8 +401,10 @@ def load_temporal_panel(start_date: object, end_date: object, columns: list[str]
 
 
 # %% [markdown]
-# ### Load feature panel
-# Join financial and model-based feature parquets over the requested date range.
+# <a id="load-feature-panel"></a>
+#
+# ### 加载特征面板
+# 在指定日期范围内，将金融特征与基于模型生成的特征这两组 Parquet 数据连接起来。
 
 
 # %%
@@ -426,15 +431,17 @@ def load_feature_panel(start: str, end: str, feature_columns: list[str]) -> pl.D
 
 
 # %% [markdown]
-# ### Load holdout predictions
-# Read the content-addressed prediction parquet for the holdout run.
+# <a id="load-holdout-predictions"></a>
+#
+# ### 加载留出集预测结果
+# 读取留出集运行所生成的、按内容寻址的预测结果 Parquet 文件。
 
 
 # %%
 def load_holdout_predictions(run_hash: str) -> pl.DataFrame:
     pred_path = CASE_DIR / "run_log" / "predictions" / run_hash / "predictions.parquet"
     lf = pl.scan_parquet(pred_path)
-    # Prediction sets are written under either naming; accept both.
+    # 预测结果写入时可能采用两套列名，这里兼容两种命名。
     cols = lf.collect_schema().names()
     renames = {}
     if "actual" in cols and "y_true" not in cols:
@@ -459,7 +466,7 @@ def load_holdout_predictions(run_hash: str) -> pl.DataFrame:
 reference_features = load_feature_panel(
     reference_start, str(holdout_start.date() - pd.Timedelta(days=1)), FEATURE_COLUMNS
 )
-# Restrict the artifact to the configured holdout window.
+# 仅保留产物中位于已配置留出集窗口内的数据。
 holdout_predictions = load_holdout_predictions(holdout_run_hash).filter(
     (pl.col("timestamp") >= holdout_start.date()) & (pl.col("timestamp") <= holdout_end.date())
 )
@@ -478,24 +485,20 @@ current_features = load_feature_panel(
 validate_feature_data(current_features, FEATURE_COLUMNS)
 validate_feature_data(reference_features, FEATURE_COLUMNS)
 
+# 显示文字：参考特征数据行数：`{reference_features.height:,}`
 print(f"Reference feature rows: {reference_features.height:,}")
+# 显示文字：当前特征数据行数：   `{current_features.height:,}`
 print(f"Current feature rows:   {current_features.height:,}")
 
 
 # %% [markdown]
-# ## 3. Feature and prediction drift diagnostics
+# <a id="3-feature-and-prediction-drift-diagnostics"></a>
 #
-# The reference set is the model's last validation window, which is the most recent stretch
-# of history it was scored on before going live. The current slice is the most recent
-# `LOOKBACK_DAYS` sessions inside the holdout.
+# ## 3. 特征漂移与预测漂移诊断
 #
-# The two statistics answer different questions. The population stability index bins the
-# reference sample, counts how the current sample falls into the same bins, and sums a
-# weighted log ratio over them: it measures how far the distribution moved, in a unit with
-# no null distribution behind it. The two-sample Kolmogorov-Smirnov test takes the largest
-# gap between the two empirical cumulative distributions and returns the probability of
-# seeing a gap that large if both samples came from one distribution. So the index says how
-# much, and the test says whether the difference is larger than sampling noise.
+# 参考集取自模型的最后一个验证窗口，也就是上线前最近一次对模型评分所用的历史时段。当前样本取自留出集中最近的 `LOOKBACK_DAYS` 个交易日。
+#
+# 这两个统计量回答不同的问题。总体稳定性指数先对参考样本分箱，再统计当前样本落入相同各箱的数量，最后对各箱的占比对数比值加权求和。它衡量分布变化的幅度，但这个量没有对应的零假设分布。双样本 Kolmogorov-Smirnov 检验取两个经验累积分布之间的最大差距，给出在两个样本来自同一分布的假设下，观测到至少这么大差距的概率。因此，指数说明变化有多大，检验则说明差异是否超出了抽样噪声。
 
 
 # %%
@@ -516,8 +519,10 @@ def compute_psi(
 
 
 # %% [markdown]
-# ### Drift metric container
-# A typed container for per-feature drift statistics and alert status.
+# <a id="drift-metric-container"></a>
+#
+# ### 漂移指标容器
+# 使用带类型标注的容器，保存每个特征的漂移统计量和告警状态。
 
 
 # %%
@@ -533,8 +538,10 @@ class DriftMetric:
 
 
 # %% [markdown]
-# ### Polars-to-numpy helper
-# Extract a single column as a float numpy array, dropping nulls.
+# <a id="polars-to-numpy-helper"></a>
+#
+# ### 将 Polars 列转换为 NumPy 数组的辅助函数
+# 提取单列，去除空值并转换为浮点型 NumPy 数组。
 
 
 # %%
@@ -544,8 +551,10 @@ def to_numpy(frame: pl.DataFrame, column: str) -> np.ndarray:
 
 
 # %% [markdown]
-# ### Summarize feature drift
-# Compute PSI and K-S for each monitored feature and assign alert levels.
+# <a id="summarize-feature-drift"></a>
+#
+# ### 汇总特征漂移
+# 对每个受监测特征计算 PSI 和 K-S 检验结果，并确定告警级别。
 
 
 # %%
@@ -605,38 +614,28 @@ recent_predictions = (
 prediction_psi, _ = compute_psi(baseline_predictions, recent_predictions)
 prediction_ks = stats.ks_2samp(baseline_predictions, recent_predictions)
 
+# 显示文字：预测值的 PSI：`{prediction_psi:.4f}`
 print(f"Prediction PSI: {prediction_psi:.4f}")
+# 显示文字：预测值的 K-S 检验 p 值：`{prediction_ks.pvalue:.4f}`
 print(f"Prediction K-S p-value: {prediction_ks.pvalue:.4f}")
 
 
 # %% [markdown]
-# Read the two together. The feature with the largest stability index says which input moved
-# most; the prediction-side index says whether a movement of that size reached the model's
-# output.
+# 要把两侧的结果结合起来看。稳定性指数最大的特征表明哪个输入变化最大；预测值的稳定性指数则表明，这样幅度的变化是否传导到了模型输出。
 #
-# Both indices are computed one variable at a time, on its own marginal distribution, and that
-# bounds what a disagreement between them can mean. A feature crossing the watch threshold with
-# the prediction distribution unmoved is consistent with the model weighting that feature
-# lightly, and equally with two features moving in ways that cancel in the output. Predictions
-# moving while every monitored feature looks stable is the more urgent direction, and it is not
-# by itself evidence of an upstream cause: it also happens when the relationships *between*
-# stable features change, which no one-feature-at-a-time comparison can see.
+# 两侧的指数都是每次针对一个变量，按其自身的边际分布计算的。因此，当两侧结果不一致时，可以得出的结论有限。某个特征超过关注阈值而预测分布未变，可能是因为模型给该特征的权重较低，也可能是两个特征的变化在输出中相互抵消。更需要及时排查的是，预测值发生变化，而每个受监测特征看起来都很稳定。仅凭这一点无法断定原因在上游：当稳定特征*之间*的关系发生变化时，也会出现这种现象，而逐个比较特征无法发现这类变化。
 #
-# The two comparisons also use different reference periods, because the artifacts allow nothing
-# else. Feature values exist before the holdout, so their reference is the model's last
-# validation window; predictions exist only inside the holdout, so their baseline is its first
-# `LOOKBACK_DAYS` sessions. Only the direction of the two movements is comparable, not their
-# size.
+# 受现有产物所限，两项比较使用的参考期也不同。留出集之前已有特征值，因此特征以模型的最后一个验证窗口为参照。预测值只在留出集内才有，因此其基线取自留出集的前 `LOOKBACK_DAYS` 个交易日。两侧变化只有方向可比，幅度不可比。
 #
-# So a disagreement is a list of things to check - feature dependence, how sensitive the model
-# is to each input, and whether anything upstream changed - and not one of them on its own.
+# 因此，结果不一致只能提示要检查哪些问题：特征间的依赖关系、模型对各输入的敏感程度，以及上游是否发生了变化。它本身无法确定其中哪一项是原因。
 
 
 # %% [markdown]
-# ## 4. Rolling performance diagnostics on the holdout stream
+# <a id="4-rolling-performance-diagnostics-on-the-holdout-stream"></a>
 #
-# The first 63 holdout sessions act as the launch baseline. Monitoring then
-# tracks whether later 63-day windows retain similar IC and hit-rate behavior.
+# ## 4. 留出集预测流的滚动性能诊断
+#
+# 留出集的前 63 个交易日用作上线基线。随后，监测会跟踪后续各个 63 天窗口的信息系数（IC）和命中率，看它们是否保持相近的表现。
 
 
 # %%
@@ -724,11 +723,11 @@ alert_table
 
 
 # %% [markdown]
-# ## 5. Monitoring dashboard
+# <a id="5-monitoring-dashboard"></a>
 #
-# The dashboard combines feature drift, output drift, and rolling signal quality
-# into one review surface. A desk can inspect this view before deciding whether
-# to investigate data quality, reduce exposure, or start a model update.
+# ## 5. 监测仪表板
+#
+# 仪表板将特征漂移、输出漂移和滚动信号质量汇集在同一视图中。交易团队可以先查看该视图，再决定是否排查数据质量问题、降低风险敞口或启动模型更新。
 
 
 # %%
@@ -740,6 +739,8 @@ colors = feature_drift_df["status"].map(
 ax1.bar(feature_drift_df["name"], feature_drift_df["psi"], color=colors)
 ax1.axhline(PSI_WATCH, color=COLORS["neutral"], linestyle="--", linewidth=1, label="Watch")
 ax1.axhline(PSI_ALERT, color=COLORS["negative"], linestyle=":", linewidth=1, label="Alert")
+# 显示文字：各特征的总体稳定性指数
+# 显示文字：虚线表示关注和告警阈值
 add_message_title(
     ax1, "Population stability index by feature", subtitle="Watch and alert thresholds dashed"
 )
@@ -748,7 +749,7 @@ ax1.tick_params(axis="x", rotation=35)
 ax1.legend()
 
 ax2 = axes[0, 1]
-# Explicit edges avoid numpy 2.2.x histogram regression with integer bins
+# 显式指定分箱边界，规避 NumPy 2.2.x 中用整数指定箱数时的直方图回归缺陷
 _lo = min(baseline_predictions.min(), recent_predictions.min())
 _hi = max(baseline_predictions.max(), recent_predictions.max())
 _edges = np.linspace(_lo, _hi, 41)
@@ -768,25 +769,33 @@ sns.histplot(
     alpha=0.55,
     ax=ax2,
 )
+# 显示文字：上线窗口与最近窗口的预测得分密度对比
+# 显示文字：每个窗口各含 `{LOOKBACK_DAYS}` 个交易日，使用相同的分箱
 add_message_title(
     ax2,
     "Prediction score density, launch against latest window",
     subtitle=f"{LOOKBACK_DAYS} sessions each, shared bins",
 )
+# 显示文字：得分
 ax2.set_xlabel("Score")
 ax2.legend(["Launch baseline", f"Latest {LOOKBACK_DAYS} sessions"])
 
 ax3 = axes[1, 0]
 ax3.plot(daily_metrics["timestamp"], daily_metrics[ROLLING_IC], color=COLORS["blue"], linewidth=2)
+# 显示文字：上线基线
 ax3.axhline(
     baseline_ic, color=COLORS["neutral"], linestyle="--", linewidth=1, label="Launch baseline"
 )
+# 显示文字：滚动横截面信息系数
+# 显示文字：`{LOOKBACK_DAYS}` 个交易日的均值，虚线表示上线基线
 add_message_title(
     ax3,
     "Rolling cross-sectional information coefficient",
     subtitle=f"{LOOKBACK_DAYS}-session mean, launch baseline dashed",
 )
+# 显示文字：横截面 IC
 ax3.set_ylabel("Cross-sectional IC")
+# 显示文字：留出集日期
 ax3.set_xlabel("Holdout date")
 ax3.legend()
 
@@ -804,11 +813,13 @@ ax4.axhline(
     linewidth=1,
     label="Launch baseline",
 )
+# 显示文字：滚动方向命中率
 add_message_title(
     ax4,
     "Rolling directional hit rate",
     subtitle=f"{LOOKBACK_DAYS}-session mean, launch baseline dashed",
 )
+# 显示文字：命中率 (%)
 ax4.set_ylabel("Hit rate (%)")
 ax4.set_xlabel("Holdout date")
 format_pct_axis(ax4)
@@ -818,6 +829,7 @@ for axis in (ax3, ax4):
     axis.xaxis.set_major_locator(mdates.MonthLocator(interval=6))
     axis.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m"))
 
+# 显示文字：由四幅图组成的监测仪表板。左上：各受监测特征的总体稳定性指数柱状图，虚线表示关注阈值，点线表示告警阈值。右上：上线窗口与最近窗口的预测得分密度直方图叠加显示。左下：整个留出集上的滚动信息系数，以虚线标出的上线基线作对照。右下：相同日期上的滚动命中率，与其自身的上线基线对照。
 show_with_alt(
     fig,
     "Four-panel monitoring dashboard. Top left: bar chart of the population stability index "
@@ -830,32 +842,18 @@ show_with_alt(
 
 
 # %% [markdown]
-# Read the panels against each other rather than one at a time. The top row asks whether the
-# distributions moved: the left panel says which inputs did, the right whether that reached the
-# model's output. The bottom row asks whether the model still works. The information coefficient
-# here is the Spearman rank correlation between each session's scores and the returns they
-# predicted, which is what a long-short book uses, and the hit rate is the share of names whose
-# direction the model got right.
+# 要对照阅读各图。上排回答分布是否发生了变化：左图指出哪些输入发生了变化，右图显示变化是否传导到了模型输出。下排回答模型是否仍然有效。这里的信息系数是每个交易日各股票的预测得分与相应实际收益率之间的 Spearman 秩相关系数。多空组合利用的正是这种排序能力。命中率则是模型正确预测涨跌方向的股票所占的比例。
 #
-# The two rows compare against different reference periods, because the data allows nothing
-# else. Feature values exist before the holdout, so their reference is the model's last
-# validation window. Predictions exist only inside the holdout, so their baseline is its first
-# `LOOKBACK_DAYS` sessions. A feature shift and a prediction shift measured here are therefore
-# changes relative to different starting points, and only their direction is comparable.
+# 受现有数据所限，两排图使用不同的参考期。留出集之前已有特征值，因此特征以模型的最后一个验证窗口为参照。预测值只在留出集内才有，因此其基线取自留出集的前 `LOOKBACK_DAYS` 个交易日。这里测得的特征变化与预测变化各有不同的起点，因此只有方向可比。
 #
-# The rows can disagree, and what a disagreement narrows down is worth being precise about.
-# Features moving while the output distribution sits still is consistent with the model not
-# weighting those features heavily, and it is also consistent with offsetting moves, so it says
-# to look rather than that nothing happened. The output moving while every monitored feature
-# looks stable is the more urgent direction: whatever moved is either outside the monitored set
-# or is a change in how the features relate to each other, which no comparison of one feature
-# at a time can see.
+# 各图给出的信号可能不一致，此时需要说清楚这些差异能把排查范围缩小到什么程度。特征发生变化而输出分布保持稳定，可能是因为模型对这些特征赋予的权重较低，也可能是因为它们的变化相互抵消。因此，这种情况提示需要排查，不能据此认为什么都没发生。更需要及时排查的是，输出发生变化，而每个受监测特征看起来都很稳定：变化要么发生在监测范围之外，要么发生在特征之间的关系上，而逐个比较特征无法发现后一种变化。
 
 # %% [markdown]
-# ### Persist the dashboard's inputs
+# <a id="persist-the-dashboards-inputs"></a>
 #
-# The four panels above are drawn a second time, at print size, for Figure 26.2 in the book.
-# Writing their inputs out here is what lets that happen from stored arrays.
+# ### 保存仪表板的输入数据
+#
+# 上面的四幅图还要按印刷尺寸重新绘制，用作书中的图 26.2。在这里写出绘图所用的输入数据，之后就能利用已保存的数组重绘。
 
 # %%
 ARTIFACT_DIR = get_output_dir(26, "figure_26_2")
@@ -876,59 +874,50 @@ _ = (ARTIFACT_DIR / "scalars.json").write_text(
 
 
 # %% [markdown]
-# ### Feature drift summary
+# <a id="feature-drift-summary"></a>
+#
+# ### 特征漂移汇总
 
 # %%
 feature_drift_df[["name", "psi", "ks_pvalue", "status", "reference_mean", "current_mean"]]
 
 # %% [markdown]
-# ### Alert table
+# <a id="alert-table"></a>
+#
+# ### 告警表
 
 # %%
 alert_table
 
 
 # %% [markdown]
-# The alert table turns the diagnostics into an operating state. Each row carries the launch
-# baseline, the current window, and *both* bounds its status is decided against, so a status is
-# traceable to the numbers that produced it rather than being an opinion. Both are shown because
-# the two bounds are not the same kind of number across rows: for the prediction distribution they
-# are fixed population-stability conventions, while for the rolling metrics they are offsets from
-# that metric's own launch baseline. A single threshold column would have to pick one severity per
-# row, and a reader could not tell from the table which one it had picked.
+# 告警表将诊断结果转化为运行状态。每一行都列出上线基线值、当前窗口值以及判定状态所用的*两个*阈值，因此每种状态都能追溯到得出它的具体数值，无须凭主观判断。之所以同时列出两个阈值，是因为各行阈值的含义不同：预测分布使用总体稳定性指数的固定惯用阈值，而滚动指标则根据相对该指标自身上线基线的偏移来设定阈值。如果只设一个阈值列，每行就只能选取一个严重级别，读者无法从表中看出选的是哪一级。
 #
-# What the table is not is a retraining trigger. A degraded status says something changed, and
-# the three candidate explanations - the data broke, the market moved, the model decayed - call
-# for different responses and are told apart by different evidence. Retraining on a broken feed
-# fits the model to the break. So this is the evidence package for a decision:
-# [`03_safe_model_rollout`](03_safe_model_rollout.ipynb) is where the decision is acted on, and
-# only after data integrity has been confirmed.
+# 这张表本身不触发重新训练。状态恶化说明出现了变化。可能的解释有三种：数据出了问题、市场发生变化，或模型性能衰退。区分三者需要不同的证据，应对方式也各不相同。用有故障的数据源重新训练，会让模型去拟合故障造成的异常。因此，这张表提供的是决策依据。只有确认数据完整性之后，才会在 [`03_safe_model_rollout`](03_safe_model_rollout.ipynb) 中执行决定。
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. Validate the incoming feature panel before computing any drift statistic. A broken join or
-#    a null-filled column produces the same distribution shift a market regime change does, and
-#    the two call for opposite responses.
-# 2. Read the stability index and the Kolmogorov-Smirnov test together rather than either alone.
-#    The index has no null distribution, so its thresholds are conventions; the test has one and
-#    will reject on differences too small to act on at production sample sizes.
-# 3. Measure drift only over sessions the model was scored on out of sample. Comparing a live
-#    window against sessions the model trained on measures the training set, not the drift.
-# 4. Distribution drift and performance decay are separate measurements and can move
-#    independently. Track the input distributions, the output distribution and the rolling
-#    signal quality, and read the disagreements between them.
+# ## 要点回顾
 #
-# **Known limitations**
+# 1. 在计算任何漂移统计量之前，先验证传入的特征面板。数据连接出错或某列全为空值，
+#    会产生与市场状态变化相同的分布偏移，但这两种情况需要采取相反的应对措施。
+# 2. 将稳定性指数和 Kolmogorov-Smirnov 检验结合起来解读。稳定性指数没有零假设分布，因此其阈值是约定值。
+#    检验有零假设分布，在生产环境的样本量下，即使差异小到不足以采取行动，也会拒绝零假设。
+# 3. 只在对模型进行样本外评分的交易日上测量漂移。将线上窗口与模型训练所用的交易日比较，
+#    衡量的是训练集的特性，无法据此衡量漂移。
+# 4. 分布漂移和性能衰退需要分别测量，两者可以独立变化。应跟踪输入分布、输出分布和
+#    滚动信号质量，并对照解读它们给出的不一致信号。
 #
-# - A holdout window is a stand-in for live data. It is a single period on a single universe, so
-#   the thresholds that look reasonable here are not calibrated for another market.
-# - The stability index is computed on the reference sample's own bin edges. A feature whose
-#   support extends past the reference range piles into the outer bins, and the index understates
-#   how far that feature moved.
-# - Every statistic here compares two windows and says nothing about when in between the change
-#   happened. `02_online_drift_detection` covers detectors that answer that.
-# - The alert levels are a review trigger, not an action. What to do about a degraded status
-#   depends on which of the three causes produced it, and this notebook does not identify which.
+# **已知局限**
 #
-# **Next**: See `02_online_drift_detection` for sequential drift detectors on the same validation streams.
+# - 留出集窗口用来模拟线上数据。它只覆盖一个标的池的一段时期，
+#   因此这里看似合理的阈值并未针对其他市场做过校准。
+# - 稳定性指数按参考样本的分箱边界计算。如果某个特征的取值范围超出参考范围，
+#   超出部分会集中落入最外侧的箱中，导致指数低估该特征的变化幅度。
+# - 这里的每个统计量都只比较两个窗口，无法说明变化在两者之间的什么时候发生。
+#   `02_online_drift_detection` 介绍了能够回答这一问题的检测方法。
+# - 告警级别用于触发复核，并不直接决定行动。状态恶化时该怎么做，
+#   取决于三种原因中哪一种导致了变化，而本笔记本并不判定具体原因。
+#
+# **下一步**：参见 `02_online_drift_detection`，了解如何在相同的验证数据流上使用序贯漂移检测器。

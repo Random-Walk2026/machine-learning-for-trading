@@ -409,6 +409,12 @@ print(f"EUR/GBP daily 2020-2023: {filtered.shape}")
 # download_fx_data(frequency="daily")
 # ```
 #
+# <!-- ml4t-zh-fence:1026786cc9630915 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：更新至可获取的最新数据。
+# <!-- /ml4t-zh-fence -->
+#
 # 如果配置中的结束日期超出已有数据的范围，`ml4t-data`库会自动增量更新。
 #
 # **提示**：要延长覆盖期间，在重新下载之前更新`config.yaml`中的`end`日期。

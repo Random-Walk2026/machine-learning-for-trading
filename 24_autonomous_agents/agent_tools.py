@@ -1,3 +1,8 @@
+# 中文说明
+# 搜索服务提供方的抽象接口与工具执行框架。
+#
+# 可用的提供方有 Tavily（真实网络搜索）和 Mock（供 CI 使用的确定性后备方案）。
+# 不使用磁盘缓存，使教学代码的运行过程清晰可见。
 """Search provider abstraction and tool execution framework.
 
 Providers: Tavily (real web search), Mock (deterministic CI fallback).
@@ -31,12 +36,14 @@ def eligible_results(results: list[SearchResult], cutoff: date | None = None) ->
 
 
 # ---------------------------------------------------------------------------
-# Protocol
+# 协议
 # ---------------------------------------------------------------------------
 
 
 @runtime_checkable
 class SearchClient(Protocol):
+    # 中文说明
+    # 搜索服务提供方遵循的协议。智能体通过此接口执行搜索。
     """Protocol for search providers -- agents search via this interface."""
 
     def search(
@@ -48,11 +55,16 @@ class SearchClient(Protocol):
 
 
 # ---------------------------------------------------------------------------
-# Tavily (real web search)
+# Tavily（真实网络搜索）
 # ---------------------------------------------------------------------------
 
 
 class TavilySearchClient:
+    # 中文说明
+    # 支持按时点筛选结果的 Tavily 搜索客户端。
+    #
+    # 为支持回测，只保留在指定截止日期之前发布的结果，
+    # 以避免前视偏差。
     """Tavily search client with point-in-time filtering.
 
     Supports backtesting by filtering results to only those published
@@ -119,6 +131,10 @@ class TavilySearchClient:
         return results
 
     def _filter_by_date(self, results: list[SearchResult], cutoff: date) -> list[SearchResult]:
+        # 中文说明
+        # 只保留发布日期早于截止日期的结果（避免前视偏差）。
+        #
+        # 未注明日期的结果可能写于截止日期之后，因此予以剔除。
         """Keep only results dated before cutoff (prevents lookahead).
 
         An undated result may have been written after the cutoff, so it is dropped.
@@ -144,11 +160,11 @@ class TavilySearchClient:
 
 
 # ---------------------------------------------------------------------------
-# Mock search (explicit synthetic fixtures)
+# 模拟搜索（明确标为合成数据的测试样例）
 # ---------------------------------------------------------------------------
 
 
-# Canned results keyed by keyword for deterministic testing
+# 以关键词为键存储预设结果，用于确定性测试
 _MOCK_RESULTS: dict[str, list[SearchResult]] = {
     "default": [
         SearchResult(
@@ -226,7 +242,7 @@ _MOCK_RESULTS: dict[str, list[SearchResult]] = {
 }
 
 
-# These records are synthetic; reserved domains prevent mistaking fixture URLs for sources.
+# 这些记录均为合成数据。使用保留域名可避免将测试样例中的 URL 误认为真实来源。
 for _scenario, _records in _MOCK_RESULTS.items():
     for _index, _result in enumerate(_records):
         _result.title = f"Synthetic fixture: {_result.title}"
@@ -234,6 +250,8 @@ for _scenario, _records in _MOCK_RESULTS.items():
 
 
 class MockSearchClient:
+    # 中文说明
+    # 确定性搜索客户端，返回预设结果，供 CI 测试使用。
     """Deterministic search client returning canned results for CI testing."""
 
     def search(
@@ -244,7 +262,7 @@ class MockSearchClient:
     ) -> list[SearchResult]:
         query_lower = query.lower()
 
-        # Match by keyword
+        # 按关键词匹配
         results = _MOCK_RESULTS["default"]
         for keyword, keyword_results in _MOCK_RESULTS.items():
             if keyword in query_lower:
@@ -255,23 +273,30 @@ class MockSearchClient:
 
 
 # ---------------------------------------------------------------------------
-# Tool execution logging
+# 记录工具执行日志
 # ---------------------------------------------------------------------------
 
 
 @dataclass(slots=True)
 class ToolExecution:
+    # 中文说明
+    # 单次工具调用的记录，供审计追溯。
     """Record of a single tool call for audit trail."""
 
     tool_name: str
     args: dict[str, Any]
-    status: str  # success, error, blocked
+    status: str  # 成功、出错、已阻止
     duration_ms: float
     result_preview: str = ""
     provenance: dict[str, str] = field(default_factory=dict)
 
 
 class ToolExecutor:
+    # 中文说明
+    # 封装 SearchClient，记录执行日志并实施域名策略。
+    #
+    # 为每次搜索调用提供独立于智能体自身跟踪记录的审计记录，
+    # 记下*实际*执行的操作。
     """Wraps a SearchClient with execution logging and domain policy.
 
     Provides an audit trail of every search call, independent of the
@@ -288,6 +313,8 @@ class ToolExecutor:
     def execute_search(
         self, query: str, max_results: int = 5, cutoff_date: date | None = None
     ) -> list[SearchResult]:
+        # 中文说明
+        # 执行一次搜索调用并记录日志。
         """Execute a search call with logging."""
         if not isinstance(query, str) or not query.strip() or max_results < 1:
             self.execution_log.append(
@@ -349,6 +376,8 @@ class ToolExecutor:
             return []
 
     def get_log_summary(self) -> list[dict[str, Any]]:
+        # 中文说明
+        # 汇总执行日志以供展示。
         """Summarize execution log for display."""
         return [
             {
@@ -362,12 +391,14 @@ class ToolExecutor:
 
 
 # ---------------------------------------------------------------------------
-# Tool schema (for teaching Anthropic/OpenAI format translation)
+# 工具模式（用于演示 Anthropic/OpenAI 格式转换）
 # ---------------------------------------------------------------------------
 
 
 @dataclass(slots=True)
 class ToolDefinition:
+    # 中文说明
+    # 带类型信息的工具模式，可输出为 Anthropic 和 OpenAI 两种格式。
     """Typed tool schema that renders to both Anthropic and OpenAI formats."""
 
     name: str
@@ -401,7 +432,7 @@ class ToolDefinition:
         }
 
 
-# The search tool definition (the only tool in the AIA Forecaster)
+# 搜索工具的定义（AIA Forecaster 中唯一的工具）
 SEARCH_TOOL = ToolDefinition(
     name="search",
     description="Search the web for recent news, analysis, and data relevant to a forecasting question.",
@@ -411,7 +442,7 @@ SEARCH_TOOL = ToolDefinition(
     required=["query"],
 )
 
-# Default domain allowlist for financial research
+# 金融研究默认允许使用的域名列表
 DEFAULT_ALLOWED_DOMAINS: set[str] = {
     "reuters.com",
     "wsj.com",
@@ -428,11 +459,15 @@ DEFAULT_ALLOWED_DOMAINS: set[str] = {
 
 
 # ---------------------------------------------------------------------------
-# Factory
+# 工厂函数
 # ---------------------------------------------------------------------------
 
 
 def create_search_client(provider: str = "") -> SearchClient | None:
+    # 中文说明
+    # 创建搜索客户端。如果没有可用的搜索服务提供方，则返回 None。
+    #
+    # 在 .env 中设置 TAVILY_API_KEY 即可使用真实网络搜索。所请求的集成不可用时会抛出异常。模拟搜索须显式选择。
     """Create a search client. Returns None if no provider is available.
 
     Set TAVILY_API_KEY in .env for real search. Missing requested integrations raise an error; mocks require explicit selection.
@@ -457,11 +492,15 @@ def create_search_client(provider: str = "") -> SearchClient | None:
 
 
 # ---------------------------------------------------------------------------
-# Utility: date parsing and result formatting
+# 辅助函数：解析日期和格式化结果
 # ---------------------------------------------------------------------------
 
 
 def _parse_published_date(published: str) -> date | None:
+    # 中文说明
+    # 解析 published 字段中多种格式的日期。
+    #
+    # 日期无法解析时返回 None。
     """Parse various date formats from published field.
 
     Returns None for unparseable dates.
@@ -483,7 +522,7 @@ def _parse_published_date(published: str) -> date | None:
     except (ValueError, TypeError):
         pass
 
-    # Common formats
+    # 常见日期格式
     for fmt in ("%Y-%m-%d", "%B %d, %Y", "%b %d, %Y", "%m/%d/%Y"):
         try:
             return datetime.strptime(published, fmt).date()
@@ -494,6 +533,8 @@ def _parse_published_date(published: str) -> date | None:
 
 
 def format_search_results(results: list[SearchResult]) -> str:
+    # 中文说明
+    # 将搜索结果格式化，供智能体在上下文中使用（作为工具消息的内容）。
     """Format search results for agent context (as tool message content)."""
     if not results:
         return "No search results found."

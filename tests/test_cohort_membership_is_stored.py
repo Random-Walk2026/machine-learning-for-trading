@@ -1,3 +1,9 @@
+# 中文说明
+# 可以直接用手头的群组核验已存储的群组校正结果，无需重跑筛选过程。
+#
+# `cohort_metrics.member_digest` 是对群组各成员的哈希值计算得到的 sha256 摘要，摘要所代表的正是这些成员。如果只存储摘要，核验一行记录时就必须从登记库重建成员列表，再计算其哈希值。重建时必须执行写入该行时生效的每一条筛选规则：`BacktestExplorer.best` 在指定的总体范围内按覆盖度、排除的模型族以及针对无交易回测的规则进行筛选，随后夏普比率矩阵会剔除无法对齐的行。只要其中任何一项后来发生了变化，原摘要就无法复现，也就无法区分究竟是成员确有出入，还是规则发生了变化。
+#
+# 2026-09-07 对全部登记库的只读统计显示，五个登记库共有 109 行 `cohort_metrics` 记录，109 行都有 `member_digest`，却没有一行存储该摘要所涵盖的成员。
 """A stored cohort correction can be checked against a cohort in hand, without a replay.
 
 `cohort_metrics.member_digest` is a sha256 over the cohort's member hashes, and the members
@@ -32,8 +38,7 @@ MEMBERS = ["bt_alpha", "bt_beta", "bt_gamma"]
 def case_dir(tmp_path: Path) -> Path:
     case_dir = tmp_path / "unit_cs"
     (case_dir / "run_log").mkdir(parents=True)
-    # The registry's own schema, so a column this test reads back has to be one the
-    # producer actually writes rather than one the fixture invented.
+    # 使用登记库自身的模式，确保测试读回的列确实由写入端写入，而非测试夹具自行添加。
     _open_registry(case_dir).close()
     with sqlite3.connect(case_dir / "run_log" / "registry.db") as db:
         db.executemany(
@@ -71,6 +76,8 @@ def _register(case_dir: Path, members: list[str]) -> dict:
 
 
 def test_the_members_a_digest_covers_are_stored_beside_it(case_dir: Path) -> None:
+    # 中文说明
+    # 存储的是计算摘要所依据的成员列表。
     """The stored fact the digest is a digest of."""
     row = _register(case_dir, MEMBERS)
 
@@ -79,6 +86,10 @@ def test_the_members_a_digest_covers_are_stored_beside_it(case_dir: Path) -> Non
 
 
 def test_a_disagreement_names_the_members_that_differ(case_dir: Path) -> None:
+    # 中文说明
+    # 仅比较摘要无法指出哪些成员不同，这正是值得存储成员列表的原因。
+    #
+    # 两个大小相同的群组只要有一个成员被替换，就会产生不同的摘要，但 `k_variants` 完全相同。摘要能表明两者不同，却无法说明究竟是一个成员发生了变动，还是组建群组的筛选规则发生了变化。
     """What a digest comparison cannot do, and the reason the members are worth storing.
 
     Two cohorts of the same size with one member swapped produce different digests and an
@@ -97,6 +108,8 @@ def test_a_disagreement_names_the_members_that_differ(case_dir: Path) -> None:
 
 
 def test_an_agreeing_cohort_reports_no_difference(case_dir: Path) -> None:
+    # 中文说明
+    # 检验上述测试的前提：一个总会报出差异的比较函数也能通过上述测试。
     """Guards the premise: a diff that always found something would pass the test above."""
     from case_studies.utils.uncertainty import cohort_membership_diff
 
@@ -106,6 +119,10 @@ def test_an_agreeing_cohort_reports_no_difference(case_dir: Path) -> None:
 
 
 def test_a_row_written_before_the_members_were_stored_says_so(case_dir: Path) -> None:
+    # 中文说明
+    # 这是旧格式的记录，目前所有登记库中的每一行都属于这种情况。
+    #
+    # 必须能将它与群组为空的记录区分开来，因为两者需要不同的处理：前者根本无法核验，后者很容易核验。
     """The legacy row, which is every row in the fleet today.
 
     It has to be distinguishable from a row whose cohort is empty, because the two call for
@@ -119,6 +136,10 @@ def test_a_row_written_before_the_members_were_stored_says_so(case_dir: Path) ->
 
 
 def test_the_producer_stores_the_members_it_digests(case_dir: Path) -> None:
+    # 中文说明
+    # 端到端核验：读取端以 `compute_cohort_metrics` 的输出为核验依据。
+    #
+    # 如果存储的成员来自另一份列表，与摘要所涵盖的成员不一致，后果比不存储成员更糟。因此，存储的成员和摘要都取自同一份列表。
     """End to end: what `compute_cohort_metrics` emits is what a reader verifies against.
 
     Persisting the members from a different list than the digest covers would be worse than

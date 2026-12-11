@@ -19,29 +19,16 @@ CATALOG_VERSION = 1
 _METRIC_COLUMNS = (
     "ic_mean",
     "ic_std",
-    # Two different statistics, and the difference is the difference between ten numbers and a
-    # hundred. `ic_t` is computed over the fold-level mean ICs - ten of them for a ten-fold run -
-    # and `registry/metrics.py` calls it a diagnostic in terms. `ic_t_hac` is the inferential one:
-    # Newey-West on the per-date IC series, which is what a reader means by a t-statistic on an IC.
-    # `auc_t_hac` was already carried and its IC counterpart was not, so a notebook wanting the
-    # inferential statistic had only the diagnostic to reach for, and reaching for it while calling
-    # it Newey-West is a mistake this column exists to stop.
+    # 这里是两种不同的统计量，差别好比用十个数与用一百个数进行估计。`ic_t` 根据各折的平均 IC 计算；十折运行就只有十个这样的值，`registry/metrics.py` 也明确把它称为诊断量。用于统计推断的是 `ic_t_hac`：它对按日期计算的 IC 序列做 Newey–West 调整，这才是读者通常所说的 IC 的 t 统计量。目录此前已经提供 `auc_t_hac`，却没有提供与之对应的 IC 指标。笔记本要做统计推断时便只能取到诊断量，并容易把它误称为 Newey–West 统计量。新增该列就是为了区分两者。
     "ic_t",
     "ic_t_hac",
-    # Validation dates that produced a defined cross-sectional IC. A configuration whose
-    # predictions collapse to near-constant on some folds yields no IC on those dates, so its
-    # ic_mean is measured over fewer of them and is not comparable to a full-coverage one.
-    # Ranking without this column reports the partial-coverage artifact as the leader.
+    # 记录能够计算截面 IC 的验证日期数。若某个配置在若干折上的预测几乎都相同，相应日期便无法得到有效 IC，因此ic_mean的计算只覆盖较少的日期，不能与全覆盖配置直接比较。排名时忽略这一列，就有可能把局部覆盖造成的表面高分误报为第一名。
     "ic_n_days",
     "n_folds",
     "pct_positive",
     "accuracy",
     "balanced_accuracy",
-    # `auc_roc` pools every (entity, date) row in a fold into one ROC, so it pays a model for
-    # the base rate moving through the year as well as for ranking within a date.
-    # `auc_mean_daily` is the cross-sectional reading, computed within each date and averaged,
-    # which is the same shape as `ic_mean` and the one to compare against it. Both are carried:
-    # they agree where the cross-section is balanced and diverge where it is not.
+    # `auc_roc` 将同一折中所有“实体、日期”观测合在一起计算一条 ROC 曲线，因此模型既可能因在同一日期内正确排序而得分，也可能仅因一年中各时期的基础正例率不同而得分。`auc_mean_daily` 衡量的是截面表现，先在每个日期内计算再取平均，与 `ic_mean` 的汇总方式一致，适合与之对照。这里同时保留两种统计量：各截面较均衡时二者一致，失衡时就会分离。
     "auc_roc",
     "auc_mean_daily",
     "auc_n_days",
@@ -100,20 +87,13 @@ _BACKTEST_METRIC_COLUMNS = (
     "total_commission",
     "total_slippage",
     "avg_turnover",
-    # The block-bootstrap Sharpe interval is registered on every backtest by
-    # ``compute_backtest_uncertainty``. Without it here, a catalog reader can
-    # only report point estimates and has to drop to raw SQL to say whether a
-    # Sharpe clears zero.
+    # ``compute_backtest_uncertainty`` 为每个回测登记了用分块自助法估计的夏普比率区间。如果目录中不提供这个区间，读者就只能报告点估计；要说明区间是否高于零，还得直接查询 SQL。
     "sharpe_ci95_lo",
     "sharpe_ci95_hi",
-    # Whether the path ended, and where. Without these a catalog reader can only
-    # infer a bankrupt run from `max_drawdown`, and cannot infer it at all once
-    # the engine floors the drawdown at -1.0.
+    # 记录回测路径是否终止，以及终止于何处。没有这些字段，目录读者只能根据 `max_drawdown` 推测一次运行是否破产；一旦引擎把回撤下限设为 -1.0，连这项推断也做不到。
     "ruin",
     "ruin_period",
-    # How often each declared risk control acted. NULL means no control of that
-    # kind was declared, which is what separates an overlay that never fired from
-    # one that was never installed.
+    # 各项已声明风控措施触发的频次。NULL 表示根本没有声明该类风控。由此可区分“已配置但从未触发”与“从未配置”。
     "risk_triggers",
     "risk_triggers_stop_loss",
     "risk_triggers_trailing_stop",
@@ -205,12 +185,7 @@ def _registry_rows(root: Path, origin: str, *, immutable: bool = False) -> list[
         return []
     query = f"file:{db_path}?mode=ro"
     if immutable:
-        # `immutable=1` promises SQLite the file cannot change while open, which lets it skip
-        # locking and WAL recovery. That is true of a released case directory and false of any
-        # root a `Study.at` handle was pointed at - a fixture, an output tree, a live case
-        # directory another notebook is writing. Deciding it from the caller rather than from
-        # the `origin` label keeps the two questions apart: `origin` records where a row came
-        # from, this records whether the file can still move underneath the read.
+        # `immutable=1` 表示向 SQLite 保证打开文件期间它绝不会改变，SQLite 因而可以跳过加锁和预写日志（WAL）恢复。对于已发布的案例目录，这一保证成立；对于用 `Study.at` 指定的任意根目录却不能作此保证：它可能是测试样本目录、输出目录，也可能是另一份笔记本正在写入的活动案例目录。应从调用方的打开方式判断，而非从 `origin` 标签推测。这两个信息描述的是不同事情：`origin` 记录一行数据来自哪里，此处则要判断文件在读取过程中是否还可能改变。
         query += "&immutable=1"
     with closing(sqlite3.connect(query, uri=True)) as db:
         tables = _tables(db)
@@ -248,10 +223,7 @@ def _registry_rows(root: Path, origin: str, *, immutable: bool = False) -> list[
             _select("prediction_hash", metric_columns, "m"),
             _select("computed_at", metric_columns, "m"),
             _select("task_type", metric_columns, "m"),
-            # Which sibling label an `auc_*` block was scored against. A classification row
-            # scores its own label and leaves this null; a regression row has no classes, so
-            # the AUC it carries is against a declared direction sibling and is meaningless
-            # without knowing which. A regression label with no sibling carries no AUC.
+            # 指明一组 `auc_*` 指标是相对于哪个配套标签计算的。分类记录按自己的标签评分，此项为空。回归记录自身没有类别，如果它含有 AUC，就是相对于已声明的配套方向标签计算的；不指明是哪一个，这个 AUC 就无法解释。没有配套方向标签的回归标签也没有 AUC。
             _select("direction_label", metric_columns, "m"),
             *[_select(metric, metric_columns, "m") for metric in _METRIC_COLUMNS],
         ]
@@ -442,12 +414,7 @@ def _backtest_registry_rows(
         return []
     query = f"file:{db_path}?mode=ro"
     if immutable:
-        # `immutable=1` promises SQLite the file cannot change while open, which lets it skip
-        # locking and WAL recovery. That is true of a released case directory and false of any
-        # root a `Study.at` handle was pointed at - a fixture, an output tree, a live case
-        # directory another notebook is writing. Deciding it from the caller rather than from
-        # the `origin` label keeps the two questions apart: `origin` records where a row came
-        # from, this records whether the file can still move underneath the read.
+        # `immutable=1` 表示向 SQLite 保证打开文件期间它绝不会改变，SQLite 因而可以跳过加锁和预写日志（WAL）恢复。对于已发布的案例目录，这一保证成立；对于用 `Study.at` 指定的任意根目录却不能作此保证：它可能是测试样本目录、输出目录，也可能是另一份笔记本正在写入的活动案例目录。应从调用方的打开方式判断，而非从 `origin` 标签推测。这两个信息描述的是不同事情：`origin` 记录一行数据来自哪里，此处则要判断文件在读取过程中是否还可能改变。
         query += "&immutable=1"
     with closing(sqlite3.connect(query, uri=True)) as db:
         tables = _tables(db)
@@ -612,10 +579,7 @@ def _backtest_registry_rows(
             "artifact_available": returns_artifact.is_file(),
             "signal_method": signal.get("method"),
             "allocation_method": allocation.get("method"),
-            # `name`, not `method`: a risk control is declared under `strategy.risk.name`,
-            # unlike signal and allocation which spell theirs `method`. Reading `method`
-            # here left the column NULL for every backtest ever registered, so a risk
-            # overlay was indistinguishable from an unprotected book in any catalog read.
+            # 风控声明使用 `strategy.risk.name` 下的 `name`。信号和资产配置采用的是 `method`。过去这里误读了 `method`，导致所有登记过的回测这一列均为 NULL。通过目录查询时，就无法区分叠加过风控的组合与完全没有保护的组合。
             "risk_method": risk.get("name"),
             "decision_artifact_hash": decision.get("hash"),
             **{metric: record[f"bm_{metric}"] for metric in _BACKTEST_METRIC_COLUMNS},
@@ -698,6 +662,12 @@ def _resolve_authoritative_selection(
 
 
 def prediction_rows_at(case_dir: str | Path) -> pl.DataFrame:
+    # 中文说明
+    # 读取由调用方已经确定的案例目录中的预测目录。
+    #
+    # 如果笔记本通过 ``get_case_study_dir`` 确定了案例目录，想知道其中哪些预测可用于后续阶段时，不能再打开一个 ``Study``。因为 ``Study.open`` 的各条分支最后都会调用 ``activate()``：只读分支会移除 ``ML4T_OUTPUT_DIR``，其余分支则重写它，然后清除与根目录有关的缓存（``workspace.py:264-292``）。这会同时造成两个问题。其一，目录查询转而使用激活操作选中的登记表，可笔记本的预测来自先前的登记表，两者连接后会丢掉所有行，把原本完整可用的集合误判为不合条件。其二，笔记本后续所有路径都会从新激活的根目录解析；若走的是不指定工作区的正式流程，这个根目录就是已发布的案例目录，一次原本隔离的运行反而会把自己的结果登记进真实登记表。
+    #
+    # 这里直接读取 ``case_dir`` 下的登记表，不更改进程状态。
     """The prediction catalog for a case-study directory the caller has already resolved.
 
     A notebook that resolved its case directory through ``get_case_study_dir`` cannot open a
@@ -776,6 +746,8 @@ class PredictionCatalog:
         comparison_contract: dict[str, Any] | None = None,
         supersedes: str | None = None,
     ) -> CandidateSet:
+        # 中文说明
+        # 将用 Polars 选出的、以正式记录为准的确切预测成员固定下来。
         """Freeze exact authoritative prediction members selected with Polars."""
         from .comparison import CandidateSet
 
@@ -858,6 +830,8 @@ class BacktestCatalog:
         comparison_contract: dict[str, Any] | None = None,
         supersedes: str | None = None,
     ) -> CandidateSet:
+        # 中文说明
+        # 将用 Polars 选出的、以正式记录为准的确切回测成员固定下来。
         """Freeze exact authoritative backtest members selected with Polars."""
         from .comparison import CandidateSet
 

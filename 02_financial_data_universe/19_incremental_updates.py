@@ -132,21 +132,19 @@ for symbol in symbols:
 #
 # 更新程序先读取存储中最后一个时间戳，然后重新获取一小段重叠窗口（`UPDATE_LOOKBACK_DAYS`），让供应商修订后的行情柱替换已存版本，并把其后新增的记录合并进来。
 #
-# **窗口在哪里结束，比从哪里开始更要紧。** 在交易所当前日期上，Yahoo 可能返回一行仍在累积成交量、却缺少开盘价、最高价、最低价和收盘价的记录。没有价格，就还不是一根有效的行情柱。数据提供程序会明确报错：
+# **窗口在哪里结束，比从哪里开始更要紧。** 对于交易所当地的当前日期，Yahoo 会返回一行仍在累积成交量、却缺少开盘价、最高价、最低价和收盘价的记录。没有价格，就还不是一根有效的行情柱。数据提供程序会明确报错：
 #
 # ```
 # DataValidationError: yahoo: Column 'open' contains 1 null values
 # ```
 #
-# 这条错误提示的意思是：Yahoo 数据的开盘价列包含 1 个空值。
+# `DataManager.update()` 默认拉取到 `datetime.now()`，所以每个交易日都会请求这条未完成的记录并抛出异常。`update_through_last_complete_bar` 同样拉取增量，但通过实际向供应商请求来**找到**窗口终点。它先把窗口终点设为交易所当前日期的前一天，按交易所当地时间判断日期，而非 UTC，因为纽约时间 22:00 时，UTC 已经到了次日。如果供应商拒绝这个窗口，就把终点逐日向前回退。
 #
-# `DataManager.update()` 默认拉取到 `datetime.now()`，所以在每个交易日都可能请求到这个未完成的记录并触发异常。`update_through_last_complete_bar` 同样拉取增量，但通过实际向供应商请求来**找到**窗口终点。它先从交易所当前日期的前一天开始，按交易所当地时间判断日期，而非 UTC，因为纽约时间 22:00 时，UTC 已经到了次日。如果供应商拒绝这个窗口，就把终点逐日向前回退。
+# 单靠日期计算，做不到这种回退判断。占位记录通常在收盘后几小时补全，有时却会拖得更久。例如，2026-09-03 的 AAPL 日线在收盘八个半小时后仍为 `NaN, NaN, NaN, NaN, 37197362`，而只把同一请求的终点改为 2026-09-02，每一列就都完整。从日历上看，这两个日期没有区别，因此必须实际查询供应商。
 #
-# 单靠日期计算，做不到这种回退判断。占位记录通常在收盘后几小时补全，有时却会拖得更久。例如，2026-09-03 的 AAPL 日线在八个半小时后仍为 `NaN, NaN, NaN, NaN, 37197362`，而只把同一请求的终点改为 2026-09-02，每一列就都完整。从日历上看，这两个日期没有区别，因此必须实际查询供应商。
+# 当窗口被拒绝时，ml4t-data 会记录一条错误级别日志。如果下方出现 `Failed to fetch AAPL: yahoo: Column 'open' contains 1 null values`，下一行却正常显示行数，就说明回退机制起了作用。首次请求的窗口涵盖了供应商尚未发布完整行情柱的交易日，缩短窗口后的第二次请求成功了。
 #
-# 当窗口被拒绝时，ml4t-data 会记录一条错误级别日志。如果下方出现 `Failed to fetch AAPL: yahoo: Column 'open' contains 1 null values`，下一行却正常显示行数，就说明回退机制起了作用。首次请求包含了供应商尚未发布的完整行情柱，缩短窗口后的第二次请求成功了。
-#
-# 直接调用 `update()` 还需要注意另一个问题：其默认参数为 `fill_gaps=True`，所用的缺口检测器不认识交易日历，会把每个周末和美国休市日都视为缺少记录的交易日，并以前值向前填充，导致每个标的凭空多出数百根行情柱。处理 OHLCV 时，应保留非交易日本来就没有记录的事实，再用了解交易日历的完整性检查核实数据。第 3 节将用 `GapDetector` 示范基本检查，并说明它的日历限制。
+# 直接调用 `update()` 还需要注意另一个问题：其默认参数为 `fill_gaps=True`，所用的缺口检测器不认识交易日历，会把每个周末和美国休市日都视为缺少记录的交易日，并以前值向前填充，导致每个标的凭空多出数百根行情柱。处理 OHLCV 时，应让非交易日保持无记录，再在下游依据交易日历检查数据的完整性。第 3 节正是用 `GapDetector` 做这项检查。
 
 # %%
 # 显示文字：=== 增量更新 ===
@@ -405,10 +403,10 @@ show_with_alt(
 # ### 关键操作
 #
 # | 操作 | 命令 | 适用时机 |
-# |---|---|---|
-# | 初次加载 | `dm.load(symbol, start, end)` | 第一次使用 |
+# |---------|---------|------|
+# | 初次加载 | `dm.load(symbol, start, end)` | 首次使用时 |
 # | 每日更新 | `dm.update(symbol, lookback_days=7)` | 每个交易日 |
-# | 缺口检查 | `updater.detect_gaps(df, "daily")` | 回测之前 |
+# | 缺口检查 | `updater.detect_gaps(df, "daily")` | 回测前 |
 # | 全量刷新 | `UpdateStrategy.FULL_REFRESH` | 数据损坏后 |
 # | 批量更新 | `download_all.py --update` | 由 cron 定时运行 |
 #
@@ -416,29 +414,29 @@ show_with_alt(
 #
 # ### 生产运行检查表
 #
-# 1. **初次下载**：`python data/download_all.py`（只运行一次，约 10 分钟）。
-# 2. **安排定时更新**：将 `download_all.py --update` 加入 cron（每天下午 6 点）。
-# 3. **监控健康状态**：回测前检查时效、缺口和验证结果。
+# 1. **初次下载**：运行 `python data/download_all.py`（只需一次，约 10 分钟）。
+# 2. **安排更新**：将 `download_all.py --update` 加入 cron（每天下午 6 点）。
+# 3. **监控数据状态**：回测前检查数据时效、缺口和验证结果。
 # 4. **验证数据**：每次加载都使用 `OHLCVValidator`（见 `13_data_quality_framework`）。
 #
 # <a id="key-takeaways"></a>
 #
 # ### 要点回顾
 #
-# - **日常需要调整的是 `lookback_days`。** 通常无需改动标的集合。根据供应商可能回溯修订的窗口一次设好该参数（Yahoo 约回调 5 个交易日的数据，CRSP 约 30 个），同一方法就能用于多个品种。
-# - **对存储中已落盘的数据检测缺口。** 数据流本身不是这一检查的对象。让每日 cron 任务以 `detect_gaps()` 收尾，就能在回测读取过时分区之前发现缺少的交易日。
-# - **数据出错时用全量刷新恢复。** 验证发现原先正常的数据出现问题时，使用 `UpdateStrategy.FULL_REFRESH` 重新获取数据，不要在已损坏的 Parquet 上就地打补丁。
-# - **可配置的结束日期有助于避免配置逐年过时。** 标的列表 YAML 以今天作为默认终点；`--update` 可越过文件中的 `end:` 字段继续拉取，因此不必每到新年就修改配置。
-# - **cron 配合幂等的命令行接口即可用于生产。** 同一条 `download_all.py --update` 既可在笔记本中使用，也可在 CI 任务和下午 6 点的 cron 定时任务中使用。
+# - **更新时回溯多远，由 `lookback_days` 控制。** 按供应商的历史数据修订窗口一次设好这个参数（Yahoo 会回溯调整约 5 个交易日的数据，CRSP 约 30 个交易日），同一策略便可用于不同品种，无需调整标的集合。
+# - **缺口检测针对已存储的数据，而非实时数据流。** 每日 cron 任务最后运行 `detect_gaps()`，就能在任何回测读取过时分区之前发现缺失的交易日。
+# - **全量刷新用于故障恢复。** 验证发现原先正常的数据出现问题时，使用 `UpdateStrategy.FULL_REFRESH`。切勿就地修补已损坏的 Parquet 文件。
+# - **可配置的结束日期可避免配置逐年过时。** 标的列表 YAML 默认以当天为结束日期，`--update` 可越过文件中的 `end:` 字段继续更新，无需每年修改配置。
+# - **cron 与幂等的命令行接口配合，用于生产运行。** 同一条 `download_all.py --update` 命令可在笔记本、CI 任务以及下午 6 点的 cron 定时任务中运行。
 #
-# 接下来，`20_storage_benchmark_file` 将比较不同文件格式的吞吐量，具体研究每次更新都涉及的 Parquet 写入过程；`21_storage_benchmark_database` 再将同一比较扩展至数据库引擎。
+# 接下来，`20_storage_benchmark_file` 围绕每次更新都涉及的 Parquet 写入过程，比较不同文件格式的吞吐量。`21_storage_benchmark_database` 将同样的比较扩展到数据库引擎。
 #
 # <a id="cross-references"></a>
 #
 # ### 相关资料
 #
-# - **数据质量**：`13_data_quality_framework`——数据验证与异常检测。
-# - **DataManager 基础**：`18_data_management`——数据获取、批量处理、Universe 与存储。
+# - **数据质量**：`13_data_quality_framework` 介绍验证与异常检测。
+# - **DataManager 基础**：`18_data_management` 介绍数据获取、批量操作、Universe 与存储。
 # - **存储基准测试**：`20_storage_benchmark_file`（文件格式）和 `21_storage_benchmark_database`（数据库引擎）。
-# - **下载脚本**：`data/download_all.py`——统一协调本书各类数据下载的脚本。
-# - **ml4t-data 文档**：[增量更新使用指南](https://ml4trading.io/docs/data/user-guide/incremental-updates/)
+# - **下载脚本**：`data/download_all.py` 统筹本书的数据下载工作。
+# - **ml4t-data 文档**：[ml4trading.io/docs/data/user-guide/incremental-updates/](https://ml4trading.io/docs/data/user-guide/incremental-updates/)

@@ -1,3 +1,14 @@
+# 中文说明
+# LLM 提供方抽象层，支持按优先级自动检测。
+#
+# 支持的提供方有 Anthropic、OpenAI、Google Gemini、OpenRouter（任意模型）、Ollama
+# （本地）和 Mock（显式测试）。任何兼容 OpenAI 的端点（OpenLLM、vLLM、
+# LM Studio 等）都可以通过向 OpenAI 客户端传入 base_url 来接入。
+#
+# 自动检测的优先顺序为 ANTHROPIC_API_KEY -> OPENAI_API_KEY -> GOOGLE_API_KEY ->
+# OPENROUTER_API_KEY -> Ollama（如果正在运行）。缺少实际服务集成时会报错。
+#
+# 不使用磁盘缓存，也不使用结构化日志，便于读者看清教学代码的运行过程。
 """LLM provider abstraction with auto-detection cascade.
 
 Providers: Anthropic, OpenAI, Google Gemini, OpenRouter (any model), Ollama
@@ -21,12 +32,14 @@ from agent_schemas import TokenUsage
 from provider_presets import PROVIDER_PRESETS, SUPPORTED_PROVIDERS
 
 # ---------------------------------------------------------------------------
-# Protocol
+# 协议
 # ---------------------------------------------------------------------------
 
 
 @dataclass(slots=True)
 class ChatMessage:
+    # 中文说明
+    # 对话中的单条消息。
     """A single message in the conversation."""
 
     role: str  # system, user, assistant, tool
@@ -35,6 +48,8 @@ class ChatMessage:
 
 @runtime_checkable
 class LLMClient(Protocol):
+    # 中文说明
+    # LLM 提供方协议，所有智能体都面向此接口编程。
     """Protocol for LLM providers -- all agents program against this interface."""
 
     @property
@@ -48,11 +63,16 @@ class LLMClient(Protocol):
 
 
 # ---------------------------------------------------------------------------
-# Mock provider (deterministic, for CI / testing)
+# 模拟提供方（行为确定，用于 CI / 测试）
 # ---------------------------------------------------------------------------
 
 
 class MockLLMClient:
+    # 中文说明
+    # 用于 CI 和离线运行的确定性模拟实现。
+    #
+    # 流程：(1) 搜索一次，(2) 给出预测。监督智能体返回的置信级别为 "medium"，
+    # 因此系统回退到集成预测的均值。
     """Deterministic mock for CI and offline runs.
 
     Flow: (1) search once, (2) forecast. Supervisor returns "medium"
@@ -72,7 +92,7 @@ class MockLLMClient:
     ) -> tuple[str, TokenUsage]:
         last = messages[-1].content.lower()
 
-        # Supervisor: identify disagreements
+        # 监督智能体：找出分歧
         if "supervisor" in last and ("disagree" in last or "identify" in last):
             response = json.dumps(
                 {
@@ -80,7 +100,7 @@ class MockLLMClient:
                     "queries": ["base rate for event"],
                 }
             )
-        # Supervisor: finalize
+        # 监督智能体：确定最终预测
         elif "supervisor" in last and (
             "final" in last or "updated forecast" in last or "output" in last
         ):
@@ -91,7 +111,7 @@ class MockLLMClient:
                     "rationale": "Mock supervisor: ensemble looks reasonable",
                 }
             )
-        # Debate: bull
+        # 辩论：多方
         elif "bull" in last and "higher probability" in last:
             response = json.dumps(
                 {
@@ -100,7 +120,7 @@ class MockLLMClient:
                     "key_evidence": ["Mock evidence point"],
                 }
             )
-        # Debate: bear
+        # 辩论：空方
         elif "bear" in last and "lower probability" in last:
             response = json.dumps(
                 {
@@ -109,7 +129,7 @@ class MockLLMClient:
                     "key_evidence": ["Mock risk factor"],
                 }
             )
-        # Agent: ReAct loop
+        # 智能体：ReAct 循环
         elif "action" in last and ("search" in last or "forecast" in last):
             has_tool_result = any(m.role == "tool" for m in messages)
             if has_tool_result:
@@ -126,7 +146,7 @@ class MockLLMClient:
                 response = json.dumps(
                     {"action": "search", "query": "latest evidence for this question"}
                 )
-        # Fallback
+        # 回退处理
         else:
             response = json.dumps(
                 {
@@ -153,6 +173,8 @@ class MockLLMClient:
 
 
 class AnthropicChatClient:
+    # 中文说明
+    # Anthropic Claude 客户端（claude-sonnet-4-20250514 等）。
     """Anthropic Claude client (claude-sonnet-4-20250514, etc.)."""
 
     def __init__(
@@ -218,11 +240,13 @@ class AnthropicChatClient:
 
 
 # ---------------------------------------------------------------------------
-# OpenAI / OpenAI-compatible
+# OpenAI / 兼容 OpenAI 的服务
 # ---------------------------------------------------------------------------
 
 
 class OpenAIChatClient:
+    # 中文说明
+    # OpenAI 客户端（gpt-4.1-mini、gpt-4o 等）。
     """OpenAI client (gpt-4.1-mini, gpt-4o, etc.)."""
 
     def __init__(
@@ -233,14 +257,14 @@ class OpenAIChatClient:
         max_tokens: int = 4000,
         base_url: str | None = None,
     ) -> None:
-        # 4000, not 1200: reasoning models routed through this OpenAI-compatible
-        # client (e.g. deepseek-v4-pro via OpenRouter) spend completion tokens on
-        # an internal reasoning trace BEFORE the visible answer. With a 1200 cap,
-        # a long reasoning turn exhausts the budget and the API returns empty
-        # `content` (finish_reason="length") - the agent then degenerates to a
-        # 0.5 "JSON parse error" forecast. The production deepseek profile sets
-        # 8000 for the same reason; 4000 is ample for the single-agent notebooks.
-        # max_tokens is only a ceiling, so non-reasoning models pay nothing extra.
+        # 这里用 4000 而不用 1200：通过这个兼容 OpenAI 的客户端调用的推理模型
+        # （例如通过 OpenRouter 调用的 deepseek-v4-pro）会先消耗输出 token 进行
+        # 内部推理，然后才生成可见的回答。如果上限为 1200，
+        # 一轮较长的推理就会耗尽预算，导致 API 返回空的
+        # `content`（finish_reason="length"），智能体随后只能给出
+        # 0.5 的“JSON 解析错误”预测。出于同样的原因，deepseek 生产配置将上限设为
+        # 8000。对于单智能体笔记本，4000 已绰绰有余。
+        # max_tokens 只是上限，因此非推理模型不会产生额外费用。
         try:
             from openai import OpenAI
         except ImportError as e:
@@ -297,6 +321,8 @@ class OpenAIChatClient:
 
 
 class GoogleGeminiClient:
+    # 中文说明
+    # Google Gemini 客户端（gemini-2.5-pro、gemini-2.5-flash 等）。
     """Google Gemini client (gemini-2.5-pro, gemini-2.5-flash, etc.)."""
 
     def __init__(
@@ -336,8 +362,8 @@ class GoogleGeminiClient:
             if msg.role == "system":
                 system_content = msg.content
                 continue
-            # Gemini uses "user" and "model" roles; map "assistant" -> "model"
-            # and "tool" -> "user" (with a labeled prefix for clarity).
+            # Gemini 使用 "user" 和 "model" 两种角色，映射关系为 "assistant" -> "model"
+            # 和 "tool" -> "user"（为工具结果添加前缀以便区分）。
             role = "model" if msg.role == "assistant" else "user"
             content = msg.content
             if msg.role == "tool":
@@ -373,11 +399,13 @@ class GoogleGeminiClient:
 
 
 # ---------------------------------------------------------------------------
-# Ollama (local)
+# Ollama（本地）
 # ---------------------------------------------------------------------------
 
 
 class OllamaChatClient:
+    # 中文说明
+    # 通过 HTTP API 在本地运行 LLM 推理的 Ollama 客户端。
     """Ollama client for local LLM inference via HTTP API."""
 
     def __init__(
@@ -452,11 +480,27 @@ class OllamaChatClient:
 
 
 # ---------------------------------------------------------------------------
-# Factory with auto-detection cascade
+# 支持按优先级自动检测的客户端工厂
 # ---------------------------------------------------------------------------
 
 
 def create_llm_client(provider: str = "") -> LLMClient:
+    # 中文说明
+    # 根据统一的 ``.env`` 配置创建 LLM 客户端。
+    #
+    # 最简便的做法是使用三个按用途命名的变量。系统也读取这三个变量，
+    # 因此一份 ``.env`` 就能同时配置笔记本和系统：
+    #
+    #     LLM_PROVIDER   可选值为 deepseek、openrouter、openai、anthropic、google、
+    #                    ollama、mock。各提供方的基础 URL 均已预先定义在
+    #                    ``provider_presets.PROVIDER_PRESETS`` 中，不由用户设置。
+    #     LLM_API_KEY    你在该提供方使用的密钥。
+    #     LLM_MODEL      可选，用于指定模型。省略时使用提供方的默认模型。
+    #
+    # 优先使用 ``provider`` 参数，其次使用环境变量 ``LLM_PROVIDER``。
+    # 如果两者均未设置，则回退到旧版的自动检测顺序
+    # （``ANTHROPIC_API_KEY`` → ``OPENAI_API_KEY`` → … → Ollama），以便旧版
+    # ``.env`` 文件仍能正常使用。
     """Create an LLM client from the unified ``.env`` config.
 
     The clean path is three intent-named variables - the same ones
@@ -487,6 +531,8 @@ def create_llm_client(provider: str = "") -> LLMClient:
 
 
 def _client_from_preset(provider: str) -> LLMClient:
+    # 中文说明
+    # 使用指定提供方的预定义配置构建客户端。
     """Build a client for a named provider using its predefined preset."""
     preset = PROVIDER_PRESETS[provider]
     client = preset["client"]
@@ -508,11 +554,17 @@ def _client_from_preset(provider: str) -> LLMClient:
         return AnthropicChatClient(api_key=key, model=model)
     if client == "google":
         return GoogleGeminiClient(api_key=key, model=model)
-    # OpenAI-compatible: openai, deepseek, openrouter (base_url predefined).
+    # 兼容 OpenAI 的提供方：openai、deepseek、openrouter（base_url 已预定义）。
     return OpenAIChatClient(api_key=key, model=model, base_url=preset["base_url"])
 
 
 def _legacy_autodetect() -> LLMClient:
+    # 中文说明
+    # 按顺序检测提供方，以兼容早于 LLM_* 配置方案的 ``.env`` 文件。
+    #
+    # 支持各提供方原有的环境变量（``ANTHROPIC_API_KEY``、``OPENAI_API_KEY``
+    # 及其配套的 ``OPENAI_BASE_URL``/``OPENAI_MODEL``、``GOOGLE_API_KEY``、
+    # ``OPENROUTER_API_KEY``），也支持本地运行的 Ollama。如果没有可用的实际服务提供方，则报错。
     """Back-compat cascade for ``.env`` files that predate the LLM_* scheme.
 
     Honors the older per-provider vars (``ANTHROPIC_API_KEY``, ``OPENAI_API_KEY``

@@ -201,7 +201,7 @@ selected_symbols = [c for c in prices.columns if c != "timestamp"]
 print(f"Selected ETFs: {selected_symbols[:5]}...")
 
 # %% [markdown]
-# 门槛收益率
+# 这个固定的投资范围特意混合了股票、利率久期敞口、信用敞口和实物资产。它是用当前版本数据整理的可控教学面板，并未按历史各时点重建当时可供投资的 ETF 范围。
 
 # %% [markdown]
 # <a id="the-hurdle-rate"></a>

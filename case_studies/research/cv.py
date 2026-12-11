@@ -25,6 +25,8 @@ def require_fold_scoped_temporal_compatibility(
     requested_folds: list[dict[str, Any]],
     artifact_folds: list[dict[str, Any]],
 ) -> None:
+    # 中文说明
+    # 拒绝无法复用分折时序特征的交叉验证窗口设置。
     """Reject CV geometry that cannot reuse fold-scoped temporal features."""
     fields = ("fold", "train_start", "train_end", "val_start", "val_end")
 
@@ -56,6 +58,16 @@ def require_fold_scoped_temporal_holdout_coverage(
     date_col: str = "timestamp",
     fold_col: str = "fold",
 ) -> None:
+    # 中文说明
+    # 要求已有的时序分折覆盖留出集所需的训练窗口和评估窗口。
+    #
+    # ``require_fold_scoped_temporal_compatibility`` 检查产物中是否声明了边界与请求一致的折。对于留出集，这个问题没有合适的答案：留出折在锁定时才推导出来，而产物早在阶段 04、尚未加锁时便已生成，自然没有声明这一折。也不能重建产物把它加进去：锁以整个特征文件的 sha256 摘要确定版本，写入一折会改变原先筛选时所依据的摘要。因此，只要案例研究使用按折生成的模型特征，按这种方式检查兼容性就会拒绝它的每一个留出集锁定请求。
+    #
+    # 可以核验的是覆盖范围。模型特征按 ``(entity, date)`` 连接。留出运行真正需要的是足以覆盖训练日期与评估日期的特征记录，并不要求这些行一定带有专为留出集命名的折标签。这里针对推导所得的留出集交叉验证所指定的折检查实际覆盖范围。在两种检查均适用时，此检查更严格：边界相同但缺少行的折能通过兼容性检查，却过不了这里的检查。
+    #
+    # ``declared_folds`` 是产物自己的 ``temporal_artifact_splits``。此参数为必填项，新调用方必须明确作出选择，避免在不知情时跳过检查。如果产物声明了请求中的折编号（例如生产方既追加了留出行，又声明了这些行所在折的边界），其中声明的 ``train_end`` 必须早于请求折的评估窗口起点；否则，特征估计器就看过用来评估留出表现的交易日。如果未声明该折，只能核实覆盖范围。此时窗口边界依赖于产物生产方自身的声明，这份声明也包含在锁定该产物的 sha256 摘要中。
+    #
+    # 有一处看似泄漏的时间差需要区分：为标签预留缓冲期，会使标签截止日期向前移动，因此模型训练窗口比特征估计器的训练窗口早一个标签缓冲期结束。模型训练行中的特征由此可能包含标签截止后、但在留出评估开始前的交易日信息。特征的时间确实比同一行的标签更新，但这些信息全部位于实际评估窗口之外，不会借用留出期数据改变评估结果。正因如此，下面按**评估**窗口进行检查。
     """Require an existing temporal fold to cover the holdout's training and evaluation windows.
 
     ``require_fold_scoped_temporal_compatibility`` asks whether the artifact declares a fold with
@@ -147,9 +159,7 @@ def require_fold_scoped_temporal_holdout_coverage(
         date_col=date_col,
     )
 
-    # The endpoint, specifically: a temporal artifact that stops one session short of the holdout
-    # window's last observation would otherwise pass every check above, and the holdout would be
-    # evaluated on a shorter period than the one the lock declares.
+    # 要特别检查窗口终点。如果时序产物只覆盖到留出窗口最后一条观测之前的那个交易日，前面的检查原本都会放行，实际评估期便比加锁时声明的期间短了一天。
     evaluation = dates.filter(dates.is_between(val_start, val_end, closed="both"))
     if evaluation.is_empty() or not evaluation.eq(expected.max()).any():
         raise ValueError("fold-scoped temporal holdout does not cover the evaluation endpoint")

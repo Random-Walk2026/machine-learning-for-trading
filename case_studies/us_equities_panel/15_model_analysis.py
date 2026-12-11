@@ -14,62 +14,43 @@
 # ---
 
 # %% [markdown]
-# # US equities panel: what the fitted models are worth before any of them is traded
+# <a id="us-equities-panel-what-the-fitted-models-are-worth-before-any-of-them-is-traded"></a>
 #
-# Eight notebooks have now fitted models to this panel and written their validation predictions
-# down. None of them looked at another's results, and none of them chose anything. This notebook
-# is where they are read together for the first time - and it still chooses nothing, because a
-# ranking measure and a strategy are different questions and the second one is settled by a
-# backtest in [`16_backtest`](16_backtest.ipynb).
+# # 美国股票面板：交易之前，如何判断已拟合模型的价值？
 #
-# What it asks of the population, in order:
+# 前面八本笔记本已经在这个面板上拟合模型，并保存了验证预测。它们各自独立，没有查看其他模型的结果，也没有挑选赢家。这是第一次把结果放在一起解读，但仍不会选出策略，因为排名指标与策略业绩回答不同的问题，后者要由 [`16_backtest`](16_backtest.ipynb) 的回测来判断。
 #
-# 1. **Is it complete?** Every model notebook published a **named prediction set**: a fixed list
-#   of results, written down before fitting, that the run then had to fill. A set that came out
-#   short would otherwise look like a smaller experiment rather than a failed one, so the first
-#   thing here is to confirm each named set holds every member it promised.
-# 2. **How well does each model rank the cross-section?** Measured by the information coefficient,
-#   with an interval around it that accounts for the dependence overlapping return windows create.
-# 3. **Is a model's ranking ability steady, or does it come from one window?** A configuration
-#   whose skill sits in one fold and vanishes in the others has a mean that describes no period.
-# 4. **Are two models actually different?** Two families can score alike and rank the same names,
-#   in which case the second one adds nothing a portfolio could use.
-# 5. **How wide is the uncertainty around a prediction, and does that width hold up?** One of the
-#   allocators downstream sizes positions by it, so a width that is systematically too narrow
-#   would size positions too large.
-# 6. **What does the causal estimate say, and why is it read apart from all of the above?**
+# 对整个模型总体，依次提出以下问题：
 #
-# **A note on what is being measured.** The **information coefficient** is the rank correlation,
-# across the stocks scored on one date, between what a model predicted and what those stocks went
-# on to earn. It says whether a model orders the cross-section correctly. It does not say what a
-# strategy trading that order would earn, and on a three-thousand-name panel the gap between the
-# two is turnover.
+# 1. **结果完整吗？** 每本模型笔记本都发布一个**具名预测集合**：先在拟合前写下固定的结果清单，再由运行过程逐项填满。如果有些结果缺失，一次失败的实验很容易看起来只是规模较小，因此第一步要核实每个具名集合是否包含它承诺的所有成员。
+# 2. **每个模型给横截面排序的能力如何？** 用信息系数衡量，并给出区间，考虑前瞻收益窗口重叠产生的依赖关系。
+# 3. **排名能力是否稳定，还是主要来自某一个窗口？** 如果一个配置只在一折上有效，在其余折上都失效，它的平均值就代表不了任何一个真实时期。
+# 4. **两个模型真的不同吗？** 两个模型族可能得分接近，还把同样的股票排在相同位置。如果如此，第二个模型并没有提供可供组合利用的新信息。
+# 5. **单个预测有多大不确定性？估计出的宽度可靠吗？** 后面的资产配置方法中有一种按该宽度确定持仓，如果宽度系统性偏窄，就会分配过大的仓位。
+# 6. **因果估计说明了什么？为什么要与前面这些结果分开解读？**
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **关于测量对象。** **信息系数**是指在某一天获评的股票横截面上，模型预测与这些股票随后实际收益之间的秩相关系数。它衡量模型能否正确排列横截面，却不直接给出按该顺序交易能赚多少钱。对于包含三千只股票的面板，换手正是这两者之间的一项差别。
 #
-# - Say why a comparison across models has to be made over a membership fixed in advance, and what
-#   a comparison over whatever happened to finish would hide.
-# - Read an information coefficient with an interval around it, and say what the interval is wider
-#   for than a plain standard error would be.
-# - Tell apart a model whose ranking ability is steady across validation windows from one whose
-#   average rests on a single window.
-# - Say when two models that score similarly are carrying the same information and when they are
-#   not, and why an average over shared dates is the comparison that answers it.
-# - Explain what a prediction interval calibrated on past residuals does and does not guarantee,
-#   and why that matters to an allocator that sizes by width.
-# - State why a causal estimate cannot be ranked alongside a predictive score.
+# **学习目标。** 完成本笔记本后，你将能够：
 #
-# **Book reference**: Chapters 11 to 15 for model interpretation, Chapter 16 for what happens to
-# these results next.
+# - 说明为什么比较模型时必须预先固定成员，以及只比较碰巧顺利完成的结果会掩盖什么。
+# - 结合区间解读信息系数，并说明与基于普通标准误的区间相比，这里的区间为何更宽。
+# - 区分在各验证窗口中排名能力都较稳定的模型，以及平均表现主要靠单个窗口支撑的模型。
+# - 判断两个得分相近的模型什么时候包含相同信息、什么时候各有不同，并解释为什么要在共同覆盖的日期上比较后取平均。
+# - 说明用过去残差校准的预测区间能够和不能够保证什么，并解释这对按区间宽度确定仓位的配置方法为何重要。
+# - 说明为什么不能将因果效应估计和预测评分放在一起排名。
 #
-# **Prerequisites**: the modelling notebooks - [`06_linear`](06_linear.ipynb) through
-# [`13b_ipca`](13b_ipca.ipynb) - have published their validation results and the named sets read
-# below, and [`14_causal_dml`](14_causal_dml.ipynb) has produced the causal result read in the
-# last section.
+# **书中对应内容**：第 11 至 15 章讲解模型解读，第 16 章介绍
+# 这些结果下一步的用途。
 #
-# **What it writes**: nothing. It is read-only over the run log, and it selects nothing.
+# **前置条件**：从 [`06_linear`](06_linear.ipynb) 到
+# [`13b_ipca`](13b_ipca.ipynb) 的建模笔记本已发布验证结果，以及下面将读取的具名集合；[`14_causal_dml`](14_causal_dml.ipynb) 已生成最后一节所用的因果估计结果。
+#
+# **写入内容**：无。本笔记本只读运行日志，也不作任何筛选。
 
 # %%
+# 中文说明
+# 以只读方式解读各建模笔记本发布的结果集合。
 """Read-only interpretation of the result sets the modelling notebooks published."""
 
 import json
@@ -145,12 +126,11 @@ DIAGNOSTIC_SET_NAMES = [
 CAUSAL_LABELS = ["fwd_ret_1d"]
 
 # %% [markdown]
-# ## 1. Opening the named sets, and checking each is whole
+# <a id="1-opening-the-named-sets-and-checking-each-is-whole"></a>
 #
-# A result earns its place in the comparison by covering every stock-date-fold its own identity
-# promised, on the validation split, under this run's tier. A result that covers less is not a
-# weaker candidate: it is a candidate measured on a different sample, and averaging it beside the
-# others would make the ranking a statement about who finished rather than about who ranked well.
+# ## 1. 打开具名集合，并逐一检查完整性
+#
+# 结果必须在验证划分和本次运行层级下覆盖自身标识所承诺的每个“股票—日期—验证折”组合，才有资格参加比较。覆盖不足意味着它用了不同的样本，并不等于它只是较弱的候选。如果把它与其他结果并列求平均，排名就会反映谁完成了任务，而非谁排得好。
 
 # %% tags=["results"]
 preview_filters = bool(PREVIEW_LABELS or PREVIEW_FAMILIES or PREVIEW_CONFIG_NAMES)
@@ -164,9 +144,7 @@ if EXECUTION_TIER == "canonical":
     ):
         if not names or len(names) != len(set(names)):
             raise ValueError(f"{field} must contain unique names")
-    # A name in both lists is a family with no bounded set, filled in with the full one, so
-    # Sections 4 to 6 would load the whole population. Checked here because it is a statement
-    # about the two lists and needs nothing from the registry.
+    # 如果同一名称同时出现在两张清单中，说明该模型族没有限定规模的子集，而是用完整集合填补，于是第 4 至 6 节会加载全体成员。该项检查只涉及两张清单，无需访问登记系统，所以在这里进行。
     shared_names = sorted(set(DIAGNOSTIC_SET_NAMES) & set(PREDICTION_SET_NAMES))
     if shared_names:
         raise ValueError(
@@ -189,9 +167,7 @@ else:
     raise ValueError(f"Unsupported execution tier: {EXECUTION_TIER!r}")
 
 include_preview = EXECUTION_TIER == "preview"
-# Metrics are read from the tier's own storage. A preview run writes its rows to an isolated
-# registry while still reading the released labels and features, so the lookup has to be pointed
-# at the registry the rows came from rather than at the released one.
+# 指标从对应运行层级的存储中读取。预览运行会把记录写入独立登记库，同时仍读取已发布的标签和特征，因此查找时必须指向这些记录实际写入的库。
 metrics_case_dir = study.storage_root(EXECUTION_TIER)
 prediction_sets = ()
 diagnostic_sets = ()
@@ -276,9 +252,7 @@ if EXECUTION_TIER == "canonical":
             raise ValueError(
                 f"{diagnostic_set.hash} resolved {len(matching_full_sets)} matching full sets"
             )
-        # `<=` above finds which full set this one came from and establishes no bounding, since
-        # a set is a subset of itself. A family publishing one member has nothing to bound, so
-        # the strict test applies only where the full set holds more than one.
+        # 上面的 `<=` 能找出该集合来自哪个完整集合，但因为每个集合都是自身的子集，它不能证明规模确有缩减。只发布一个成员的模型族本就无从缩减，因此严格子集检查只适用于包含多个成员的完整集合。
         full_members = set(matching_full_sets[0].members)
         if len(full_members) > 1 and set(diagnostic_set.members) == full_members:
             raise ValueError(
@@ -347,13 +321,11 @@ set_table = pl.DataFrame(set_rows)
 set_table
 
 # %% [markdown]
-# ## 2. Every result complete, and scored where it said it would be
+# <a id="2-every-result-complete-and-scored-where-it-said-it-would-be"></a>
 #
-# A model fitted for 200 epochs and the same model at epoch 50 are two candidates, not one
-# candidate measured twice, so the checkpoint travels with the configuration everywhere below. The
-# catalog keeps both alongside the hashes that produced them, and nothing is scored until its
-# coverage has been checked - a metric computed on an incomplete set is the one number in this
-# notebook that would look entirely normal.
+# ## 2. 所有结果都完整，并且在所声明的数据上评分
+#
+# 同一模型训练 200 轮和训练到第 50 轮对应两个不同的候选，不是对一个候选测量两次。所以下文始终把检查点和配置放在一起。目录在保留这两项的同时还保存生成结果的哈希值。只有核实覆盖范围后才会评分，因为用不完整集合算出来的指标，单看数字仍可能完全正常。
 
 # %% tags=["results"]
 catalog_rows = []
@@ -410,19 +382,13 @@ catalog = pl.DataFrame(catalog_rows).sort(
 catalog
 
 # %% [markdown]
-# ## 3. How well each model ranks the cross-section
+# <a id="3-how-well-each-model-ranks-the-cross-section"></a>
 #
-# On each decision date, rank the stocks by what the model predicted, rank them by what they went
-# on to earn, and correlate the two rankings: that is the **information coefficient** for that
-# date. Averaging it over every date in the validation period gives each date the same weight,
-# whatever the size of its cross-section.
+# ## 3. 各模型的横截面排名能力
 #
-# The interval around that average is wider than an ordinary one, and deliberately. A five-session
-# forward return measured every session shares four of its five days with the next one, so
-# consecutive observations are not independent and a plain standard error would treat far more
-# information as present than there is. The correction used here - **HAC**, for
-# heteroskedasticity- and autocorrelation-consistent - widens the interval by what that overlap
-# costs.
+# 每个决策日先按模型预测给股票排序，再按其后来的实际收益排序，求两份排名的相关系数，就得到该日的**信息系数（IC）**。对验证期所有日期取平均，使每个日期的权重相同，无论当天的横截面有多少只股票。
+#
+# 该平均值的区间有意比常规区间更宽。若每个交易日都计算未来五个交易日的收益，相邻两个观测会共享其中四天，因而并不独立；普通标准误会高估数据中独立信息的数量。这里采用 **HAC**（异方差与自相关一致）校正，让区间反映这种窗口重叠造成的信息损失。
 
 # %% tags=["results"]
 metric_rows = []
@@ -466,22 +432,13 @@ performance.select(
 )
 
 # %% [markdown]
-# The population is several hundred candidates, because a checkpoint is one of them, so a chart
-# with a labelled row per candidate would be a strip several metres long. Two things are worth
-# seeing across that many, and each is a distribution:
+# 由于每个检查点都单算一个候选，总体中有数百个候选。如果图上为每个候选都标一行，整张图就会长达数米。面对这么多候选，有两个值得看的问题，都可以用分布呈现：
 #
-# **Where each family sits.** The left panel puts every candidate's mean daily IC in its family's
-# column, one column per label and family. Read the height of a column's cloud, not any one point:
-# a family whose whole cloud sits above zero ranked the cross-section, and one straddling zero did
-# not.
+# **各模型族处于什么位置。** 左侧面板按标签与模型族分列，将每个候选的平均日度 IC 画在所属列中。要看整列点云的高度，而不是某个点：整片点云都在零之上，说明该模型族能给横截面排序；如果点云横跨零值，就没有这种一致表现。
 #
-# **How much of that is measurable.** The right panel is the half-width of each candidate's
-# interval, on the same vertical scale. Where a family's half-widths are as large as the spread of
-# its point estimates in the left panel, the ordering inside that family is not something the data
-# distinguishes, however cleanly the table sorts.
+# **其中有多少差异能够分辨。** 右侧用同样的纵向尺度画出每个候选的区间半宽。如果某模型族的区间半宽与其左图点估计的离散幅度相仿，那么无论表格排序看起来多么整齐，数据都无法可靠分辨这个模型族内部的先后次序。
 #
-# Neither panel selects anything, and the exact interval for any one candidate is in the frame
-# above.
+# 两张面板都不作筛选。任一候选的精确区间可从上面的数据框中读取。
 
 # %% tags=["results"]
 plot_performance = performance.with_columns(
@@ -502,8 +459,7 @@ for ax, column_name, axis_label in zip(
         values = plot_performance.filter(
             (pl.col("label") == column["label"]) & (pl.col("family") == column["family"])
         ).get_column(column_name)
-        # Deterministic spread within a column so overlapping candidates stay countable; the
-        # horizontal position carries no meaning of its own.
+        # 在列内以确定性的方式横向错开各点，使重叠候选可以分辨；横坐标本身没有额外含义。
         jitter = (values.arg_sort().to_numpy() % 9 - 4) / 40
         ax.scatter(
             position + jitter,
@@ -524,6 +480,8 @@ for ax, column_name, axis_label in zip(
     ax.set_ylabel(axis_label)
 zero_line(axes[0])
 axes[1].set_ylim(bottom=0)
+# 显示文字：按标签和模型族划分的平均日度 IC 与区间半宽
+# 显示文字：每个点代表一个候选；看整列点云的高度，而非孤立的一个点
 add_message_title(
     axes[0],
     "Mean daily IC and interval half-width, by label and family",
@@ -531,13 +489,12 @@ add_message_title(
         "One point per candidate; read the height of a column's cloud rather than any single point"
     ),
 )
-# The alt text counts rather than asserts: whether any family's cloud clears zero is a fact about
-# the frame, and a panel described as separating the families when it does not is a claim the data
-# refutes.
+# 替代文本使用实际计数。某个模型族的点云是否高于零可以直接由数据框判断；如果面板没有区分开各模型族，却被描述为区分开了，数据便会推翻这种说法。
 _clear = plot_performance.group_by("label", "family").agg(
     above=(pl.col("ic_ci_lo") > 0).sum(), total=pl.len()
 )
 _n_any = int((_clear.get_column("above") > 0).sum())
+# 显示文字：两张并列的条带散点图按相同顺序排列，每列代表一个标签与模型族组合。左图以候选的平均日度横截面信息系数为纵坐标，零值处有虚线；右图以相同候选的异方差与自相关一致区间半宽为纵坐标，纵轴从零起。列内各点略作水平错开，便于看清重叠的候选。根据底层数据框计数，`{_clear.height}` 个标签与模型族组合中有 `{_n_any}` 个至少包含一个区间整体高于零的候选。
 show_with_alt(
     fig,
     "Two strip plots side by side, one column per label and model family, sharing that column "
@@ -550,19 +507,13 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## 4. Whether that ranking ability holds across windows
+# <a id="4-whether-that-ranking-ability-holds-across-windows"></a>
 #
-# An average over sixteen windows says nothing about whether the sixteen agreed. A configuration
-# that ranked the cross-section well in one year and not at all in the others has a mean no reader
-# could have traded through, and it looks identical in the table above to one that worked steadily.
-# The fold summaries below separate them.
+# ## 4. 这种排名能力是否能跨窗口保持
 #
-# This is where raw predictions are read rather than registry metrics, which is why it runs over
-# the bounded diagnostic subset rather than the whole population. Each model notebook publishes
-# that subset as one member per label and family - its diagnostic configuration at its last
-# checkpoint - and the bound is arithmetic rather than taste. One prediction frame on this panel
-# is over seven million rows and about 225 MB held in memory, every diagnostic frame is resident at once
-# because Section 5 joins them pairwise, and the full population is several hundred members.
+# 十六个窗口的平均值并不能说明这十六个窗口的表现是否一致。某个配置可能仅在某一年擅长排序，其余年份毫无能力；此时它的平均值并不对应读者真正能交易经历的任何时期，但在上表中可能与持续有效的模型完全一样。下面的分折汇总可以把两者区分开。
+#
+# 这里开始读取原始预测，因此采用限定规模的诊断子集，而非对整个总体读取登记指标。每本模型笔记本按标签与模型族各发布一个成员作为子集，即其诊断配置的最后一个检查点。限制规模有实在的算术原因：面板中的一张预测表就超过七百万行，内存占用约 225 MB；第 5 节要两两连接，因此所有诊断表必须同时驻留内存，而完整总体包含数百个成员。
 
 # %% tags=["results"]
 KEYS = ["symbol", "timestamp", "fold_id"]
@@ -621,28 +572,17 @@ fold_ic = (
 fold_ic
 
 # %% [markdown]
-# ## 5. Whether two models carry the same information
+# <a id="5-whether-two-models-carry-the-same-information"></a>
 #
-# Two configurations that score alike are not two pieces of evidence if they are ranking the same
-# names in the same order. A portfolio holding both would then be taking one bet at twice the
-# size, which is the failure this section exists to catch.
+# ## 5. 两个模型是否包含相同信息
 #
-# Every pair drawn from the same label is compared, which pairs the families against each other:
-# a label fixes what the models were predicting and which folds they were scored on, so two
-# results under it are answering the same question and their orderings can be set side by side.
-# Pairs that cross labels are not compared, because a one-day and a twenty-one-day forward return
-# are different questions and a correlation between them measures nothing.
+# 如果两种得分相近的配置对相同股票给出相同排名，就不能视为两份独立证据。同时持有两个模型构造的组合，相当于把同一笔押注放大到两倍。这正是本节要识别的情况。
 #
-# The comparison is made only on the observations both results actually cover, one date at a time,
-# and averaged over dates. Two things are checked before any correlation is computed: that the
-# join is one-to-one, because a join that quietly multiplies rows makes two models look more alike
-# than they are, and that both artifacts carry the same realized return for every shared
-# observation, because if they disagree about what happened they are not comparable at all.
+# 对同一标签下的所有配对逐一比较，也就能让各模型族相互对照。标签确定了预测目标和用于评分的验证折，同一标签下的两个结果回答同一个问题，因此可并列比较排名。不同标签之间不作比较，因为未来一天与未来二十一个交易日的收益回答不同的问题，二者之间的相关性对这里的比较没有意义。
 #
-# Coverage differs between families and the frame says by how much. A sequence model scores only
-# the stock-dates where sixty consecutive sessions were available, so it covers fewer rows than a
-# model on the flat table, and `n_shared_rows` is what a reader checks before reading a
-# correlation as a statement about the whole panel.
+# 比较时只使用两个结果实际共同覆盖的观测，先逐日计算，再跨日期取平均。求相关系数前先核实两点：连接必须为一对一，因为如果连接悄悄地倍增了行数，会让两个模型看起来比实际更相似；而且在每个共同观测上，两份结果记录的实际收益必须一致，因为连实际发生了什么都不一致时，它们根本不具有可比性。
+#
+# 模型族之间的覆盖范围不同，表中会列出差异大小。序列模型只能对拥有连续六十个交易日历史的股票日期评分，行数少于使用平面表的模型。因此，在把相关系数解读成整个面板的性质前，读者应先检查 `n_shared_rows`。
 
 # %% tags=["results"]
 correlation_rows = []
@@ -696,16 +636,14 @@ def summarize_prediction_pair(left_hash, right_hash):
 
 
 # %% tags=["results"]
-# `left_index + 1`: a result against itself correlates at one on every date.
+# `left_index + 1`：同一个结果与自身相比，每个日期的相关系数都为 1。
 for left_index, left_hash in enumerate(diagnostic_hashes):
     for right_hash in diagnostic_hashes[left_index + 1 :]:
         if label_by_member[left_hash] != label_by_member[right_hash]:
             continue
         correlation_rows.append(summarize_prediction_pair(left_hash, right_hash))
 
-# The schema is declared so that a run whose diagnostic members share no label - a preview holding
-# one - produces an empty frame with columns rather than a frame with none, which `sort` would
-# raise on.
+# 预先声明表结构，是为了在诊断成员不共享任何标签时（例如预览只有一个成员），仍返回有列的空数据框。若返回连列都没有的数据框，`sort` 会报错。
 correlations = pl.DataFrame(
     correlation_rows,
     schema={
@@ -719,18 +657,13 @@ correlations = pl.DataFrame(
 correlations
 
 # %% [markdown]
-# ## 6. How wide the uncertainty is, and whether the width is calibrated
+# <a id="6-how-wide-the-uncertainty-is-and-whether-the-width-is-calibrated"></a>
 #
-# The width measured here is the one the `conformal_weighted` allocator sizes positions with:
-# calibrated per symbol on every absolute residual known at `t - h`, where `h` is that label's
-# horizon in data steps, falling back to a quantile pooled over every symbol where one has too
-# few residuals of its own. A decision is covered when its absolute residual falls inside that
-# half-width; the embargo is what keeps a residual that resolves after the decision out of the
-# calibration behind it, whatever order the fold identifiers are in.
+# ## 6. 预测的不确定性有多大，区间宽度校准得如何
 #
-# Read it as a diagnostic of residual dispersion, not a guarantee: split conformal's
-# finite-sample coverage needs exchangeable residuals, return residuals are not, and nothing in
-# the allocation path reads an interval or a coverage level.
+# 这里衡量的宽度供 `conformal_weighted` 配置方法确定仓位。它按股票分别校准，使用截至 `t - h` 已知的所有绝对残差，其中 `h` 是该标签按数据步数计的预测期限。若某只股票自身残差数不足，就回退到汇总所有股票得到的分位数。当某次决策的绝对残差落在该半宽之内，就计为覆盖。隔离期保证在决策之后才能确定的残差不会进入该决策之前的校准，而不依赖验证折标识的排列顺序。
+#
+# 应将这一结果解读为残差离散程度的诊断。分割共形预测要保证有限样本覆盖率，需要残差可交换，收益残差却不满足该条件；资产配置流程也没有任何地方读取区间或覆盖水平本身。
 
 # %% tags=["results"]
 coverage_frames = []
@@ -766,13 +699,11 @@ conformal_coverage.select(
 )
 
 # %% [markdown]
-# ## 7. The causal estimate, read on its own terms
+# <a id="7-the-causal-estimate-read-on-its-own-terms"></a>
 #
-# Everything above asks how well a model orders the cross-section. The estimate below asks
-# something the rest of this notebook cannot: whether moving the treatment would move the outcome,
-# after removing what the declared confounders explain. That is not a score, it ranks nothing, and
-# there is no axis on which it could be placed beside an information coefficient - which is why it
-# is read here on its own and never enters a prediction set.
+# ## 7. 按照因果估计本身的问题解读
+#
+# 前面都在问模型给横截面排序有多好。下面则问其余部分无法回答的问题：去除已声明混杂因素能够解释的部分后，改变处理变量会不会引起结果变化？它不是给股票排序的得分，与信息系数也没有可共用的衡量尺度。因此这里单独解读，不把它纳入预测集合。
 
 # %% tags=["results"]
 causal_columns = [
@@ -817,59 +748,39 @@ else:
 causal_results
 
 # %% [markdown]
-# ## What goes on to the backtest
+# <a id="what-goes-on-to-the-backtest"></a>
 #
-# Every member of every full prediction set, unfiltered. Nothing measured above narrows the list:
-# a model that ranked poorly here is still backtested, because ranking accuracy and strategy
-# performance are different questions and this notebook is not qualified to answer the second.
-# [`16_backtest`](16_backtest.ipynb) runs an equal-weight backtest for each one, and the single
-# selection is made on validation backtest Sharpe in the strategy notebooks after it.
+# ## 哪些结果进入回测
+#
+# 所有完整预测集合的所有成员都不加筛选地进入下一步。以上任何测量都不会缩减名单：即使模型在这里排序较差，仍然要回测，因为排序准确性与策略表现是两个问题，本笔记本无法解答后者。[`16_backtest`](16_backtest.ipynb) 将对每个成员运行等权回测；之后的策略笔记本再按验证回测夏普比率作出唯一一次选择。
 
 # %% tags=["results"]
+# 显示文字：用于回测的预测候选集合：`{set_table.filter(pl.col('role') == 'strategy handoff').height}`
 print(
     "Prediction candidate sets for backtesting: "
     f"{set_table.filter(pl.col('role') == 'strategy handoff').height}"
 )
+# 显示文字：移交的成员数：`{len(prediction_members)}`
 print(f"Members handed off: {len(prediction_members)}")
 set_table.filter(pl.col("role") == "strategy handoff")
 
 # %% [markdown]
-# ## What to notice
+# <a id="what-to-notice"></a>
 #
-# **Fix the population before measuring it.** Comparing whatever results happen to be in a registry
-# lets the comparison change every time something is refitted, and lets a family that failed
-# halfway look like a family that was cheaper to run. Naming the membership in advance and
-# checking it here is what makes "this model ranked above that one" a statement about the models.
+# ## 解读要点
 #
-# **An average over dates needs an interval that knows the dates are not independent.** A
-# five-session forward return measured every session shares four of its five days with the next
-# one. Treating those as independent observations makes an interval too narrow and a t-statistic
-# too large, on every model equally, so the ordering is unaffected and the significance is not.
+# **先固定总体，再进行测量。** 如果只比较登记库中碰巧存在的结果，每次重新拟合都可能改变比较范围，运行到一半失败的模型族还可能显得只是计算成本较低。预先给成员集合命名，再在这里核实，才能使“这个模型排名高于另一个模型”真正反映模型差异。
 #
-# **A mean IC and a stable IC are different claims.** Averaging across folds hides which folds
-# contributed, and a configuration that ranks well in one window and not at all in the others has
-# an average that describes no period a reader could have traded through.
+# **跨日期平均需要能考虑日期间依赖的区间。** 每天测量未来五个交易日收益时，每个观测都与下一观测共享其中四天。将它们当作独立观测会使区间偏窄、t 统计量偏大。该偏差同样作用于每个模型，因而模型先后次序不变，但对显著性的判断会受到影响。
 #
-# **Two models scoring alike is not two pieces of evidence.** Where predictions correlate closely
-# on the dates they share, a portfolio holding both gets one signal at twice the weight. The
-# pairwise comparison is what separates agreement from redundancy, and it has to be computed on
-# shared observations with the panel keys intact - a join that quietly multiplies rows would make
-# two models look more alike than they are.
+# **平均 IC 与 IC 稳定性是两回事。** 跨折平均会遮盖哪些折贡献了结果。如果某配置只在一个窗口中排序良好，在其他窗口中毫无能力，那么这个平均值不能描述读者实际可以交易经历的任何时期。
 #
-# **A calibrated interval is a description, not a promise.** Split conformal's coverage guarantee
-# needs residuals that are exchangeable, and return residuals are not - they cluster in volatility
-# and share a market factor. Read the coverage here as a diagnostic of how residual dispersion
-# moves, which is what an allocator sizing by width is exposed to.
+# **两个模型得分相近，本身并不构成两份独立证据。** 如果在共同覆盖的日期上预测高度相关，同时持有二者就会把同一信号的权重加倍。两两比较能区分结论一致和信息冗余；必须在共同观测上计算并保留面板键。若连接悄悄将行数倍增，就会让两个模型比实际显得更相像。
 #
-# **A causal estimate is answering a different question.** It estimates what a change in the
-# treatment does, after removing what the declared confounders explain. It is not a score that
-# ranks names, so it cannot be placed on the same table as one, and it never enters a prediction
-# set.
+# **校准区间描述了数据，却不能保证未来覆盖。** 分割共形预测的覆盖保证需要残差可交换，收益残差却会呈现波动集聚，并受共同市场因子影响。这里的覆盖率用于诊断残差离散程度如何变化，而这正是按宽度分配仓位的方法所暴露的风险。
 #
-# **Nothing here selects.** Ranking accuracy and strategy performance are different questions, and
-# the second is decided on validation backtest Sharpe in the notebooks that follow.
+# **因果估计回答另一个问题。** 它估计剔除已声明混杂因素所解释的部分后，处理变量变化会带来怎样的效应。它不为股票打分排序，不能与预测评分放到同一张表中，也不会进入预测集合。
 #
-# **Known limitations.** Every number above comes from the validation folds, which have been read
-# many times over by the time a case study reaches this notebook; the holdout is opened once, for
-# the replay of whatever validation selects, and it is the only thing here that speaks to
-# performance rather than to selection.
+# **这里不做筛选。** 排名准确性和策略业绩是不同问题，后者由接下来的笔记本按验证回测夏普比率判断。
+#
+# **已知局限。** 以上每个数字都来自验证折，而案例推进到这一步时，这些折已经反复看过多次。留出集只打开一次，用于重放验证阶段选定的策略；只有它才提供有关业绩而非选择依据的证据。

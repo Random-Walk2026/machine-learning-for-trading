@@ -1,3 +1,8 @@
+# 中文说明
+# 研究智能体类及其配套工具函数。
+#
+# NB04 逐步构建了这个智能体。后续笔记本（NB06–NB08）直接从本模块导入，
+# 无需每次都在笔记本内重新构建。
 """Research agent class and supporting utilities.
 
 Built step-by-step in NB04; downstream notebooks (NB06–NB08) import from here
@@ -29,7 +34,7 @@ from agent_tools import (
 )
 
 # ---------------------------------------------------------------------------
-# Prompt templates (inline for teaching visibility)
+# 提示词模板（直接写在代码中，便于教学时查看）
 # ---------------------------------------------------------------------------
 
 AGENT_SYSTEM_PROMPT = """\
@@ -50,6 +55,12 @@ def build_step_prompt(
     market_price: float | None = None,
     max_steps: int | None = None,
 ) -> str:
+    # 中文说明
+    # 根据问题上下文生成当前步骤的提示词。
+    #
+    # 如果给出 ``max_steps``，提示词会告知智能体搜索预算，
+    # 并提醒它在证据充足时就作出预测。搜索有成本，智能体知道预算后，
+    # 就会停止反复改写同一条查询，转而作出预测。
     """Format the step prompt with question context.
 
     When ``max_steps`` is given, the agent is told its search budget and is
@@ -79,11 +90,13 @@ def build_step_prompt(
 
 
 # ---------------------------------------------------------------------------
-# JSON parsing with fallback
+# 带后备处理的 JSON 解析
 # ---------------------------------------------------------------------------
 
 
 def parse_json(raw: str) -> dict:
+    # 中文说明
+    # 从大语言模型的输出中解析 JSON，必要时提取花括号包围的内容再解析。
     """Parse JSON from LLM output with fallback bracket extraction."""
     raw = raw.strip()
     try:
@@ -96,7 +109,7 @@ def parse_json(raw: str) -> dict:
     except json.JSONDecodeError:
         pass
 
-    # Strip markdown code fences
+    # 移除 Markdown 代码围栏
     raw = re.sub(r"^```(?:json)?\s*", "", raw)
     raw = re.sub(r"\s*```$", "", raw)
     try:
@@ -109,7 +122,7 @@ def parse_json(raw: str) -> dict:
     except json.JSONDecodeError:
         pass
 
-    # Extract first {...} block
+    # 提取第一个 {...} 块
     match = re.search(r"\{.*\}", raw, re.DOTALL)
     if match:
         try:
@@ -126,11 +139,13 @@ def parse_json(raw: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Rich output extraction
+# 提取输出中的详细信息
 # ---------------------------------------------------------------------------
 
 
 def extract_confidence(action: dict) -> float:
+    # 中文说明
+    # 从动作字典中提取置信度，或根据概率推断置信度。
     """Extract confidence from action dict or infer from probability."""
     if "confidence" in action:
         try:
@@ -142,6 +157,8 @@ def extract_confidence(action: dict) -> float:
 
 
 def extract_sentiment(p_yes: float) -> Sentiment:
+    # 中文说明
+    # 根据概率推断看多或看空的倾向。
     """Infer sentiment from probability."""
     if p_yes > 0.8:
         return Sentiment.STRONGLY_BULLISH
@@ -159,6 +176,13 @@ SENTENCE_END = re.compile(r"(?<![A-Z]\.)(?<=[.!?])\s+(?=[A-Z])")
 
 
 def extract_key_findings(rationale: str) -> list[str]:
+    # 中文说明
+    # 提取预测理由中逐行或行内列举的条目。
+    #
+    # 如果行首有项目符号或编号，优先按这些标记提取条目。否则，
+    # 若模型在句内使用常见的 ``(1) ... (2) ...`` 格式，就按编号标记拆分。
+    # 至少需要两个标记，以免把普通行文中单独出现的
+    # 带括号数字误判为列表。
     """Extract the items a rationale enumerates, on their own lines or inline.
 
     Line-leading bullets and numbers win where they exist. Otherwise the inline
@@ -178,16 +202,18 @@ def extract_key_findings(rationale: str) -> list[str]:
     items = [part.strip() for part in INLINE_ENUMERATION.split(rationale)[1:]]
     if len(items) < 2:
         return []
-    # The text after the last marker runs on into whatever the model wrote next, so the
-    # last item ends at its own sentence boundary rather than at the end of the rationale.
-    # The boundary has to survive an abbreviation: "U.S. inflation remains elevated" is one
-    # sentence, so a full stop only ends the item when the letter before it is not a capital
-    # and the next word begins with one.
+    # 最后一个标记之后的文字还包括模型接着写的内容，因此最后一项
+    # 应在该项所在句子的末尾截断，而不是一直延伸到预测理由的末尾。
+    # 判断句界时要考虑缩写：“U.S. inflation remains elevated”是一个完整的句子，
+    # 因此，只有当句点前的字母不是大写字母，且下一个单词以大写字母开头时，
+    # 才将该句点视为条目的结束位置。
     items[-1] = SENTENCE_END.split(items[-1])[0]
     return [item.rstrip(";.").strip() for item in items][:10]
 
 
 def extract_uncertainties(rationale: str) -> list[str]:
+    # 中文说明
+    # 识别提及不确定性的句子。
     """Identify sentences mentioning uncertainty."""
     uncertainty_words = {
         "uncertain",
@@ -206,6 +232,8 @@ def extract_uncertainties(rationale: str) -> list[str]:
 
 
 def assess_evidence_quality(sources_consulted: int, queries_made: int) -> EvidenceQuality:
+    # 中文说明
+    # 根据搜索指标评估证据质量。
     """Assess evidence quality from search metrics."""
     if sources_consulted >= 10 and queries_made >= 3:
         return EvidenceQuality.HIGH
@@ -220,6 +248,11 @@ def assess_evidence_quality(sources_consulted: int, queries_made: int) -> Eviden
 
 
 class ResearchAgent:
+    # 中文说明
+    # ReAct 研究智能体，生成可追溯到证据的概率预测。
+    #
+    # 采用与 AIA Forecaster 的研究智能体相同的循环流程：
+    # 先搜索证据，再给出预测，并附上详尽的元数据。
     """ReAct research agent producing evidence-linked probability forecasts.
 
     Implements the same loop as the AIA Forecaster's research agent:
@@ -246,6 +279,8 @@ class ResearchAgent:
         market_price: float | None = None,
         evidence: list[SearchResult] | None = None,
     ) -> AgentForecastArtifact:
+        # 中文说明
+        # 在预算范围内开展研究，将缺乏证据支持的预测尝试记录为弃权。
         """Research within the budget; retain unsupported attempts as abstentions."""
         if self.max_steps < 1 or self.max_search_results < 1:
             raise ValueError("Research budgets must be positive")
@@ -376,11 +411,13 @@ class ResearchAgent:
 
 
 # ---------------------------------------------------------------------------
-# Agent summary formatting (for supervisor/debate prompts)
+# 智能体摘要格式化（供监督智能体和辩论环节的提示词使用）
 # ---------------------------------------------------------------------------
 
 
 def format_agent_summary(a: AgentForecastArtifact) -> str:
+    # 中文说明
+    # 将智能体的预测结果整理为摘要，供监督智能体和辩论环节的提示词使用。
     """Format an agent artifact as a summary for supervisor/debate prompts."""
     lines = [
         f"Agent: {a.agent_id}",

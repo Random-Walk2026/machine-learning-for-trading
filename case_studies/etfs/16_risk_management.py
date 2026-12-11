@@ -14,45 +14,32 @@
 # ---
 
 # %% [markdown]
-# # ETF risk overlays: what a stop costs when the holding period is a month
+# <a id="etf-risk-overlays-what-a-stop-costs-when-the-holding-period-is-a-month"></a>
 #
-# A risk overlay is a rule that closes a position before the strategy would have. A stop-loss
-# closes it when it has lost a fixed amount, a trailing stop when it has given back a fixed amount
-# of its gain, a time exit when it has been held long enough. Each is uncontroversial as an idea
-# and each does the same thing to the return distribution: it removes the left tail and, because it
-# cannot tell which is which, part of the right one too.
+# # ETF 风险叠加：持有期为一个月时，止损要付出什么代价
 #
-# **The reason this is a real question here and not a formality is the rebalancing cadence.** This
-# strategy holds a fund for a month and then re-ranks. A stop that fires on day nine has not
-# avoided a month of loss; it has ended a position nine days early and left the capital idle until
-# the rebalance that would have closed the position anyway. Whether that helps depends entirely on
-# what the fund did over the remaining days, which is the thing nobody knows at the time.
+# 风险叠加规则会在原策略平仓前提前结束持仓。固定止损在亏损达到某个数值时平仓；移动止损在已获利润回吐一定幅度时平仓；时间退出则在持有足够长的时间后平仓。这些想法单独看都很自然，对收益分布的影响也相似：它们削去左尾，但由于触发时无法分辨未来走势，也会削去一部分右尾。
 #
-# So the overlay grid spans thresholds from very tight to very loose, and the tight end is expected
-# to fire on ordinary intra-month movement rather than on anything the strategy should react to.
-# Where the grid turns from harmful to harmless is what this notebook is for.
+# **之所以需要实际检验这些规则，是因为策略有固定的调仓频率。** 本策略持有一只基金一个月后再重新排名。第九天触发止损，并不等于避开了整整一个月的损失；原文的例子里，这笔持仓提前九天结束，资金闲置，直到原本就会平仓的调仓日。提前退出是否有利，完全取决于余下日子里基金如何变动，而这在止损时无人知晓。
 #
-# **Learning objectives**
+# 因此风险叠加网格覆盖了从很紧到很宽的阈值。预计最紧的阈值会被普通月内波动触发，即使策略本来无需反应。本笔记本要找出规则在哪个位置开始不再伤害策略。
 #
-# - Say what a position-level risk rule does to both tails of a return distribution, not only the
-#   left one.
-# - Say why a rule's trigger frequency has to be read against the strategy's holding period.
-# - Calibrate a trailing threshold from the observed adverse-excursion distribution rather than
-#   from a round number, and say what that changes.
-# - Read a risk overlay against its own baseline rather than against zero.
+# **学习目标**
 #
-# **Book reference**: Chapter 19, Sections 19.3 to 19.6.
+# - 解释单笔持仓的风险规则如何影响收益分布的左右两端。
+# - 解释为何规则的触发频率必须结合策略持有期来解读。
+# - 用观察到的最大不利变动分布校准移动止损阈值，说明与采用整数阈值相比会有何不同。
+# - 相对规则自身的基准，而非零值，评估风险叠加效果。
 #
-# **Prerequisites**: [`15_portfolio_management`](15_portfolio_management.ipynb), whose allocation
-# stage supplies the combinations the overlays are applied to.
+# **书中对应内容**：第 19 章，第 19.3 至 19.6 节。
 #
-# **What it writes**: one row in `backtest_runs` per combination and risk control, at
-# `stage='risk_overlay'` - and no row for the un-overlaid strategy, which is why
-# [`17_costs`](17_costs.ipynb) pools this stage with `allocation` and `signal` rather than reading
-# it alone. [`20_strategy_analysis`](20_strategy_analysis.ipynb) reads the whole pipeline, this
-# stage included.
+# **准备工作**：[`15_portfolio_management`](15_portfolio_management.ipynb)，其资金分配阶段提供待叠加风控的组合。
+#
+# **写入内容**：每个组合与每项风险控制对应一条 `backtest_runs` 记录，阶段为 `stage='risk_overlay'`。未叠加风险控制的策略不会在此写入，因此 [`17_costs`](17_costs.ipynb) 会将这个阶段与 `allocation`、`signal` 合并读取。[`20_strategy_analysis`](20_strategy_analysis.ipynb) 读取含本阶段在内的完整流程。
 
 # %%
+# 中文说明
+# 在领先的 ETF 资金分配组合上应用单笔持仓和投资组合两个层面的风险控制。
 """Apply position and portfolio risk overlays to the leading ETF allocation combinations."""
 
 import json
@@ -95,31 +82,22 @@ warnings.filterwarnings("ignore")
 CASE_STUDY_ID = "etfs"
 LABEL = ""
 MAX_SYMBOLS = 0
-# Zero means every declared control; a positive value caps position and
-# portfolio controls each.
+# 零表示使用所有已声明控制；正数则分别限制单笔持仓和组合控制的数量。
 MAX_RISK_VARIANTS = 0
-# None defers to the case study's configured count; an int caps it.
+# None 表示采用案例配置的数量，整数表示设定上限。
 TOP_N_COMBOS = None
-# Both names stay bound here although nothing below reads them: that is what makes the harness
-# force preview and supply a workspace - `_declares_tier_and_workspace` in `tests/pm_helpers.py`
-# looks for exactly this pair. Without them the canonical
-# branch regenerates in place, which needs symlinks a CI checkout does not have.
+# 尽管下方没有读取这两个名字，仍须在此绑定：`tests/pm_helpers.py` 中的 `_declares_tier_and_workspace` 专门检测这一对标识，据此要求测试框架强制预览并提供工作区。缺少它们，正式分支会在原位置重新生成结果，而 CI 检出的副本没有这一步需要的符号链接。
 EXECUTION_TIER = "canonical"
 WORKSPACE: str = ""
 
 # %% [markdown]
-# ## 1. What the overlays are applied to
+# <a id="1-what-the-overlays-are-applied-to"></a>
 #
-# The combinations are the allocation-stage leaders. Nothing is re-selected here: the prediction,
-# the concentration and the allocator are held exactly as registered, and the only thing added is
-# the rule. That is what makes each overlay's Sharpe comparable with the baseline it came from -
-# and what lets [`17_costs`](17_costs.ipynb), which runs after this stage, decide between an
-# overlaid and an un-overlaid combination on the measurement rather than on the order of the chain.
+# ## 1. 在哪些组合上叠加风控
 #
-# **Position rules need a bar-by-bar engine.** A stop-loss has to be evaluated on every bar of the
-# holding period to know whether it fired, so a case study whose backtests are computed as a
-# vectorized weight-times-return product cannot express one. This case study runs on the engine, so
-# both rule families are available; the check below reports which, rather than assuming.
+# 这里使用资金分配阶段领先的组合，不做重新选择。预测、集中度和分配器都与登记记录完全一致，唯一新增的就是规则。因此，每种叠加策略的夏普比率可以与它自身的基准直接比较。后续的 [`17_costs`](17_costs.ipynb) 也能按实测结果决定是否采用风险叠加，无需由流程顺序预设选择。
+#
+# **持仓级规则需要逐根 K 线的引擎。** 要知道是否触发止损，必须在持有期的每根 K 线上检查。若回测仅用向量化的权重乘以收益计算，就无法表达这一过程。本案例使用逐根 K 线的引擎，因此两类规则都可用；下方检查会报告实际情况。
 
 # %%
 bt_config = get_backtest_config(CASE_STUDY_ID)
@@ -128,15 +106,13 @@ if TOP_N_COMBOS is None:
 if not LABEL:
     LABEL = bt_config.primary_label
 IS_VECTORIZED = CASE_STUDY_ID in VECTORIZED_CASE_STUDIES
+# 显示文字：案例：`{CASE_STUDY_ID}`，标签：`{LABEL}`
 print(f"Case study: {CASE_STUDY_ID}, label: {LABEL}")
+# 显示文字：回测模式：`{('vectorized' if IS_VECTORIZED else 'engine')}`
 print(f"Backtest mode: {'vectorized' if IS_VECTORIZED else 'engine'}")
 
 # %% [markdown]
-# **The population the baselines are drawn from.** A refit publishes a second generation under the
-# same population name and leaves the one it replaced in the registry, backtests and all. An
-# overlay applied to a retired baseline measures a rule against a strategy its own publisher no
-# longer stands behind, and the comparison reads exactly like a valid one. The same is true of a
-# baseline no population ever listed: nobody retired it, so only a membership test excludes it.
+# **基准来自哪个候选总体？** 重新拟合会沿用总体名称发布第二代预测，第一代及其所有回测仍留在登记系统中。若对已经停用的基准叠加控制，得到的是规则相对于发布者已经放弃的策略的测量，表面看起来却与有效比较完全相同。从未被任何总体列入的基准也有此问题：没有人将它标为停用，只有检查总体成员资格才能排除它。
 
 # %%
 LIVE_PREDICTIONS = (
@@ -151,6 +127,7 @@ if not LIVE_PREDICTIONS:
     raise RuntimeError(
         f"no live prediction sets for {CASE_STUDY_ID}/{LABEL}/validation; run 14_backtest first"
     )
+# 显示文字：当前有效的预测集：`{len(LIVE_PREDICTIONS):,}`
 print(f"Live prediction sets: {len(LIVE_PREDICTIONS):,}")
 
 # %% tags=["results"]
@@ -167,9 +144,7 @@ if top_combos.is_empty():
         "no allocation-stage backtests are registered, so there is nothing to overlay; "
         "run 15_portfolio_management first"
     )
-# `resolve_best_backtest_runs` returns the stored specification and the Sharpe, and nothing
-# about the model behind it - the family and configuration are projected away. The model is
-# read from the explorer and joined on `backtest_hash`, which both carry.
+# `resolve_best_backtest_runs` 返回存储的规格和夏普比率，不含背后模型的信息，模型族和配置不在所选字段中。另从查询接口读取模型，并用双方共有的 `backtest_hash` 合并。
 explorer = BacktestExplorer(CASE_STUDY_ID)
 sources = dict(
     explorer.best(stage="allocation", top_n=100000, label=LABEL, prediction_hashes=LIVE_PREDICTIONS)
@@ -178,6 +153,7 @@ sources = dict(
 )
 for row in top_combos.iter_rows(named=True):
     allocator = strategy_view(json.loads(row["spec_json"])).get("allocation", {}).get("method")
+    # 显示文字：基准夏普比率=`{row['sharpe']:+.3f}`  `{sources.get(row['backtest_hash'], 'unknown source')}`  分配器=`{allocator}`  回测=`{row['backtest_hash'][:8]}`
     print(
         f"  baseline Sharpe={row['sharpe']:+.3f}  "
         f"{sources.get(row['backtest_hash'], 'unknown source')}  "
@@ -186,23 +162,17 @@ for row in top_combos.iter_rows(named=True):
 
 # %%
 prices = load_backtest_prices_for(CASE_STUDY_ID, LABEL, split="validation", max_symbols=MAX_SYMBOLS)
+# 显示文字：价格：`{len(prices):,}` 行，`{prices['symbol'].n_unique()}` 只可交易基金
 print(f"Prices: {len(prices):,} rows, {prices['symbol'].n_unique()} tradeable funds")
 
 # %% [markdown]
-# ## 2. The grid, and where the thresholds come from
+# <a id="2-the-grid-and-where-the-thresholds-come-from"></a>
 #
-# The declared grid is a set of round numbers - stops at three, five, ten and fifteen percent,
-# trailing stops from one to twenty, time exits at ten, twenty and forty bars. Round numbers are
-# what a reader would reach for, which is exactly why they are worth testing: a one percent
-# trailing stop on a fund whose ordinary daily move is around one percent fires on nothing in
-# particular.
+# ## 2. 参数网格与阈值的来源
 #
-# The calibrated thresholds are the alternative. **Maximum adverse excursion** is how far a
-# position went against you before it closed, measured over the positions this strategy actually
-# held. Taking a percentile of that distribution sets a threshold in the units of what this
-# universe does rather than in round numbers, so a rule at the 25th percentile fires on the quarter
-# of positions that moved furthest against the signal and leaves the rest to resolve at the
-# rebalance. The two sit in the same grid so the comparison is direct.
+# 预设网格采用方便取用的整数：固定止损为百分之三、五、十和十五；移动止损从百分之一到二十；时间退出为十、二十或四十根 K 线。这些数值恰是读者容易想到的，所以值得检验。对一只日常波动就在百分之一左右的基金，百分之一的移动止损即使在没有特殊行情时也容易触发。
+#
+# 另一种做法是校准阈值。**最大不利变动**衡量从建仓到平仓期间价格向不利方向移动的最大幅度，样本取自本策略实际持有过的头寸。使用该分布的分位数，阈值就以这组标的实际波动的尺度定义。比如，第 25 百分位的规则会作用于相对信号走势最不利的四分之一持仓，其他持仓则留到调仓日处理。两种阈值放在同一网格，便于直接比较。
 
 # %%
 declared_position = get_position_risk_controls(CASE_STUDY_ID)
@@ -212,51 +182,59 @@ if not IS_VECTORIZED and "close" in prices.columns:
     declared_thresholds = {rc.get("threshold") for rc in declared_position}
     added = [rc for rc in (calibrated or []) if rc["threshold"] not in declared_thresholds]
     position_controls = declared_position + added
+    # 显示文字：MAE 校准在预设的 `{len(declared_position)}` 个阈值之外新增 `{len(added)}` 个
+    # 显示文字：MAE 校准没有产生预设网格之外的新阈值
     print(
         f"MAE calibration added {len(added)} thresholds to the {len(declared_position)} declared"
         if added
         else "MAE calibration produced no threshold the declared grid does not already carry"
     )
 else:
+    # 显示文字：已跳过 MAE 校准：缺少用于测量不利变动的逐根 K 线收盘价
     print("MAE calibration skipped: no bar-level close prices to measure excursions on")
 
 portfolio_controls = get_portfolio_risk_controls(CASE_STUDY_ID)
 if MAX_RISK_VARIANTS > 0:
     position_controls = position_controls[:MAX_RISK_VARIANTS]
     portfolio_controls = portfolio_controls[:MAX_RISK_VARIANTS]
+    # 显示文字：精简运行：每类最多 `{MAX_RISK_VARIANTS}` 种控制
     print(f"Reduced run: at most {MAX_RISK_VARIANTS} controls of each kind")
 
+# 显示文字：持仓级控制：`{len(position_controls)}`
 print(f"Position controls:  {len(position_controls)}")
+# 显示文字：组合级控制：`{len(portfolio_controls)}`
 print(f"Portfolio controls: {len(portfolio_controls)}")
 if not portfolio_controls:
-    # Said rather than left to be inferred from a section that produces no rows. A reader who sees
-    # only position rules below should know that is a declaration in setup.yaml and not a failure.
+    # 明确说明为何该小节没有结果。若读者在下面只看到持仓级规则，应当知道这是 setup.yaml 的设置。
+    # 显示文字：本案例未声明组合级控制，因此只扫描持仓级规则
     print("  none declared for this case study, so only position rules are swept")
+# 显示文字：网格：`{len(top_combos)}` 个组合 × `{len(position_controls) + len(portfolio_controls)}` 种控制
 print(
     f"Grid: {len(top_combos)} combinations x "
     f"{len(position_controls) + len(portfolio_controls)} controls"
 )
 
 # %% [markdown]
-# ## 3. The sweep
+# <a id="3-the-sweep"></a>
 #
-# The allocation weights are computed **once per combination** and reused for every risk variant of
-# it. Weights are a property of the prediction, the concentration and the allocator, none of which
-# a risk rule changes, and the expensive allocators would otherwise be re-solved once per rule.
+# ## 3. 参数扫描
+#
+# **每个组合只计算一次**分配权重，各风险变体复用。权重取决于预测、集中度和分配器，而风险规则不会改变这三者。若不复用，每条规则都得重新求解一次计算成本较高的分配器。
 
 # %%
 n_done = 0
 served = 0
 failures = []
 sweep_start = time.monotonic()
-# Two facts, and a reader needs both: what the stage held before this run, and what this
-# execution did. A warm re-run computes nothing and would otherwise report a completed sweep in
-# no time at all; reporting only what this run computed would make it look like an empty stage.
+# 同时打印本轮运行之前阶段中已有的结果，以及本轮实际完成的工作。缓存命中的重跑无需计算，否则它会显得在零耗时内完成了整轮扫描；只报告本轮新计算的部分，又会让人以为该阶段没有任何结果。
 registered_before = load_existing_backtest_hashes(CASE_STUDY_ID, stage="risk_overlay")
+# 显示文字：先前已登记的风险叠加回测：`{len(registered_before):,}`
 print(f"Risk-overlay backtests already registered: {len(registered_before):,}")
 
 
 def run_overlay(pred_hash, base_spec, predictions, weights, risk_block, name):
+    # 中文说明
+    # 为一个组合登记一项风险控制，并记录失败时的具体原因。
     """Register one risk overlay on one combination, recording the cause of any failure."""
     global n_done, served
     spec = clone_backtest_spec(base_spec)
@@ -281,6 +259,7 @@ def run_overlay(pred_hash, base_spec, predictions, weights, risk_block, name):
     if result.backtest_hash in registered_before:
         served += 1
     n_done += 1
+    # 显示文字：`{name}`：夏普比率=`{result.metrics.get('sharpe', 0):+.3f}`，最大回撤=`{result.metrics.get('max_drawdown', 0):.2%}`
     print(
         f"    {name}: Sharpe={result.metrics.get('sharpe', 0):+.3f}, "
         f"MaxDD={result.metrics.get('max_drawdown', 0):.2%}"
@@ -309,6 +288,7 @@ for index, combo_row in enumerate(top_combos.iter_rows(named=True)):
         case_study=CASE_STUDY_ID,
         prediction_hash=pred_hash,
     )
+    # 显示文字：组合 `{index + 1}`/`{len(top_combos)}`（`{allocator}`）：计算权重用时 `{time.monotonic() - weights_started:.0f}` 秒
     print(
         f"  combination {index + 1}/{len(top_combos)} ({allocator}): weights computed in "
         f"{time.monotonic() - weights_started:.0f}s"
@@ -343,33 +323,31 @@ for index, combo_row in enumerate(top_combos.iter_rows(named=True)):
             rc["name"],
         )
 
+# 显示文字：风险控制扫描耗时 `{(time.monotonic() - sweep_start) / 60:.1f}` 分钟：`{reuse_disclosure(n_done - served, served, len(failures))}`
 print(
     f"\nRisk sweep in {(time.monotonic() - sweep_start) / 60:.1f} minutes: "
     f"{reuse_disclosure(n_done - served, served, len(failures))}"
 )
 if failures:
     failure_frame = pl.DataFrame(failures)
+    # 显示文字：`{failure_frame.height}` 项风险叠加失败。不同原因如下：
     print(f"{failure_frame.height} overlays failed. Distinct causes:")
     print(failure_frame.group_by("error").len().sort("len", descending=True))
 else:
+    # 显示文字：所有风险叠加均成功
     print("no overlay failed")
 
 # %% [markdown]
-# ## 4. What each rule cost and what it bought
+# <a id="4-what-each-rule-cost-and-what-it-bought"></a>
 #
-# `sharpe_delta` is the change against the allocation-stage baseline the overlay was applied to,
-# which is the only comparison that isolates the rule. Against zero every row would look fine,
-# because the strategy was already positive before any rule was added.
+# ## 4. 每项规则付出什么，又换来了什么
 #
-# An overlay is worth adopting when it reduces the drawdown **and** does not spend the Sharpe to do
-# it. Drawdown reduction on its own is available for free by holding less: the question is whether
-# the rule found the losses worth avoiding, or merely closed positions.
+# `sharpe_delta` 表示相对原资金分配基准的变化，只有这种比较能单独识别规则的影响。若只与零比较，每行看起来都会不错，因为策略在未添加规则前就已经表现为正。
+#
+# 值得采用的风险控制应该降低回撤，**并且**无需牺牲夏普比率。仅仅减少持仓也能降低回撤。因此真正的问题是，规则是否识别出了值得避免的亏损，抑或只是平掉了一些头寸。
 
 # %% tags=["results"]
-# Scoped to the allocation parents this run advanced, not to their predictions. A prediction
-# carries several allocation combinations - the allocator and `top_k` distinguish them - so
-# scoping on the prediction alone admits overlays on combinations outside `top_combos`, and
-# those can surface among the reported leaders.
+# 按本轮晋级的资金分配母策略限定范围。一个预测集可以对应多种分配组合，由分配器及 `top_k` 区分。若只按预测集筛选，就会引入 `top_combos` 以外组合的风险叠加，它们甚至可能进入所报告的领先者名单。
 _parents = []
 for _row in top_combos.iter_rows(named=True):
     _view = strategy_view(json.loads(_row["spec_json"]))
@@ -383,10 +361,10 @@ for _row in top_combos.iter_rows(named=True):
 risk_df = explorer.risk_impact(parents=_parents)
 if risk_df.is_empty():
     raise RuntimeError("the risk-overlay stage registered no readable rows")
-# An overlay whose parent allocation is not in the registry has nothing to be a change *to*, so
-# it is named rather than ranked against a baseline that is not its own.
+# 若登记系统中不存在对应的资金分配母策略，该风险叠加便没有可计算变化的基准。此处列明这类情况，不使用其他策略的基准给它排名。
 _orphans = risk_df.filter(pl.col("baseline_sharpe").is_null())
 if not _orphans.is_empty():
+    # 显示文字：已排除，找不到相符的资金分配母策略：`{', '.join(sorted(set(_orphans['risk_name'].to_list())))}`
     print(
         f"Excluded, no matching parent allocation: "
         f"{', '.join(sorted(set(_orphans['risk_name'].to_list())))}"
@@ -402,21 +380,21 @@ risk_df.select("risk_name", "risk_type", "sharpe", "max_drawdown", "sharpe_delta
 for risk_type in risk_df["risk_type"].unique().sort().to_list():
     subset = risk_df.filter(pl.col("risk_type") == risk_type).sort("sharpe_delta", descending=True)
     leader = subset.row(0, named=True)
+    # 显示文字：`{subset.height}` 中表现最佳的 `{risk_type:15s}`：`{leader['risk_name']}`（夏普比率 `{leader['sharpe']:+.3f}`，变化 `{leader['sharpe_delta']:+.3f}`）
     print(
         f"{risk_type:15s} best of {subset.height}: {leader['risk_name']} "
         f"(Sharpe {leader['sharpe']:+.3f}, change {leader['sharpe_delta']:+.3f})"
     )
 improving = risk_df.filter(pl.col("sharpe_delta") > 0)
+# 显示文字：`{risk_df.height}` 个风险叠加中，有 `{improving.height}` 个提高了各自基准的夏普比率
 print(f"\n{improving.height} of {risk_df.height} overlays raised the Sharpe of their baseline")
 
 # %% [markdown]
-# ### Sharpe against drawdown, one point per overlay
+# <a id="sharpe-against-drawdown-one-point-per-overlay"></a>
 #
-# The vertical axis is the change in Sharpe against the baseline and the horizontal axis is the
-# drawdown the overlay produced. A rule in the upper left reduced the drawdown without spending the
-# Sharpe; one in the lower left bought its drawdown reduction with return; one on the right did
-# neither. The dashed horizontal line is the baseline: everything below it made the strategy worse
-# on the measure that matters.
+# ### 夏普比率变化与回撤：每项风险叠加对应一个点
+#
+# 纵轴是相对基准的夏普比率变化，横轴是应用规则后的回撤。位于左上方的规则在降低回撤时没有牺牲夏普比率；左下方的规则以收益为代价换取回撤下降；右侧的规则两者都没有做到。水平虚线代表基准，其下各点均表明规则在此处所关注的指标上使策略变差。
 
 # %%
 fig = go.Figure()
@@ -434,8 +412,11 @@ for risk_type in risk_df["risk_type"].unique().sort().to_list():
         )
     )
 fig.add_hline(y=0, line_width=1, line_dash="dash", line_color=COLORS["neutral"])
+# 显示文字：风险叠加后的最大回撤
 fig.update_xaxes(title_text="Maximum drawdown under the overlay")
+# 显示文字：相对未叠加基准的夏普比率变化
 fig.update_yaxes(title_text="Change in Sharpe against the un-overlaid baseline")
+# 显示文字：夏普比率变化与回撤，每项风险叠加对应一个点
 fig.update_layout(
     title="Sharpe change against drawdown, one point per overlay",
     height=460,
@@ -444,6 +425,7 @@ fig.update_layout(
 )
 _delta = risk_df["sharpe_delta"]
 _dd = risk_df["max_drawdown"]
+# 显示文字：散点图展示各风险控制引起的夏普比率变化及其产生的最大回撤。每类规则为一组，虚线表示没有变化。从数据表计得：共 `{risk_df.height}` 项风险叠加，夏普比率变化范围为 `{_delta.min():+.3f}` 至 `{_delta.max():+.3f}`，回撤范围为 `{_dd.min():.1%}` 至 `{_dd.max():.1%}`，有 `{int((_delta > 0).sum())}` 项优于基准。
 show_plotly_with_alt(
     fig,
     "Scatter of each risk overlay's change in Sharpe against the maximum drawdown it produced, one "
@@ -454,44 +436,21 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## 5. What to notice
+# <a id="5-what-to-notice"></a>
 #
-# **A stop is a bet that the next move continues, placed by a strategy whose whole thesis is
-# monthly.** The signal says these funds are the ones to hold for the coming month. A rule that
-# closes one on day nine is overriding that signal with a different one - price action since entry
-# - and the grid above is the measurement of whether that different signal is worth listening to at
-# each threshold.
+# ## 5. 阅读结果时要注意什么
 #
-# **A threshold below the ordinary intra-month movement of these funds is the one that hurts.** It
-# fires on almost every position, turning a monthly strategy into a series of truncated holds and
-# paying the round trip each time. Read the tightest rows of the table against the loosest: if the
-# ordering runs one way along the threshold, what the grid is measuring is how often the rule fires
-# rather than how well it selects what to exit.
+# **止损是在押注当前走势将延续，但原策略的判断周期是一个月。** 原信号认为这些基金值得在接下来一个月持有。规则若在第九天关闭头寸，相当于用另一信号——建仓后的价格走势——推翻原判断。上述网格衡量在各个阈值下，这个新信号是否值得听从。
 #
-# **A rule that fires rarely is not thereby a rule that does nothing.** That is the assumption
-# worth checking against the table rather than carrying into it: a threshold reached by only a
-# handful of positions still removes those positions, and if the ones it removes are the ones that
-# went on to lose, a rule with very few triggers can move the Sharpe more than a rule with many.
-# What separates the two is not the trigger count but which positions the trigger caught, and the
-# drawdown column beside the Sharpe is where that shows.
+# **低于这些基金日常月内波幅的阈值，最容易损害策略。** 它几乎会在每个仓位上触发，把月度策略变成一连串提前结束的持仓，每次都支付往返交易成本。将表中最紧与最宽的阈值对照：若表现随阈值单向变化，网格可能主要在测量规则的触发频率，以及早退次数的影响，而非它选择退出哪些头寸的能力。
 #
-# **Calibrating from the adverse-excursion distribution is what makes a threshold about this
-# universe.** Three percent means one thing on a bond fund and another on a leveraged commodity
-# fund, and a single round number applied to both is really two different rules. A percentile of
-# the observed excursions is one rule.
+# **很少触发的规则依然可能发挥作用。** 应用表中数据检验，不宜预先认定罕见规则无关紧要。即使只有少数持仓触及阈值，这些持仓仍会被移除；若它们随后本会持续亏损，少量触发也可能比一项频繁触发的规则更能改变夏普比率。区别在于规则拦下了哪些持仓。这需要结合夏普比率旁边的回撤列观察。
 #
-# **Read the change, not the level.** Every overlay here inherits a baseline that was already
-# positive, so a row with a good Sharpe may still be a rule that cost its strategy something. The
-# `sharpe_delta` column is the one that answers whether the rule earned its place.
+# **用不利变动分布校准，才能让阈值反映所交易的标的。** 百分之三对债券基金和杠杆商品基金含义迥异。将同一个整数阈值用于两者，实际上等于使用两种规则；以实测不利变动的分位数为标准，才是同一种相对规则。
 #
-# **Known limitations.** The thresholds are evaluated on the same validation folds the strategies
-# were selected on, so an overlay that looks best here has been chosen on the same data twice over,
-# and nothing in this stage deflates for that. The MAE calibration reads excursions from the whole
-# price history rather than from a training window that precedes each fold. Portfolio-level limits
-# are declared empty for this case study, so nothing here says anything about them. And the holdout
-# is not consulted.
+# **关注指标的变化。** 每种叠加都继承了原本就表现为正的基准，一条夏普比率不错的记录，也可能说明该规则损害了基础策略。判断是否值得使用该规则，要看 `sharpe_delta` 列。
+#
+# **已知局限。** 这些阈值在最初选策略的同一组验证折上评估，因此在此胜出的风险叠加相当于用同一份数据选择了两遍，本阶段没有对这种偏差作修正。MAE 校准从整段价格历史中提取不利变动，而非仅用各折之前的训练窗口。本案例声明的组合级限制为空，因而本节不能说明这些限制的效果。过程中也没有使用留出期。
 
 # %% [markdown]
-# **Next**: [`17_costs`](17_costs.ipynb) prices whichever combination wins across the baseline, the
-# allocation sweep and this overlay stage, and [`20_strategy_analysis`](20_strategy_analysis.ipynb)
-# then reads the whole progression and opens the holdout.
+# **下一步**：[`17_costs`](17_costs.ipynb) 为基准、资金分配扫描及本风险叠加阶段共同竞争后的优胜组合核算成本；[`20_strategy_analysis`](20_strategy_analysis.ipynb) 随后读回整个过程，并打开留出窗口。

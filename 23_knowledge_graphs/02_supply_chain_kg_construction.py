@@ -14,38 +14,40 @@
 # ---
 
 # %% [markdown]
-# # Building a Supply Chain Knowledge Graph at Scale
+# <a id="building-a-supply-chain-knowledge-graph-at-scale"></a>
 #
-# **Chapter 23: Knowledge Graphs for Financial AI**
+# # 大规模构建供应链知识图谱
 #
-# **Docker image**: `ml4t`
+# **第 23 章：用于金融 AI 的知识图谱**
 #
-# > **Neo4j required**: The checked-in Qwen2.5 extraction cache is the default
-# > production input, and the default path needs no GPU:
+# **Docker 镜像**：`ml4t`
+#
+# > **需要 Neo4j**：生产流程默认使用已提交到仓库的 Qwen2.5 抽取缓存，
+# > 按默认方式运行无需 GPU：
 # > ```bash
 # > docker compose --profile kg up -d neo4j
 # > docker compose run --rm ml4t python 23_knowledge_graphs/02_supply_chain_kg_construction.py
 # > ```
-# > Set `RERUN_EXTRACTION=True` to rebuild the cache, which does need a CUDA GPU and
-# > the `ml4t-gpu` image.
+# > 设置 `RERUN_EXTRACTION=True` 可重新生成缓存，这一步需要支持 CUDA 的 GPU 和
+# > `ml4t-gpu` 镜像。
 #
 #
-# This notebook demonstrates large-scale knowledge graph construction from SEC 10-K
-# filings, extracting supply chain and competitive relationships from S&P 100 companies
-# and loading them into a Neo4j graph database.
+# 本笔记本演示如何利用 SEC 10-K 申报文件大规模构建知识图谱，从标普 100 指数成分公司的申报文件中抽取供应链关系和竞争关系，并将这些关系载入 Neo4j 图数据库。
 #
-# **Learning Objectives**:
-# - Build a relationship extraction pipeline using a local LLM (Qwen2.5-7B-Instruct)
-# - Design an entity resolution step to normalize names across filings
-# - Load extracted triples into Neo4j using efficient batch UNWIND queries
-# - Visualize supply chain concentration risk as a network graph
+# **学习目标**：
+# - 使用本地大语言模型（Qwen2.5-7B-Instruct）构建关系抽取流程
+# - 设计实体消歧步骤，统一不同申报文件中的名称
+# - 使用高效的 UNWIND 批量查询将抽取的三元组载入 Neo4j
+# - 用网络图展示供应链集中度风险
 #
-# **Book Reference**: Chapter 23, Section 23.2 (Constructing Financial Knowledge Graphs)
+# **对应章节**：第 23 章第 23.2 节（构建金融知识图谱）
 #
-# **Prerequisites**: Run `01_sp100_sec_download` first to download the SEC filings.
-# Requires a live Neo4j instance. Cache regeneration additionally requires an RTX-class GPU.
+# **前置条件**：先运行 `01_sp100_sec_download` 下载 SEC 申报文件。
+# 需要一个正在运行的 Neo4j 实例。重新生成缓存还需要 RTX 级别的 GPU。
 
 # %%
+# 中文说明
+# 从 SEC 10-K 申报文件中抽取供应链关系。
 """Extract supply-chain relationships from SEC 10-K filings."""
 
 from __future__ import annotations
@@ -73,20 +75,20 @@ from utils.style import COLORS, FIGSIZE, add_message_title, show_with_alt
 logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
 
 # %% tags=["parameters"]
-# Production defaults. Papermill overrides them for testing.
-# The staged SP100 10-K corpus ships with 601 filings across 101 companies, 2020-2025.
-# MAX_COMPANIES caps the companies sent through the LLM when RERUN_EXTRACTION is True,
-# keeping every filing of the alphabetically first N symbols. It does nothing on the
-# cached path: those triples were extracted from the whole corpus.
+# 生产环境的默认设置。测试时，Papermill 会覆盖这些设置。
+# 随附的标普 100 指数成分公司 10-K 语料库包含 101 家公司在 2020-2025 年间的 601 份申报文件。
+# 当 RERUN_EXTRACTION 为 True 时，MAX_COMPANIES 限制交给大语言模型处理的公司数量，
+# 保留股票代码按字母顺序排在前 N 位的公司的全部申报文件。
+# 使用缓存时，此参数不起作用，因为缓存中的三元组是从整个语料库抽取的。
 MAX_COMPANIES = 0
-LLM_BATCH_SIZE = 2  # Texts per GPU batch (Qwen2.5-7B uses ~14GB; 2 leaves headroom on 24GB)
-RERUN_EXTRACTION = False  # Set True to force LLM re-extraction; False loads cached triples
+LLM_BATCH_SIZE = 2  # GPU 每批处理的文本数（Qwen2.5-7B 占用 ~14GB 显存，设为 2 可为 24GB 显卡留出余量）
+RERUN_EXTRACTION = False  # 设为 True 可强制大语言模型重新抽取，设为 False 则加载缓存的三元组
 
-# Local HuggingFace checkpoint used only for explicit cache regeneration.
-#   Default: Qwen/Qwen2.5-7B-Instruct (fp16 ~14 GB, fits 24 GB GPU comfortably).
-#   Alt:     Qwen/Qwen3-8B            (fp16 ~16 GB; native thinking mode).
-# Set ENABLE_THINKING=True only with a Qwen3 family model; Qwen2.5 ignores it.
-# Bump MAX_NEW_TOKENS to ~2048 when ENABLE_THINKING=True (CoT eats tokens).
+# 本地 HuggingFace 模型检查点，仅在明确要求重新生成缓存时使用。
+# 默认：Qwen/Qwen2.5-7B-Instruct（fp16 占用 ~14 GB，24 GB 显卡运行时显存充裕）。
+# 备选：    Qwen/Qwen3-8B            （fp16 占用 ~16 GB，原生支持思考模式）。
+# 仅在使用 Qwen3 系列模型时设置 ENABLE_THINKING=True，Qwen2.5 会忽略此设置。
+# 当 ENABLE_THINKING=True 时，将 MAX_NEW_TOKENS 提高到 ~2048（思维链会消耗词元）。
 MODEL_NAME = "Qwen/Qwen2.5-7B-Instruct"
 ENABLE_THINKING = False
 MAX_NEW_TOKENS = 512
@@ -96,18 +98,21 @@ SEED = 42
 set_global_seeds(SEED)
 
 # %% [markdown]
-# ## 1. Infrastructure Detection
+# <a id="1-infrastructure-detection"></a>
 #
-# Automatically detect GPU and Neo4j availability.
+# ## 1. 检测运行环境
+#
+# 自动检测 GPU 和 Neo4j 是否可用。
 
 # %%
 GPU_AVAILABLE = torch.cuda.is_available()
+# 显示文字：GPU 是否可用：`{GPU_AVAILABLE}`
 print(f"GPU available: {GPU_AVAILABLE}")
 if GPU_AVAILABLE:
     print(f"GPU: {torch.cuda.get_device_name(0)}")
     print(f"VRAM: {torch.cuda.get_device_properties(0).total_memory / 1e9:.1f} GB")
 
-# Neo4j connection
+# Neo4j 连接
 NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "password")
@@ -119,10 +124,11 @@ NEO4J_DRIVER.verify_connectivity()
 print(f"Neo4j connected: {NEO4J_URI}")
 
 # %% [markdown]
-# ## 2. Load LLM for Batch Extraction
+# <a id="2-load-llm-for-batch-extraction"></a>
 #
-# Load Qwen2.5-7B-Instruct for relationship extraction. The model stays in memory
-# for efficient batch processing.
+# ## 2. 加载大语言模型以批量抽取关系
+#
+# 加载 Qwen2.5-7B-Instruct 进行关系抽取。模型常驻内存，以提高批处理效率。
 
 # %%
 LLM_MODEL = None
@@ -136,8 +142,9 @@ if _need_llm and GPU_AVAILABLE:
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     try:
+        # 显示文字：正在加载 `{MODEL_NAME}` 以进行批量抽取...
         print(f"Loading {MODEL_NAME} for batch extraction...")
-        # MODEL_NAME comes from the parameters cell (overridable via Papermill).
+        # MODEL_NAME 来自参数单元格（可通过 Papermill 覆盖）。
         LLM_TOKENIZER = AutoTokenizer.from_pretrained(MODEL_NAME, padding_side="left")
         if LLM_TOKENIZER.pad_token is None:
             LLM_TOKENIZER.pad_token = LLM_TOKENIZER.eos_token
@@ -147,20 +154,24 @@ if _need_llm and GPU_AVAILABLE:
             dtype=torch.float16,
             device_map="cuda",
         )
+        # 显示文字：模型已加载：`{MODEL_NAME}`
         print(f"Model loaded: {MODEL_NAME}")
+        # 显示文字：批大小：`{BATCH_SIZE}`
         print(f"Batch size: {BATCH_SIZE}")
     except Exception as e:
         raise RuntimeError(f"Could not load {MODEL_NAME} on CUDA") from e
 elif not _need_llm:
+    # 显示文字：使用已通过校验的抽取缓存，未加载 Qwen
     print("Using the validated extraction cache; Qwen is not loaded")
 else:
     raise RuntimeError("Cache regeneration requires a CUDA GPU")
 
 # %% [markdown]
-# ## 3. Data Loading
+# <a id="3-data-loading"></a>
 #
-# Load pre-downloaded S&P 100 filings from the download script. The notebook now
-# requires real staged filings instead of falling back to a demo dataset.
+# ## 3. 加载数据
+#
+# 加载下载脚本预先下载的标普 100 指数成分公司申报文件。本笔记本现在要求使用预先备好的真实申报文件，不再回退到演示数据集。
 
 # %%
 from data import load_sec_filings
@@ -183,47 +194,55 @@ assert filings_df.filter(
 ).is_empty()
 assert filings_df.select(pl.struct(["symbol", "accession_no"]).is_duplicated().sum()).item() == 0
 assert filings_df.filter(pl.col("text").str.len_chars() != pl.col("text_length")).is_empty()
+# 显示文字：已通过 load_sec_filings() 加载 `{len(filings_df)}` 份 10-K 申报文件
 print(f"Loaded {len(filings_df)} 10-K filings via load_sec_filings()")
 
-# Subsample for tractable Qwen runtime, but only when the LLM is the source of the
-# triples. On the cached path the committed triples came from the whole corpus, so
-# subsampling here would relabel every figure with a corpus that produced none of them.
+# 仅在使用大语言模型抽取三元组时选取数据子集，以控制 Qwen 的运行时间。
+# 使用缓存时，仓库中的三元组来自整个语料库，
+# 因此在这里选取子集会导致每幅图都被误标为来自该子集，而这些图都不是用该子集生成的。
 if MAX_COMPANIES > 0 and RERUN_EXTRACTION:
     keep = sorted(filings_df["symbol"].unique().to_list())[:MAX_COMPANIES]
     filings_df = filings_df.filter(pl.col("symbol").is_in(keep))
+    # 显示文字：已按 MAX_COMPANIES=`{MAX_COMPANIES}` 选取子集：共 `{len(filings_df)}` 份申报文件，涉及 `{filings_df['symbol'].n_unique()}` 家公司
     print(
         f"Subset to MAX_COMPANIES={MAX_COMPANIES}: {len(filings_df)} filings "
         f"across {filings_df['symbol'].n_unique()} companies"
     )
 elif MAX_COMPANIES > 0:
+    # 显示文字：已忽略 MAX_COMPANIES=`{MAX_COMPANIES}`：RERUN_EXTRACTION 为 False，且缓存中的三元组来自完整语料库
     print(
         f"MAX_COMPANIES={MAX_COMPANIES} ignored: RERUN_EXTRACTION is False, and the "
         "cached triples were extracted from the full corpus"
     )
 
-# Show summary
+# 显示摘要
 print(f"\nCompanies: {filings_df['symbol'].n_unique()}")
 print(f"Filings: {len(filings_df)}")
 if "year" in filings_df.columns:
     years = filings_df["year"].unique().sort().to_list()
+    # 显示文字：年份：`{years}`
     print(f"Years: {years}")
 
 # %% [markdown]
-# ## 4. Relationship Schema
+# <a id="4-relationship-schema"></a>
 #
-# Define the knowledge graph schema. Each extracted relationship is a
-# subject-predicate-object triple restricted to three financial relationship types.
+# ## 4. 关系模式
+#
+# 定义知识图谱的模式。每条抽取的关系都表示为一个主语–谓词–宾语三元组，谓词仅限于三种金融关系类型。
 
 # %% [markdown]
-# ### Triple Dataclass
+# <a id="triple-dataclass"></a>
 #
-# Lightweight container for a single knowledge graph edge. The `to_dict()` method
-# enables batch serialization for Neo4j UNWIND loading.
+# ### 三元组数据类
+#
+# 用于存放知识图谱中一条边的轻量级容器。`to_dict()` 方法支持批量序列化，以便使用 Neo4j 的 UNWIND 加载数据。
 
 
 # %%
 @dataclass
 class Triple:
+    # 中文说明
+    # 由主语、谓词和宾语构成的一条关系。
     """A subject-predicate-object relationship."""
 
     subject: str
@@ -259,27 +278,31 @@ Example:
 """
 
 # %% [markdown]
-# ## 5. Batch LLM Extraction
+# <a id="5-batch-llm-extraction"></a>
 #
-# Process multiple documents in parallel for higher throughput. The pipeline sends
-# batches of filing texts through the LLM in a single forward pass, then parses
-# the JSON output into structured triples.
+# ## 5. 使用大语言模型批量抽取关系
+#
+# 并行处理多份文档以提高吞吐量。流程将申报文件文本分批送入大语言模型，每批执行一次前向传播，再将输出的 JSON 解析为结构化三元组。
 
 # %% [markdown]
-# ### Batch Extraction Function
+# <a id="batch-extraction-function"></a>
 #
-# Core extraction function that sends multiple filing texts through the LLM in one
-# batched forward pass.
+# ### 批量抽取函数
+#
+# 核心抽取函数通过一次批量前向传播，让大语言模型同时处理多份申报文件的文本。
 
 # %% [markdown]
-# ### Prompt Builder
+# <a id="prompt-builder"></a>
 #
-# Construct a chat-formatted prompt for one filing so the batch extraction cell
-# can stay focused on tokenization, generation, and JSON parsing.
+# ### 提示词构建器
+#
+# 为单份申报文件构建对话格式的提示词，使批量抽取单元格只需负责分词、生成和 JSON 解析。
 
 
 # %%
 def build_batch_prompt(text: str, company_name: str) -> str:
+    # 中文说明
+    # 为单份申报文件创建对话格式的抽取提示词。
     """Create the chat-formatted extraction prompt for one filing."""
     user_prompt = f"""Company: {company_name}
 
@@ -291,7 +314,7 @@ Extract all business relationships. Output ONLY valid JSON array."""
         {"role": "system", "content": EXTRACTION_PROMPT},
         {"role": "user", "content": user_prompt},
     ]
-    # Qwen2.5 ignores enable_thinking; Qwen3 uses it when explicitly selected.
+    # Qwen2.5 会忽略 enable_thinking；明确选用 Qwen3 时，该模型会使用这一设置。
     return LLM_TOKENIZER.apply_chat_template(
         messages,
         tokenize=False,
@@ -301,14 +324,19 @@ Extract all business relationships. Output ONLY valid JSON array."""
 
 
 # %% [markdown]
-# ### Batch Extraction Function
+# <a id="batch-extraction-function"></a>
 #
-# Send a batch of prompts through the LLM, decode the generated text, and parse
-# each response into structured triples.
+# ### 批量抽取函数
+#
+# 将一批提示词送入大语言模型，解码生成的文本，再将每条回复解析为结构化三元组。
 
 
 # %%
 def extract_relationships_batch(texts: list[str], company_names: list[str]) -> list[list[Triple]]:
+    # 中文说明
+    # 在一个批次中从多份文本抽取关系。
+    #
+    # 采用批量生成以高效利用 GPU。
     """
     Extract relationships from multiple texts in a single batch.
 
@@ -339,16 +367,16 @@ def extract_relationships_batch(texts: list[str], company_names: list[str]) -> l
             pad_token_id=LLM_TOKENIZER.pad_token_id,
         )
 
-    # Decode responses
+    # 解码回复
     results = []
     for i, (input_ids, output_ids) in enumerate(
         zip(model_inputs.input_ids, generated_ids, strict=False)
     ):
-        # Get only generated tokens
+        # 仅获取新生成的词元
         generated = output_ids[len(input_ids) :]
         response = LLM_TOKENIZER.decode(generated, skip_special_tokens=True)
 
-        # Parse JSON
+        # 解析 JSON
         triples = _parse_json_triples(response, company_names[i])
         results.append(triples)
 
@@ -356,16 +384,19 @@ def extract_relationships_batch(texts: list[str], company_names: list[str]) -> l
 
 
 # %% [markdown]
-# ### JSON Response Parser
+# <a id="json-response-parser"></a>
 #
-# Extract the JSON array from LLM output, handling common formatting issues
-# (preamble text, trailing content). Only keeps triples with valid predicate types.
+# ### JSON 回复解析器
+#
+# 从大语言模型输出中提取 JSON 数组，并处理常见的格式问题（数组前的引言、数组后的多余内容）。仅保留谓词类型有效的三元组。
 
 
 # %%
 def _parse_json_triples(response: str, company_name: str) -> list[Triple]:
+    # 中文说明
+    # 将 JSON 回复解析为 Triple 对象。
     """Parse JSON response into Triple objects."""
-    # Strip Qwen3 thinking blocks if present (Qwen2.5 never emits them).
+    # 如果存在 Qwen3 思考块，则将其移除（Qwen2.5 从不输出思考块）。
     response = re.sub(r"<think>.*?</think>", "", response, flags=re.DOTALL).strip()
     try:
         start_idx = response.find("[")
@@ -388,13 +419,17 @@ def _parse_json_triples(response: str, company_name: str) -> list[Triple]:
 
 
 # %% [markdown]
-# ### Batch Iterator Utility
+# <a id="batch-iterator-utility"></a>
 #
-# Simple chunking helper for processing filings in GPU-friendly batch sizes.
+# ### 批次迭代工具
+#
+# 用一个简单的辅助函数将申报文件分块，以适合 GPU 的批大小进行处理。
 
 
 # %%
 def batched(iterable, n: int) -> Generator:
+    # 中文说明
+    # 从可迭代对象中依次产出大小为 n 的数据块。
     """Yield successive n-sized chunks from iterable."""
     items = list(iterable)
     for i in range(0, len(items), n):
@@ -402,26 +437,26 @@ def batched(iterable, n: int) -> Generator:
 
 
 # %% [markdown]
-# ## 6. Extract Relationships
+# <a id="6-extract-relationships"></a>
 #
-# The preserved producer run processed 601 filings through Qwen2.5-7B-Instruct
-# in batches of 2. It took about 27 minutes on an NVIDIA RTX 3090 and used
-# roughly 14 GB of VRAM. CPU regeneration is not a supported production path.
+# ## 6. 抽取关系
 #
-# **Pre-computed cache**: The repository ships a cached extraction result
-# (`output/supply_chain_cache/extracted_triples.parquet`, 11KB) derived from
-# public SEC EDGAR 10-K filings. Its Parquet bytes and sidecar metadata were
-# committed with the full producer artifact. This lets you explore the graph analysis,
-# Neo4j loading, and visualization sections without a GPU.
+# 生成并保存现有缓存时，Qwen2.5-7B-Instruct 每批处理 2 份申报文件，共处理 601 份。在 NVIDIA RTX 3090 上耗时约 27 分钟，占用约 14 GB 显存。生产流程不支持使用 CPU 重新生成缓存。
 #
-# To run the full LLM extraction yourself:
+# **预计算缓存**：仓库随附一份已缓存的抽取结果（`output/supply_chain_cache/extracted_triples.parquet`，11KB），来源为 SEC EDGAR 上公开的 10-K 申报文件。Parquet 文件的原始字节和配套元数据已随本次抽取的完整产物一并提交。因此，即使没有 GPU，也可以探索图分析、Neo4j 加载和可视化部分。
+#
+# 要自行运行完整的大语言模型抽取流程，请使用以下设置：
 # ```python
 # RERUN_EXTRACTION = True  # in the parameters cell above
 # ```
 #
-# A sidecar `extracted_triples.meta.json` pins the parquet's content hash,
-# schema, row count, and extractor identity. Reads recompute the hash and
-# fail if the cache has drifted from the recorded producer output.
+# <!-- ml4t-zh-fence:930fd6bb8d4465ae -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：在上方参数单元中设置
+# <!-- /ml4t-zh-fence -->
+#
+# 配套文件 `extracted_triples.meta.json` 记录了该 Parquet 文件的内容哈希值、模式、行数及抽取器标识。读取时会重新计算哈希值，如果缓存与记录的原始抽取结果不一致，读取就会失败。
 
 # %%
 EXPECTED_CACHE_COLUMNS = ("subject", "predicate", "object")
@@ -434,9 +469,11 @@ def _hash_cache_bytes(path: Path) -> str:
 
 
 # %% [markdown]
-# ### Cache Validator
+# <a id="cache-validator"></a>
 #
-# Validate the cache bytes, schema, and row count before constructing graph edges.
+# ### 缓存校验器
+#
+# 构建图的边之前，校验缓存的字节内容、模式和行数。
 
 
 # %%
@@ -473,9 +510,11 @@ def _validate_cache(parquet_path: Path, meta_path: Path) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### Cache Metadata Writer
+# <a id="cache-metadata-writer"></a>
 #
-# Record the exact extraction identity whenever regeneration is explicitly enabled.
+# ### 缓存元数据写入器
+#
+# 每当显式启用缓存重新生成功能时，准确记录本次抽取的标识信息。
 
 
 # %%
@@ -492,13 +531,17 @@ def _write_cache_meta(parquet_path: Path, meta_path: Path, n_rows: int) -> None:
 
 
 # %% [markdown]
-# ### Extraction Runner
+# <a id="extraction-runner"></a>
 #
-# Regenerate all candidate triples only when the parameter explicitly requests it.
+# ### 抽取执行器
+#
+# 仅在参数明确要求时重新生成所有候选三元组。
 
 
 # %%
 def run_full_extraction(filing_records: list[dict]) -> tuple[list[Triple], float]:
+    # 中文说明
+    # 执行确定性批量抽取并显示进度。
     """Run deterministic batch extraction with visible progress."""
     started = time.time()
     extracted: list[Triple] = []
@@ -512,6 +555,7 @@ def run_full_extraction(filing_records: list[dict]) -> tuple[list[Triple], float
         elapsed = time.time() - started
         rate = (batch_idx + 1) / elapsed if elapsed else 0.0
         remaining = (n_batches - batch_idx - 1) / rate if rate else 0.0
+        # 显示文字：批次 `{batch_idx + 1}`/`{n_batches}`：`{len(batch)}` 份申报文件，`{sum(map(len, batch_results))}` 条关系，累计 `{len(extracted)}` 条 [已用 `{elapsed:.0f}` 秒，约剩 `{remaining:.0f}` 秒]
         print(
             f"Batch {batch_idx + 1}/{n_batches}: {len(batch)} filings, "
             f"{sum(map(len, batch_results))} relationships, {len(extracted)} total "
@@ -534,20 +578,22 @@ if not RERUN_EXTRACTION:
         Triple(r["subject"], r["predicate"], r["object"]) for r in cached_df.iter_rows(named=True)
     ]
     extraction_elapsed = None
-    # MODEL_NAME says what would run, not what did: the cache carries its own
-    # producer, and overriding the parameter cannot retroactively change it.
+    # MODEL_NAME 指定重新抽取时将使用的模型。缓存本身记录了实际生成它的模型，
+    # 覆盖参数无法改变这条历史记录。
     EXTRACTOR_NAME = CACHE_META["model_name"]
     CACHE_CONTENT_HASH = CACHE_META["content_hash"]
+    # 显示文字：已从 `{CACHE_PATH.name}` 加载并校验 `{len(all_triples)}` 个缓存三元组
     print(f"Loaded and validated {len(all_triples)} cached triples from {CACHE_PATH.name}")
+    # 显示文字：生成缓存的模型：`{EXTRACTOR_NAME}`，共 `{CACHE_META['row_count']}` 行
     print(f"Cache producer: {EXTRACTOR_NAME}, {CACHE_META['row_count']} rows")
-    # Narrow to the cohort the producer recorded. A cache regenerated with
-    # MAX_COMPANIES set covers part of the corpus, and the roster and figures
-    # below have to describe the filings the triples came from.
+    # 将范围缩小到生成缓存时记录的公司集合。若重新生成缓存时设置了
+    # MAX_COMPANIES，缓存就只覆盖部分语料，下文的名录和图表都必须与三元组的来源文件一致。
     CACHE_SCOPE = int(CACHE_META.get("max_companies", 0) or 0)
     if CACHE_SCOPE:
         cached_symbols = sorted(filings_df["symbol"].unique().to_list())[:CACHE_SCOPE]
         filings_df = filings_df.filter(pl.col("symbol").is_in(cached_symbols))
         years = filings_df["year"].unique().sort().to_list()
+        # 显示文字：缓存覆盖范围为 MAX_COMPANIES=`{CACHE_SCOPE}`：已缩小至 `{len(filings_df)}` 份申报文件，涉及 `{filings_df['symbol'].n_unique()}` 家公司
         print(
             f"Cache covers MAX_COMPANIES={CACHE_SCOPE}: narrowed to {len(filings_df)} "
             f"filings across {filings_df['symbol'].n_unique()} companies"
@@ -559,32 +605,24 @@ else:
     _write_cache_meta(CACHE_PATH, CACHE_META_PATH, len(all_triples))
     EXTRACTOR_NAME = MODEL_NAME
     CACHE_CONTENT_HASH = _hash_cache_bytes(CACHE_PATH)
+    # 显示文字：已重新生成 `{len(all_triples)}` 个三元组，耗时 `{extraction_elapsed:.1f}` 秒
     print(f"Regenerated {len(all_triples)} triples in {extraction_elapsed:.1f}s")
 
 # %% [markdown]
-# ## 7. Entity Resolution
+# <a id="7-entity-resolution"></a>
 #
-# The extraction prompt hands the model the filer's name and asks it to repeat that
-# name as the subject. It comes back unchanged for 51 of the 133 distinct subject
-# strings in the cache. Another 61 are the same registrant re-cased, re-punctuated or
-# word-order swapped, and 21 name something else, usually an operating subsidiary or
-# a brand. Each spelling is a separate node unless something merges them, and every
-# degree count downstream is then measured on the fragments.
+# ## 7. 实体消歧
 #
-# Two things resolve names here. A canonical key strips case, punctuation, corporate
-# suffixes and word order, so all spellings of one name collapse onto one node. The
-# key is then looked up in the roster of S&P 100 filers built from the corpus itself,
-# and a match takes the filer's official name. That second step is what makes a
-# company named as somebody's competitor the same node as the company that filed its
-# own 10-K.
+# 抽取提示词向模型提供申报公司的名称，并要求模型原样使用该名称作为主语。缓存中有 133 个不同的主语字符串，其中 51 个原样保留了公司名称。另有 61 个仍指同一申报主体，只是大小写、标点或词序有所不同。还有 21 个指向其他实体，通常是经营性子公司或品牌。如果不合并这些写法，每种写法都会成为一个独立节点，后续计算的每个度数也就都基于拆散后的节点。
+#
+# 这里分两步归并名称。首先生成规范键，消除大小写、标点、公司后缀和词序的影响，让同一名称的所有写法归入一个节点。然后用这个键查询根据语料库本身建立的标普 100 指数成分公司申报名录，匹配成功就采用申报公司的正式名称。正是这第二步，让一家在其他公司文件中被列为竞争对手的公司，与提交自身 10-K 文件的这家公司对应到同一个节点。
 
 # %% [markdown]
-# ### Canonical Entity Key
+# <a id="canonical-entity-key"></a>
 #
-# The join key for every name in the graph. Sorting the surviving tokens is what
-# merges `SCHWAB CHARLES CORP` with `The Charles Schwab Corporation`; it is the only
-# rule here that can merge names with different word order, and on this cache it
-# merges exactly one group, the four spellings of that company.
+# ### 实体规范键
+#
+# 图中每个名称都使用这种连接键。对保留下来的词元排序，就能将 `SCHWAB CHARLES CORP` 与 `The Charles Schwab Corporation` 合并。这是此处唯一能合并词序不同的名称的规则。在这份缓存中，它恰好合并了一组名称，即这家公司的四种写法。
 
 # %%
 CORPORATE_SUFFIXES = frozenset(
@@ -617,6 +655,8 @@ CORPORATE_SUFFIXES = frozenset(
 
 
 def entity_key(name: str) -> str:
+    # 中文说明
+    # 规范连接键，消除了大小写、标点、公司后缀和词序的影响。
     """Canonical join key: case, punctuation, corporate suffix and word order removed."""
     stripped = re.sub(r"[^a-z0-9]+", " ", name.lower())
     tokens = [token for token in stripped.split() if token not in CORPORATE_SUFFIXES]
@@ -624,16 +664,18 @@ def entity_key(name: str) -> str:
 
 
 def normalize_entity_text(name: str) -> str:
+    # 中文说明
+    # 合并抽取名称中连续的空白字符，并去除末尾标点。
     """Collapse whitespace and strip trailing punctuation from extracted names."""
     return " ".join(name.split()).strip(" ,.;:")
 
 
 # %% [markdown]
-# ### Filer Roster
+# <a id="filer-roster"></a>
 #
-# The corpus knows the official name of every company whose filings were extracted,
-# so the subject of a triple is not a name that has to be guessed at. Alphabet files
-# under two symbols with one name, which is why the roster is keyed on the name.
+# ### 申报公司名录
+#
+# 凡是参与抽取的申报文件，语料库都记录了申报公司的正式名称，因此三元组的主语名称无需猜测。Alphabet 以同一名称、两个不同的股票代码申报，这也是名录使用名称作为键的原因。
 
 # %%
 FILER_ROSTER: dict[str, str] = {}
@@ -642,15 +684,15 @@ for filer_name in sorted(set(filings_df["company_name"].to_list())):
 assert len(FILER_ROSTER) == len(set(filings_df["company_name"].to_list())), (
     "two filers share a canonical key; the roster cannot resolve between them"
 )
+# 显示文字：申报公司名录：`{len(FILER_ROSTER)}` 家发行人，对应 `{filings_df['symbol'].n_unique()}` 个股票代码
 print(f"Filer roster: {len(FILER_ROSTER)} issuers from {filings_df['symbol'].n_unique()} symbols")
 
 # %% [markdown]
-# ### Entity Alias Map
+# <a id="entity-alias-map"></a>
 #
-# Short forms for entities that never file with the SEC, so the roster cannot reach
-# them. The extraction prompt already tells the model to emit `TSMC` rather than the
-# full legal name, and the hit counts printed below show what that leaves for the
-# alias map to do.
+# ### 实体别名映射表
+#
+# 这张表列出从不向 SEC 提交申报文件的实体的简称，申报公司名录无法覆盖这些实体。抽取提示词已经要求模型输出 `TSMC` 而非法定全称，下方打印的命中次数可以看出还有多少名称需要用别名表转换。
 
 # %%
 ENTITY_ALIASES = {
@@ -669,15 +711,15 @@ ALIAS_BY_KEY = {entity_key(variant): standard for variant, standard in ENTITY_AL
 assert len(ALIAS_BY_KEY) == len(ENTITY_ALIASES), "two aliases collapse onto one canonical key"
 
 # %% [markdown]
-# ### Generic Entity Filter
+# <a id="generic-entity-filter"></a>
 #
-# Reject category phrases that do not identify a company or organization. The filter
-# matches on the canonical key rather than the raw string, so a phrase cannot escape
-# it by arriving in a different case or with a hyphen the list does not carry.
+# ### 泛称过滤器
+#
+# 剔除无法指明具体公司或组织的类别短语。过滤器按规范键匹配，无论短语改变了大小写，还是加上了列表中没有的连字符，都无法绕过过滤。
 
 # %%
-# Generic category phrases are not named graph entities. A pipe-delimited string
-# keeps this reader-facing configuration compact.
+# 泛指类别的短语并非图中的具名实体。用竖线分隔各短语，
+# 可让这份供读者查看的配置保持紧凑。
 GENERIC_ENTITY_NAMES = """
 aluminum suppliers|broadcast station group|broadcast station groups|composite suppliers
 media corporation|media corporations|numerous suppliers|restaurants|third party suppliers
@@ -703,6 +745,8 @@ assert not (GENERIC_ENTITY_KEYS & set(FILER_ROSTER)), "a generic phrase collides
 
 # %%
 def is_actionable_entity(name: str, predicate: str) -> bool:
+    # 中文说明
+    # 剔除无法指明真实图节点的通用占位名称。
     """Reject generic placeholders that do not identify a real graph node."""
     lower = name.lower()
     if not name or entity_key(name) in GENERIC_ENTITY_KEYS:
@@ -713,16 +757,17 @@ def is_actionable_entity(name: str, predicate: str) -> bool:
 
 
 # %% [markdown]
-# ### Canonical Name Chooser
+# <a id="canonical-name-chooser"></a>
 #
-# Every name sharing a key becomes one node, so one surface form has to represent the
-# group. A filer match takes the corpus spelling. Otherwise the most frequent form
-# wins, with all-caps forms broken to the back of the tie, so a group holding one
-# `Apple` and one `APPLE` resolves to `Apple`.
+# ### 规范名称选择器
+#
+# 共享同一键的所有名称都归入一个节点，因此需要选定一种写法来代表整组名称。如果匹配到申报公司，就采用语料库中的写法。否则，选用出现次数最多的写法，次数相同时将全大写形式排在最后。因此，如果一组中 `Apple` 和 `APPLE` 各出现一次，最终就采用 `Apple`。
 
 
 # %%
 def build_canonical_names(triples: list[Triple]) -> tuple[dict[str, str], dict[str, int]]:
+    # 中文说明
+    # 将每个抽取的名称映射到一种规范形式，并统计别名改写次数。
     """Map every extracted name to one canonical form, and count the alias rewrites."""
     frequency: Counter[str] = Counter()
     forms: dict[str, set[str]] = {}
@@ -750,6 +795,8 @@ def build_canonical_names(triples: list[Triple]) -> tuple[dict[str, str], dict[s
 
 
 def resolve_entity(name: str, canonical: dict[str, str]) -> str:
+    # 中文说明
+    # 将一个抽取的名称解析为相应图节点的规范名称。
     """Resolve one extracted name to its canonical graph node name."""
     cleaned = normalize_entity_text(name)
     return canonical.get(cleaned, cleaned)
@@ -770,27 +817,31 @@ for t in all_triples:
         Triple(subject=resolved_subject, predicate=t.predicate, object=resolved_object)
     )
 
-# Deduplicate
+# 去重
 unique_triples = list({(t.subject, t.predicate, t.object): t for t in resolved_triples}.values())
+# 显示文字：消歧并去重后：`{len(unique_triples)}` 个不同的三元组
 print(f"After resolution and dedup: {len(unique_triples)} unique triples")
 
 # %% [markdown]
-# ### What Resolution Actually Did
+# <a id="what-resolution-actually-did"></a>
 #
-# Print the work rather than asserting it happened. The alias table shows which
-# entries rewrote a name and which were unreachable, either because the roster
-# already covers that entity or because no spelling in the cache matches them.
+# ### 实体消歧实际改动了什么
+#
+# 打印实际的处理结果，而不只声明已执行消歧。别名表显示哪些条目改写了名称，以及哪些条目没有用到。未用到的原因有两种：申报名录已覆盖对应实体，或缓存中没有与该条目匹配的写法。
 
 # %%
 raw_names = {normalize_entity_text(n) for t in all_triples for n in (t.subject, t.object) if n}
 merged_names = {CANONICAL_NAMES[n] for n in raw_names if n in CANONICAL_NAMES}
 raw_subjects = {normalize_entity_text(t.subject) for t in all_triples}
 matched_subjects = {n for n in raw_subjects if entity_key(n) in FILER_ROSTER}
+# 显示文字：抽取到的不同名称数：`{len(raw_names)}` -> 消歧后为 `{len(merged_names)}`
 print(f"Distinct extracted names: {len(raw_names)} -> {len(merged_names)} after resolution")
+# 显示文字：与申报公司匹配的主语字符串：`{len(matched_subjects)}`/`{len(raw_subjects)}`（另有 `{len(raw_subjects - matched_subjects)}` 个字符串指向名录未覆盖的实体）
 print(
     f"Subject strings matching a filer: {len(matched_subjects)}/{len(raw_subjects)} "
     f"({len(raw_subjects - matched_subjects)} name entities the roster cannot reach)"
 )
+# 显示文字：别名映射表（按改写的名称字段数统计）：
 print("\nAlias map, by rewritten name slots:")
 for variant, standard in ENTITY_ALIASES.items():
     key = entity_key(variant)
@@ -804,30 +855,30 @@ for variant, standard in ENTITY_ALIASES.items():
     print(f"  {variant} -> {standard}: {reason}")
 
 # %% [markdown]
-# ### The Names the Roster Cannot Reach
+# <a id="the-names-the-roster-cannot-reach"></a>
 #
-# A subject that matches no filer is not noise. Most of them are operating
-# subsidiaries and brands that the model named instead of the registrant, and no
-# string rule can fold `KAYAK` into `Booking Holdings Inc.` A production pipeline
-# resolves these against a corporate hierarchy; this one leaves them as their own
-# nodes, so the company count below is larger than the number of filers in it.
+# ### 申报名录未覆盖的名称
+#
+# 主语与任何申报公司都不匹配，并不意味着它是噪声。大多数这样的主语都是经营性子公司或品牌，模型用它们代替了申报主体。单靠字符串规则，无法将 `KAYAK` 归入 `Booking Holdings Inc.`。生产流程会根据企业隶属关系解析这些名称。本流程将它们保留为独立节点，所以下面统计的公司总数大于其中的申报公司数。
 
 # %%
 unreachable_subjects = sorted(
     {t.subject for t in unique_triples if entity_key(t.subject) not in FILER_ROSTER}
 )
+# 显示文字：不属于标普 100 指数申报公司的主语节点数：`{len(unreachable_subjects)}`
 print(f"Subject nodes that are not S&P 100 filers: {len(unreachable_subjects)}")
 for name in unreachable_subjects:
     print(f"  {name}")
 
 # %% [markdown]
-# ## 8. Graph Statistics
+# <a id="8-graph-statistics"></a>
 #
-# Analyze the extracted knowledge graph to identify concentration risk and
-# shared dependencies.
+# ## 8. 图统计
+#
+# 分析抽取的知识图谱，识别集中度风险以及多家公司共同依赖的实体。
 
 # %%
-# Compute statistics
+# 计算统计量
 subjects = set(t.subject for t in unique_triples)
 objects = set(t.object for t in unique_triples)
 all_entities = subjects | objects
@@ -843,7 +894,7 @@ competitor_rels = sum(1 for t in unique_triples if t.predicate == "COMPETES_WITH
 customer_rels = sum(1 for t in unique_triples if t.predicate == "HAS_CUSTOMER")
 
 # %%
-# Find shared suppliers (critical concentration risk nodes)
+# 查找共同供应商（集中度风险的关键节点）
 supplier_companies = {}
 for t in unique_triples:
     if t.predicate == "HAS_SUPPLIER":
@@ -861,41 +912,49 @@ assert shared_suppliers, (
 print("=" * 60)
 print("KNOWLEDGE GRAPH STATISTICS")
 print("=" * 60)
+# 显示文字：分析的公司数：       `{len(companies)}`
 print(f"Companies analyzed:       {len(companies)}")
+# 显示文字：不同供应商数：         `{len(suppliers)}`
 print(f"Unique suppliers:         {len(suppliers)}")
+# 显示文字：不同竞争对手数：       `{len(competitors)}`
 print(f"Unique competitors:       {len(competitors)}")
+# 显示文字：不同客户数：         `{len(customers)}`
 print(f"Unique customers:         {len(customers)}")
+# 显示文字：实体总数：           `{len(all_entities)}`
 print(f"Total entities:           {len(all_entities)}")
+# 显示文字：供应商关系数：   `{supplier_rels}`
 print(f"Supplier relationships:   {supplier_rels}")
+# 显示文字：竞争关系数： `{competitor_rels}`
 print(f"Competitor relationships: {competitor_rels}")
+# 显示文字：客户关系数：   `{customer_rels}`
 print(f"Customer relationships:   {customer_rels}")
+# 显示文字：关系总数：      `{len(unique_triples)}`
 print(f"Total relationships:      {len(unique_triples)}")
+# 显示文字：其中，标普 100 指数申报公司数： `{len(filer_companies)}`
 print(f"  of the companies, S&P 100 filers: {len(filer_companies)}")
+# 显示文字：仅一家公司提及的供应商数：   `{len(suppliers) - len(shared_suppliers)}`
 print(f"  suppliers named by one company:   {len(suppliers) - len(shared_suppliers)}")
+# 显示文字：多家公司提及的供应商数： `{len(shared_suppliers)}`
 print(f"  suppliers named by more than one: {len(shared_suppliers)}")
 
 if shared_suppliers:
+    # 显示文字：多家公司提及的供应商：
     print("\nSuppliers named by more than one company:")
     sorted_shared = sorted(shared_suppliers.items(), key=lambda x: len(x[1]), reverse=True)
     for supplier, companies_set in sorted_shared[:10]:
         print(f"  {supplier}: {len(companies_set)} companies")
 
 # %% [markdown]
-# Almost every extracted supplier is named by exactly one company, so the shared
-# structure this chapter queries rests on the handful above. That is a property of
-# what a 10-K names rather than of the supply chain: a filer lists the suppliers it
-# is required to disclose, and only the ones many filers depend on get repeated.
+# 抽取出的供应商几乎都只被一家公司提及，因此本章查询的共享结构只涉及上面列出的少数供应商。这反映的是 10-K 文件的披露特点，而非供应链本身的特征：申报公司列出必须披露的供应商，只有许多申报公司都依赖的供应商才会被反复提及。
 #
-# Shared-supplier degree measures exposure concentration in the extracted graph. It
-# does not establish disruption probabilities or causal propagation. The metric is
-# useful as a portfolio diagnostic after the extracted entities have been reviewed.
+# 共同供应商节点的度衡量的是抽取所得图谱中的风险敞口集中度。它无法确定供应中断的概率，也无法确立风险传播的因果关系。审核抽取的实体之后，这项指标可用于投资组合诊断。
 
 # %% [markdown]
-# ### Relationship Type Distribution
+# <a id="relationship-type-distribution"></a>
 #
-# The edge classes, and the supplier degree distribution behind the shared-supplier
-# claim. Panel (b) plots every supplier named by more than one company, so its bar
-# count is the finding rather than a top-N cut.
+# ### 关系类型分布
+#
+# 图中展示了边的类别，以及支持上述共同供应商结论的供应商节点度分布。子图 (b) 绘出了所有被多家公司提及的供应商，因此条形数量本身就是分析结果，并未按排名截取前 N 个。
 
 # %%
 RELATIONSHIP_FIGURE_ALT = (
@@ -912,10 +971,11 @@ RELATIONSHIP_FIGURE_ALT = (
 
 fig, axes = plt.subplots(2, 1, figsize=FIGSIZE["dual_v"], constrained_layout=True)
 
-# Panel (a): Relationship counts
+# 子图 (a)：各类关系的数量
 rel_types = ["Supplier", "Competitor", "Customer"]
 rel_counts = [supplier_rels, competitor_rels, customer_rels]
 bars = axes[0].bar(rel_types, rel_counts, color=[COLORS["blue"], COLORS["amber"], COLORS["copper"]])
+# 显示文字：关系数量
 axes[0].set_ylabel("Number of Relationships")
 for bar, count in zip(bars, rel_counts):
     axes[0].text(
@@ -926,16 +986,20 @@ for bar, count in zip(bars, rel_counts):
         fontweight="bold",
     )
 
-# Panel (b): every supplier named by more than one company, not a top-N slice
+# 子图 (b)：所有被多家公司提及的供应商，未按排名截取前 N 个
 sorted_shared = sorted(shared_suppliers.items(), key=lambda x: len(x[1]), reverse=True)
 names = [s[:20] for s, _ in sorted_shared]
 counts = [len(cs) for _, cs in sorted_shared]
 axes[1].barh(range(len(names)), counts, color=COLORS["amber"])
 axes[1].set_yticks(range(len(names)))
 axes[1].set_yticklabels(names, fontsize=8)
+# 显示文字：提及该供应商的公司数
 axes[1].set_xlabel("Companies naming this supplier")
+# 显示文字：多家公司提及的供应商
 axes[1].set_title("Suppliers named by more than one company", loc="left")
 axes[1].invert_yaxis()
+# 显示文字：在抽取的 `{len(suppliers)}` 家供应商中，
+# 有 `{len(suppliers) - len(shared_suppliers)}` 家仅被一家公司提及
 axes[1].text(
     0.99,
     0.05,
@@ -948,6 +1012,8 @@ axes[1].text(
     color=COLORS["slate"],
 )
 
+# 显示文字：抽取的关系类别及其中的共同供应商
+# 显示文字：`{EXTRACTOR_NAME}` 从标普 100 指数成分公司 10-K 申报文件中抽取的结果，`{min(years)}`-`{max(years)}`
 add_message_title(
     axes[0],
     "Extracted relationship classes and their shared suppliers",
@@ -955,31 +1021,35 @@ add_message_title(
         f"{EXTRACTOR_NAME} extraction from the S&P 100 10-K filings, {min(years)}-{max(years)}"
     ),
 )
+# 显示文字：两幅子图上下排列。上方的条形图按类别统计抽取的边：竞争关系 `{competitor_rels}` 条、客户关系 `{customer_rels}` 条、供应商关系 `{supplier_rels}` 条。下方的水平条形图展示了多家公司提及的 `{len(shared_suppliers)}` 家供应商：
 show_with_alt(fig, RELATIONSHIP_FIGURE_ALT)
 
 # %% [markdown]
-# ## 9. Neo4j Batch Loading
+# <a id="9-neo4j-batch-loading"></a>
 #
-# Use UNWIND for efficient batch graph loading. UNWIND takes a list parameter and
-# expands it into rows, allowing a single Cypher statement to create hundreds of
-# nodes and relationships in one transaction instead of one statement per relationship.
+# ## 9. 向 Neo4j 批量加载数据
+#
+# 使用 UNWIND 高效地批量加载图数据。UNWIND 接收列表参数并将其展开为多行，这样一条 Cypher 语句就能在一个事务中创建数百个节点和关系，无需为每条关系单独执行一条语句。
 
 # %% [markdown]
-# ### Batch Loader
+# <a id="batch-loader"></a>
 #
-# Loads all triples to Neo4j in two passes (suppliers, then competitors), using
-# MERGE to avoid duplicates while only clearing the supply-chain relationships
-# created by this notebook.
+# ### 批量加载器
+#
+# 分两轮将所有三元组载入 Neo4j（先加载供应商关系，再加载竞争关系）。使用 MERGE 避免重复，并且只清除本笔记本创建的供应链关系。
 
 # %% [markdown]
-# ### Batch Query Runner
+# <a id="batch-query-runner"></a>
 #
-# Execute one UNWIND statement for a homogeneous triple batch and return the
-# number of relationships loaded.
+# ### 批量查询执行器
+#
+# 为一批谓词相同的三元组执行一条 UNWIND 语句，并返回已加载的关系数。
 
 
 # %%
 def run_unwind_batch(session, batch: list[Triple], query: str) -> int:
+    # 中文说明
+    # 执行一次 UNWIND 操作，载入一批三元组。
     """Execute one UNWIND load for a batch of triples."""
     batch_data = [triple.to_dict() for triple in batch]
     session.run(query, batch=batch_data)
@@ -987,13 +1057,11 @@ def run_unwind_batch(session, batch: list[Triple], query: str) -> int:
 
 
 # %% [markdown]
-# ### UNWIND Templates per Predicate
+# <a id="unwind-templates-per-predicate"></a>
 #
-# Each supply-chain predicate has its own MERGE template. Every template merges on
-# `:Entity {name}` and adds the role as a second label, because a name is one entity
-# no matter which side of an edge it appears on. Merging on the role label instead
-# gives Microsoft three separate nodes here: it is a company that files, a supplier
-# somebody names, and a customer somebody else names.
+# ### 各谓词的 UNWIND 模板
+#
+# 每个供应链谓词都有自己的 MERGE 模板。所有模板都按 `:Entity {name}` 合并节点，再将角色作为第二个标签添加，因为同一名称无论出现在边的哪一端，都代表同一实体。如果改按角色标签合并，Microsoft 在这里就会有三个独立节点：它本身是一家申报公司，也被一家公司列为供应商，还被另一家公司列为客户。
 
 
 # %%
@@ -1026,13 +1094,17 @@ UNWIND_TEMPLATES: dict[str, str] = {
 
 
 # %% [markdown]
-# ### Predicate-Scoped Loader
+# <a id="predicate-scoped-loader"></a>
 #
-# Run `run_unwind_batch` across every batch of a single predicate's triples.
+# ### 按谓词加载
+#
+# 对同一谓词的三元组逐批运行 `run_unwind_batch`。
 
 
 # %%
 def _load_predicate(session, triples: list[Triple], predicate: str, batch_size: int) -> int:
+    # 中文说明
+    # 使用单个谓词对应的 UNWIND 模板加载该谓词的所有三元组。
     """Load all triples of a single predicate using its UNWIND template."""
     subset = [t for t in triples if t.predicate == predicate]
     loaded = 0
@@ -1042,49 +1114,48 @@ def _load_predicate(session, triples: list[Triple], predicate: str, batch_size: 
 
 
 # %% [markdown]
-# ### Clearing an Existing Graph
+# <a id="clearing-an-existing-graph"></a>
 #
-# This notebook shares a database with the rest of the chapter, and it is the
-# second writer to touch `:Company`: `08_8k_event_extraction` attaches its event
-# relationships to nodes with that label and declares `Company.name` unique. So the
-# reset cannot delete company nodes, and it cannot leave a second node behind for a
-# name that already exists.
+# ### 清理已有图数据
 #
-# Adopting existing `:Company` nodes into `:Entity` is what prevents the duplicate.
-# Without it, a database where 08 ran first already holds `(:Company {name: "Apple
-# Inc."})`, `MERGE (:Entity {name: "Apple Inc."})` matches nothing, and the load
-# creates a second node that the uniqueness constraint then rejects.
+# 本笔记本与本章其他笔记本共用一个数据库，也是第二个写入 `:Company` 节点的笔记本。`08_8k_event_extraction` 将事件关系连接到带有该标签的节点，并为 `Company.name` 声明了唯一性约束。因此，重置时不能删除这些公司节点，也不能为已有名称留下第二个节点。
 #
-# Deleting only entity nodes that have no relationships left is what protects 08:
-# a `DETACH DELETE` over `:Entity` would take its `APPOINTED` and `ACQUIRED` edges
-# with it, because after adoption those nodes carry the label too.
+# 将已有的 `:Company` 节点纳入 `:Entity`，便可避免产生重复节点。如果跳过这一步，而数据库先运行过 08，其中就已经有了 `(:Company {name: "Apple
+# Inc."})`。此时 `MERGE (:Entity {name: "Apple Inc."})` 匹配不到任何节点，加载操作便会创建第二个节点，随即遭到唯一性约束拒绝。
+#
+# 只删除不再有任何关系的实体节点，可以保护 08 写入的数据。如果对 `:Entity` 执行 `DETACH DELETE`，就会连同 08 写入的 `APPOINTED` 和 `ACQUIRED` 边一起删除，因为纳入之后，那些节点也带有这个标签。
 
 
 # %%
 RESET_STATEMENTS = (
-    # This notebook's own edges, whichever revision wrote them.
+    # 本笔记本自身创建的边，不论由哪个版本写入。
     "MATCH (:Company)-[r:HAS_SUPPLIER|COMPETES_WITH|HAS_CUSTOMER]->() DELETE r",
-    # One node per name across the chapter: adopt company nodes written by 08, or
-    # by an earlier revision of this notebook, before anything merges on :Entity.
+    # 本章中每个名称对应一个节点：在执行任何按 :Entity 合并的操作前，先将 08 或本笔记本早期版本写入的公司节点纳入 :Entity。
     "MATCH (n:Company) WHERE NOT n:Entity SET n:Entity",
-    # Role nodes from the revision that keyed on the role label are unreachable now.
+    # 旧版本按角色标签匹配节点，它创建的角色节点现在已无法匹配。
     "MATCH (n:Supplier) WHERE NOT n:Entity DETACH DELETE n",
     "MATCH (n:Customer) WHERE NOT n:Entity DETACH DELETE n",
-    # Roles are re-applied by the load; a stale one would outlive its edges.
+    # 加载时会重新添加角色标签；如果保留过时的标签，它会在对应的边删除后继续存在。
     "MATCH (n:Entity) REMOVE n:Supplier, n:Customer",
-    # What is left with no edges at all belongs to no notebook.
+    # 剩余节点中，完全没有边的节点不属于任何笔记本。
     "MATCH (n:Entity) WHERE NOT (n)--() DELETE n",
 )
 
 
 # %% [markdown]
-# ### Top-Level Batch Loader
+# <a id="top-level-batch-loader"></a>
 #
-# Reset the supply-chain subgraph, then dispatch each predicate to `_load_predicate`.
+# ### 顶层批量加载器
+#
+# 重置供应链子图，然后将每个谓词交给 `_load_predicate` 处理。
 
 
 # %%
 def load_to_neo4j_batch(triples: list[Triple], batch_size: int = 1000) -> int:
+    # 中文说明
+    # 使用 UNWIND 将三元组高效地批量载入 Neo4j。
+    #
+    # 返回已加载的三元组数量。
     """
     Load triples to Neo4j using UNWIND for batch efficiency.
 
@@ -1103,6 +1174,7 @@ def load_to_neo4j_batch(triples: list[Triple], batch_size: int = 1000) -> int:
         for predicate in UNWIND_TEMPLATES:
             loaded += _load_predicate(session, triples, predicate, batch_size)
 
+    # 显示文字：已将 `{loaded}` 个三元组载入 Neo4j（批大小：`{batch_size}`）
     print(f"Loaded {loaded} triples to Neo4j (batch size: {batch_size})")
     return loaded
 
@@ -1130,19 +1202,19 @@ assert persisted_entities == len(all_entities), (
     "resolution did not collapse it."
 )
 load_elapsed = time.time() - load_start_time
+# 显示文字：加载完成，耗时 `{load_elapsed:.2f}` 秒
 print(f"Loading completed in {load_elapsed:.2f}s")
+# 显示文字：供应链边连接的实体节点数：`{persisted_entities}`，边数：`{persisted_count}`
 print(f"Entity nodes on supply-chain edges: {persisted_entities}, edges: {persisted_count}")
 
 # %% [markdown]
-# ### Graph Snapshot
+# <a id="graph-snapshot"></a>
 #
-# `09_knowledge_graph_features` reads this graph back and needs to know it is reading
-# what this notebook wrote, not a graph a partial run left behind. Record the identity
-# here, computed from the graph as Neo4j returns it, so the check downstream compares
-# two independent reads rather than a constant somebody remembered to update.
+# ### 图快照
 #
-# The relationship query text is repeated in 09. If either copy drifts, the two reads
-# order differently and the hash comparison fails, which is the intended outcome.
+# `09_knowledge_graph_features` 会读回这张图，需要确认读到的确实是本笔记本写入的完整图，而非某次运行中途留下的图。这里根据 Neo4j 实际返回的图计算并记录其标识。这样，下游校验比较的是两次独立读取的结果，无需依赖人工更新的常量。
+#
+# 09 中也保留了相同的关系查询文本。如果任一处的文本发生偏离，两次读取结果的排序就会不同，哈希值比对也就会失败，这正是预期的结果。
 
 # %%
 SNAPSHOT_NAME = "ch23_supply_chain"
@@ -1163,6 +1235,8 @@ RELATIONSHIP_QUERY = """
 
 
 def read_graph_identity(session) -> tuple[str, dict[str, int], int]:
+    # 中文说明
+    # 按 Neo4j 返回的顺序计算供应链边的哈希值，并统计每类边的数量。
     """Hash the supply-chain edges as Neo4j returns them, with per-class counts."""
     lines, counts = [], Counter()
     for record in session.run(RELATIONSHIP_QUERY):
@@ -1198,12 +1272,15 @@ assert edge_counts == {
     "COMPETES_WITH": competitor_rels,
     "HAS_CUSTOMER": customer_rels,
 }, f"edge classes read back as {edge_counts}"
+# 显示文字：供应链图快照 `{SNAPSHOT_NAME}`：sha256 `{graph_sha256[:12]}`，共 `{edge_total}` 条边
 print(f"Supply graph snapshot {SNAPSHOT_NAME}: sha256 {graph_sha256[:12]}, {edge_total} edges")
 
 # %% [markdown]
-# ## 10. Example Queries
+# <a id="10-example-queries"></a>
 #
-# Cypher queries for supply chain analysis.
+# ## 10. 查询示例
+#
+# 用于分析供应链的 Cypher 查询。
 
 # %%
 print("\n" + "=" * 60)
@@ -1241,12 +1318,14 @@ for name, query in queries.items():
     print(query.strip())
 
 # %% [markdown]
-# ## 11. Summary Statistics
+# <a id="11-summary-statistics"></a>
+#
+# ## 11. 汇总统计
 
 # %% [markdown]
-# The two stages are timed separately and never summed. On the cached path the
-# extraction did not run in this process at all, so a "total pipeline time" would be
-# the Neo4j load wearing the label of the 27 GPU-minutes that produced the triples.
+# 两个阶段分别计时，耗时不相加。使用缓存时，当前进程根本没有执行抽取，
+# 因此所谓的“流水线总耗时”其实只有 Neo4j 的加载时间，
+# 却会让人以为它也包括生成三元组所用的 27 GPU 分钟。
 
 # %%
 summary_stats = {
@@ -1289,31 +1368,39 @@ print("=" * 60)
 print(summary_df)
 
 # %% [markdown]
-# ## 12. Network Visualizations
+# <a id="12-network-visualizations"></a>
 #
-# Three visualization formats:
-# 1. **Static (Book)**: Publication-ready matplotlib figure
-# 2. **Interactive (Notebook)**: pyvis for exploration
-# 3. **Web Export (D3)**: JSON data for website integration
+# ## 12. 网络可视化
 #
-# ### Trading Applications
+# 三种可视化形式：
+# 1. **静态图（书中插图）**：可直接用于出版的 matplotlib 图
+# 2. **交互图（笔记本）**：用于交互式探索的 pyvis 网络图
+# 3. **网页导出（D3）**：供网站集成的 JSON 数据
 #
-# The network view describes shared suppliers and competitor clusters. It does not
-# estimate disruption probabilities or returns; those require separate evidence.
+# <a id="trading-applications"></a>
+#
+# ### 交易应用
+#
+# 网络视图展示了各公司的共同供应商和竞争对手群组。
+# 它不估计供应中断概率或收益率，这些估计需要另外的证据。
 
 # %%
 import networkx as nx
 
 # %% [markdown]
-# ### Build NetworkX Graph
+# <a id="build-networkx-graph"></a>
 #
-# Filter to the most connected suppliers and build a NetworkX graph for
-# visualization. This focuses the network on the supply chain nodes with
-# highest concentration risk.
+# ### 构建 NetworkX 图
+#
+# 筛选出连接公司最多的供应商，构建 NetworkX 图用于可视化。
+# 这样，网络图就能突出供应链中
+# 集中度风险最高的节点。
 
 
 # %%
 def build_networkx_graph(triples: list[Triple], min_companies: int = 2) -> nx.Graph:
+    # 中文说明
+    # 构建由至少 `min_companies` 家公司提及的供应商及其关联公司组成的子图。
     """Build the subgraph of suppliers named by at least `min_companies` companies."""
     G = nx.Graph()
 
@@ -1322,9 +1409,9 @@ def build_networkx_graph(triples: list[Triple], min_companies: int = 2) -> nx.Gr
         if t.predicate == "HAS_SUPPLIER":
             named_by.setdefault(t.object, set()).add(t.subject)
 
-    # A count cut, not a rank cut. Ranking and keeping the top N would fill the
-    # figure with arbitrary members of the tie at one company, which is where all
-    # but a handful of the extracted suppliers sit.
+    # 按提及供应商的公司数筛选，不按排名筛选。如果排序后取前 N 名，
+    # 图中就会充斥着从并列名次中任意选出的供应商。除少数以外，
+    # 抽取出的供应商都只有一家公司提及，因而并列。
     kept = {s for s, cs in named_by.items() if len(cs) >= min_companies}
 
     for t in triples:
@@ -1337,12 +1424,14 @@ def build_networkx_graph(triples: list[Triple], min_companies: int = 2) -> nx.Gr
 
 
 # %%
-# Build the graph
+# 构建图
 MIN_SHARED_COMPANIES = 2
 G = build_networkx_graph(unique_triples, min_companies=MIN_SHARED_COMPANIES)
 network_suppliers = [n for n, d in G.nodes(data=True) if d.get("node_type") == "supplier"]
 network_companies = [n for n, d in G.nodes(data=True) if d.get("node_type") == "company"]
+# 显示文字：网络图：`{G.number_of_nodes()}` 个节点，`{G.number_of_edges()}` 条边
 print(f"Network graph: {G.number_of_nodes()} nodes, {G.number_of_edges()} edges")
+# 显示文字：`{len(network_suppliers)}` 家供应商各被 `{MIN_SHARED_COMPANIES}`+ 家公司提及，共覆盖图中 `{len(companies)}` 家公司中的 `{len(network_companies)}` 家
 print(
     f"{len(network_suppliers)} suppliers named by {MIN_SHARED_COMPANIES}+ companies, "
     f"reaching {len(network_companies)} of the {len(companies)} companies in the graph"
@@ -1352,36 +1441,44 @@ assert len(network_suppliers) == len(shared_suppliers), (
 )
 
 # %% [markdown]
-# ### 12.1 Static Book Figure
+# <a id="121-static-book-figure"></a>
 #
-# Publication-ready matplotlib figure showing supply chain concentration risk.
-# Suppliers are positioned in an inner ring (sized by connection count), companies
-# in an outer ring. The most critical supplier is annotated.
+# ### 12.1 书中使用的静态图
+#
+# 这幅可直接用于出版的 matplotlib 图展示了供应链集中度风险。
+# 供应商位于内环（节点大小取决于连接数），公司位于外环。
+# 图中标注了最关键的供应商。
 
 # %%
 import math
 
 from matplotlib.lines import Line2D
 
-# The shared notebook style is initialized by ``utils.style``.
+# 各笔记本共用的样式由 ``utils.style`` 初始化。
 
 # %% [markdown]
-# ### Static Figure Function
+# <a id="static-figure-function"></a>
 #
-# Builds a two-ring layout: suppliers in the inner circle (sized by degree),
-# companies in the outer ring. Annotates the highest-degree supplier with a
-# callout showing its dependency count.
+# ### 静态图绘制函数
+#
+# 构建双环布局：供应商位于内环（节点大小取决于度数），
+# 公司位于外环。为度数最高的供应商添加标注，
+# 显示依赖它的公司数量。
 
 # %% [markdown]
-# ### Static Layout Builder
+# <a id="static-layout-builder"></a>
 #
-# Compute the ring layout once so the plotting function only handles rendering.
+# ### 静态布局构建函数
+#
+# 只计算一次环形布局，让绘图函数只负责渲染。
 
 
 # %%
 def build_static_layout(
     G: nx.Graph,
 ) -> tuple[list[str], list[str], dict[str, tuple[float, float]], list[str]]:
+    # 中文说明
+    # 按类型区分节点，并将两类节点分别放在两个同心圆上。
     """Separate node types and place them on two concentric rings."""
     suppliers = [n for n, d in G.nodes(data=True) if d.get("node_type") == "supplier"]
     companies = [n for n, d in G.nodes(data=True) if d.get("node_type") == "company"]
@@ -1397,27 +1494,35 @@ def build_static_layout(
 
 
 # %% [markdown]
-# ### Static Annotation Helper
+# <a id="static-annotation-helper"></a>
 #
-# Keep the title, legend, and concentration callout in one helper so the main
-# plotting cell stays concise.
+# ### 静态图标注辅助函数
+#
+# 用一个辅助函数统一处理标题、图例和集中度标注，
+# 使主绘图单元保持简洁。
 
 # %% [markdown]
-# ### Static Supplier Callout
+# <a id="static-supplier-callout"></a>
 #
-# Highlight the most connected supplier so the figure immediately communicates
-# concentration risk.
+# ### 静态图中的供应商标注
+#
+# 突出显示连接公司最多的供应商，
+# 让读者一眼就能看出集中度风险。
 
 
 # %%
 def add_static_supplier_callout(
     ax: plt.Axes, G: nx.Graph, pos: dict[str, tuple[float, float]], sorted_suppliers: list[str]
 ) -> None:
+    # 中文说明
+    # 在静态图中标注连接公司最多的供应商。
     """Annotate the most connected supplier in the static figure."""
     if not sorted_suppliers:
         return
     top = sorted_suppliers[0]
     top_pos = pos[top]
+    # 显示文字：`{G.degree(top)}` 家公司
+    # 提及该供应商
     ax.annotate(
         f"{G.degree(top)} companies\nname this supplier",
         xy=top_pos,
@@ -1430,9 +1535,11 @@ def add_static_supplier_callout(
 
 
 # %% [markdown]
-# ### Static Legend
+# <a id="static-legend"></a>
 #
-# Keep the legend handles in a constant so the figure finalizer stays short.
+# ### 静态图图例
+#
+# 将图例句柄保存在常量中，使完成绘图收尾工作的函数保持简短。
 
 # %%
 STATIC_LEGEND_HANDLES = [
@@ -1457,13 +1564,17 @@ STATIC_LEGEND_HANDLES = [
 ]
 
 # %% [markdown]
-# ### Static Footer
+# <a id="static-footer"></a>
 #
-# Add the book attribution separately so the annotation helper remains compact.
+# ### 静态图页脚
+#
+# 单独添加书籍署名，使标注辅助函数保持简洁。
 
 
 # %%
 def add_static_footer(ax: plt.Axes) -> None:
+    # 中文说明
+    # 在页脚添加 ML4T 署名。
     """Add the ML4T attribution footer."""
     ax.text(
         0.99,
@@ -1479,9 +1590,11 @@ def add_static_footer(ax: plt.Axes) -> None:
 
 
 # %% [markdown]
-# ### Static Annotation Helper
+# <a id="static-annotation-helper"></a>
 #
-# Apply the callout, title, legend, and footer after plotting the network.
+# ### 静态图标注辅助函数
+#
+# 绘制网络后，添加标注、标题、图例和页脚。
 
 
 # %%
@@ -1491,8 +1604,12 @@ def finalize_static_figure(
     pos: dict[str, tuple[float, float]],
     sorted_suppliers: list[str],
 ) -> None:
+    # 中文说明
+    # 添加供应商标注、标题、图例和页脚。
     """Add the supplier callout, title, legend, and footer."""
     add_static_supplier_callout(ax, G, pos, sorted_suppliers)
+    # 显示文字：多家公司共同提及的供应商及提及它们的公司
+    # 显示文字：`{EXTRACTOR_NAME}` 从标普 100 成分公司的 10-K 文件节选中抽取关系，内环节点的大小取决于提及该供应商的公司数量
     add_message_title(
         ax,
         "Suppliers named by several companies, and who names them",
@@ -1506,14 +1623,18 @@ def finalize_static_figure(
 
 
 # %% [markdown]
-# ### Static Figure Function
+# <a id="static-figure-function"></a>
 #
-# Render the network using the precomputed layout and then add the annotation
-# and legend.
+# ### 静态图绘制函数
+#
+# 使用预先计算的布局绘制网络，
+# 然后添加标注和图例。
 
 
 # %%
 def create_static_figure(G: nx.Graph) -> plt.Figure:
+    # 中文说明
+    # 创建可直接用于出版的供应链网络图。
     """Create publication-ready supply chain network figure."""
     fig, ax = plt.subplots(figsize=FIGSIZE["single_tall"], constrained_layout=True)
     _, companies, pos, sorted_suppliers = build_static_layout(G)
@@ -1546,15 +1667,16 @@ def create_static_figure(G: nx.Graph) -> plt.Figure:
 
 
 # %%
-# Render the static figure inline. The publication-quality PNG/PDF
-# (figure_23_3_supply_chain_network.*) is generated by the book-repo figure
-# scripts, not saved here. Notebooks display figures without writing publication files.
+# 在笔记本内直接显示静态图。出版用的 PNG/PDF 文件
+# (figure_23_3_supply_chain_network.*) 由本书仓库中的绘图脚本生成，
+# 不在此处保存。笔记本只显示图形，不写入出版文件。
 OUTPUT_ROOT = Path(os.getenv("ML4T_OUTPUT_DIR", get_chapter_dir(23) / "output"))
 VIZ_DIR = OUTPUT_ROOT / "ch23" / "supply_chain_visualizations"
 VIZ_DIR.mkdir(parents=True, exist_ok=True)
 
 static_fig = create_static_figure(G)
 top_shared_name, top_shared_companies = max(shared_suppliers.items(), key=lambda kv: len(kv[1]))
+# 显示文字：这是一幅双环网络图。内环有 `{len(network_suppliers)}` 家被多家公司提及的供应商，最大的节点是 `{top_shared_name}`，共有 `{len(top_shared_companies)}` 家公司提及它。外环有 `{len(network_companies)}` 家公司，每家都提及了至少一家内环供应商，并通过连线与其提及的各家供应商相连。
 show_with_alt(
     static_fig,
     f"A two-ring network diagram. The inner ring holds the {len(network_suppliers)} "
@@ -1565,39 +1687,45 @@ show_with_alt(
 )
 
 # %% [markdown]
-# Larger inner-ring nodes are named by more companies in the extracted candidate
-# graph. This shared-neighbor structure is directly queryable in a graph
-# representation. The figure omits every supplier named by a single company, which
-# is almost all of them, so it shows where the graph has shared structure rather
-# than what the graph mostly contains. A disruption scenario still needs event
-# evidence and a model that links exposure to portfolio outcomes.
+# 在抽取得到的候选关系图中，内环节点越大，提及该供应商的公司就越多。
+# 用图表示关系，可以直接查询这种共享邻居结构。
+# 图中省略了所有仅由一家公司提及的供应商，而它们占供应商的绝大多数。
+# 因此，图中显示的是哪些公司拥有共同供应商，
+# 没有展示原图中最常见的关系。分析供应中断情景仍需要相关事件的证据，
+# 以及能将风险敞口与投资组合表现联系起来的模型。
 
 # %% [markdown]
-# ### 12.2 Interactive Notebook Visualization
+# <a id="122-interactive-notebook-visualization"></a>
 #
-# pyvis network for interactive exploration (hover, zoom, drag). Nodes display
-# supplier risk levels (HIGH/MEDIUM/LOW based on dependency count) on hover.
+# ### 12.2 笔记本中的交互式可视化
+#
+# 通过悬停、缩放和拖动，可交互式探索 pyvis 网络图。将鼠标悬停在供应商节点上，
+# 即可查看其风险等级（按依赖该供应商的公司数量分为高、中、低三级）。
 
 # %%
 from pyvis.network import Network
 
 # %% [markdown]
-# ### Interactive Graph Builder
+# <a id="interactive-graph-builder"></a>
 #
-# Creates a pyvis force-directed graph with tooltips showing concentration risk
-# levels and supplier details for each node.
+# ### 交互图构建函数
+#
+# 创建 pyvis 力导向图，通过各节点的悬浮提示
+# 查看集中度风险等级和供应商详情。
 
 # %% [markdown]
-# ### Interactive Node Labels
+# <a id="interactive-node-labels"></a>
 #
-# Use a shared risk classifier so supplier tooltips and the D3 export apply the
-# same high/medium/low thresholds.
+# ### 交互图节点标签
+#
+# 使用同一个风险分类函数，使供应商悬浮提示和 D3 导出结果
+# 采用相同的高、中、低风险分级阈值。
 
 
 # %% [markdown]
-# Thresholds on the number of companies naming one supplier. They are cut points for
-# a display, not a calibrated risk scale: nothing here estimates a disruption
-# probability, and the counts they read come from what filings happen to name.
+# 阈值按提及同一家供应商的公司数量设定。它们仅用于划分图中显示的等级，
+# 并不构成经过校准的风险量表。这里没有估计供应中断概率，
+# 用于分级的计数也只取决于申报文件中恰好提到了哪些供应商。
 
 # %%
 RISK_HIGH_COMPANIES = 10
@@ -1605,6 +1733,8 @@ RISK_MEDIUM_COMPANIES = 5
 
 
 def supplier_risk_level(count: int) -> str:
+    # 中文说明
+    # 按提及供应商的公司数量将供应商分组，用于笔记本展示。
     """Bucket a supplier by how many companies name it, for notebook displays."""
     if count >= RISK_HIGH_COMPANIES:
         return "HIGH"
@@ -1614,19 +1744,25 @@ def supplier_risk_level(count: int) -> str:
 
 
 # %% [markdown]
-# ### Interactive Graph Builder
+# <a id="interactive-graph-builder"></a>
 #
-# Create the pyvis network with supplier risk tooltips and compact company
-# labels for notebook exploration.
+# ### 交互图构建函数
+#
+# 创建 pyvis 网络图，配上供应商风险提示和简短的公司标签，
+# 以便在笔记本中探索。
 
 # %% [markdown]
-# ### Interactive Node Helper
+# <a id="interactive-node-helper"></a>
 #
-# Add one node at a time so the main pyvis builder focuses on orchestration.
+# ### 交互图节点辅助函数
+#
+# 每次添加一个节点，使 pyvis 主构建函数只需协调各个步骤。
 
 
 # %%
 def add_interactive_node(net: Network, G: nx.Graph, node: str, data: dict[str, object]) -> None:
+    # 中文说明
+    # 添加一个供应商或公司节点，并设置其悬浮提示。
     """Add a supplier or company node with its tooltip."""
     if data.get("node_type") == "supplier":
         count = G.degree(node)
@@ -1643,30 +1779,38 @@ def add_interactive_node(net: Network, G: nx.Graph, node: str, data: dict[str, o
 
 
 # %% [markdown]
-# ### Interactive Edge Helper
+# <a id="interactive-edge-helper"></a>
 #
-# Populate the pyvis edge layer separately so the graph builder cell stays short.
+# ### 交互图边辅助函数
+#
+# 单独向 pyvis 图中添加边，使构建图的代码单元保持简短。
 
 
 # %%
 def add_interactive_edges(net: Network, G: nx.Graph) -> None:
+    # 中文说明
+    # 向 pyvis 图中添加表示供应关系的边。
     """Add the supply edges to the pyvis graph."""
     for u, v in G.edges():
         net.add_edge(u, v, color=COLORS["silver_muted"])
 
 
 # %% [markdown]
-# ### Interactive Graph Builder
+# <a id="interactive-graph-builder"></a>
 #
-# Assemble the pyvis network from the node and edge helpers, then save the HTML
-# artifact when requested.
+# ### 交互图构建函数
+#
+# 调用节点和边的辅助函数构建 pyvis 网络图，
+# 然后按需保存 HTML 文件。
 
 
 # %%
 def create_interactive_graph(G: nx.Graph, output_path: Path | None = None) -> str | None:
+    # 中文说明
+    # 创建 pyvis 交互式可视化图。
     """Create interactive pyvis visualization."""
-    # Build the network inside a temp directory so pyvis doesn't drop a
-    # lib/ folder into the repo root (some versions ignore cdn_resources).
+    # 在临时目录中构建网络，以免 pyvis 在仓库根目录下创建
+    # lib/ 文件夹（某些版本会忽略 cdn_resources）。
     orig_cwd = os.getcwd()
     tmp_dir = tempfile.mkdtemp(prefix="pyvis_")
     try:
@@ -1676,7 +1820,7 @@ def create_interactive_graph(G: nx.Graph, output_path: Path | None = None) -> st
             width="100%",
             bgcolor="#FAFAF9",
             font_color=COLORS["blue"],
-            cdn_resources="remote",  # Use CDN instead of bundling lib/ to CWD
+            cdn_resources="remote",  # 使用 CDN，无需将 lib/ 打包到当前工作目录
         )
         net.force_atlas_2based()
 
@@ -1687,6 +1831,7 @@ def create_interactive_graph(G: nx.Graph, output_path: Path | None = None) -> st
         if output_path:
             html_path = output_path.with_suffix(".html")
             net.save_graph(str(html_path))
+            # 显示文字：交互图已保存至 `{html_path.name}`
             print(f"Saved interactive graph to {html_path.name}")
             return str(html_path)
     finally:
@@ -1698,25 +1843,33 @@ def create_interactive_graph(G: nx.Graph, output_path: Path | None = None) -> st
 interactive_path = create_interactive_graph(G, VIZ_DIR / "supply_chain_interactive")
 
 # %% [markdown]
-# ### 12.3 D3.js Web Export
+# <a id="123-d3js-web-export"></a>
 #
-# Export graph data as JSON for integration with a D3.js force-directed visualization
-# on the book's website.
+# ### 12.3 为网页导出 D3.js 数据
+#
+# 将图数据导出为 JSON，供本书网站上的
+# D3.js 力导向图使用。
 
 # %% [markdown]
-# ### D3 JSON Exporter
+# <a id="d3-json-exporter"></a>
 #
-# Converts the NetworkX graph into the `{nodes, links, metadata}` format expected
-# by D3.js force simulations. Includes risk-level annotations per node.
+# ### D3 JSON 导出函数
+#
+# 将 NetworkX 图转换为 D3.js 力模拟所需的 `{nodes, links, metadata}` 格式。
+# 导出数据包含节点级风险等级标注。
 
 # %% [markdown]
-# ### D3 Node Export
+# <a id="d3-node-export"></a>
 #
-# Build a node table with stable integer indices for the D3 force layout.
+# ### 导出 D3 节点
+#
+# 为 D3 力导向布局构建具有稳定整数索引的节点表。
 
 
 # %%
 def build_d3_nodes(G: nx.Graph) -> tuple[list[dict[str, object]], dict[str, int]]:
+    # 中文说明
+    # 创建 D3 节点以及稳定的节点索引映射。
     """Create D3 nodes plus a stable node index map."""
     nodes = []
     node_index = {}
@@ -1730,8 +1883,8 @@ def build_d3_nodes(G: nx.Graph) -> tuple[list[dict[str, object]], dict[str, int]
                 "group": 1 if node_type == "supplier" else 2,
                 "type": node_type,
                 "degree": degree,
-                # A company's degree counts the suppliers it names, which the
-                # supplier thresholds do not describe. Only suppliers get a level.
+                # 公司节点的度数是它提及的供应商数量，供应商分级阈值不适用于这一计数。
+                # 只有供应商才会被赋予风险等级。
                 "risk_level": (
                     supplier_risk_level(degree).lower() if node_type == "supplier" else None
                 ),
@@ -1741,14 +1894,18 @@ def build_d3_nodes(G: nx.Graph) -> tuple[list[dict[str, object]], dict[str, int]
 
 
 # %% [markdown]
-# ### D3 Link Export
+# <a id="d3-link-export"></a>
 #
-# Convert NetworkX edges into the `{source, target, type}` records consumed by
-# the website visualization.
+# ### 导出 D3 连线
+#
+# 将 NetworkX 的边转换为 `{source, target, type}` 记录，
+# 供网站绘图使用。
 
 
 # %%
 def build_d3_links(G: nx.Graph, node_index: dict[str, int]) -> list[dict[str, object]]:
+    # 中文说明
+    # 根据 NetworkX 的边创建 D3 连线。
     """Create D3 links from the NetworkX edges."""
     links = []
     for u, v, data in G.edges(data=True):
@@ -1764,15 +1921,19 @@ def build_d3_links(G: nx.Graph, node_index: dict[str, int]) -> list[dict[str, ob
 
 
 # %% [markdown]
-# ### D3 Metadata Export
+# <a id="d3-metadata-export"></a>
 #
-# Summarize the graph so the website can show counts and concentration stats.
+# ### 导出 D3 元数据
+#
+# 汇总图数据，以便网站展示各项计数和集中度统计。
 
 
 # %%
 def build_d3_metadata(
     nodes: list[dict[str, object]], links: list[dict[str, object]]
 ) -> dict[str, object]:
+    # 中文说明
+    # 为 D3 导出数据创建元数据。
     """Create metadata for the D3 export."""
     return {
         "total_companies": len([n for n in nodes if n["type"] == "company"]),
@@ -1787,20 +1948,25 @@ def build_d3_metadata(
 
 
 # %% [markdown]
-# ### D3 JSON Exporter
+# <a id="d3-json-exporter"></a>
 #
-# Combine the node, link, and metadata builders into the JSON artifact used by
-# the website force-directed visualization.
+# ### D3 JSON 导出函数
+#
+# 组合节点、连线和元数据构建函数的输出，生成 JSON 文件，
+# 供网站绘制力导向图。
 
 
 # %%
 def export_d3_json(G: nx.Graph, output_path: Path) -> dict:
+    # 中文说明
+    # 导出图数据，供 D3.js 可视化使用。
     """Export graph data for D3.js visualization."""
     nodes, node_index = build_d3_nodes(G)
     links = build_d3_links(G, node_index)
     d3_data = {"nodes": nodes, "links": links, "metadata": build_d3_metadata(nodes, links)}
     with open(output_path, "w") as f:
         json.dump(d3_data, f, indent=2)
+    # 显示文字：D3 JSON 已保存至 `{output_path.name}`
     print(f"Saved D3 JSON to {output_path.name}")
 
     return d3_data
@@ -1810,11 +1976,13 @@ d3_data = export_d3_json(G, VIZ_DIR / "supply_chain_d3.json")
 print(f"D3 export: {d3_data['metadata']}")
 
 # %% [markdown]
-# ### 12.4 D3.js HTML Template
+# <a id="124-d3js-html-template"></a>
 #
-# Self-contained HTML file with embedded D3 visualization for the book's website.
-# The template includes CSS styling, a force-directed layout, drag interaction,
-# and hover tooltips with risk-level coloring. Graph data is injected as inline JSON.
+# ### 12.4 D3.js HTML 模板
+#
+# 供本书网站使用的独立 HTML 文件，内嵌 D3 可视化图。
+# 模板包含 CSS 样式、力导向布局和拖动交互，
+# 悬浮提示以颜色区分风险等级。图数据以内联 JSON 的形式嵌入。
 
 # %%
 D3_HTML_HEAD = """<!DOCTYPE html>
@@ -2059,67 +2227,78 @@ D3_HTML_TEMPLATE = "".join(
 )
 
 # %%
-# Create self-contained HTML with embedded data
+# 创建内嵌数据的独立 HTML 文件
 html_with_data = D3_HTML_TEMPLATE.replace("GRAPH_DATA_PLACEHOLDER", json.dumps(d3_data))
 d3_html_path = VIZ_DIR / "supply_chain_d3.html"
 with open(d3_html_path, "w") as f:
     f.write(html_with_data)
+# 显示文字：D3 可视化 HTML 文件已保存至 `{d3_html_path.name}`
 print(f"Saved D3 HTML visualization to {d3_html_path.name}")
 
 # %% [markdown]
-# ## 13. Execution Summary
+# <a id="13-execution-summary"></a>
+#
+# ## 13. 执行摘要
 
 # %%
 print("\n" + "=" * 60)
 print("NOTEBOOK EXECUTION COMPLETE")
 print("=" * 60)
+# 显示文字：三元组来源：`{('cache' if not RERUN_EXTRACTION else 'live extraction')}`
 print(f"Triple source: {'cache' if not RERUN_EXTRACTION else 'live extraction'}")
 print(f"Extractor: {EXTRACTOR_NAME}")
+# 显示文字：公司数：`{len(companies)}`（其中 `{len(filer_companies)}` 家为提交申报文件的标普 100 成分公司）
 print(f"Companies: {len(companies)} ({len(filer_companies)} S&P 100 filers)")
+# 显示文字：关系总数：`{len(unique_triples)}`
 print(f"Total relationships: {len(unique_triples)}")
+# 显示文字：被最多公司提及的供应商：`{top_shared_name}`（`{len(top_shared_companies)}` 家公司）
 print(f"Most widely named supplier: {top_shared_name} ({len(top_shared_companies)} companies)")
 print("\nVisualizations:")
+# 显示文字：- 静态图：在笔记本内直接显示（出版用 PNG/PDF 由本书仓库的脚本生成）
 print("  - Static: displayed inline (publication PNG/PDF generated book-side)")
 print("  - Interactive: supply_chain_interactive.html")
 print("  - D3 web: supply_chain_d3.html")
+# 显示文字：已可与 Graph RAG 集成（03_graph_rag_qa.py）
 print("\nReady for Graph RAG integration (03_graph_rag_qa.py)")
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **LLMs as KG constructors**: A 7B-parameter model produced candidate
-#    supplier, customer, and competitor triples from the staged 10-K corpus. The cache
-#    is provenance-checked, but its edge precision is not established here.
+# ## 要点总结
 #
-# 2. **Entity resolution runs on the corpus, not on a lookup table**: the alias map
-#    printed above rewrites almost nothing, because the extraction prompt already
-#    asks for short forms. What does the work is the canonical key plus the roster of
-#    filers the corpus already knows, which is also the only thing that folds a
-#    company named as a competitor onto the company that filed the 10-K. Both are
-#    string rules, and a subsidiary named instead of its registrant defeats both.
+# 1. **用大语言模型构建知识图谱**：一个参数规模为 7B 的模型从预先备好的 10-K 语料中，
+#    抽取了表示供应商、客户和竞争对手关系的候选三元组。缓存的来源已经核验，
+#    但这里尚未验证所抽取关系边的精确率。
 #
-# 3. **Batch loading separates graph writes from extraction**: UNWIND sends each
-#    relationship class in batches. This execution reports both stages without
-#    treating one graph size as a scaling benchmark.
+# 2. **实体解析依靠语料本身，而非名称查找表**：上面打印的别名映射表几乎没有改写任何名称，
+#    因为抽取提示已经要求模型使用简称。真正起作用的是规范化键与语料中已有的申报公司名录。
+#    也只有将二者结合起来，才能把被列为竞争对手的公司与提交 10-K 文件的同一家公司
+#    归并到同一节点。这两种方法都依靠字符串规则。
+#    如果模型给出的是子公司名称，而非注册申报主体的名称，
+#    两种方法都无法将二者关联起来。
 #
-# 4. **The shared structure is thin, and the count is the finding**: nearly every
-#    extracted supplier is named by exactly one company. Ranking suppliers and keeping
-#    the top dozen hides that, because the twelfth is an arbitrary member of a large
-#    tie at one company. Cutting on the count instead makes the figure report how much
-#    shared structure exists.
+# 3. **批量加载将写图与关系抽取分开**：UNWIND 按关系类别分批写入。
+#    本次运行分别报告两个阶段的耗时，
+#    不将单一图规模下的结果视为衡量扩展性的基准。
 #
-# 5. **One name, one node**: merging on the role label rather than the entity gives
-#    a company that appears as a supplier and as a customer three separate nodes with
-#    the same name, and every degree computed over them is wrong. The load asserts
-#    that the node count Neo4j reports equals the number of distinct resolved names.
+# 4. **共同供应商很少，其数量本身就是分析结果**：抽取出的供应商几乎都只由一家公司提及。
+#    将供应商排序并保留前十二名会掩盖这一点，
+#    因为第十二名只是从大量并列的供应商中任意选出的一家，它们各自都只有一家公司提及。
+#    按提及供应商的公司数设定筛选阈值，
+#    图中就能看出究竟有多少供应商由多家公司共用。
 #
-# 6. **Graph structure supports relational diagnostics**: Shared-supplier degree is
-#    directly available once relationships are explicit. A retrieval-only index
-#    would need a separate relationship layer to answer the same aggregation.
+# 5. **一个名称，一个节点**：如果按角色标签而非实体合并节点，
+#    一家既是供应商又是客户的公司就会对应三个同名节点，
+#    在这些节点上算出的度数也都会有误。加载时通过断言检查，
+#    确保 Neo4j 报告的节点数等于实体解析后的不同名称数。
 #
-# **Next**: See `03_graph_rag_qa` for querying this knowledge graph with natural
-# language (Graph RAG with text-to-Cypher), and `09_knowledge_graph_features` for
-# converting graph topology into tabular ML features.
+# 6. **用图结构分析实体间的关系**：一旦显式表示了关系，就可以直接得到共同供应商节点的度数。
+#    仅具备检索功能的索引需要额外的关系层，
+#    才能完成同样的聚合查询。
+#
+# **后续内容**：参见 `03_graph_rag_qa`，了解如何用自然语言查询此知识图谱
+# （采用文本转 Cypher 的 Graph RAG）。参见 `09_knowledge_graph_features`，
+# 了解如何将图拓扑转换为表格形式的机器学习特征。
 
 # %%
 completion_record = {

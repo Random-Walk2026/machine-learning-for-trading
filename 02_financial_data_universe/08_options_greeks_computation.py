@@ -882,7 +882,7 @@ _add_validation_panel(1, 2, "algoseek_gamma", "our_gamma", "Gamma")
 _add_validation_panel(2, 1, "algoseek_vega", "our_vega", "Vega")
 _add_validation_panel(2, 2, "algoseek_theta", "our_theta", "Theta")
 
-# 显示文字：自行计算的希腊字母与供应商数值的对比，附等值线
+# 显示文字：自行计算的希腊字母值与供应商数值的对比，图中以 $y=x$ 为参考线
 fig.update_layout(
     height=600,
     title_text="Our Greeks against the vendor's, with the identity line",

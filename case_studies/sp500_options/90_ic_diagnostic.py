@@ -14,18 +14,17 @@
 # ---
 
 # %% [markdown]
-# # S&P 500 Options: IC Mechanism Diagnostic
+# <a id="sp-500-options-ic-mechanism-diagnostic"></a>
 #
-# This preview-only notebook studies the diagnostic 10-session delta-hedged label. It uses the
-# finalized financial feature artifact and constructs label-specific walk-forward folds directly
-# from the diagnostic label. Fold-scoped temporal estimates are deliberately excluded because their
-# geometry follows the return-to-expiry label.
+# # 标普 500 期权：IC 机制诊断
 #
-# The notebook examines feature ablation, lag decay, return decomposition, and training-only feature
-# dimensionality. It writes no registry rows, enters no official population, runs no backtest, and
-# cannot select or alter the return-to-expiry population.
+# 本笔记本只做预览性分析，研究诊断用的 10 个交易日 delta 对冲收益标签。它读取已定稿的金融特征产物，直接根据诊断标签构造专属的前滚验证折。按折估计的时间序列特征刻意不纳入：这些特征的折叠时间边界对应的是持有到期收益标签。
+#
+# 这里检验特征消融、随滞后期延长的信号衰减、收益分解，以及只在训练集上估计的特征维度。它不向登记库写入记录，不进入正式候选集合，不运行回测，也不能选择或改变持有到期收益的候选集合。
 
 # %%
+# 中文说明
+# 仅在验证集上对辅助期权标签开展机制诊断。
 """Run validation-only mechanism diagnostics for the secondary option label."""
 
 import numpy as np
@@ -54,30 +53,19 @@ DIAGNOSTIC_LABEL = "fwd_ret_dh_10d"
 UNHEDGED_LABEL = "fwd_ret_10d"
 LABEL_BUFFER = "10D"
 
-# How many names a date needs before its cross-sectional correlation is computed at all. One
-# number, used by both IC computations below, because they measure the same quantity on the same
-# panel and a reader compares them directly. They carried 5 and 20, neither explained, which made
-# the two figures answer slightly different questions without saying so: a date with eight names
-# contributed to one and not the other. Ten is the floor `04_model_based_features` screens its
-# incremental features on, so the whole case study now reports IC over the same minimum
-# cross-section. A rank correlation over fewer names is mostly the sampling noise of which names
-# happened to quote that day.
+# 只有当日横截面至少覆盖规定数量的标的，才计算截面相关系数。下方两种 IC 都在同一面板上衡量相同的量，读者又会直接比较它们，因此两者应共用一个门槛。原先分别采用 5 和 20，均未解释，导致两数在不知不觉间回答了不同的问题：某日仅有八个标的时，一个会计入，另一个不会。`04_model_based_features` 在筛选增量特征时把十个标的作为下限，现在整个案例都基于相同的最小横截面报告 IC。标的再少，当日恰巧有哪些标的报价所产生的抽样噪声，就足以主导秩相关。
 MIN_SYMBOLS_PER_DATE = 10
 
 # %% [markdown]
-# ## Financial features and label-specific folds
+# <a id="financial-features-and-label-specific-folds"></a>
+#
+# ## 金融特征与标签专属验证折
 
 # %%
 if EXECUTION_TIER != "preview":
     raise ValueError("the IC mechanism diagnostic is excluded from canonical execution")
 set_global_seeds(SEED)
-# Finalized features and labels are inputs, and `get_case_study_dir` is what finds them wherever
-# they are. It resolves to ML4T_OUTPUT_DIR when one is set, which is where the stage 01-05
-# artifacts live under test, and to the repository's own case-study directory otherwise, which is
-# where a maintainer checkout keeps them. Reading a repository-relative path directly finds
-# neither under test: `features/` and `labels/` are gitignored, so a plain checkout has no such
-# file. Nothing can hand this notebook an isolated preview root to resolve into instead - it
-# declares no WORKSPACE parameter, so the harness injects none.
+# 输入是已定稿的特征和标签，`get_case_study_dir` 负责定位它们。若设置了 ML4T_OUTPUT_DIR，就解析到该目录；测试时第 01-05 阶段产物放在那里。否则解析到仓库自身的案例目录，维护者的工作副本在那里存放产物。在测试中直接读取仓库相对路径，两种情况都找不到文件：`features/` 和 `labels/` 受 gitignore 规则排除，普通检出副本没有这些文件。本笔记本未声明 WORKSPACE 参数，所以测试框架不会注入参数，也没有机制可为它传入单独的预览根目录。
 case_dir = get_case_study_dir(CASE_STUDY)
 financial = pl.read_parquet(case_dir / "features" / "financial.parquet")
 diagnostic_label = pl.read_parquet(case_dir / "labels" / f"{DIAGNOSTIC_LABEL}.parquet")
@@ -122,10 +110,11 @@ diagnostic_scope = pl.DataFrame(
 diagnostic_scope
 
 # %% [markdown]
-# ## Feature taxonomy
+# <a id="feature-taxonomy"></a>
 #
-# The classification below is an explicit diagnostic hypothesis. It must cover the shipped
-# financial feature vector exactly and does not become shared orchestration or model configuration.
+# ## 特征分类
+#
+# 下方分类是一项明确的诊断假设。它必须不多不少地覆盖随案例提供的金融特征向量，且不会成为共用的编排逻辑或模型配置。
 
 # %%
 IV_LEVEL_AND_VRP_FEATURES = [
@@ -204,10 +193,11 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## Feature ablation
+# <a id="feature-ablation"></a>
 #
-# Four Ridge requests use the same label-specific folds and exact validation keys. The uncertainty
-# interval is computed from the pooled daily validation IC series with the 10-session horizon.
+# ## 特征消融
+#
+# 四项岭回归请求采用相同的标签专属验证折和完全相同的验证键。将各折验证期的每日 IC 序列合并后，按 10 个交易日的预测期计算不确定性区间。
 
 # %%
 ablation_requests = {
@@ -290,6 +280,9 @@ fig = go.Figure(
     )
 )
 fig.add_hline(y=0, line_width=1, line_dash="dot", line_color="#666666")
+# 显示文字：在完全相同的诊断验证键上进行金融特征消融
+# 显示文字：请求使用的特征
+# 显示文字：日度秩 IC 均值
 fig.update_layout(
     title="Financial-feature ablation on identical diagnostic validation keys",
     xaxis_title="Feature request",
@@ -299,7 +292,9 @@ fig.show()
 ablation
 
 # %% [markdown]
-# ## IV lag decay
+# <a id="iv-lag-decay"></a>
+#
+# ## 隐含波动率（IV）随滞后期的衰减
 
 # %%
 validation = pl.concat(
@@ -337,14 +332,7 @@ def mean_daily_ic(frame: pl.DataFrame, feature: str, target: str) -> float:
 
 
 # %% [markdown]
-# A lag here is a number of sessions, and it is read off the session list rather than off a
-# symbol's rows. The panel is sparse per name - a name carries a row only on the sessions its
-# selected contract quoted - so the row before a row is often not the session before it, and a
-# shift over rows would put a value from an unknown distance back under the heading "63
-# sessions". Each validation row instead takes the value its name carried exactly `lag` sessions
-# earlier, or nothing if the name did not quote then. That earlier session may fall in a training
-# span; a lagged feature is a value already known at the decision, so reading it there is not a
-# look at anything the fold withholds.
+# 滞后期以交易日计，从交易日清单而非单个标的的行号确定。按标的看，面板是稀疏的：某标的只有在选定合约有报价的交易日才有记录，所以前一行往往并非前一交易日。若按行移位，就会把实际相隔天数未知的旧值标成“63 个交易日”。这里对每条验证记录，都取其标的恰在 `lag` 个交易日之前的值；若当时没有报价，便留空。较早的交易日可能落在训练区间。滞后特征在作出决策时已经可知，读取该处的数值不会看到验证折有意留出的信息。
 
 # %% tags=["results"]
 lags = (0, 5, 10, 15, 20, 42, 63)
@@ -391,6 +379,9 @@ fig = go.Figure(
     )
 )
 fig.add_hline(y=0, line_width=1, line_dash="dot", line_color="#666666")
+# 显示文字：不同特征滞后期的隐含波动率诊断 IC
+# 显示文字：特征滞后期（交易日）
+# 显示文字：日度秩 IC 均值
 fig.update_layout(
     title="IV diagnostic IC by feature lag",
     xaxis_title="Feature lag in sessions",
@@ -400,9 +391,11 @@ fig.show()
 lag_results
 
 # %% [markdown]
-# ## Return decomposition
+# <a id="return-decomposition"></a>
 #
-# The same validation rows compare the delta-hedged label, the unhedged label, and their difference.
+# ## 收益分解
+#
+# 在完全相同的验证行上，比较 delta 对冲后的标签、未对冲标签及两者之差。
 
 # %% tags=["results"]
 decomposition = validation.join(
@@ -455,6 +448,9 @@ fig = go.Figure(
         colorbar={"title": "Mean IC"},
     )
 )
+# 显示文字：诊断收益各组成部分对应的金融特征 IC
+# 显示文字：收益组成部分
+# 显示文字：金融特征
 fig.update_layout(
     title="Financial-feature IC by diagnostic return component",
     xaxis_title="Return component",
@@ -464,7 +460,9 @@ fig.show()
 decomposition_ic
 
 # %% [markdown]
-# ## Training-only feature dimensionality
+# <a id="training-only-feature-dimensionality"></a>
+#
+# ## 仅用训练数据估计特征维度
 
 # %%
 pca_fold = prepare_cv_folds(
@@ -495,6 +493,9 @@ for threshold in (0.90, 0.95, 0.99):
         annotation_text=f"{threshold:.0%}: {components} of {len(feature_names)} components",
         annotation_position="top left",
     )
+# 显示文字：仅在训练集上计算的金融特征累计方差
+# 显示文字：主成分
+# 显示文字：累计解释方差
 fig.update_layout(
     title="Training-only cumulative variance of financial features",
     xaxis_title="Principal components",
@@ -504,5 +505,4 @@ fig.update_layout(
 fig.show()
 
 # %% [markdown]
-# These result tables and figures describe validation-only mechanism checks for the diagnostic
-# label. They do not enter model selection, strategy selection, or the locked holdout.
+# 这些表格和图形呈现的是对诊断标签所做、仅限验证集的机制检查，均不参与模型选择、策略选择或已锁定的留出集评估。

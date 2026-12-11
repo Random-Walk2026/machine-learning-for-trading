@@ -1,3 +1,16 @@
+# 中文说明
+# 如果要求进行反驳检验，却没有得到检验结果，那么这次运行的结果就不完整。
+#
+# 当大部分安慰剂检验的重新拟合失败时，`register_causal_run` 会将 `refutation_p`
+# 和抽样次数都写为空值，而 `CausalResult.complete` 以前仍会返回真。这会造成两个后果，
+# 其中第二个说明问题不只是格式错误：读取方会对空值进行格式化和除法运算，
+# 而运行器检查缓存时，会把这一行返回给后续的每一次运行，因此那次缺少反驳检验结果的拟合
+# 也就成了最后一次实际执行的拟合。此后再也没有运行会重新计算
+# 缺失的结果。
+#
+# `n_placebo` 取自规格，因为单看这些列，无法区分“没有要求进行反驳检验”和
+# “要求进行了反驳检验却没有得到结果”，而只有前一种情况下，运行结果才是
+# 完整的。
 """A refutation that was asked for and did not arrive leaves the result incomplete.
 
 `register_causal_run` writes a null `refutation_p` and a null draw count when the placebo
@@ -57,6 +70,14 @@ class TestARefutationThatWasAskedFor:
         assert not _result(n_placebo=100, refutation_p=None).complete
 
     def test_a_missing_draw_count_alone_does_not_make_it_incomplete(self) -> None:
+        # 中文说明
+        # `refutation_n_successful` 是在一次模式迁移中新增的，因此该列为 NULL 反映的是模式的演变，
+        # 并不表示缺少反驳检验结果。
+        #
+        # 如果要求该列有值，就会把添加该列之前写入的每一行都判为不完整，
+        # 导致后续运行对已有记录的结果重新拟合——这与本契约要捕捉的错误
+        # 恰好相反。读取方如果需要用抽样次数确定 p 值下限或作出判定，
+        # 就自行处理次数缺失的情况。
         """`refutation_n_successful` arrived with a migration, so NULL there is a schema
         fact rather than a missing refutation.
 
@@ -70,6 +91,11 @@ class TestARefutationThatWasAskedFor:
 
 class TestARefutationThatWasNot:
     def test_a_configuration_declaring_no_placebos_is_complete_without_one(self) -> None:
+        # 中文说明
+        # 否则，契约就会拒绝一个原本就没有要求进行反驳检验的设计。
+        #
+        # 正因为有这种情况，读取 `n_placebo` 才是必要的，而不仅仅是为了写法规整：
+        # 单看指标，这种情况与上面的失败情形完全相同。
         """Otherwise the contract would refuse a design that never asked for a refutation.
 
         This is the case that makes reading `n_placebo` necessary rather than tidy: on the

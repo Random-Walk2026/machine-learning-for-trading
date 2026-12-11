@@ -268,7 +268,7 @@ comparison = (
     .drop_nulls()
     .with_columns(same=pl.col("as_shipped") == pl.col("as_published"))
 )
-# 显示文字：两个面板的 CPI 水平相同的日期数：`{comparison['same'].mean():.1%}`
+# 显示文字：两个面板的 CPI 水平相同的日期占比：`{comparison['same'].mean():.1%}`
 print(f"Dates where the two panels agree on the CPI level: {comparison['same'].mean():.1%}")
 
 lead = (

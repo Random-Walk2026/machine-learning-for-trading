@@ -14,76 +14,51 @@
 # ---
 
 # %% [markdown]
-# # CME Futures: Principal-Component Factors
+# <a id="cme-futures-principal-component-factors"></a>
 #
-# PCA is fitted on the training **return** panel and produces fold-scoped components. It fits on
-# training rows only, and the saved fitted state is reused to transform that fold's validation
-# rows. Both return horizons are declared explicitly.
+# # CME 期货：主成分因子
 #
-# This notebook publishes predictions and fitted-state lineage. `13_backtest` applies the common
-# validation-Sharpe selection rule.
+# PCA 在训练集的**收益率**面板上拟合，得到每一折各自的主成分。拟合只使用训练行，随后复用保存的拟合状态，对同一折的验证行进行变换。两个收益率预测期均显式声明。
 #
-# Prerequisites: `03_financial_features`, `04_model_based_features`, and `05_evaluation`.
+# 本笔记本发布预测结果及拟合状态的溯源记录。`13_backtest` 采用统一的选择规则，依据验证集夏普比率进行选择。
+#
+# 前置步骤：`03_financial_features`、`04_model_based_features` 和 `05_evaluation`。
 
 # %% [markdown]
-# ## What is factored, and what is not
+# <a id="what-is-factored-and-what-is-not"></a>
 #
-# The characteristics panel is passed to this stage and then deliberately discarded:
-# `case_studies/utils/latent_factors/pca.py::run_pca_fold` takes `chars_train` and `chars_val`
-# and drops them with `del` before fitting. What PCA sees is the matrix of product returns, one
-# column per contract, and nothing else. Its module docstring says so - "Return-panel PCA
-# baseline" - and until this notebook was reviewed its own header said the opposite.
+# ## 对哪些数据做因子分解，哪些不做
 #
-# That distinction is the whole difference between this stage and every stage before it, and it
-# is easy to read past. This is **not** a dimensionality reduction of the engineered features -
-# it is not compressing carry, momentum and volatility into fewer columns. It is a factor model
-# on returns, which asks a different question: given only how the thirty products moved
-# together, what small set of directions accounts for most of that movement?
+# 特征面板传入本阶段后会被有意丢弃：
+# `case_studies/utils/latent_factors/pca.py::run_pca_fold` 接收 `chars_train` 和 `chars_val`，并在拟合前用 `del` 将二者删除。PCA 的输入只有各品种的收益率矩阵，每列对应一份合约。模块文档字符串写的就是“收益率面板 PCA 基线”，而本笔记本的标题说明在审阅前说的恰好相反。
 #
-# A reader who takes it as "PCA over the feature panel" will expect components that mean
-# something in terms of carry or momentum, and will be looking for an interpretation the method
-# never produced.
+# 这一点正是本阶段与此前各阶段的根本区别，却很容易被读者忽略。这里**不是**对经过特征工程构造的特征做降维，也没有把持有收益、动量和波动率压缩成更少的列。这里对收益率建立因子模型，要回答的是另一个问题：如果只知道这三十个品种过去如何联动，哪些方向能以少数几个就解释其中的大部分变动？
 #
-# ## What the components are, and what they are not
+# 如果把它理解为“对特征面板做 PCA”，读者就会期待得到能用持有收益或动量解释的主成分，而这种解释从来就不是该方法的产物。
 #
-# The first component on a futures return panel is typically close to "everything moves
-# together" - a level factor. The next few usually separate the sectors, because energy
-# contracts co-move with each other more than with the metals. None of that is imposed: PCA is
-# given no sector labels and no economic structure, and finds the directions of greatest
-# variance whatever they turn out to be.
+# <a id="what-the-components-are-and-what-they-are-not"></a>
 #
-# This is also why "how many factors" is the only real dial. Everything else is determined once
-# the panel and the count are fixed - there is no loss function to choose, no optimizer, no
-# stopping rule, and no seed that changes the answer. That is unusual in this case study, and it
-# is the source of both the method's robustness and its ceiling.
+# ## 主成分代表什么，不代表什么
 #
-# The components are **directions in return space with no names**, ordered by how much variance
-# they explain. That ordering is not a ranking of usefulness for prediction; it is a ranking of
-# how much the panel moved along each. A component explaining a large share of variance can be
-# entirely unrewarded, and it will still come first.
+# 期货收益率面板的第一主成分通常接近于“所有品种同向变动”，即水平因子。接下来的几个主成分通常能区分不同板块，因为能源合约之间的联动强于它们与金属合约之间的联动。这些都不是预先设定的：PCA 不接收板块标签或经济结构信息，只寻找方差最大的方向，无论这些方向最终代表什么。
 #
-# The forecast published here comes from projecting onto those components and carrying the
-# factor returns forward with an expanding mean. So a product's prediction is built from how the
-# panel as a whole has behaved along a few directions, rather than from anything about that
-# product's own carry - which is what makes it a different kind of candidate for `13_backtest`
-# to compare against the feature-based families.
+# 这也是为什么真正可调的只有因子个数。面板和因子个数一经确定，其余一切也就随之确定：无须选择损失函数，没有优化器或停止规则，也没有能改变结果的随机种子。这在本案例研究中并不常见。该方法的稳健性源于此，其能力上限也由此决定。
 #
-# ## Why the fit is per fold, and what is reused
+# 主成分是**收益率空间中没有名称的方向**，按各自解释的方差从大到小排列。这个顺序反映的是面板沿各方向变动的幅度，而非各方向对预测的用处。即使某个主成分完全不带来回报，只要它解释的方差占比最大，就仍会排在首位。
 #
-# The components are estimated on each fold's training rows and applied unchanged to that fold's
-# validation rows, with the fitted state saved rather than refitted. Refitting on the validation
-# rows would let the components be shaped by the returns they are about to be scored on, and the
-# failure would be invisible: the predictions look ordinary, the backtest runs, and it reports a
-# strategy built from knowing how those contracts would go on to co-move. There is no output
-# frame in which that is detectable, which is why it is handled by construction rather than by a
-# check afterwards.
+# 这里发布的预测先将收益率投影到这些主成分上，再用因子收益率的扩展窗口均值预测其未来收益率。因此，对某个品种的预测取决于整个面板过去沿少数几个方向如何变动，与该品种自身的持有收益无关。正因如此，`13_backtest` 可以将这一不同类型的候选模型与基于特征的模型族进行比较。
 #
-# The factor count is declared rather than chosen per fold. Choosing it per fold on validation
-# performance would select the number that best suited each window's outcomes, and an earlier
-# training window supports fewer well-estimated components than a later one anyway - so a fixed
-# count is a compromise made deliberately and recorded, not an optimum found.
+# <a id="why-the-fit-is-per-fold-and-what-is-reused"></a>
+#
+# ## 为什么逐折拟合，以及复用的是什么
+#
+# 每一折都用训练行估计主成分，保存拟合状态，再将主成分原样应用于同一折的验证行，无须重新拟合。如果在验证行上重新拟合，用来评分的收益率就会反过来影响主成分，而这个问题从结果中看不出来：预测看似正常，回测照常运行，报告的策略却利用了对这些合约未来如何联动的预知。任何输出数据表都无法揭示这个问题，因此必须在流程设计上加以防范，不能依靠事后检查。
+#
+# 因子个数预先声明，不逐折选择。如果逐折按验证表现选择，就会选出最适合各窗口已知结果的个数。况且，与较晚的训练窗口相比，较早的窗口能可靠估计的主成分更少。因此，固定因子个数是有意作出并记录在案的折中，并非求得的最优值。
 
 # %%
+# 中文说明
+# 拟合已声明的 CME 期货 PCA 因子模型集合。
 """Fit the declared CME futures PCA factor population."""
 
 import polars as pl
@@ -104,44 +79,23 @@ from case_studies.research import SUPERSEDES_LIVE, population_supersedes
 EXECUTION_TIER = "canonical"
 WORKSPACE: str | None = None
 PREVIEW_REDUCTIONS: dict = {}
-# The population this run replaces. `"live"` names the generation in force when the run
-# starts and does not go stale when a run publishes; where no population of this name exists
-# yet, as in a fresh checkout, nothing is offered and the run writes the first one.
+# 本次运行要替换的集合。`"live"` 指向运行开始时生效的那一代，不会因某次运行发布结果而过时。如果尚不存在同名集合，例如刚检出代码时，就没有可供替换的集合，本次运行将写入第一代。
 SUPERSEDES_POPULATION: str | None = SUPERSEDES_LIVE
 
 # %% [markdown]
-# ## Declared requests
+# <a id="declared-requests"></a>
 #
-# Both return horizons use the named PCA configuration. The resolved plan shows the eligible rows,
-# folds, feature count, checkpoint schedule, and identity before fitting begins.
+# ## 已声明的请求
 #
-# **Resolving the identity before fitting is what makes the run answerable afterwards.** The
-# identity hashes the whole specification - configuration, fold geometry, input artifact
-# digests, the code's declared behaviour version - and it is computed from the declaration
-# rather than from the result. A row already in the registry under that identity is served back
-# instead of refitted, so two runs of one specification cannot record two different answers.
-# Seeing it here, before anything is fitted, is also what lets a reader tell a re-run that
-# recomputed nothing from one that quietly fitted something new.
+# 两个收益率预测期均使用指定名称的 PCA 配置。拟合开始前，解析后的计划会列出符合条件的数据行、交叉验证折、特征数量、检查点安排和运行标识。
 #
-# The checkpoint schedule in the plan is worth reading as a contrast rather than a setting.
-# `10b` publishes several checkpoints because a neural fit passes through a sequence of states
-# and which one to keep is a real choice that enters selection. PCA has no such sequence: the
-# solution is closed-form, so there is one fitted state per fold and nothing to checkpoint.
+# **在拟合前确定运行标识，才能在事后核查这次运行。** 该标识通过对完整规范求哈希得到，涵盖配置、各折的窗口划分、输入产物的摘要以及代码声明的行为版本。计算依据是声明，而非运行结果。如果注册表中已有该标识对应的记录，就直接返回，无须重新拟合，因此按同一规范运行两次不可能记录两个不同的结果。在任何拟合开始前就能看到标识，读者也就能区分一次重跑究竟完全复用了已有结果，还是悄然进行了新的拟合。
 #
-# **Both horizons are declared explicitly rather than derived.** A latent-factor stage has no
-# per-label parameter to vary: the components come from the return panel, which is the same
-# panel whatever horizon is being predicted, so the two requests differ only in the outcome the
-# factor forecasts are mapped onto. Declaring them separately keeps each horizon's predictions a
-# distinct population with its own identity, rather than one fit reused under two labels - which
-# is what would make the downstream count of configurations wrong.
+# 计划中的检查点安排值得与另一种模型对照着看，而不宜仅仅视作一项设置。`10b` 发布多个检查点，因为神经网络在拟合过程中会经历一系列状态，保留哪个状态确实是模型选择的一部分。PCA 没有这样的状态序列：它有闭式解，因此每折只有一个拟合状态，无须设置检查点。
 #
-# **PCA publishes on the CPU, and says so rather than inheriting it.** `setup.yaml` declares
-# `cuda` for the latent-factor family because the stochastic discount factor in
-# [`10b`](10b_stochastic_discount_factor.ipynb) is a neural model. This one is not: `PCAModel` is
-# numpy and scipy linear algebra and its `fit` takes no device argument, so a run recording `cuda`
-# would name hardware the computation never touched. The device is part of the hashed computation -
-# it enters both `runtime` and `numerical_runtime` - so this is an identity the notebook is
-# choosing, not a comment about it.
+# **两个预测期都是显式声明的，并非推导而来。** 潜在因子阶段没有需要随标签调整的参数：主成分来自收益率面板，无论预测期多长，使用的都是同一面板，因此两个请求唯一的区别在于因子预测映射到哪个目标收益率。分别声明可以让每个预测期的预测各自形成具有独立标识的集合。如果把同一次拟合挂在两个标签下复用，下游统计的配置数就会出错。
+#
+# **PCA 在 CPU 上运行并发布结果，所用设备由本笔记本显式指定，而非继承。** `setup.yaml` 为潜在因子模型族声明的设备是 `cuda`，因为 [`10b`](10b_stochastic_discount_factor.ipynb) 中的随机贴现因子采用神经网络模型。这里的 PCA 则不同：`PCAModel` 使用 numpy 和 scipy 进行线性代数运算，其 `fit` 不接受设备参数。如果一次运行记录为 `cuda`，就等于指明了一种计算从未使用的硬件。设备属于参与哈希计算的规范内容，同时计入 `runtime` 和 `numerical_runtime`，因此笔记本指定设备，实际是在选定运行标识，而非仅仅为它加注说明。
 
 # %%
 study = open_study(execution_tier=EXECUTION_TIER, workspace=WORKSPACE)
@@ -164,25 +118,19 @@ universe
 resolved_model_plan(resolved)
 
 # %% [markdown]
-# ## Execute and validate
+# <a id="execute-and-validate"></a>
 #
-# The shared latent-factor runner fits PCA inside each training fold, persists the transformer, and
-# requires the complete validation key set before publication.
+# ## 执行与验证
 #
-# Requiring the complete key set matters more for a factor model than for a per-product one. A
-# per-product model that failed on one contract leaves that contract without a prediction and
-# the gap is local. A factor model's output for every product depends on the panel it was fitted
-# across, so a missing column does not leave one prediction missing - it changes the components
-# themselves, and therefore every prediction the fold publishes.
+# 共用的潜在因子运行程序在每折的训练集上拟合 PCA，持久化保存变换器，并要求验证集的键全部齐备后才发布结果。
 #
-# ### Why this is the baseline the other configuration has to beat
+# 与按品种单独建模相比，键集合完整对因子模型更为重要。按品种建模时，如果模型在某份合约上失败，只有这份合约缺少预测，缺口仅限于局部。因子模型对每个品种的输出都取决于拟合时使用的整个面板，因此缺少一列并不只是少了一项预测：主成分本身会发生变化，这一折发布的每项预测也都会随之改变。
 #
-# PCA estimates very little: a covariance matrix and its leading eigenvectors, closed-form, with
-# no tuning beyond the factor count. That parsimony is why it is here. The neural stochastic
-# discount factor in `10b` has far more freedom, and freedom on a panel this size is as likely
-# to fit noise as structure - so the comparison is informative only because one side of it is
-# this simple. If the elaborate method does not beat the eigenvectors of a covariance matrix,
-# that is the finding.
+# <a id="why-this-is-the-baseline-the-other-configuration-has-to-beat"></a>
+#
+# ### 为什么另一种配置必须胜过这条基线
+#
+# PCA 要估计的量很少，只有协方差矩阵及其主特征向量，而且有闭式解，除因子个数外无须调参。正因如此简约，这里才选用它。`10b` 中基于神经网络的随机贴现因子要灵活得多，而在这种规模的面板上，这种灵活性用来拟合噪声的可能性与拟合真实结构的可能性一样大。正因为比较的一方足够简单，这项比较才有意义。如果复杂方法胜不过协方差矩阵的特征向量，这本身就是研究结果。
 
 # %%
 if EXECUTION_TIER == "canonical":

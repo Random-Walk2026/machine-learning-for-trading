@@ -14,36 +14,29 @@
 # ---
 
 # %% [markdown]
-# # Pipeline Verification: Backtest vs Live Parity
+# <a id="pipeline-verification-backtest-vs-live-parity"></a>
 #
-# **Docker image**: `ml4t`
+# # 流水线验证：回测与实盘的一致性
 #
-# **Book Reference**: Chapter 25, Section 25.6 (Ensuring technical parity through pipeline
-# verification)
+# **Docker 镜像**：`ml4t`
 #
-# [`01_unified_framework_demo`](01_unified_framework_demo.ipynb) compared two engines on the one
-# thing a crossover strategy produces: its signals. That is enough to show the idea and not
-# enough to deploy on. A live pipeline can agree about signals and still disagree about the
-# feature that produced them, the prediction the feature fed, or the order size the signal turned
-# into, and each of those failures reaches a different part of the book's stack.
+# **对应书中内容**：第 25 章第 25.6 节（通过流水线验证确保技术一致性）。
 #
-# So parity is checked stage by stage, and each stage is a gate rather than a report. Features
-# from the same bars must be identical. Predictions from the same features must be identical.
-# Order sizes from the same signals must be identical. A test that merely prints its
-# disagreements is a test nobody notices failing, which is the reason the suite below counts its
-# gates and the last cell asserts on that count.
+# [`01_unified_framework_demo`](01_unified_framework_demo.ipynb) 比较了两个引擎针对交叉策略生成的信号。这个比较足以说明思路，却还不够支持部署。实盘流水线可能在信号上一致，却在产生信号的特征、以特征为输入的预测，或由信号换算出的订单规模上出现差异。这些故障分别发生在书中系统的不同层次。
 #
-# **Learning Objectives**
-# - Split a parity claim into stages, so a failure names the layer that broke it
-# - Build a deterministic tape that two pipelines can be run against, without depending on
-#   anything a reader's machine controls
-# - Separate a difference that must not exist from one that is expected and must be declared
-# - Leave behind a suite that fails a continuous-integration run rather than describing itself
+# 因此，一致性要分阶段检查，且每个阶段都是必须通过的检查关卡。同样的 K 线应产生相同特征，同样的特征应产生相同预测，同样的信号应产生相同订单规模。如果测试只是打印差异而不报错，很容易没人发现它失败。因此下面的测试套件统计各项必过检查，最后一个单元用断言核对计数。
 #
-# **Prerequisites**: [`01_unified_framework_demo`](01_unified_framework_demo.ipynb) for the
-# single-stage version of this comparison.
+# **学习目标**
+# - 将笼统的一致性主张拆成各阶段，使故障能够定位到具体层次。
+# - 构造可供两套流水线重放的确定性市场数据流，结果不受读者机器上可变设置的影响。
+# - 区分绝不应出现的差异，以及预期内但必须事先声明的差异。
+# - 留下一套可在持续集成中明确报错的测试。
+#
+# **预备知识**：[`01_unified_framework_demo`](01_unified_framework_demo.ipynb) 演示了这种比较的单阶段版本。
 
 # %%
+# 中文说明
+# 流水线验证：逐阶段检查回测与实盘的一致性。
 """Pipeline Verification: stage-by-stage backtest vs live parity checks."""
 
 import asyncio
@@ -58,7 +51,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-# The broker adapters pull in websockets' legacy module, which deprecates itself on import.
+# 经纪商适配器会导入 websockets 的旧版模块，而该模块在导入时会发出弃用警告。
 warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"websockets\.legacy")
 
 import numpy as np
@@ -72,7 +65,7 @@ from ml4t.live.wrappers import ThreadSafeBrokerWrapper
 from utils.reproducibility import set_global_seeds
 
 # force=True is deliberate: an imported library may already have attached a root handler, and
-# without it basicConfig would silently do nothing and the notebook's log lines would not appear.
+# 若无该设置，basicConfig 会悄然不执行配置，因此笔记本的日志行不会显示。
 logging.basicConfig(
     level=logging.INFO,
     format="%(levelname)s - %(message)s",
@@ -81,17 +74,17 @@ logging.basicConfig(
 )
 logger = logging.getLogger("pipeline_verification")
 
+# 显示文字：[通过] 组件已导入
 print("[OK] Components imported")
 
 # %% [markdown]
-# ## Settings
+# <a id="settings"></a>
 #
-# `N_BARS` is how many bars the synthetic tape carries. Thirty is enough for the longest feature
-# window to warm up and still leave bars for every stage to be compared over, and small enough
-# that a failure can be read row by row.
+# ## 设置
 #
-# `SEED` fixes the tape. A parity test compares two pipelines against each other, so what matters
-# is not which tape they get but that they get the same one, on every machine, every time.
+# `N_BARS` 指定合成行情流的 K 线根数。三十根足以让最长特征窗口完成预热，并留下足够的后续 K 线用于比较各阶段，又不至于多到出现差异时无法逐行阅读。
+#
+# `SEED` 固定这份数据流。测试是在两套流水线之间比较，因此重要的不是具体使用哪段行情，而是在每台机器、每次运行时两者都读取同一份。
 
 # %% tags=["parameters"]
 N_BARS = 30
@@ -101,26 +94,27 @@ SEED = 12345
 set_global_seeds(SEED)
 
 # %% [markdown]
-# **Learning Objectives**
-# - Build deterministic data that can exercise both backtest and live pipelines.
-# - Compare features, predictions, and order logic stage by stage.
-# - Turn parity checks into regression tests that fail loudly when behavior diverges.
+# **学习目标**
+# - 构造可同时驱动回测与实盘流水线的确定性数据。
+# - 逐阶段比较特征、预测与订单逻辑。
+# - 将一致性检查转化为回归测试，在行为偏离时明确报错。
 
 # %% [markdown]
-# **Finding:** Importing the same backtest and live components into one notebook is the first parity test.
-# If the infrastructure cannot coexist in a single environment, the chapter's unified-framework claim has
-# already broken down before any strategy logic runs.
+# **观察结果：** 能否在同一笔记本中成功导入回测与实盘组件，本身就是第一项一致性测试。如果这些基础组件无法共存于同一环境，本章所说的统一框架在策略逻辑尚未运行前就已无法成立。
 
 # %% [markdown]
-# ## 1. Define Test Strategy
+# <a id="1-define-test-strategy"></a>
 #
-# The strategy is intentionally deterministic so any mismatch between backtest and live outputs is a
-# technical bug, not a statistical fluctuation.
+# ## 1. 定义测试策略
+#
+# 采用确定性策略，使任何回测与实盘输出之间的不一致都指向技术问题，而不会与统计波动混淆。
 
 
 # %%
 @dataclass
 class VerificationResult:
+    # 中文说明
+    # 单项验证测试的结果。
     """Result of a single verification test."""
 
     test_name: str
@@ -132,19 +126,22 @@ class VerificationResult:
     expected_difference: bool = False
 
 
-# A parity harness must not waive a mismatch merely because it is convenient.
-# Any intentional divergence belongs in a separate, explicitly tested contract.
+# 一致性测试不应为了方便而放过不匹配的结果。任何刻意保留的差异都应有独立、显式且经过测试的行为约定。
 EXPECTED_DIFFERENCE: set[str] = set()
 
 
 # %% [markdown]
-# ### Deterministic Policy Functions
+# <a id="deterministic-policy-functions"></a>
 #
-# These pure functions isolate the four decisions that both execution paths must reproduce.
+# ### 确定性的策略函数
+#
+# 使用纯函数分隔两个执行路径都必须复现的四项决策。
 
 
 # %%
 def compute_features(prices: list[float], lookback: int) -> dict[str, float]:
+    # 中文说明
+    # 根据最新的完整回看窗口计算特征向量。
     """Compute the feature vector from the latest complete lookback window."""
     if len(prices) < lookback:
         return {}
@@ -159,11 +156,13 @@ def compute_features(prices: list[float], lookback: int) -> dict[str, float]:
 
 
 # %% [markdown]
-# The prediction is a fixed linear rule so a mismatch can only come from implementation drift.
+# 预测采用固定线性规则，因此不一致只能来自实现的偏离。
 
 
 # %%
 def compute_prediction(features: dict[str, float]) -> float:
+    # 中文说明
+    # 将完整特征向量映射为一个确定性得分。
     """Map a complete feature vector to one deterministic score."""
     if not features:
         return 0.0
@@ -175,11 +174,13 @@ def compute_prediction(features: dict[str, float]) -> float:
 
 
 # %% [markdown]
-# Position state gates entries and exits; HOLD is the only action inside the no-trade band.
+# 入场与退出均受当前持仓状态约束；在不交易区间内，唯一动作是 HOLD（持有）。
 
 
 # %%
 def compute_signal(prediction: float, threshold: float, has_position: bool) -> str:
+    # 中文说明
+    # 根据得分与当前头寸状态生成下单意图。
     """Convert a score and current position state to an order intent."""
     if prediction > threshold and not has_position:
         return "BUY"
@@ -189,11 +190,13 @@ def compute_signal(prediction: float, threshold: float, has_position: bool) -> s
 
 
 # %% [markdown]
-# Fixed-fraction sizing keeps the parity exercise focused on identical inputs and state.
+# 使用固定比例确定下单量，让一致性练习聚焦于输入与状态相同时结果是否相同。
 
 
 # %%
 def compute_size(signal: str, price: float, cash: float, position_quantity: int) -> int:
+    # 中文说明
+    # 根据现金确定入场规模，并以当前多头持仓为退出数量的上限。
     """Size entries from cash and bound exits by the current long position."""
     if signal == "HOLD":
         return 0
@@ -202,7 +205,7 @@ def compute_size(signal: str, price: float, cash: float, position_quantity: int)
 
 
 # %% [markdown]
-# The fill record captures the realized order and broker state after submission.
+# 成交记录保存实际执行的订单以及提交后的经纪商状态。
 
 
 # %%
@@ -234,11 +237,13 @@ def fill_record(
 
 
 # %% [markdown]
-# The per-symbol step records every intermediate value before it submits an actionable intent.
+# 逐品种处理步骤在提交可执行的下单意图前记录全部中间值。
 
 
 # %%
 def process_symbol(strategy: Any, timestamp: datetime, symbol: str, bar: dict, broker: Any) -> None:
+    # 中文说明
+    # 将一个品种推进完整的决策流程。
     """Advance one symbol through the complete decision pipeline."""
     prices = strategy.prices.setdefault(symbol, deque(maxlen=strategy.lookback + 5))
     close = bar["close"]
@@ -275,13 +280,17 @@ def process_symbol(strategy: Any, timestamp: datetime, symbol: str, bar: dict, b
 
 
 # %% [markdown]
-# ### Verifiable Strategy
+# <a id="verifiable-strategy"></a>
 #
-# The strategy owns state and delegates each symbol to the observable decision step above.
+# ### 可验证的策略
+#
+# 策略维护自身状态，并将各品种交给上方可观测的决策步骤逐一处理。
 
 
 # %%
 class VerifiableStrategy(Strategy):
+    # 中文说明
+    # 记录各阶段日志，以便比较回测与实盘的策略。
     """Strategy with stage logs for backtest-live comparison."""
 
     def __init__(self, lookback: int = 10, threshold: float = 0.02):
@@ -305,20 +314,16 @@ class VerifiableStrategy(Strategy):
 
 
 # %% [markdown]
-# ## 2. Create Test Data
+# <a id="2-create-test-data"></a>
 #
-# Deterministic test data that both backtest and live will process.
+# ## 2. 创建测试数据
 #
-# Determinism matters here because any randomness would weaken the causal link between a mismatch and the code
-# path that produced it. The notebook is trying to isolate technical divergence, not market noise.
+# 构造两条流水线共同处理的确定性测试数据。
+#
+# 这里要求确定性，因为任何随机差异都会削弱“不一致是由某条代码路径导致”的因果联系。本笔记本要分离技术偏差，排除市场噪声。
 
 # %% [markdown]
-# A parity test is only as good as the tape both pipelines read, so the tape has to be identical
-# on every machine that runs it. Seeding the generators is the easy half. The harder half is that
-# a per-symbol offset derived from Python's built-in `hash()` would not be: `hash()` on a string
-# is randomised per process unless the interpreter starts with a fixed `PYTHONHASHSEED`, which a
-# notebook cannot set for itself. Two runs would then read two different tapes and any
-# disagreement would be unattributable. The offsets are written out instead.
+# 两条流水线读取相同的行情流，是一致性测试成立的前提；任何运行它的机器也都必须产生同一份数据。固定生成器种子只是容易的一半。另一个细节是每个品种的偏移量不能来自 Python 内置的 `hash()`：若解释器启动时没有固定 `PYTHONHASHSEED`，字符串的 `hash()` 会在进程间随机变化；而笔记本无法在已启动的解释器中为自身补设启动参数。这样两次运行就可能读取不同的行情流，出现差异也难以归因。因此这里明确写出各品种的偏移量。
 
 # %%
 set_global_seeds(SEED)
@@ -329,6 +334,8 @@ SYMBOL_OFFSETS = {"SPY": 101, "QQQ": 202}
 
 # %%
 def generate_test_data() -> list[tuple[datetime, dict]]:
+    # 中文说明
+    # 生成确定性的 OHLCV K 线。
     """Generate deterministic OHLCV bars."""
     data = []
     base_prices = {"SPY": 500.0, "QQQ": 400.0}
@@ -339,8 +346,7 @@ def generate_test_data() -> list[tuple[datetime, dict]]:
 
         for symbol in SYMBOLS:
             np.random.seed(SEED + i * 100 + SYMBOL_OFFSETS[symbol])
-            # A rising-then-falling SPY tape and its QQQ mirror guarantee that
-            # the harness exercises BUY and SELL order paths, not only HOLD.
+            # SPY 行情先涨后跌，QQQ 则构造相反的镜像路径，确保测试套件实际覆盖 BUY 与 SELL 订单，而不仅是 HOLD。
             regime = 1.0 if i < N_BARS // 2 else -1.0
             direction = regime if symbol == "SPY" else -regime
             change = direction * 0.004 + np.random.normal(0, 0.0005)
@@ -362,21 +368,24 @@ def generate_test_data() -> list[tuple[datetime, dict]]:
 
 # %%
 TEST_DATA = generate_test_data()
+# 显示文字：[通过] 已为 `{SYMBOLS}` 生成 `{len(TEST_DATA)}` 根测试 K 线
 print(f"[OK] Generated {len(TEST_DATA)} test bars for {SYMBOLS}")
 
 # %% [markdown]
-# **Finding:** The generated bars above create a shared input tape for both engines. That common tape is what
-# lets the notebook blame a mismatch on implementation details rather than on different market states.
+# **观察结果：** 上方生成的 K 线为两个引擎建立了共享的输入行情流。正是因为输入相同，才可以把不一致归因于实现细节，而不是两个引擎面对了不同的市场状态。
 
 # %% [markdown]
-# ## 3. Run Backtest Pipeline
+# <a id="3-run-backtest-pipeline"></a>
 #
-# The backtest run establishes the reference outputs. Every later comparison asks whether the live-style path
-# reproduces the same feature values, predictions, and order intentions on the same synthetic market tape.
+# ## 3. 运行回测流水线
+#
+# 回测生成参考输出。之后的每次比较都检查：在同一段合成行情上，实盘式路径是否再现了相同的特征值、预测与下单意图。
 
 
 # %%
 class TestDataFeed:
+    # 中文说明
+    # 用于重放测试数据的简单行情源。
     """Simple feed that replays test data."""
 
     def __init__(self, data: list):
@@ -399,7 +408,7 @@ class TestDataFeed:
             raise StopAsyncIteration
         timestamp, bar_data = self._data[self._index]
         self._index += 1
-        await asyncio.sleep(0.001)  # Minimal delay
+        await asyncio.sleep(0.001)  # 最小延迟
         return timestamp, bar_data, {}
 
     @property
@@ -408,13 +417,17 @@ class TestDataFeed:
 
 
 # %% [markdown]
-# ### In-Memory Reference Broker
+# <a id="in-memory-reference-broker"></a>
 #
-# The reference broker fills immediately at the latest synthetic price and updates one virtual portfolio.
+# ### 内存中的参考经纪商
+#
+# 参考经纪商按最新模拟价格立即成交，并更新一个虚拟组合。
 
 
 # %%
 class BacktestBroker:
+    # 中文说明
+    # 用于参考重放的最小同步经纪商。
     """Minimal synchronous broker for the reference replay."""
 
     order_prefix = "BT"
@@ -457,9 +470,11 @@ class BacktestBroker:
 
 
 # %% [markdown]
-# ### Backtest Driver
+# <a id="backtest-driver"></a>
 #
-# The reference driver logs every stage without threading or risk-control wrappers.
+# ### 回测驱动程序
+#
+# 参考驱动程序记录所有阶段，不引入线程或风险控制封装。
 
 
 # %%
@@ -467,6 +482,8 @@ backtest_strategy = VerifiableStrategy(lookback=10, threshold=0.01)
 
 
 async def run_backtest():
+    # 中文说明
+    # 通过参考策略与经纪商重放固定的行情流。
     """Replay the fixed tape through the reference strategy and broker."""
 
     broker = BacktestBroker()
@@ -490,34 +507,41 @@ try:
     backtest_executed = True
 except RuntimeError as _e:
     if "Timeout" in str(_e) or "task" in str(_e).lower():
+        # 显示文字：已跳过异步回测（Papermill 环境）：`{_e}`
         print(f"Async backtest skipped (Papermill environment): {_e}")
     else:
         raise
 
+# 显示文字：回测结果：
 print("\nBacktest Results:")
+# 显示文字：已计算的特征数：`{len(backtest_strategy.feature_log)}`
 print(f"   Features computed: {len(backtest_strategy.feature_log)}")
+# 显示文字：已生成的预测数：`{len(backtest_strategy.prediction_log)}`
 print(f"   Predictions made: {len(backtest_strategy.prediction_log)}")
+# 显示文字：已生成的信号数：`{len(backtest_strategy.signal_log)}`
 print(f"   Signals generated: {len(backtest_strategy.signal_log)}")
+# 显示文字：已提交的订单数：`{len(backtest_strategy.order_log)}`
 print(f"   Orders submitted: {len(backtest_strategy.order_log)}")
 if backtest_strategy.order_log:
+    # 显示文字：最终现金：$`{backtest_strategy.order_log[-1]['cash']:,.2f}`
     print(f"   Final cash: ${backtest_strategy.order_log[-1]['cash']:,.2f}")
+    # 显示文字：最终头寸：`{backtest_strategy.order_log[-1]['positions']}`
     print(f"   Final positions: {backtest_strategy.order_log[-1]['positions']}")
 
 # %% [markdown]
-# **Finding:** The backtest run establishes the reference counts for each stage of the pipeline on a fixed
-# synthetic tape.
+# **观察结果：** 在固定合成行情上，回测给出了流水线每个阶段的参考计数。
 #
-# **Trading implication:** Without a baseline run like this, later live-style discrepancies are hard to
-# classify because there is no agreed-upon correct output to compare against.
-#
+# **交易含义：** 没有这种基准运行，就缺少双方认可的正确输出，后续实盘式运行若出现差异，也很难判断差异属于哪一类。
 # %% [markdown]
-# ## 4. Run Live Pipeline (Simulated)
+# <a id="4-run-live-pipeline-simulated"></a>
 #
-# The live pipeline uses simulated infrastructure so the notebook can isolate framework behavior without
-# introducing broker or network noise.
+# ## 4. 运行实盘流水线（模拟）
+#
+# 实盘流水线使用模拟基础设施，使笔记本能够单独检验框架行为，不引入经纪商或网络噪声。
 
 # %%
 print("\n" + "=" * 60)
+# 显示文字：实盘流水线（模拟）
 print("LIVE PIPELINE (Simulated)")
 print("=" * 60)
 
@@ -525,6 +549,8 @@ live_strategy = VerifiableStrategy(lookback=10, threshold=0.01)
 
 
 def _temporary_state_path() -> str:
+    # 中文说明
+    # 返回一个尚不存在的临时路径，用于 SafeBroker 状态文件。
     """Return a non-existent temporary path for SafeBroker state."""
     fd, name = tempfile.mkstemp(prefix="nb08_safe_broker_", suffix=".json")
     os.close(fd)
@@ -533,12 +559,13 @@ def _temporary_state_path() -> str:
 
 
 # %% [markdown]
-# The live-style broker adds the asynchronous surface required by `SafeBroker` while reusing the
-# same fill accounting as the reference broker.
+# 实盘式经纪商复用与参考经纪商相同的成交记账逻辑，额外提供 `SafeBroker` 所需的异步接口。
 
 
 # %%
 class LiveBroker(BacktestBroker):
+    # 中文说明
+    # 对内存参考经纪商的异步适配器。
     """Asynchronous adapter around the in-memory reference broker."""
 
     order_prefix = "LIVE"
@@ -584,11 +611,13 @@ class LiveBroker(BacktestBroker):
 
 
 # %% [markdown]
-# The live driver adds the risk wrapper and synchronous strategy adapter, then replays the same tape.
+# 实盘驱动程序增加风险控制封装与同步策略适配器，然后重放同一份行情。
 
 
 # %%
 async def run_live():
+    # 中文说明
+    # 在固定行情流上经实盘式封装运行策略。
     """Run the strategy through the live-style wrapper on the fixed tape."""
     broker = LiveBroker()
     state_path = Path(_temporary_state_path())
@@ -628,31 +657,37 @@ try:
     live_executed = True
 except RuntimeError as _e:
     if "Timeout" in str(_e) or "task" in str(_e).lower():
+        # 显示文字：已跳过异步实盘测试（Papermill 环境）：`{_e}`
         print(f"Async live test skipped (Papermill environment): {_e}")
     else:
         raise
 
+# 显示文字：实盘式运行结果：
 print("\nLive Results:")
+# 显示文字：已计算的特征数：`{len(live_strategy.feature_log)}`
 print(f"   Features computed: {len(live_strategy.feature_log)}")
+# 显示文字：已生成的预测数：`{len(live_strategy.prediction_log)}`
 print(f"   Predictions made: {len(live_strategy.prediction_log)}")
+# 显示文字：已生成的信号数：`{len(live_strategy.signal_log)}`
 print(f"   Signals generated: {len(live_strategy.signal_log)}")
+# 显示文字：已提交的订单数：`{len(live_strategy.order_log)}`
 print(f"   Orders submitted: {len(live_strategy.order_log)}")
 if live_strategy.order_log:
+    # 显示文字：最终现金：$`{live_strategy.order_log[-1]['cash']:,.2f}`
     print(f"   Final cash: ${live_strategy.order_log[-1]['cash']:,.2f}")
+    # 显示文字：最终头寸：`{live_strategy.order_log[-1]['positions']}`
     print(f"   Final positions: {live_strategy.order_log[-1]['positions']}")
 
 # %% [markdown]
-# **Finding:** The live-style replay produces a second, fully instrumented pipeline trace on the same data.
-# That converts backtest-versus-live from an intuition into a measurable comparison.
+# **观察结果：** 使用同一数据进行实盘式重放，可得到第二套带有完整逐阶段观测记录的执行轨迹，使回测与实盘的差异成为能够直接测量的问题。
 #
-# **Trading implication:** Technical parity should be verified with identical inputs and logged stage outputs,
-# not inferred from rough similarity in aggregate returns.
-#
+# **交易含义：** 技术一致性应在完全相同的输入上通过逐阶段日志验证，仅看汇总收益大致接近并不充分。
 # %% [markdown]
-# ## 5. Verification Tests
+# <a id="5-verification-tests"></a>
 #
-# Verification tests compare backtest and live outputs at each stage. They are the release gate that decides
-# whether parity is preserved or broken.
+# ## 5. 验证测试
+#
+# 以下测试逐阶段比较回测与实盘输出。它们构成发布关卡，决定一致性要求是否满足。
 
 
 # %%
@@ -670,11 +705,13 @@ TEST_NAMES = (
 
 
 # %% [markdown]
-# A skipped path yields explicit failed records, preserving the reason without promoting the candidate.
+# 若任一路径被跳过，就生成明确的失败记录并保留原因，阻止该候选版本获准发布。
 
 
 # %%
 def skipped_results() -> list[VerificationResult]:
+    # 中文说明
+    # 任一重放未执行时，构造完整的失败结果集。
     """Build the complete failed result set when either replay did not execute."""
     message = "SKIPPED: one replay did not execute, so parity cannot be evaluated"
     return [
@@ -692,11 +729,13 @@ def skipped_results() -> list[VerificationResult]:
 
 
 # %% [markdown]
-# Count parity prevents a zip-based value comparison from hiding missing records.
+# 先核对记录数，防止用 zip 逐值比较时把缺失的尾部记录掩盖掉。
 
 
 # %%
 def count_result(name: str, reference: list[dict], candidate: list[dict]) -> VerificationResult:
+    # 中文说明
+    # 比较同一流水线阶段两侧的完整记录数。
     """Compare complete record counts for one pipeline stage."""
     return VerificationResult(
         test_name=name,
@@ -708,7 +747,7 @@ def count_result(name: str, reference: list[dict], candidate: list[dict]) -> Ver
 
 
 # %% [markdown]
-# Record parity checks identity plus values and uses a tolerance only for named floating fields.
+# 逐条核查记录时，同时比较身份标识与数值；仅对已明确列出的浮点字段使用容差。
 
 
 # %%
@@ -718,6 +757,8 @@ def matching_records(
     fields: tuple[str, ...],
     float_fields: tuple[str, ...] = (),
 ) -> int:
+    # 中文说明
+    # 统计在有序记录中，指定字段彼此匹配的记录数。
     """Count ordered records whose selected fields match."""
     matches = 0
     for left, right in zip(reference, candidate, strict=False):
@@ -732,7 +773,7 @@ def matching_records(
 
 
 # %% [markdown]
-# The sequence result fails empty or unequal logs, so a vacuous comparison can never pass.
+# 两侧日志为空或不相等时，序列检查都会失败，避免因无数据可比较而空泛地通过。
 
 
 # %%
@@ -743,6 +784,8 @@ def sequence_result(
     fields: tuple[str, ...],
     float_fields: tuple[str, ...] = (),
 ) -> VerificationResult:
+    # 中文说明
+    # 比较两个完整且有序的阶段日志。
     """Compare two complete, ordered stage logs."""
     matches = matching_records(reference, candidate, fields, float_fields)
     complete = bool(reference) and len(reference) == len(candidate)
@@ -757,11 +800,13 @@ def sequence_result(
 
 
 # %% [markdown]
-# Each path must also emit unique order identifiers so fills remain auditable.
+# 各路径还必须生成唯一订单标识符，便于追溯成交。
 
 
 # %%
 def unique_order_ids_result(reference: list[dict], candidate: list[dict]) -> VerificationResult:
+    # 中文说明
+    # 分别要求两条执行路径的订单 ID 都非空且唯一。
     """Require nonempty, unique order IDs independently on both execution paths."""
     reference_ids = [record["order_id"] for record in reference]
     candidate_ids = [record["order_id"] for record in candidate]
@@ -778,11 +823,13 @@ def unique_order_ids_result(reference: list[dict], candidate: list[dict]) -> Ver
 
 
 # %% [markdown]
-# The first result group covers pre-submit features, predictions, and signals.
+# 第一组结果涵盖提交订单之前的特征、预测及信号。
 
 
 # %%
 def pipeline_results(bt: VerifiableStrategy, live: VerifiableStrategy) -> list[VerificationResult]:
+    # 中文说明
+    # 比较订单提交前的确定性决策流水线。
     """Compare the deterministic decision pipeline before order submission."""
     return [
         count_result("Feature Count Parity", bt.feature_log, live.feature_log),
@@ -809,11 +856,13 @@ def pipeline_results(bt: VerifiableStrategy, live: VerifiableStrategy) -> list[V
 
 
 # %% [markdown]
-# The second group checks submitted orders, realized fills, and the broker state path.
+# 第二组检查已提交订单、实际成交与经纪商状态变化路径。
 
 
 # %%
 def execution_results(bt: VerifiableStrategy, live: VerifiableStrategy) -> list[VerificationResult]:
+    # 中文说明
+    # 比较订单成交及成交后的经纪商状态。
     """Compare order fills and post-fill broker state."""
     return [
         count_result("Order Count Parity", bt.order_log, live.order_log),
@@ -840,11 +889,13 @@ def execution_results(bt: VerifiableStrategy, live: VerifiableStrategy) -> list[
 
 
 # %% [markdown]
-# The release gate composes both result groups and fails closed when either replay was skipped.
+# 发布关卡合并两组结果。如果任一重放被跳过，就拒绝放行。
 
 
 # %%
 def run_verification_tests() -> list[VerificationResult]:
+    # 中文说明
+    # 运行所有约定的一致性检查。
     """Run the complete parity contract."""
     if not (backtest_executed and live_executed):
         return skipped_results()
@@ -854,7 +905,7 @@ def run_verification_tests() -> list[VerificationResult]:
 
 
 # %% [markdown]
-# The human-readable report shows every check, including skipped and intentionally different stages.
+# 面向读者的报告展示每项检查，包括被跳过以及预先约定存在差异的阶段。
 
 
 # %%
@@ -865,7 +916,7 @@ results = run_verification_tests()
 
 
 # %% [markdown]
-# A compact status label keeps the detailed table readable in notebook and CI output.
+# 使用精简状态标签，使详细表格在笔记本或 CI 输出中都便于阅读。
 
 
 # %%
@@ -888,71 +939,76 @@ for result in results:
         print(f"   Actual: {result.actual}")
 
 # %% [markdown]
-# **Finding:** The verification block compresses multiple parity questions into explicit pass/fail tests.
-# That turns deployment readiness into an artifact a CI system can enforce.
+# **观察结果：** 验证代码将多个一致性问题转化为明确的通过或失败判断，产生可由 CI 系统强制执行的部署就绪标准。
 #
-# **Trading implication:** If parity checks are not automated, teams eventually skip them under time pressure,
-# and the backtest-live gap reappears as an operational surprise.
-#
+# **交易含义：** 如果一致性检查没有自动化，团队最终可能在时间压力下跳过它们，回测与实盘的落差就会在运行中突然显现。
 # %% [markdown]
-# ## 6. Regression Test Output
+# <a id="6-regression-test-output"></a>
 #
-# This summary is formatted for CI integration so the notebook can act like a reproducible deployment gate,
-# not just a narrative walkthrough.
+# ## 6. 回归测试输出
+#
+# 以下汇总面向 CI 集成，能让笔记本作为可复现的部署关卡使用。
 
 # %%
 print("\n" + "=" * 60)
 print("CI REGRESSION TEST SUMMARY")
 print("=" * 60)
 
-# The CI gate counts only tests that ran AND were not in EXPECTED_DIFFERENCE.
-# Skipped tests and explicitly contracted differences do not consume a
-# pass/fail slot. This harness currently expects no differences.
+# CI 只统计实际执行且不属于 EXPECTED_DIFFERENCE 的测试。跳过的测试与明确约定的差异都不占用通过/失败名额。目前本套件预期不存在差异。
 gate_results = [r for r in results if not r.skipped and not r.expected_difference]
 passed = sum(1 for r in gate_results if r.passed)
 failed = sum(1 for r in gate_results if not r.passed)
 skipped = sum(1 for r in results if r.skipped)
 expected_diff = sum(1 for r in results if r.expected_difference)
 
+# 显示文字：已通过的必过检查：`{passed}`/`{len(gate_results)}`
 print(f"\nGate tests passed:  {passed}/{len(gate_results)}")
+# 显示文字：未通过的必过检查：`{failed}`/`{len(gate_results)}`
 print(f"Gate tests failed:  {failed}/{len(gate_results)}")
+# 显示文字：预期差异（仅供参考）：`{expected_diff}`
 print(f"Expected differences (informational): {expected_diff}")
 print(f"Skipped:           {skipped}")
 
 if skipped == len(results):
     print("\n[FAIL] LIVE PIPELINE NOT EXECUTED")
+    # 显示文字：无法评估一致性；候选版本不能进入下一发布阶段
     print("   Parity could not be evaluated; this candidate cannot be promoted")
     exit_code = 1
 elif failed == 0 and len(gate_results) > 0:
     print("\n[OK] ALL GATED VERIFICATION TESTS PASSED")
+    # 显示文字：已确认回测与实盘流水线技术一致
     print("   Technical parity confirmed between backtest and live pipelines")
     exit_code = 0
 else:
     print("\n[FAIL] VERIFICATION FAILED")
+    # 显示文字：实盘部署前，请调查未通过的测试
     print("   Investigate failing tests before deploying live")
     for r in gate_results:
         if not r.passed:
             print(f"   - {r.test_name}: {r.message}")
     exit_code = 1
 
+# 显示文字：退出码：`{exit_code}`
 print(f"\nExit code: {exit_code}")
 
 # %% [markdown]
-# **Finding:** The CI-style summary translates notebook results into a machine-readable release gate.
+# **观察结果：** CI 风格的汇总将笔记本结果转化为机器可读的发布条件。
 #
-# **Trading implication:** Production deployment should promote only code paths that can express parity
-# success or failure unambiguously to automated tooling.
-#
+# **交易含义：** 只有能向自动化工具清楚表达一致性成功或失败的代码路径，才应获准进入生产环境。
 # %% [markdown]
-# ## Pytest Assertion Pattern
+# <a id="pytest-assertion-pattern"></a>
 #
-# A library test suite would assert the same parity conditions directly. The
-# pattern below mirrors what `tests/live/test_parity.py` would carry in a
-# project that promotes this notebook into a CI harness.
+# ## Pytest 断言写法
+#
+# 在库的测试套件中，可以直接断言同样的一致性条件。下面的写法对应于将本笔记本改造为 CI 测试后，项目中的 `tests/live/test_parity.py` 应包含的内容。
 
 
 # %%
 def test_parity_gate(results: list[VerificationResult]) -> None:
+    # 中文说明
+    # 用于一致性关卡的 Pytest 断言写法。
+    #
+    # 若跳过一条流水线，一致性没有得到评估，因此须阻止发布。EXPECTED_DIFFERENCE 结果仅供参考，只有被列入发布关卡的测试才必须通过。
     """Pytest assertion pattern for the parity gate.
 
     A skipped pipeline blocks promotion because parity was not evaluated.
@@ -974,33 +1030,26 @@ print("\n" + "=" * 60)
 print("PIPELINE VERIFICATION COMPLETE")
 print("=" * 60)
 if skipped == len(results):
+    # 显示文字：结果：[失败] 实盘流水线未执行
     print("Result: [FAIL] live pipeline did not execute")
 elif failed == 0:
+    # 显示文字：结果：[通过] 必过测试 `{passed}`/`{len(gate_results)}` 项通过；有 `{expected_diff}` 项预期差异
     print(
         f"Result: [OK] {passed}/{len(gate_results)} gated tests passed; "
         f"{expected_diff} expected differences"
     )
 else:
+    # 显示文字：结果：[失败] 必过测试 `{failed}`/`{len(gate_results)}` 项未通过
     print(f"Result: [FAIL] {failed}/{len(gate_results)} gated tests failed")
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# - **Four parity stages catch distinct classes of bug.** Feature parity flags
-#   data ordering and float ordering issues; prediction parity catches model
-#   versioning or preprocessing drift; signal parity catches threshold or
-#   position-state bugs; order parity catches sizing and rounding gaps.
-# - **A mismatch is a failure until a separate contract proves otherwise.**
-#   Both paths consume the same tape, so feature counts, identities, and values
-#   must match exactly; the harness does not waive warm-up differences.
-# - **Skipped is not passed.** When the live pipeline cannot execute (Papermill
-#   async constraint), the harness reports `FAIL` rather than passing parity
-#   tests against an empty live log. The candidate remains blocked until both
-#   paths execute.
-# - **Determinism must still exercise the decision path.** Static per-symbol
-#   seed offsets and a fixed two-regime tape reproduce across processes while
-#   forcing non-vacuous BUY and SELL comparisons.
+# ## 要点回顾
 #
-# **Next:** Extend the same parity harness to real feature pipelines and saved
-# model artifacts; rerun whenever broker wrappers, sizing logic, or
-# preprocessing code changes.
+# - **四个一致性阶段各能捕捉不同类型的缺陷。** 特征一致性暴露数据排序及浮点运算顺序问题；预测一致性发现模型版本或预处理的偏离；信号一致性捕捉阈值和持仓状态错误；订单一致性检查规模计算及舍入差异。
+# - **发现不匹配就应当失败，除非另有独立约定证明该差异合理。** 两侧读取相同的行情流，特征数量、身份标识和值都必须匹配，测试不会豁免预热阶段的差异。
+# - **跳过不能算通过。** 如果 Papermill 的异步限制导致实盘流水线无法执行，测试套件会报告 `FAIL`，而不会拿一份空日志做对比并宣布通过。只有两条路径都运行后，候选版本才能继续接受评估。
+# - **确定性数据仍须真正触及决策分支。** 固定各品种的种子偏移，与包含两个行情阶段的固定序列结合，既能跨进程复现，也保证确实能比较 BUY 与 SELL 动作。
+#
+# **下一步：** 将同一套一致性测试扩展到真实特征流水线和已保存的模型文件；每次修改经纪商封装、头寸规模逻辑或预处理代码后都应重跑。

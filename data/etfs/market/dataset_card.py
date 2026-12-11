@@ -393,6 +393,13 @@ print(f"5 ETFs, 2020-2023: {filtered.shape}")
 # download_etf_data(force=True)
 # ```
 #
+# <!-- ml4t-zh-fence:f741653c47fbf509 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：更新至可获取的最新数据。
+# - 第 4 行：强制重新下载完整数据。
+# <!-- /ml4t-zh-fence -->
+#
 # **提示**：要延长数据的覆盖期间，在重新下载之前更新`config.yaml`中的`end`日期。
 
 # %% [markdown]

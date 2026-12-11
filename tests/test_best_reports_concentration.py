@@ -1,3 +1,13 @@
+# 中文说明
+# 排名表标明每行回测采用的持仓集中度。
+#
+# 在基线参数扫描中，各入场方案采用的都是同一种
+# 方法 `equal_weight_top_k`，只有 `top_k` 的取值不同。`best()` 返回了
+# `signal_method`，却没有返回 `top_k`，所以每个案例的回测笔记本
+# 打印出的十行表格，看起来都像是同一策略反复出现，却有不同的夏普比率。表格恰好隐藏了
+# 此次扫描要考察的变量。`concentration_curve()` 看似能
+# 解决这个问题，实际却不行：它把阶段写死为配置阶段，因此在基线扫描所在的信号
+# 阶段，它返回的是空数据帧。
 """The top table names the concentration each row was run at.
 
 Every entry scheme in a baseline sweep uses the same
@@ -18,7 +28,7 @@ import pytest
 
 from case_studies.utils.backtest_explorer import BacktestExplorer
 
-# (prediction_hash, stage, top_k, sharpe)
+# (prediction_hash, 回测阶段, top_k, 夏普比率)
 ROWS = [
     ("pred_a", "signal", 5, 1.80),
     ("pred_a", "signal", 10, 1.68),
@@ -99,6 +109,8 @@ def explorer(tmp_path) -> BacktestExplorer:
 
 
 def test_the_top_table_names_the_concentration(explorer) -> None:
+    # 中文说明
+    # 缺陷在于三行都列出同一种方法，却没有说明这三行有何区别。
     """The defect: three rows of one method, and nothing saying which is which."""
     best = explorer.best(stage="signal")
     assert best["top_k"].to_list() == [5, 10, 20]
@@ -117,12 +129,16 @@ def test_the_concentration_curve_reads_the_stage_the_sweep_ran_at(explorer) -> N
 
 
 def test_the_allocation_stage_still_reads_the_allocation_stage(explorer) -> None:
+    # 中文说明
+    # 对照情形下，显式指定原先默认采用的阶段，读到的仍是相同的行。
     """The control: naming the stage the default used to supply reads the same rows."""
     curve = explorer.concentration_curve("pred_b", stage="allocation")
     assert curve["top_k"].to_list() == [5]
 
 
 def test_asking_the_wrong_stage_says_where_the_rows_are(explorer) -> None:
+    # 中文说明
+    # 仅凭空数据帧，无法判断扫描是从未运行，还是在其他阶段运行过。
     """An empty frame cannot say whether the sweep was never run or run elsewhere."""
     with pytest.raises(ValueError) as excinfo:
         explorer.concentration_curve("pred_a", stage="allocation")
@@ -132,5 +148,7 @@ def test_asking_the_wrong_stage_says_where_the_rows_are(explorer) -> None:
 
 
 def test_a_prediction_with_no_backtests_returns_empty(explorer) -> None:
+    # 中文说明
+    # 没有可供指出的回测记录，也就无需抛出异常。
     """Nothing to point at, so nothing to raise about."""
     assert explorer.concentration_curve("pred_missing", stage="signal").is_empty()

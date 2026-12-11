@@ -13,6 +13,8 @@ from case_studies.utils.registry.specs import (
 
 @dataclass(frozen=True)
 class ResolvedSpec:
+    # 中文说明
+    # 已解析计算的版本化定义，以及随运行记录、但不参与标识计算的运行来源信息。
     """Versioned resolved computation and its non-identity operational provenance."""
 
     family: str

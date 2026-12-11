@@ -14,34 +14,29 @@
 # ---
 
 # %% [markdown]
-# # Tool Contracts and Provenance
+# <a id="tool-contracts-and-provenance"></a>
 #
-# **Docker image**: `ml4t`
+# # 工具契约与证据溯源
 #
-# An agent is only as good as what its tools return. In the forecasting system this chapter
-# builds, search is the single tool, so its contract decides what evidence can reach the model,
-# whether that evidence could have been read on the day being forecast, and whether a claim in
-# the final rationale can be traced back to a document. This notebook writes that contract and
-# the controls that sit on top of it.
+# **Docker 镜像**：`ml4t`
 #
-# **Learning Objectives**:
-# - Define a search tool behind a protocol so the provider can be replaced without touching
-#   the agent
-# - Filter results at a cutoff date so an agent scored on a resolved question cannot read the
-#   answer, and separate the undated results the filter cannot rule on
-# - Restrict which publishers an agent may read, and record in the execution log how much
-#   evidence the policy removed
-# - Render one tool definition into the Anthropic and OpenAI schema formats
-# - Read an execution log to see what a run actually called, as distinct from what the model
-#   said it was doing
+# 智能体表现的上限取决于其工具返回的内容。本章构建的预测系统只有一种工具：搜索。因此，搜索契约决定了哪些证据能到达模型、这些证据在预测当日是否真的可读，以及最终理由中的某项主张能否追溯到文档。本笔记本编写这份契约，并实现施加在它之上的控制措施。
 #
-# **Book Reference**: Chapter 24, Section 24.4 (Tool Integration: Contracts, Controls,
-# and Context Engineering)
+# **学习目标**
 #
-# **Prerequisites**: [`01_react_reasoning`](01_react_reasoning.ipynb) (LLM providers
-# and the ReAct pattern).
+# - 通过协议定义搜索工具，使替换服务提供方时无须修改智能体。
+# - 按截止日期过滤结果，使针对已结算问题评分的智能体无法通过搜索直接读到答案，并单独处理缺少日期、过滤器无法判定的结果。
+# - 限定智能体可以查阅的发布者，并在执行日志中记录来源策略排除了多少证据。
+# - 用同一个工具定义生成 Anthropic 和 OpenAI 两种模式格式。
+# - 阅读执行日志，区分一次运行实际发出了哪些调用，以及模型自己声称在做什么。
+#
+# **书中位置**：第 24 章第 24.4 节（工具集成：契约、控制与上下文工程）。
+#
+# **预备知识**：[`01_react_reasoning`](01_react_reasoning.ipynb)（语言模型提供方与 ReAct 模式）。
 
 # %%
+# 中文说明
+# 工具契约与证据溯源：搜索协议、审计轨迹与域名策略。
 """Tool Contracts and Provenance - search protocol, audit trails, and domain policy."""
 
 import sys
@@ -66,15 +61,15 @@ from agent_tools import (
 )
 
 # %% tags=["parameters"]
-SEARCH_PROVIDER = "mock"  # explicitly synthetic contract fixture; "tavily" for live retrieval
+SEARCH_PROVIDER = "mock"  # 明确标注为合成的契约测试样例，在线检索使用“tavily”
 MAX_RESULTS = 5
 
 # %% [markdown]
-# ## The SearchClient Protocol
+# <a id="the-searchclient-protocol"></a>
 #
-# The agent built in this chapter has one tool: web search. Every provider that can serve it,
-# whether Tavily, a deterministic mock, or something added later, is reached through one method
-# signature:
+# ## SearchClient 协议
+#
+# 本章所建智能体只有一个工具，即网络搜索。无论 Tavily、会给出确定性结果的模拟工具，还是未来接入的后端，都通过同一个方法签名提供服务：
 #
 # ```python
 # class SearchClient(Protocol):
@@ -83,19 +78,14 @@ MAX_RESULTS = 5
 #     ) -> list[SearchResult]: ...
 # ```
 #
-# Two things in that signature are worth more than the abstraction itself. It returns typed
-# `SearchResult` objects rather than a provider's raw JSON, so nothing downstream depends on a
-# vendor's field names. And `cutoff_date` is in the contract rather than bolted on afterwards,
-# which is what makes point-in-time filtering the tool's job instead of every caller's.
+# 签名中的两项设计比抽象形式本身更重要。其一，返回带类型的 `SearchResult` 对象，避免下游依赖某一厂商原始 JSON 的字段名。其二，将 `cutoff_date` 直接纳入契约，而非事后拼接，于是按历史时点过滤就成为工具本身的职责，调用方无须各自实现。
 
 # %% [markdown]
-# ### What a result carries
+# <a id="what-a-result-carries"></a>
 #
-# A `SearchResult` records where the evidence came from as well as what it says. **Provenance**
-# is that origin record: the URL identifies the publisher and lets a claim be traced back to
-# the page it came from, and `published` is the date the filtering below depends on. `score` is
-# the provider's own relevance ranking, which orders results and says nothing about whether
-# they are true.
+# ### 每条搜索结果携带什么？
+#
+# `SearchResult` 既记录证据说了什么，也记录证据来自哪里。**来源信息**就是可追溯的来历记录：URL 标明发布者，使一项主张能够追溯到原网页；`published` 记录发布日期，是下文过滤的依据。`score` 是服务商自己的相关性评分，用于排序，不能证明结果属实。
 
 # %%
 example = SearchResult(
@@ -108,25 +98,22 @@ example = SearchResult(
 print(f"Title:     {example.title}")
 print(f"URL:       {example.url}")
 print(f"Published: {example.published}")
+# 显示文字：相关性评分：`{example.score}`
 print(f"Score:     {example.score}")
 
 # %% [markdown]
-# ## Running a Search
+# <a id="running-a-search"></a>
 #
-# `SEARCH_PROVIDER` decides where results come from, and it is named rather than inferred.
-# Left at `mock` it builds `MockSearchClient`, whose results are a fixed dictionary in
-# `agent_tools.py`, so this notebook produces the same output on every machine and costs
-# nothing. Name a real provider, `tavily` for this chapter, and it needs that provider's key;
-# a missing one raises instead of quietly falling back to the fixture, which is what keeps a
-# synthetic result from being read as a retrieved one.
+# ## 执行搜索
 #
-# The demonstration question asks whether NVIDIA beat its Q4 FY2025 earnings expectations, which
-# the company answered when it reported on 2025-02-26. The question carries a **cutoff date** of
-# 2025-02-20: the boundary the search tool enforces, dropping anything published on or after it,
-# so an agent answering the question reads only what existed before that day.
+# 结果来源由 `SEARCH_PROVIDER` 明确指定，程序不会自行猜测。保留默认的 `mock` 时，会构建 `MockSearchClient`；它的结果来自 `agent_tools.py` 中的固定字典，所以本笔记本在每台机器上都能免费产生相同输出。若指定真实提供方（本章使用 `tavily`），程序就需要对应的密钥。缺少密钥时明确报错，避免静默退回测试样例、让读者把合成数据误当成实际检索结果。
+#
+# 演示问题询问 NVIDIA 的 2025 财年第四季度盈利是否超过预期。公司在 2025-02-26 发布业绩时给出了答案。题目的**截止日期**为 2025-02-20，搜索工具会剔除当日及之后发布的所有内容，因此智能体只能看到该日以前已有的证据。
 
 # %%
 search = create_search_client(SEARCH_PROVIDER)
+# 显示文字：模式：合成契约测试样例
+# 显示文字：模式：在线检索
 print("Mode: SYNTHETIC contract fixture" if SEARCH_PROVIDER == "mock" else "Mode: LIVE retrieval")
 print(f"Provider: {type(search).__name__}\n")
 
@@ -138,6 +125,7 @@ print(f"Cutoff:   {cutoff}\n")
 results = search.search(
     "NVIDIA Q4 earnings expectations", max_results=MAX_RESULTS, cutoff_date=cutoff
 )
+# 显示文字：结果数：`{len(results)}`
 print(f"Results: {len(results)}")
 for r in results:
     print(f"  [{r.published or '?'}] {r.title}")
@@ -145,75 +133,63 @@ for r in results:
         print(f"    {r.snippet[:100]}")
 
 # %% [markdown]
-# ## Point-in-Time Filtering
+# <a id="point-in-time-filtering"></a>
 #
-# The question above asks about an event that has already resolved, which is the only kind of
-# question a forecasting agent can be scored on. It is also the kind that is trivially easy to
-# get right by accident: search the open web today for "did NVIDIA beat Q4 FY2025 earnings" and
-# the first result answers it. An agent evaluated that way is measuring the search index, not
-# forecasting.
+# ## 按历史时点过滤
 #
-# `cutoff_date` is the guard. The client drops any result whose publication date is on or after
-# the cutoff, so what reaches the agent is dated strictly earlier than that day. The question's
-# own `cutoff_date` is 2025-02-20 and NVIDIA reported on 2025-02-26, so the agent works from
-# what was published up to and including 2025-02-19 and the answer arrives a week later.
+# 上面的问题已经有了最终结果，预测智能体只有在这类问题上才能接受评分。但这类问题也特别容易意外答对：如果今天在公开网络搜索“NVIDIA 的 2025 财年第四季度盈利是否超预期”，第一条结果可能就给出答案。这种评估衡量的是搜索索引中是否收录了结果，而不是预测能力。
 #
-# The filter keeps a result only when it carries a publication date that parses and falls
-# before the cutoff, so an undated item is dropped rather than trusted. What it cannot do is
-# establish what a page said on the date it claims, or remove what the model already knows from
-# training. A cutoff makes the retrieval point-in-time; it does not make the forecast one.
+# `cutoff_date` 提供保护。客户端剔除发布日期在截止当日及以后的一切结果，只把日期严格早于截止日的材料交给智能体。该问题自身的 `cutoff_date` 为 2025-02-20，而 NVIDIA 在 2025-02-26 公布业绩，因此智能体依据最晚 2025-02-19 发布的内容工作，约一周后答案才出现。
+#
+# 过滤器只保留能解析出发布日期且早于截止日的条目，缺少日期的结果会被剔除。它无法证明某个网页在其自报日期上到底写了什么，也不能抹掉模型在预训练中已经获得的知识。截止日可以约束检索使用当时可得的资料，却不足以证明预测完全基于当时可得的信息。
 
 # %%
-# Search WITHOUT cutoff - all results returned
+# 不设置截止日期进行搜索，返回全部结果
 all_results = search.search("NVIDIA Q4 earnings", max_results=MAX_RESULTS)
+# 显示文字：未设截止日期：`{len(all_results)}` 条结果
 print(f"Without cutoff: {len(all_results)} results")
 for r in all_results:
     print(f"  [{r.published or '?'}] {r.title}")
 
 print()
 
-# Search WITH cutoff - future results filtered out
+# 设置截止日期进行搜索，排除未来发布的结果
 filtered_results = search.search("NVIDIA Q4 earnings", max_results=MAX_RESULTS, cutoff_date=cutoff)
+# 显示文字：设定截止日期（`{cutoff}`）：`{len(filtered_results)}` 条结果
 print(f"With cutoff ({cutoff}): {len(filtered_results)} results")
 for r in filtered_results:
     print(f"  [{r.published or '?'}] {r.title}")
 
 # %% [markdown]
-# ## Formatting Results for the Agent
+# <a id="formatting-results-for-the-agent"></a>
 #
-# Results reach the model as text in a tool message, so the formatting is part of the contract
-# too. `format_search_results` numbers each result and puts the title, URL, snippet and
-# publication date on their own lines. The URL and the date are there so the model can weigh a
-# primary source against a blog and recent reporting against stale reporting, and so that a
-# quote in the final rationale can be traced back to the document it came from.
+# ## 将结果整理成智能体可用的格式
+#
+# 结果以工具消息中的文本形式传给模型，因此格式也是契约的一部分。`format_search_results` 给结果逐项编号，并将标题、URL、摘要片段与发布日期分行列出。有了 URL 和日期，模型可以权衡第一手来源与博客、近期报道与过时报道的差异，最终理由中的引文也能追溯到原始文档。
 
 # %% [markdown]
-# **Finding**: The synthetic filter excludes records outside its date bound.
-# A historical simulation also needs evidence available at its forecast cutoff
-# and an assessment of the model's prior knowledge. These fixture results test
-# the filter, not historical forecasting skill.
+# **观察结果**：合成样例的过滤器确实排除了不符合日期边界的记录。历史模拟还需要证明证据在预测截止时已经可得，并评估模型原有的知识。这些测试结果检验的是过滤器，不能衡量历史预测能力。
 
 # %%
 formatted = format_search_results(filtered_results)
 print(formatted[:500])
 
 # %% [markdown]
-# ## Execution Audit Trail
+# <a id="execution-audit-trail"></a>
 #
-# `ToolExecutor` wraps the search client and records every call: the query, whether it
-# succeeded, how long it took, and which client served it. That record is kept apart from the
-# agent's reasoning trace on purpose. The reasoning trace is what the model said it was doing;
-# the execution log is what happened. Debugging a bad forecast usually starts with the
-# difference between them.
+# ## 执行审计轨迹
+#
+# `ToolExecutor` 包装搜索客户端，记录每次调用的查询内容、是否成功、耗时和实际响应请求的客户端。这份记录刻意与智能体的推理轨迹分开：推理轨迹是模型对自己所做事情的描述，执行日志记录的是实际发生的事。排查糟糕的预测时，通常从两者的差异入手。
 
 # %%
 executor = ToolExecutor(search=search)
 
-# Execute several searches
+# 执行数次搜索
 r1 = executor.execute_search("NVIDIA earnings Q4 2025", max_results=3, cutoff_date=cutoff)
 r2 = executor.execute_search("semiconductor demand AI servers", max_results=3, cutoff_date=cutoff)
 r3 = executor.execute_search("NVIDIA valuation risk", max_results=3, cutoff_date=cutoff)
 
+# 显示文字：已执行的搜索次数：`{len(executor.execution_log)}`
 print(f"Searches executed: {len(executor.execution_log)}\n")
 
 pl.DataFrame(
@@ -226,47 +202,37 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# The elapsed times round to zero because the mock client returns from a dictionary in memory.
-# Against a live provider the same column carries the network round trip, which is where an
-# agent spends most of its wall-clock time and where a per-call timeout has to be set.
+# 耗时四舍五入后为零，是因为模拟客户端直接从内存中的字典取值。换成在线提供方，同一列就包含网络往返时间，这是智能体实际耗时的主要来源，也正是需要为每次调用设置超时的环节。
 
 # %% [markdown]
-# ## Source Policy
+# <a id="source-policy"></a>
 #
-# Which publishers an agent may read is a research decision, not a prompt detail. An allowlist
-# names the domains whose reporting counts as evidence; a blocklist names the ones that do not.
-# `apply_domain_policy` in `agent_tools.py` implements both, matching on the registered domain
-# and its subdomains after stripping a leading `www.`, so `reuters.com` also covers
-# `uk.reuters.com`. The blocklist is applied first, then the allowlist.
+# ## 来源策略
 #
-# `DEFAULT_ALLOWED_DOMAINS` is the chapter's starting set: wire services, financial newspapers,
-# and the primary sources whose numbers the others report on.
+# 允许智能体阅读哪些发布者，是研究设计上的决定。允许名单列出哪些域名的报道可作证据，阻止名单则列出哪些不能。`agent_tools.py` 中的 `apply_domain_policy` 同时实现两者：去掉域名前缀 `www.` 后，按注册域名及其子域名匹配，因此 `reuters.com` 也涵盖 `uk.reuters.com`。先应用阻止名单，再应用允许名单。
+#
+# `DEFAULT_ALLOWED_DOMAINS` 是本章采用的初始允许集合，包括通讯社、金融报刊，以及发布这些媒体所引用数据的第一手来源。
 
 # %% [markdown]
-# **Observation**: These synthetic calls demonstrate the audit record, not
-# provider latency. Inspect measured durations from a genuine live capture to
-# identify slow queries; a fixture's timing cannot predict a live service.
+# **观察结果**：这些合成调用展示了审计记录的内容，不能反映服务商延迟。若要找出慢查询，应查阅真实在线采集记录中的实测耗时，测试样例的计时无法预测在线服务的速度。
 
 # %% [markdown]
-# ## Domain policy
+# <a id="domain-policy"></a>
 #
-# The tool executor filters returned URLs by hostname before providing them to the
-# agent. This is an access constraint, not evidence that a retained source is true.
-# The next local example is a labeled synthetic domain-filter fixture.
+# ## 域名策略
+#
+# 工具执行器会先按主机名过滤返回的 URL，再将其交给智能体。这是一项访问约束，来源被保留不意味着其内容真实。下面的本地示例是明确标记的合成域名过滤测试样例。
 
 # %%
 assert len(DEFAULT_ALLOWED_DOMAINS) == 11, "DEFAULT_ALLOWED_DOMAINS count drifted"
 pl.DataFrame({"allowed_domain": sorted(DEFAULT_ALLOWED_DOMAINS)})
 
 # %% [markdown]
-# ### Custom domain policy - observable enforcement
+# <a id="custom-domain-policy---observable-enforcement"></a>
 #
-# Policy enforcement here is **post-retrieval**: the search provider returns
-# whatever matches the query, and the agent's tool layer filters results
-# whose registered domain is not on the allowlist (or appears on a
-# blocklist) before handing them back. The fixture below seeds a mock
-# search whose results contain a `reddit.com` URL alongside a `wsj.com`
-# URL; instantiate two policies and watch the blocked one disappear.
+# ### 自定义域名策略：观察规则如何落实
+#
+# 此处的策略在**检索之后**执行：搜索服务返回所有匹配结果，工具层在交给智能体之前，过滤注册域名不在允许名单中或位于阻止名单上的结果。本例给模拟搜索预置了同时包含 `reddit.com` 和 `wsj.com` URL 的结果。分别建立两种策略，就可以看到被禁止的那个来源消失。
 
 # %%
 mixed_results = [
@@ -300,6 +266,8 @@ def apply_domain_policy(
     allowed: set[str] | None = None,
     blocked: set[str] | None = None,
 ) -> list[SearchResult]:
+    # 中文说明
+    # 剔除主机不在 `allowed` 中或位于 `blocked` 中的结果。
     """Drop results whose host is not on `allowed`, or is on `blocked`."""
     keep: list[SearchResult] = []
     for r in items:
@@ -330,11 +298,11 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## Tool Schema Translation
+# <a id="tool-schema-translation"></a>
 #
-# The `ToolDefinition` class renders the search tool schema to both Anthropic and
-# OpenAI formats. This is how the LLM knows what tools are available and how to
-# invoke them. Same definition, different provider formats.
+# ## 转换工具模式
+#
+# `ToolDefinition` 类可将搜索工具的模式生成为 Anthropic 和 OpenAI 两种格式。语言模型由此知道有哪些工具可用，以及怎样调用它们。同一份定义，按提供方转换表示形式。
 
 # %%
 print(f"Tool: {SEARCH_TOOL.name}")
@@ -343,69 +311,57 @@ print(f"Parameters: {json.dumps(SEARCH_TOOL.parameters, indent=2)}")
 print(f"Required: {SEARCH_TOOL.required}")
 
 # %% [markdown]
-# ### Anthropic format
+# <a id="anthropic-format"></a>
 #
-# Anthropic uses `input_schema` at the top level.
+# ### Anthropic 格式
+#
+# Anthropic 在顶层使用 `input_schema`。
 
 # %%
 print(json.dumps(SEARCH_TOOL.to_anthropic_schema(), indent=2))
 
 # %% [markdown]
-# ### OpenAI format
+# <a id="openai-format"></a>
 #
-# OpenAI wraps the schema inside a `function` object with a `type: "function"` envelope.
+# ### OpenAI 格式
+#
+# OpenAI 将模式放入 `function` 对象，再用 `type: "function"` 外层结构封装。
 
 # %%
 print(json.dumps(SEARCH_TOOL.to_openai_schema(), indent=2))
 
 # %% [markdown]
-# **Observation**: The structural difference is minor (Anthropic uses `input_schema`,
-# OpenAI wraps in a `function` object). Provider-agnostic tool definitions prevent
-# provider-specific schema mismatches.
+# **观察结果**：两种结构只有细微区别，Anthropic 使用 `input_schema`，OpenAI 封装在 `function` 对象中。使用与提供方无关的工具定义，可以避免专属格式不匹配。
 
 # %% [markdown]
-# ## When the Tool Is Unavailable
+# <a id="when-the-tool-is-unavailable"></a>
 #
-# An agent deployed inside a network with no outbound access, or run while a provider is down,
-# still has to do something. `ToolExecutor` treats an absent client as a logged outcome rather
-# than an exception: the call is recorded with status `disabled` and returns no results, so the
-# agent's loop continues and the record shows why the evidence is missing. An exception here
-# would abort the run and leave nothing to audit.
+# ## 工具不可用时怎么办？
+#
+# 智能体可能部署在禁止外连的网络中，也可能在服务商宕机期间运行，这时仍需要给出可处理的结果。`ToolExecutor` 将缺少客户端视为应当记录的状态：在日志中记为 `disabled`，并返回空结果。这样智能体循环可以继续，记录也能说明证据为何缺失。若在此抛出异常，运行会中止，无法留下完整审计轨迹。
 
 # %%
 disabled_executor = ToolExecutor(search=None)
 empty = disabled_executor.execute_search("test query")
+# 显示文字：禁用时的结果数：`{len(empty)}`
 print(f"Results when disabled: {len(empty)}")
+# 显示文字：日志条目：`{disabled_executor.execution_log[0].status}`
 print(f"Log entry: {disabled_executor.execution_log[0].status}")
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **The tool contract decides what the agent can know.** Everything downstream, the forecast
-#    included, is a function of what search returned, so the contract is worth as much design
-#    attention as the prompt.
-# 2. **A publication-date filter is what separates a backtest from a demonstration.** Without
-#    it an agent evaluated on a resolved question reads the answer.
-# 3. **A result with no date is not a result before the cutoff.** Keep the two apart in the
-#    record and decide the policy explicitly; silently counting undated evidence as
-#    point-in-time safe is how a hindsight-free claim goes wrong.
-# 4. **Enforce source policy in the tool layer rather than the prompt.** A model asked not to read
-#    social media sometimes reads it anyway; a host that never reaches the model cannot.
-# 5. **The execution log is the record of what ran**, separate from the model's account of what
-#    it was doing. When those two disagree, the log is the one to trust.
-# 6. **One tool definition, rendered per provider.** The schema differences between Anthropic
-#    and OpenAI are mechanical, and a single `ToolDefinition` keeps them from becoming two
-#    sources of truth that drift.
+# ## 要点回顾
 #
-# **Known limitations of what is built here.** Source policy runs after retrieval, so a blocked
-# document was still fetched and paid for; a provider-side domain filter is cheaper where the
-# API offers one. The allowlist is a list of publishers, which is a crude proxy for evidence
-# quality: a syndicated wire story on an allowed domain and the same story on a blocked one are
-# the same evidence. Nothing here deduplicates results that repeat one underlying source, so an
-# agent can mistake five copies of one story for five independent confirmations.
+# 1. **工具契约决定智能体可以知道什么。**包括预测在内的一切下游结果都取决于搜索返回什么，因此工具契约值得与提示词同等认真地设计。
+# 2. **发布日期过滤关系到能否进行历史回测。**没有它，在已经结算的问题上接受评估的智能体可能直接读到答案，使案例只剩演示意义。
+# 3. **缺少日期不代表早于截止日。**在记录中应区分两种情况，并明确规定处理方式。静默将无日期的证据计入历史时点可得材料，会使“没有使用事后信息”的结论失效。
+# 4. **在工具层落实来源策略。**即使提示要求不要阅读社交媒体，模型仍可能接触这类内容；如果相应来源根本不会抵达模型，就不会发生这种情况。
+# 5. **执行日志记录实际运行了什么。**它独立于模型对自己正在做什么的叙述。两者矛盾时，应以执行日志为准。
+# 6. **只维护一份工具定义，再按服务商生成格式。**Anthropic 与 OpenAI 的模式差异属于机械转换，同一个 `ToolDefinition` 可以避免两套定义分别演变而产生偏差。
 #
-# **Next**: [`03_state_and_memory`](03_state_and_memory.ipynb) makes the agent's state explicit
-# so a run can be checkpointed, replayed, and gated on evidence quality.
+# **当前实现的已知局限。**来源策略在检索之后才生效，因此被阻止的文档实际上仍已获取并产生费用。如果服务商 API 支持域名过滤，在提供方一侧执行会更省钱。允许名单只是发布者列表，用它代表证据质量相当粗略：同一篇通讯社报道分别转载于允许与禁止的域名，仍然是同一条证据。这里不会去重那些重复转述同一来源的结果，所以智能体可能误把同一报道的五份副本当成五次独立验证。
 #
-# **Book**: Section 24.4 covers tool contract design, the Model Context Protocol, and
-# sandboxing patterns.
+# **下一步**：[`03_state_and_memory`](03_state_and_memory.ipynb) 显式表示智能体状态，便于保存检查点、回放运行，并根据证据质量控制是否继续。
+#
+# **书中位置**：第 24.4 节涵盖工具契约设计、模型上下文协议和沙箱模式。

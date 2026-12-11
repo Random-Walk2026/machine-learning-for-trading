@@ -393,6 +393,13 @@ print(f"FF 2020+: {recent_ff.shape}")
 # download_aqr_factors()
 # ```
 #
+# <!-- ml4t-zh-fence:6e25c1ea96440339 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：更新 Fama–French 因子数据。
+# - 第 4 行：更新 AQR 因子数据。
+# <!-- /ml4t-zh-fence -->
+#
 # 因子数据通常每月更新一次。
 
 # %% [markdown]

@@ -1,36 +1,46 @@
 # %% [markdown]
-# # Order Lifecycle State Machine
+# <a id="order-lifecycle-state-machine"></a>
 #
-# **Docker image**: `ml4t`
+# # 订单生命周期状态机
 #
-# **Chapter 25: Live Trading Systems**
-# **Section Reference**: See Section 25.5 (Order Lifecycle Management) for conceptual discussion
+# **Docker 镜像**：`ml4t`
 #
-# ## Purpose
-# Visualizes and implements the order lifecycle as a finite state machine.
+# **第 25 章：实盘交易系统**
+# **对应小节**：概念讨论见第 25.5 节（订单生命周期管理）。
 #
-# ## Implementation Skills
-# - How to model order states and transitions
-# - How to handle partial fills and cancellations
-# - How to separate in-memory lifecycle validation from durable recovery controls
-# - How to maintain audit trails for compliance
+# <a id="purpose"></a>
 #
-# **Learning Objectives**
-# - Map broker events onto a finite set of valid order states.
-# - Identify which transitions are safe, terminal, or operationally ambiguous.
-# - Read state logs as a reconciliation tool rather than as a mere implementation detail.
+# ## 目的
 #
-# **Prerequisites**
-# - Review Chapter 25.5 on broker acknowledgments, partial fills, and cancel/replace workflows.
-# - Familiarity with why production audit trails need durable storage beyond this in-memory demo.
+# 用有限状态机实现订单生命周期，并将其可视化。
 #
-# ## Order Lifecycle Overview
+# <a id="implementation-skills"></a>
 #
-# The book's Figure 25.2 draws the full state graph. The transition table built below is the
-# authoritative version of it, and the diagram this notebook renders later is a reading aid for
-# the paths an operator meets most.
+# ## 实现技能
+#
+# - 对订单状态及其转换建模。
+# - 处理部分成交与撤单。
+# - 区分内存中的生命周期验证与支持崩溃恢复的持久化控制。
+# - 为合规检查保留审计轨迹。
+#
+# **学习目标**
+# - 将经纪商事件映射到有限个有效订单状态。
+# - 识别哪些状态转换有效、哪些抵达终态、哪些在实际处理中可能有歧义。
+# - 使用状态日志进行对账，理解其在实现之外的运维用途。
+#
+# **预备知识**
+# - 复习第 25.5 节关于经纪商接单确认、部分成交以及撤单与改单流程的内容。
+# - 理解为何生产环境的审计轨迹需要持久化存储，单靠本例的内存记录还不够。
+#
+# <a id="order-lifecycle-overview"></a>
+#
+# ## 订单生命周期概览
+#
+# 书中图 25.2 展示完整的状态图。下文构建的状态转换表才是规则的权威定义；后面绘制的图则聚焦于操作员最常遇到的路径，便于阅读。
 
 # %%
+# 中文说明
+# 为订单状态、状态转换与审计轨迹建模。
 """Model order states, transitions, and audit trails."""
 
 import math
@@ -47,36 +57,42 @@ import polars as pl
 from utils.style import COLORS, FIGSIZE, add_message_title, show_with_alt
 
 # %% [markdown]
-# ## 1. Order States Definition
+# <a id="1-order-states-definition"></a>
 #
-# Order states follow exchange/broker conventions. Each state has specific properties regarding what actions are allowed.
+# ## 1. 定义订单状态
+#
+# 订单状态遵循交易所与经纪商的惯例。每种状态具有特定属性，决定当前允许采取哪些动作。
 
 
 # %%
-# compliance: skip cell_size - one Enum definition with three property helpers
+# compliance: skip cell_size - 一个 Enum 定义及其三个属性辅助方法
 class OrderState(Enum):
+    # 中文说明
+    # 订单生命周期中所有可能的状态。
     """All possible order states in the lifecycle."""
 
-    # Initial states
-    PENDING_NEW = auto()  # Order submitted, awaiting broker acknowledgment
-    NEW = auto()  # Order acknowledged by broker
+    # 初始状态
+    PENDING_NEW = auto()  # 订单已提交，等待经纪商确认
+    NEW = auto()  # 经纪商已确认收到订单
 
-    # Active states
-    ACCEPTED = auto()  # Order accepted by exchange
-    PARTIALLY_FILLED = auto()  # Some quantity executed
+    # 活跃状态
+    ACCEPTED = auto()  # 交易所已接受订单
+    PARTIALLY_FILLED = auto()  # 已成交部分数量
 
-    # Modification states
-    PENDING_CANCEL = auto()  # Cancel request submitted
+    # 变更过程中的状态
+    PENDING_CANCEL = auto()  # 已提交撤单请求
 
-    # Terminal states (no further transitions)
-    FILLED = auto()  # Fully executed
-    CANCELED = auto()  # Successfully canceled
-    REJECTED = auto()  # Rejected by broker/exchange
-    EXPIRED = auto()  # Time-in-force expired
-    SUSPENDED = auto()  # Trading halted
+    # 终止状态（无法继续转换）
+    FILLED = auto()  # 已全部成交
+    CANCELED = auto()  # 已成功撤单
+    REJECTED = auto()  # 经纪商或交易所拒单
+    EXPIRED = auto()  # 订单有效期届满
+    SUSPENDED = auto()  # 交易暂停
 
     @property
     def is_terminal(self) -> bool:
+        # 中文说明
+        # 检查是否处于终止（最终）状态。
         """Check if this is a terminal (final) state."""
         return self in {
             OrderState.FILLED,
@@ -87,6 +103,8 @@ class OrderState(Enum):
 
     @property
     def is_active(self) -> bool:
+        # 中文说明
+        # 检查订单是否活跃，即当前能否成交。
         """Check if order is active (can be filled)."""
         return self in {
             OrderState.NEW,
@@ -96,6 +114,8 @@ class OrderState(Enum):
 
     @property
     def can_cancel(self) -> bool:
+        # 中文说明
+        # 检查当前是否可撤单。
         """Check if order can be canceled."""
         return self in {
             OrderState.NEW,
@@ -120,59 +140,57 @@ state_properties = pl.DataFrame(
 state_properties
 
 # %% [markdown]
-# The state-property table above makes the operational constraint explicit: not every visible
-# order can be modified or canceled. That is why a live system needs state-aware logic instead of simple
-# boolean flags like "open" or "closed."
+# 上面的状态属性表说明了一个运行约束：能看到的订单未必都可以修改或撤销。因此实盘系统需要按具体状态作判断，不能只依赖“未结/已结”这样的布尔标志。
 
 
 # %% [markdown]
-# ## 2. State Transition Rules
+# <a id="2-state-transition-rules"></a>
 #
-# Define valid transitions between states and make invalid paths explicit. In a live system, rejecting an
-# illegal transition early is safer than inferring intent from inconsistent broker callbacks.
+# ## 2. 状态转换规则
+#
+# 定义有效转换并明确标出不合法的路径。实盘系统应及早拒绝非法转换，避免从相互矛盾的经纪商回调中猜测原意。
 
 
 # %%
 class OrderEvent(Enum):
+    # 中文说明
+    # 触发状态转换的事件。
     """Events that trigger state transitions."""
 
-    ACKNOWLEDGE = auto()  # Broker acknowledges order
-    ACCEPT = auto()  # Exchange accepts order
-    PARTIAL_FILL = auto()  # Partial execution
-    FILL = auto()  # Full execution
-    CANCEL_REQUEST = auto()  # Cancel requested
-    CANCEL_CONFIRM = auto()  # Cancel confirmed
-    REJECT = auto()  # Order rejected
-    EXPIRE = auto()  # Time-in-force expired
-    SUSPEND = auto()  # Trading suspended
+    ACKNOWLEDGE = auto()  # 经纪商确认收到订单
+    ACCEPT = auto()  # 交易所接受订单
+    PARTIAL_FILL = auto()  # 部分成交
+    FILL = auto()  # 全部成交
+    CANCEL_REQUEST = auto()  # 已请求撤单
+    CANCEL_CONFIRM = auto()  # 撤单获确认
+    REJECT = auto()  # 订单被拒绝
+    EXPIRE = auto()  # 订单有效期届满
+    SUSPEND = auto()  # 交易被暂停
 
 
 # %% [markdown]
-# ### Transition Table
+# <a id="transition-table"></a>
 #
-# `VALID_TRANSITIONS` maps each `(state, event)` pair to the next state. Terminal states have an empty
-# transition dictionary, which is the explicit way to say "no outgoing edges." `SUSPENDED` is the one
-# non-terminal state with an unusual exit profile: trading can resume (back to `ACCEPTED`) or the order can
-# still be canceled.
+# ### 状态转换表
 #
-# Replace flows (modifying an open order's price or quantity) are intentionally **out of scope** for this
-# teaching notebook. Production replace handling lives in `ml4t.live.safety`, where it is layered on top of
-# the lifecycle below; conflating it with the core transitions hides the audit story.
+# `VALID_TRANSITIONS` 将每个 `(state, event)` 组合映射到下一状态。终态的转换字典为空，明确表示“没有出边”。`SUSPENDED` 是一种转出方式较特殊的非终态：既可以恢复交易（回到 `ACCEPTED`），也仍然可以撤单。
+#
+# 改单流程指修改尚未结束订单的价格或数量，**不在本教学笔记本范围内**。生产环境的改单处理位于 `ml4t.live.safety`，它在下述生命周期之上另行实现。如果与核心状态转换混为一谈，就难以看清审计轨迹。
 
 
 # %%
-# compliance: skip cell_size - one dict literal expressing the state-machine edges
+# compliance: skip cell_size - 用一个字典字面量表示状态机的所有边
 VALID_TRANSITIONS: dict[OrderState, dict[OrderEvent, OrderState]] = {
     OrderState.PENDING_NEW: {
         OrderEvent.ACKNOWLEDGE: OrderState.NEW,
         OrderEvent.REJECT: OrderState.REJECTED,
-        OrderEvent.PARTIAL_FILL: OrderState.PARTIALLY_FILLED,  # Fill arrives before the ack
-        OrderEvent.FILL: OrderState.FILLED,  # Fill arrives before the ack
+        OrderEvent.PARTIAL_FILL: OrderState.PARTIALLY_FILLED,  # 成交先于接单确认到达
+        OrderEvent.FILL: OrderState.FILLED,  # 成交先于接单确认到达
     },
     OrderState.NEW: {
         OrderEvent.ACCEPT: OrderState.ACCEPTED,
         OrderEvent.REJECT: OrderState.REJECTED,
-        OrderEvent.PARTIAL_FILL: OrderState.PARTIALLY_FILLED,  # Fill arrives before the accept
+        OrderEvent.PARTIAL_FILL: OrderState.PARTIALLY_FILLED,  # 成交先于交易所受理通知到达
         OrderEvent.FILL: OrderState.FILLED,
         OrderEvent.CANCEL_REQUEST: OrderState.PENDING_CANCEL,
     },
@@ -190,42 +208,41 @@ VALID_TRANSITIONS: dict[OrderState, dict[OrderEvent, OrderState]] = {
     },
     OrderState.PENDING_CANCEL: {
         OrderEvent.CANCEL_CONFIRM: OrderState.CANCELED,
-        OrderEvent.FILL: OrderState.FILLED,  # Can fill before cancel confirms
-        OrderEvent.REJECT: OrderState.ACCEPTED,  # Cancel rejected, back to active
+        OrderEvent.FILL: OrderState.FILLED,  # 撤单确认前仍可能成交
+        OrderEvent.REJECT: OrderState.ACCEPTED,  # 撤单被拒，回到活跃状态
     },
-    # Terminal states have no outgoing transitions
+    # 终态没有出边
     OrderState.FILLED: {},
     OrderState.CANCELED: {},
     OrderState.REJECTED: {},
     OrderState.EXPIRED: {},
     OrderState.SUSPENDED: {
-        OrderEvent.ACCEPT: OrderState.ACCEPTED,  # Resume after suspension
+        OrderEvent.ACCEPT: OrderState.ACCEPTED,  # 暂停后恢复交易
         OrderEvent.CANCEL_REQUEST: OrderState.PENDING_CANCEL,
     },
 }
 
 
 # %% [markdown]
-# ### The PENDING_CANCEL Race
+# <a id="the-pending_cancel-race"></a>
 #
-# Look at the three outgoing edges from `PENDING_CANCEL`: the order can confirm the cancel
-# (`CANCEL_CONFIRM` to `CANCELED`), but it can equally fill before the cancel reaches the matching engine
-# (`FILL` to `FILLED`), or have the cancel rejected and snap back to `ACCEPTED`. This is the classic race
-# between a cancel request in flight and a fill landing on the original order. A naive implementation that
-# marks the order canceled on `CANCEL_REQUEST` would silently disagree with the broker's books whenever the
-# fill wins; the explicit `PENDING_CANCEL` state turns the race into a normal transition rather than a
-# reconciliation incident.
+# ### PENDING_CANCEL（等待撤单确认）中的竞态
+#
+# 观察 `PENDING_CANCEL` 的三条出边：撤单可能成功获确认（通过 `CANCEL_CONFIRM` 转入 `CANCELED`），原订单也可能在撤单请求抵达撮合引擎前已经成交（通过 `FILL` 转入 `FILLED`），还可能被拒绝撤单而返回 `ACCEPTED`。这是正在传送的撤单请求与原订单成交之间的典型竞态。如果系统在 `CANCEL_REQUEST` 时就将订单标为已撤销，一旦成交先发生，本地记录就会悄悄偏离经纪商账簿。显式的 `PENDING_CANCEL` 状态使这种竞态成为普通转换，无须事后作为账目异常处理。
 
 
 # %% [markdown]
-# ### Valid Events Helper
+# <a id="valid-events-helper"></a>
 #
-# This helper exposes the legal events from each current state so operators can diagnose whether an incoming
-# broker update is expected, delayed, or structurally impossible.
+# ### 查询有效事件的辅助函数
+#
+# 该函数列出当前状态允许的事件，使操作员能判断收到的经纪商更新属于预期事件、延迟到达的事件，还是结构上不可能发生的事件。
 
 
 # %%
 def get_valid_events(state: OrderState) -> list[OrderEvent]:
+    # 中文说明
+    # 获取给定状态所允许的有效事件。
     """Get valid events for a given state."""
     return list(VALID_TRANSITIONS.get(state, {}).keys())
 
@@ -242,24 +259,24 @@ valid_events = pl.DataFrame(
 valid_events
 
 # %% [markdown]
-# The valid-event listing is the notebook's first reconciliation aid. It shows exactly which
-# state transitions are legal, so any unexpected broker callback can be diagnosed as either a valid ordering
-# anomaly (e.g., ack-lag) or a real bug.
+# 有效事件清单是本笔记本第一项对账辅助工具。它明确说明哪些状态转换合法，因此面对意外回调时，可以区分合理的到达次序异常（例如接单确认滞后）与真正的程序缺陷。
 
 
 # %% [markdown]
-# ## 3. Order State Machine Implementation
+# <a id="3-order-state-machine-implementation"></a>
 #
-# The state machine enforces valid transitions and maintains audit history.
+# ## 3. 实现订单状态机
 #
-# This is the bridge from abstract workflow diagrams to code that validates real broker callbacks. The
-# in-memory log supports a single process; durable persistence and idempotent replay for crash recovery are
-# production controls outside this notebook's scope.
+# 状态机强制执行有效转换，并保留审计历史。
+#
+# 这一实现将抽象流程图转化为能够校验真实经纪商回调的代码。内存日志仅支持单个进程；为了崩溃后恢复而进行的持久化存储与幂等重放，属于生产环境的额外控制，不在本笔记本的实现范围内。
 
 
 # %%
 @dataclass
 class StateTransition:
+    # 中文说明
+    # 一次状态转换的记录。
     """Record of a state transition."""
 
     timestamp: datetime
@@ -270,18 +287,21 @@ class StateTransition:
 
 
 # %% [markdown]
-# ### Stateful Order
+# <a id="stateful-order"></a>
 #
-# The order object enforces valid transitions and preserves history.
+# ### 带状态的订单
 #
-# This object is intentionally explicit about state, fills, and callbacks because live order management fails
-# when those concerns are hidden behind loosely coupled flags.
+# 订单对象强制执行合法转换并保留历史。
+#
+# 它显式表示状态、成交与回调。在实盘订单管理中，如果把这些职责藏在彼此松散关联的标志后面，就容易发生故障。
 
 
 # %%
-# compliance: skip cell_size - one dataclass owns transition and fill invariants
+# compliance: skip cell_size - 一个 dataclass 统一维护状态转换与成交必须满足的约束
 @dataclass
 class Order:
+    # 中文说明
+    # 具有状态机行为的订单。
     """Order with state machine behavior."""
 
     id: str
@@ -290,15 +310,15 @@ class Order:
     qty: float
     order_type: str
 
-    # State tracking
+    # 跟踪状态
     state: OrderState = OrderState.PENDING_NEW
     history: list[StateTransition] = field(default_factory=list)
 
-    # Execution tracking
+    # 跟踪成交
     filled_qty: float = 0
     avg_fill_price: float | None = None
 
-    # Callbacks
+    # 回调函数
     on_transition: "Callable[[Order, StateTransition], None] | None" = None
 
     def __post_init__(self) -> None:
@@ -310,6 +330,25 @@ class Order:
         event: OrderEvent,
         metadata: dict | None = None,
     ) -> OrderState:
+        # 中文说明
+        # 应用事件，触发状态转换。
+        #
+        # 参数
+        # ----------
+        # event : OrderEvent
+        #     要应用的事件。
+        # metadata : dict, optional
+        #     附加数据，例如成交价格及数量。
+        #
+        # 返回
+        # -------
+        # OrderState
+        #     转换后的新状态。
+        #
+        # 抛出
+        # ------
+        # ValueError
+        #     转换非法时抛出。
         """
         Apply an event to trigger state transition.
 
@@ -343,7 +382,7 @@ class Order:
         old_state = self.state
         new_state = valid_events[event]
 
-        # Create transition record
+        # 创建状态转换记录
         transition = StateTransition(
             timestamp=datetime.now(),
             from_state=old_state,
@@ -352,8 +391,7 @@ class Order:
             metadata=metadata_snapshot,
         )
 
-        # Commit state, history, and fill accounting only after every invariant
-        # has passed. Invalid fill metadata therefore leaves the order unchanged.
+        # 只有所有约束都通过后，才同时更新状态、历史与成交账目。因此无效的成交元数据会被拒绝，订单不受影响。
         self.state = new_state
         self.history.append(transition)
         if fill is not None:
@@ -362,13 +400,15 @@ class Order:
             self.filled_qty += fill_qty
             self.avg_fill_price = (prior_value + fill_price * fill_qty) / self.filled_qty
 
-        # Call transition callback
+        # 调用状态转换回调
         if self.on_transition:
             self.on_transition(self, transition)
 
         return new_state
 
     def _validate_fill(self, event: OrderEvent, metadata: dict) -> tuple[float, float] | None:
+        # 中文说明
+        # 在不改动订单的前提下校验成交元数据。
         """Validate fill metadata without mutating the order."""
         if event not in {OrderEvent.FILL, OrderEvent.PARTIAL_FILL}:
             return None
@@ -395,26 +435,33 @@ class Order:
 
     @property
     def remaining_qty(self) -> float:
+        # 中文说明
+        # 尚待成交的数量。
         """Quantity remaining to fill."""
         return max(0.0, self.qty - self.filled_qty)
 
     @property
     def fill_pct(self) -> float:
+        # 中文说明
+        # 已成交百分比。
         """Percentage filled."""
         return self.filled_qty / self.qty if self.qty > 0 else 0
 
 
 # %% [markdown]
-# ### Transition Logger
+# <a id="transition-logger"></a>
 #
-# The transition log is the audit trail a practitioner uses when the broker says one thing and the internal
-# strategy state says another. Without this record, reconciliation becomes guesswork.
+# ### 状态转换日志
 #
-# The callback prints each transition during the walkthrough.
+# 当经纪商回报与策略内部状态不一致时，实务人员依靠转换日志追溯事件。没有这份记录，对账只能靠猜测。
+#
+# 演示中，回调会打印每次转换。
 
 
 # %%
 def log_transition(order: Order, transition: StateTransition):
+    # 中文说明
+    # 用于记录状态转换的回调。
     """Callback to log transitions."""
     print(
         f"  [{transition.timestamp.strftime('%H:%M:%S')}] "
@@ -424,10 +471,11 @@ def log_transition(order: Order, transition: StateTransition):
 
 
 # %% [markdown]
-# ### Lifecycle Walkthrough
+# <a id="lifecycle-walkthrough"></a>
 #
-# A buy order moves through acknowledgment, exchange acceptance, a partial fill, and the final fill. Each
-# transition prints through the registered callback so the audit trail accumulates in order.
+# ### 逐步观察生命周期
+#
+# 一笔买单依次经历经纪商确认、交易所受理、部分成交和最终全部成交。通过已注册回调逐次打印状态变化，审计轨迹就会按顺序积累。
 
 
 # %%
@@ -448,34 +496,35 @@ order.apply_event(OrderEvent.ACCEPT)
 order.apply_event(OrderEvent.PARTIAL_FILL, {"qty": 50, "price": 175.50})
 order.apply_event(OrderEvent.FILL, {"qty": 50, "price": 175.75})
 
+# 显示文字：最终状态：`{order.state.name}`
 print(f"\nFinal State: {order.state.name}")
 print(f"Filled: {order.filled_qty}/{order.qty} @ ${order.avg_fill_price:.2f}")
 
 # %% [markdown]
-# The lifecycle walkthrough shows a concrete path from acknowledgment to partial fill to final
-# completion, with each transition logged as it happens.
+# 示例展示了从接单确认到部分成交再到最终完成的一条具体路径，每次状态转换一发生就记录下来。
 #
-# This is the minimum event trail a production system needs if it wants to explain
-# later why an order finished with a given fill quantity and average price.
-#
+# 生产系统日后如果要解释某笔订单为何最终以某个数量和平均价格成交，至少需要保留这样的事件轨迹。
 # %%
-# Demonstrate invalid transition handling
+# 演示非法转换的处理
+# 显示文字：尝试非法状态转换：
 print("Attempting invalid transition:")
 
-# Try to cancel a filled order
+# 尝试撤销已经全部成交的订单
 try:
     order.apply_event(OrderEvent.CANCEL_REQUEST)
 except ValueError as e:
+    # 显示文字：错误：`{e}`
     print(f"  Error: {e}")
 
-# A fill that overtakes its acknowledgment is a valid ordering anomaly, not an error
+# 成交先于接单确认到达属于有效的顺序异常，并非错误
 order2 = Order(id="ORD-002", symbol="MSFT", side="sell", qty=50, order_type="market")
+# 显示文字：订单 `{order2.id}` 的状态：`{order2.state.name}`
 print(f"\nOrder {order2.id} state: {order2.state.name}")
 order2.apply_event(OrderEvent.FILL, {"qty": 50, "price": 415.20})
+# 显示文字：成交先于确认到达 → `{order2.state.name}`，已成交 `{order2.filled_qty:g}`
 print(f"  Fill before acknowledgment -> {order2.state.name}, filled {order2.filled_qty:g}")
 
-# Invalid fill metadata must be atomic: state, history, and fill accounting
-# remain unchanged after rejection.
+# 成交元数据无效时，处理必须具有原子性：拒绝后，状态、历史及成交账目均不改变。
 atomic_probe = Order(id="ORD-ATOMIC", symbol="SPY", side="buy", qty=10, order_type="limit")
 atomic_probe.apply_event(OrderEvent.ACKNOWLEDGE)
 atomic_probe.apply_event(OrderEvent.ACCEPT)
@@ -488,6 +537,7 @@ before_invalid_fill = (
 try:
     atomic_probe.apply_event(OrderEvent.PARTIAL_FILL, {"qty": 12, "price": 500})
 except ValueError as e:
+    # 显示文字：成交原子性检查：`{e}`
     print(f"  Atomic fill guard: {e}")
 after_invalid_fill = (
     atomic_probe.state,
@@ -499,26 +549,18 @@ assert after_invalid_fill == before_invalid_fill
 
 
 # %% [markdown]
-# The lifecycle walkthrough shows valid progress, a fill that arrives before its
-# acknowledgment, and explicit rejection of invalid transitions. The acknowledgment that
-# reaches ORD-002 after its fill carries no new information: a broker adapter drops a
-# confirmation for an order already past the state it confirms, instead of passing it to the
-# state machine, where the terminal `FILLED` state would reject it.
+# 上面的流程展示了正常推进、成交先于接单确认到达，以及对非法转换的明确拒绝。ORD-002 在成交后才收到的确认没有带来新信息：当订单已经走过某条确认对应的状态，经纪商适配器会丢弃这类迟到确认，不再传给状态机；否则终态 `FILLED` 本来就会拒绝该转换。
 #
-# State machines are useful because they make operational errors impossible to ignore;
-# an illegal broker event becomes a concrete exception instead of silent state corruption.
+# 状态机的价值在于，运行错误不能再被忽略：不合法的经纪商事件会产生具体异常，而不会默默破坏状态。
 
 # %% [markdown]
-# ## Drawing the state machine
+# <a id="drawing-the-state-machine"></a>
 #
-# The transition table is authoritative and hard to hold in your head. The diagram below is the
-# same information laid out for reading, and the layout is chosen for that rather than for looks:
-# the path a successful order takes runs straight down a single column, so the happy case is a
-# line, and everything that can go wrong fans out to the right at its own height, so no two
-# arrows overlap and every failure is reachable by eye from the state it leaves.
+# ## 绘制状态机
 #
-# Live order handling fails from misunderstood paths far more often than from bad syntax, which
-# is what a picture of the paths is for.
+# 转换表是权威定义，但很难全记在脑中。下图把这些关系重新排列，便于阅读：成功订单的主路径沿单列向下，正常流程一线贯通；各种例外则在对应高度向右分支，避免箭头重叠，也能从每个起始状态直接追踪到相应的异常结果。
+#
+# 在实际订单处理中，误解状态路径比语法出错更常造成故障，这正是把路径画出来的原因。
 
 # %%
 STATE_POSITIONS = {
@@ -554,8 +596,7 @@ STATE_COLORS = {
     OrderState.SUSPENDED: CATEGORY_COLORS["pending"],
 }
 
-# Selected operator paths. The ACCEPTED-to-FILLED shortcut is drawn as an arc so it
-# does not trace over the PARTIALLY_FILLED node on the spine.
+# 选取操作员常见的路径。ACCEPTED 到 FILLED 的直接转换画成弧线，以免覆盖主干中的 PARTIALLY_FILLED 节点。
 DIAGRAM_TRANSITIONS = [
     (OrderState.PENDING_NEW, OrderState.NEW, "ACK"),
     (OrderState.NEW, OrderState.ACCEPTED, "ACCEPT"),
@@ -583,14 +624,18 @@ DIAGRAM_LABEL_POSITIONS = {
 
 
 # %%
-# compliance: skip cell_size - box, arrow, and legend loops share one canvas
+# compliance: skip cell_size - 状态框、箭头与图例的循环共享一个画布
 def visualize_state_machine():
+    # 中文说明
+    # 根据权威状态转换表绘制选定的常见操作路径。
     """Render selected operator paths from the authoritative transition table."""
     fig, ax = plt.subplots(figsize=FIGSIZE["single_tall"])
     ax.set_xlim(-0.5, 13)
     ax.set_ylim(-0.2, 10)
     ax.set_aspect("equal")
     ax.axis("off")
+    # 显示文字：正常流程沿主干向下，例外情形向右分支
+    # 显示文字：图中展示选定的操作路径，完整规则以状态转换表为准
     add_message_title(
         ax,
         "Success descends the spine while exceptions branch right",
@@ -702,6 +747,7 @@ def visualize_state_machine():
 
 
 fig = visualize_state_machine()
+# 显示文字：订单生命周期状态图。左侧从上往下依次为等待确认、已接受、工作中、部分成交、全部成交。拒绝、撤单和到期分支从主干向右伸出；终态没有向外的箭头。
 show_with_alt(
     fig,
     "State diagram of the order lifecycle. The path a filled order takes runs down the left as "
@@ -710,29 +756,28 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The diagram says which paths end cleanly and which end in rejection, cancellation or expiry.
+# 图中标明哪些路径正常完成，哪些最终被拒绝、撤销或因过期终止。
 #
-# Operations teams need this kind of simplified state map because the same order may
-# spend time in several active and pending states before the final outcome is known.
-#
+# 运营团队需要这样的简化状态图，因为同一笔订单在结果确定前可能先后经历多个活跃状态与等待状态。
 # %% [markdown]
-# ## 5. Order History Analysis
+# <a id="5-order-history-analysis"></a>
 #
-# Order history analysis shifts the focus from a single order to a portfolio of lifecycle outcomes. That is
-# closer to how reconciliation and compliance teams inspect real execution logs.
+# ## 5. 分析订单历史
+#
+# 订单历史分析将视角从一笔订单扩展到一组不同的生命周期结果，这更接近对账与合规团队检查实际执行日志的方式。
 
 # %%
-# Create multiple orders with different lifecycles
+# 创建生命周期各不相同的多笔订单
 orders = []
 
-# Order 1: Normal fill
+# 订单 1：正常成交
 o1 = Order(id="ORD-001", symbol="AAPL", side="buy", qty=100, order_type="market")
 o1.apply_event(OrderEvent.ACKNOWLEDGE)
 o1.apply_event(OrderEvent.ACCEPT)
 o1.apply_event(OrderEvent.FILL, {"qty": 100, "price": 175.50})
 orders.append(o1)
 
-# Order 2: Partial fill then cancel
+# 订单 2：部分成交后撤单
 o2 = Order(id="ORD-002", symbol="MSFT", side="buy", qty=200, order_type="limit")
 o2.apply_event(OrderEvent.ACKNOWLEDGE)
 o2.apply_event(OrderEvent.ACCEPT)
@@ -741,13 +786,13 @@ o2.apply_event(OrderEvent.CANCEL_REQUEST)
 o2.apply_event(OrderEvent.CANCEL_CONFIRM)
 orders.append(o2)
 
-# Order 3: Rejected
+# 订单 3：被拒绝
 o3 = Order(id="ORD-003", symbol="GOOGL", side="sell", qty=50, order_type="limit")
 o3.apply_event(OrderEvent.ACKNOWLEDGE)
 o3.apply_event(OrderEvent.REJECT)
 orders.append(o3)
 
-# Order 4: Multiple partial fills
+# 订单 4：多次部分成交
 o4 = Order(id="ORD-004", symbol="AMZN", side="buy", qty=150, order_type="limit")
 o4.apply_event(OrderEvent.ACKNOWLEDGE)
 o4.apply_event(OrderEvent.ACCEPT)
@@ -774,15 +819,11 @@ order_summary = pl.DataFrame(
 order_summary
 
 # %% [markdown]
-# The summary table makes it clear that identical submission logic can end in fills, cancels,
-# or rejections depending on the transition path. That is why reconciliation has to inspect lifecycle
-# history, not just terminal state.
+# 汇总表说明，两笔订单即便以相同逻辑提交，也可能沿不同的转换路径最终成交、撤销或被拒绝。因此，对账需要查看整个生命周期，不能只看终态。
 #
-# Production logs should retain both the final order status and the transition count
-# so teams can spot unusually long or complex paths before they become operational incidents.
-#
+# 生产日志应同时保存最终状态及转换次数，以便团队在异常漫长或复杂的路径升级为运行事故前就识别出来。
 # %%
-# Visualize order timelines
+# 绘制订单时间线
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
 
 colors_by_state = {
@@ -799,7 +840,7 @@ colors_by_state = {
 for i, order in enumerate(orders):
     y = len(orders) - i - 1
 
-    # Draw state boxes
+    # 绘制状态框
     for j, transition in enumerate(order.history):
         color = colors_by_state.get(transition.to_state, COLORS["neutral"])
         rect = mpatches.Rectangle(
@@ -811,7 +852,7 @@ for i, order in enumerate(orders):
         )
         ax.add_patch(rect)
 
-        # State name
+        # 状态名称
         name = transition.to_state.name.replace("_", "\n")
         text_color = (
             COLORS["silver"]
@@ -829,13 +870,16 @@ for i, order in enumerate(orders):
             color=text_color,
         )
 
-    # Order label
+    # 订单标签
     ax.text(-0.5, y, f"{order.id}\n{order.symbol}", ha="right", va="center", fontsize=9)
 
 n_steps = max(len(o.history) for o in orders)
 ax.set_xlim(-1, n_steps + 0.5)
 ax.set_ylim(-1, len(orders))
+# 显示文字：状态转换序列
 ax.set_xlabel("State Transition Sequence", fontsize=12)
+# 显示文字：相同的提交方式也可能走向不同的生命周期路径
+# 显示文字：四条确定性的订单事件序列
 add_message_title(
     ax,
     "Identical submissions can end along different lifecycle paths",
@@ -845,6 +889,7 @@ ax.set_yticks([])
 ax.set_xticks(range(n_steps))
 ax.set_xticklabels([f"T{i}" for i in range(n_steps)])
 
+# 显示文字：图中按行展示 `{len(orders)}` 笔订单的生命周期，横跨 `{n_steps}` 个事件步骤。相同的初始提交随后分化：有些最终成交，有些被拒或被撤销，横轴上可看到各笔订单从哪一步起走向不同。
 show_with_alt(
     fig,
     f"Timeline of {len(orders)} order lifecycles across {n_steps} event steps, one row each. "
@@ -853,23 +898,15 @@ show_with_alt(
 )
 
 # %% [markdown]
-# Two orders submitted identically can end in different states, and the timeline shows where each
-# one turned. That is the reason to store the path and not only the final state: an order that
-# reads `CANCELED` says nothing about whether it was working for an hour first, and the answer
-# decides whether a reconciliation break is a broker problem or a strategy one.
-#
+# 以完全相同方式提交的两笔订单，最后也可能处于不同状态。时间线揭示它们分别在哪一步转向，这正是除终态外还要保存整条路径的原因。某笔订单的最终状态显示 `CANCELED`，并不能说明它此前是否在市场上有效挂了一小时；但这个答案决定应将对账差异归因于经纪商还是策略。
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# - Order management is a controlled transition problem; ten explicit states and a transition table replace
-#   the ambiguous "open/closed" flag that hides production bugs.
-# - The `PENDING_CANCEL` state is the canonical example: it makes the cancel-versus-fill race a normal
-#   transition rather than a reconciliation incident.
-# - Production systems must persist state and history and deduplicate replayed broker events; this in-memory
-#   teaching implementation deliberately stops at transition validation.
-# - Replace flows are out of scope here and live in `ml4t.live.safety`; they layer on top of the lifecycle
-#   above rather than expanding it.
+# ## 要点回顾
 #
-# **Next**: See `04_alpaca_paper_trading_demo.ipynb` and `03_ib_paper_trading_demo.ipynb` to connect lifecycle
-# rules to actual broker order submission, then review `08_pipeline_verification.ipynb` to see how those
-# controls fit into the broader Chapter 25 deployment stack.
+# - 订单管理是一个受约束的状态转换问题。用十种明确状态和一张转换表，替代会掩盖生产缺陷的含糊“未结/已结”标志。
+# - `PENDING_CANCEL` 是典型例子：它将撤单与成交之间的竞态变成合法的正常转换，而非事后对账事故。
+# - 生产系统须持久化保存状态和历史，并对重放的经纪商事件去重。本例的内存教学实现仅负责转换校验。
+# - 改单流程见 `ml4t.live.safety`，它是叠加在上述生命周期之上的另一层，并未扩大本例定义的核心状态范围。
+#
+# **下一步**：参阅 `04_alpaca_paper_trading_demo.ipynb` 和 `03_ib_paper_trading_demo.ipynb`，了解生命周期规则怎样接入真实经纪商的订单提交流程，再阅读 `08_pipeline_verification.ipynb`，查看这些控制在第 25 章完整部署系统中的位置。

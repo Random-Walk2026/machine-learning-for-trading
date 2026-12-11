@@ -14,59 +14,38 @@
 # ---
 
 # %% [markdown]
-# # US equities panel: from a ranking to a book, at equal weight
+# <a id="us-equities-panel-from-a-ranking-to-a-book-at-equal-weight"></a>
 #
-# Everything before this notebook produced **predictions**: a number per stock per session saying
-# how that stock is expected to rank. Nothing has yet held a position. This is where a ranking
-# becomes a portfolio, and it is the first point in the case study where the answer can be
-# measured in money rather than in correlation.
+# # 美国股票面板：从股票排名到等权持仓
 #
-# **The rule is deliberately the plainest one available.** On each rebalancing date, sort the
-# stocks by the model's prediction, go long the top *k* and short the bottom *k*, and put the same
-# amount of money in every position. No weighting by conviction, no risk targeting, no overlay -
-# those come in the two notebooks after this one, and each is measured against what this produces.
+# 前面的笔记本都只产生**预测**：每个交易日为每只股票给出一个数，表示预期排名。迄今为止还没有建立任何头寸。本笔记本把排序变成投资组合，也是本案例首次可以用实际盈亏而非相关系数衡量结果的地方。
 #
-# **Why equal weight is the right baseline rather than a weak one.** A sizing rule can flatter a
-# ranking or bury it, so measuring a model under a clever allocator confounds two things. Equal
-# weight adds the least: whatever separates two models here is the ranking, because nothing else
-# differs. It is also the hardest baseline to beat by accident, which is what makes the comparison
-# in [`17_portfolio_management`](17_portfolio_management.ipynb) worth making.
+# **有意选用最简单的规则。** 在每个调仓日按模型预测给股票排序，做多前 *k* 只，做空后 *k* 只，给每个头寸分配相同金额。此处不按预测信心加权，也不设风险目标或叠加风控。后面两本笔记本才引入这些做法，并逐一与本笔记本的结果比较。
 #
-# **Every member of every model population is backtested, not a shortlist.** A model that ranked
-# poorly on information coefficient is still run, because ranking accuracy and strategy
-# performance are different questions - a model can order the cross-section well and trade so much
-# that turnover consumes the whole of it, or rank indifferently and hold a book that does not.
-# Selecting on the ranking measure before backtesting would decide the second question with the
-# answer to the first.
+# **为什么等权是一项合适而且有力的基准？** 仓位配置规则既可能让一个排名显得格外出色，也可能埋没它。若在复杂的配置规则下衡量模型，就会混淆两种影响。等权引入的额外因素最少：只要其他条件相同，两个模型的表现差异就来自排序。想靠偶然因素战胜这个基准也很难，因此 [`17_portfolio_management`](17_portfolio_management.ipynb) 中的比较才值得做。
 #
-# **This is where selection genuinely begins.** Every notebook so far has said "selection happens
-# in `16_backtest`". This notebook produces the validation backtests it happens on; the choice
-# itself is made in the strategy notebooks that follow, over the population frozen here.
+# **各模型总体中的每个成员都进入回测。** 即使某个模型的信息系数排名较差，也照样回测，因为排序准确性和策略业绩回答的是不同问题。模型可以准确排列股票，却因为交易过于频繁，全部收益都被换手吃掉；另一个模型的排序平平，却可能持有一个没有这种问题的组合。若在回测前按排序指标初筛，就等于用第一个问题的答案替第二个问题作决定。
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **策略选择从这里才真正开始。** 之前的每本笔记本都说“选择在 `16_backtest` 进行”。本笔记本生成选择所依据的验证回测，并冻结候选总体。真正作出选择的是接下来的策略笔记本。
 #
-# - Describe how a cross-sectional ranking becomes a long-short book, and name every decision a
-#   rebalance has to make.
-# - Say why the plainest sizing rule is the right one for a baseline, and what a comparison under
-#   a sophisticated allocator would confound.
-# - Say why the whole model population is backtested rather than a shortlist chosen on ranking
-#   accuracy.
-# - Read a validation Sharpe across a grid of models and top-*k* choices and say what varies along
-#   each axis.
+# **学习目标。** 完成本笔记本后，你将能够：
 #
-# **Book reference**: Chapter 16, Sections 16.4 to 16.8.
+# - 描述如何把横截面排名变成多空组合，并列出每次调仓需要作出的所有决定。
+# - 说明为什么最简单的仓位规则最适合作为基准，以及用复杂的资产配置方法比较模型会混淆哪些因素。
+# - 解释为什么要回测整个模型总体，而不是先按排名准确性挑选候选名单。
+# - 解读由多个模型与前 *k* 名选项组成的网格中的验证集夏普比率，并说明沿各轴分别改变了什么。
 #
-# **Prerequisites**: the model notebooks - [`06_linear`](06_linear.ipynb) through
-# [`13b_ipca`](13b_ipca.ipynb) - have frozen the named prediction sets listed below, and
-# [`15_model_analysis`](15_model_analysis.ipynb) has confirmed each is complete.
+# **书中对应内容**：第 16 章，第 16.4 至 16.8 节。
 #
-# **What it writes**: one validation backtest per prediction set member and top-*k* choice, in
-# `run_log/registry.db`, frozen as one named baseline set per label.
-# [`17_portfolio_management`](17_portfolio_management.ipynb) varies the sizing on what wins here,
-# [`18_risk_management`](18_risk_management.ipynb) lays overlays on top, and
-# [`19_costs`](19_costs.ipynb) charges the result for trading.
+# **前置条件**：从 [`06_linear`](06_linear.ipynb) 到
+# [`13b_ipca`](13b_ipca.ipynb) 的模型笔记本已经冻结下列具名预测集合，且 [`15_model_analysis`](15_model_analysis.ipynb) 已确认每个集合均完整。
+#
+# **写入内容**：对每个预测集合成员和每个前 *k* 名选项的组合各运行一次验证回测，结果写到
+# `run_log/registry.db`，并按标签分别冻结为具名的基准集合。[`17_portfolio_management`](17_portfolio_management.ipynb) 在此处胜出的策略上改变仓位，[`18_risk_management`](18_risk_management.ipynb) 叠加风控，[`19_costs`](19_costs.ipynb) 则对所得结果计收交易成本。
 
 # %%
+# 中文说明
+# 生成完整的美国股票等权验证基准。
 """Generate the complete US-equities equal-weight validation baseline."""
 
 import os
@@ -89,17 +68,13 @@ from case_studies.utils.sweep_config import get_entry_schemes_for
 from utils.style import COLORS, add_message_title, show_with_alt, zero_line
 
 # %% [markdown]
-# ### Which prediction sets enter the pool
+# <a id="which-prediction-sets-enter-the-pool"></a>
 #
-# Every model notebook froze its results under a name per label and family, and the list below is
-# the pool this baseline ranks. A name missing from it is a family that never competes, so the
-# list is the declaration of what the strategy chain is allowed to choose from.
+# ### 哪些预测集合进入候选池
 #
-# **The weekly experiment is deliberately absent.** [`12_dl_weekly`](12_dl_weekly.ipynb) fits
-# `fwd_ret_5d` on a Friday-only grid, and its predictions carry the same label as the daily models
-# below. Ranking them together would compare series scored on different sets of decision dates -
-# one on every session, one on about a fifth of them - and read the difference as a difference
-# between models. It runs and registers; it is not a candidate here.
+# 每本模型笔记本都按标签和模型族为结果命名并冻结。下列集合构成本等权基准要评比的候选池。如果名单里缺少一个名称，对应的模型族就完全没有参赛机会，因此名单本身界定了后续策略流程可以选择的范围。
+#
+# **这里有意排除了周频实验。** [`12_dl_weekly`](12_dl_weekly.ipynb) 只用周五的决策时间网格拟合 `fwd_ret_5d`，其预测却与下面的日频模型采用相同的标签。若将二者一同排序，便是在比较不同决策日期集合上的评分：一组覆盖每个交易日，另一组只覆盖约五分之一，然后把差异误读成模型差异。周频实验仍会执行并登记，但不在此处入选。
 
 # %% tags=["parameters"]
 CASE_STUDY_ID = "us_equities_panel"
@@ -120,10 +95,7 @@ EXECUTION_TIER = "canonical"
 POPULATION_NAME = ""
 SUPERSEDES_POPULATION = ""
 SUPERSEDES_SETS: dict = {}
-# Empty means this run writes to the case study's own store, which is what canonical
-# production execution wants. Any other value routes the run's writes there instead, at
-# either tier, and is how a rehearsal at full scale is compared against the published
-# result without being able to damage it.
+# 留空表示把本次运行的结果写入案例自身的存储，这也是正式生产运行应当采用的位置。无论哪个运行层级，只要填写其他值，写入就会转向指定位置。这样可以全规模演练并与已发布结果比较，同时避免损坏已发布结果。
 WORKSPACE = ""
 PREVIEW_LABELS = []
 PREVIEW_FAMILIES = []
@@ -132,17 +104,13 @@ PREVIEW_MAX_PREDICTIONS = 0
 MAX_SYMBOLS = 0
 
 # %% [markdown]
-# ## 2. Every model, no shortlist
+# <a id="2-every-model-no-shortlist"></a>
 #
-# The named sets above are opened and their membership checked, and every member goes on to be
-# backtested. Both tiers resolve the study through `open_study`, which reads the labels and
-# features in place and redirects only writes, so a preview run scores the same inputs a canonical
-# one does and cannot publish over it.
+# ## 2. 所有模型都参加，不预先筛选
 #
-# Nothing here filters on a predictive metric, for the reason the preamble gives: a
-# model that ranks the cross-section well can still trade too much for anything to be left after
-# turnover, and one that ranks indifferently can hold a book that works. Deciding the second
-# question with the answer to the first is the mistake the whole design avoids.
+# 打开上面列出的具名集合并核对成员，每个成员都会进入回测。两个层级都通过 `open_study` 定位案例。它就地读取标签和特征，仅将写入重定向，因此预览与正式运行会在相同输入上评分，预览也不会覆盖正式结果。
+#
+# 如开头所述，此处不会按预测指标筛选。模型即使能很好地给整个横截面排序，过多交易也能让它在扣除换手成本后毫无所得；排序普通的模型也可能持有表现不错的组合。整套设计就是为了避免拿排序表现替代策略表现做判断。
 
 # %%
 preview_filters = bool(PREVIEW_LABELS or PREVIEW_FAMILIES or PREVIEW_CONFIG_NAMES)
@@ -171,12 +139,11 @@ else:
     raise ValueError(f"Unsupported execution tier: {EXECUTION_TIER!r}")
 
 # %% [markdown]
-# ## 3. Which rows can be backtested at all
+# <a id="3-which-rows-can-be-backtested-at-all"></a>
 #
-# A prediction row is eligible when it is complete, scored on the validation split, and produced
-# under this run's execution tier. A row failing any of those is not a weaker candidate; it is a
-# row that would make the population mean something other than what it says, so the run refuses
-# rather than dropping it silently.
+# ## 3. 哪些预测记录具备回测资格
+#
+# 预测记录必须完整、在验证数据划分上评分，并且出自本次运行所选的执行层级。任何一项不符，都意味着纳入该行会改变所声明的总体含义，而不只是多了一个较弱的候选项。因此程序会明确报错，避免悄悄丢弃该行。
 
 # %%
 prediction_catalog = study.predictions.table(include_preview=True)
@@ -213,8 +180,7 @@ if predictions.is_empty() or not ineligible.is_empty():
     )
 
 # %% [markdown]
-# The selected rows expose the model family, configuration, label, checkpoint, and exact result
-# identities that enter the baseline.
+# 入选记录列出进入基准的模型族、配置、标签、检查点和确切结果标识。
 
 # %% tags=["results"]
 prediction_population = predictions.select(
@@ -229,21 +195,13 @@ prediction_population = predictions.select(
 prediction_population
 
 # %% [markdown]
-# ## 4. Planning the backtests before running any
+# <a id="4-planning-the-backtests-before-running-any"></a>
 #
-# Each prediction row crossed with each declared top-*k* becomes one planned backtest, and every
-# identity is written down before the first one runs. That is what makes a run that comes up short
-# read as a failure rather than as a smaller experiment, and it is what lets an interrupted run
-# resume by filling what is missing.
+# ## 4. 先规划全部回测，再开始运行
 #
-# **The top-*k* grid is a strategy decision, not a tuning knob.** Holding 20 names a side and
-# holding 50 are different strategies with different concentration and different turnover, and
-# both are backtested rather than one being chosen in advance.#
-# `SUPERSEDES_POPULATION` and `SUPERSEDES_SETS` name the generation this run replaces. A population
-# and a candidate set are both immutable, so a re-run that admits different members has to say
-# which snapshot it supersedes or the registry refuses the write. Both default to empty, which is
-# right for a first run and for a reader's clean clone; `population_supersedes` and
-# `candidate_set_supersedes` withhold a declared hash wherever offering it would be refused.
+# 将每行预测与每个已声明的前 *k* 名选项组合，各组成一次计划回测，并在第一项启动之前记下全部标识。这样，少跑了项目就会被识别为失败，不能伪装成规模较小的实验；执行中断后也能只补上缺少的项目。
+#
+# **前 *k* 名网格代表策略决策。** 每侧持有 20 只股票与持有 50 只股票具有不同的集中度和换手率，本质上是两种策略。两者都要回测，无需事先只选一种。`SUPERSEDES_POPULATION` 和 `SUPERSEDES_SETS` 指明本次运行将替代哪一版结果。总体和候选集合都不可更改，因此重跑时若纳入不同成员，就须说明取代的是哪个快照，否则登记系统会拒绝写入。两者默认均为空，适用于首轮运行和读者全新克隆后的环境。若提交已声明的哈希值会遭拒绝，`population_supersedes` 和 `candidate_set_supersedes` 就不提供它。
 
 # %%
 backtest_config = get_backtest_config(CASE_STUDY_ID)
@@ -335,10 +293,11 @@ if EXECUTION_TIER == "canonical":
 planned_population
 
 # %% [markdown]
-# ## 5. Running them
+# <a id="5-running-them"></a>
 #
-# Each planned backtest is independent, so a failure costs that member and leaves the rest usable,
-# and the declared membership stays intact for a re-run to fill.
+# ## 5. 运行回测
+#
+# 每项计划回测相互独立。一项失败只影响该成员，其余结果仍然可用；声明的成员名单保持完整，以便重跑时补齐。
 
 # %%
 execution_rows = []
@@ -419,15 +378,13 @@ if official_population is not None:
 execution_diagnostics
 
 # %% [markdown]
-# ## 6. Naming the baseline sets
+# <a id="6-naming-the-baseline-sets"></a>
 #
-# One frozen set per label, under a name the later notebooks open by. Only an unnarrowed canonical
-# run publishes one, because a name must not mean two different member sets at two different times.
+# ## 6. 为基准集合命名
 #
-# **The freeze is also the comparability check.** Nothing is declared comparable, so
-# `CandidateSet.create` requires every field of the protocol to be identical across the members:
-# two rows that measured their Sharpe on different folds are not two rankings of one thing, and
-# this is what refuses to freeze them together.
+# 每个标签对应一个冻结集合，后面的笔记本会按名称打开它。只有未缩小范围的正式运行才可发布这类集合，因为同一个名字不能在两个时点指代两个不同的成员集合。
+#
+# **冻结也是可比性检查。** 这里没有另行声明哪些差异仍可视为可比，因此 `CandidateSet.create` 要求评估协议的每个字段在成员间都完全相同。如果两行的夏普比率来自不同验证折，就不能拿它们给同一对象排序，这项检查会阻止它们被一起冻结。
 
 # %% tags=["results"]
 set_rows = []
@@ -464,15 +421,13 @@ compatible_sets = pl.DataFrame(
 compatible_sets
 
 # %% [markdown]
-# ## 7. What came out
+# <a id="7-what-came-out"></a>
 #
-# One row per model, checkpoint and top-*k*. Read across the two axes separately: down a model at
-# fixed top-*k* is what the ranking was worth, and across top-*k* at fixed model is what
-# concentration did to it.
+# ## 7. 运行结果
 #
-# **These are gross of trading costs.** Every number here is what the book earned before anything
-# was charged for turning it over, and on a three-thousand-name panel rebalanced daily that is a
-# large omission by design - [`19_costs`](19_costs.ipynb) is where it is put back.
+# 每个模型、检查点与前 *k* 名选项的组合各占一行。分别沿两个方向读取：固定 *k* 比较模型，可以观察排序本身的价值；固定模型比较各 *k* 值，则可观察持仓集中度如何影响结果。
+#
+# **这些结果还没有扣除交易成本。** 此处每个数字都是在为组合换手付出任何费用之前赚得的收益。对一个覆盖三千只股票、每日调仓的面板而言，这是一个有意留出的重大缺项；[`19_costs`](19_costs.ipynb) 将把成本计回。
 
 # %% tags=["results"]
 groups = completed.select("label", "family").unique().sort("label", "family").rows(named=True)
@@ -496,12 +451,16 @@ ax.set_xticks(
     [f"{group['label']}\n{group['family']}" for group in groups],
 )
 ax.set_xlim(-0.5, len(groups) - 0.5)
+# 显示文字：验证集夏普比率
 ax.set_ylabel("Validation Sharpe")
+# 显示文字：按标签和模型族划分的等权回测验证集夏普比率
+# 显示文字：每个点代表一次完整的等权验证回测，尚未扣除交易成本
 add_message_title(
     ax,
     "Validation Sharpe of the equal-weight backtests, by label and family",
     subtitle="One point per complete equal-weight validation backtest, gross of costs",
 )
+# 显示文字：条带散点图中，每个标签与模型族的组合各占一列。每个点代表一次完整等权验证回测，纵坐标是夏普比率，在所属列内略微横向分散，使原本重叠的点仍可分辨。水平虚线标出零值。
 show_with_alt(
     fig,
     "A strip plot with one column per label and model family. Each point is one complete "
@@ -511,32 +470,19 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## What to notice
+# <a id="what-to-notice"></a>
 #
-# **A ranking and a strategy are not the same thing, and this is where they separate.** Every model
-# was scored on how well it ordered the cross-section. What it earns depends on that order *and*
-# on how often the order changes, because every change is a trade. A model can rank well and turn
-# its book over so fast that turnover consumes what the ranking earned, and the previous notebooks
-# had no way to see it.
+# ## 解读要点
 #
-# **Equal weight is what makes the comparison about the models.** Nothing here estimates anything
-# from the data beyond the predictions themselves, so a difference between two rows is a difference
-# between two rankings. Every sizing rule added later has to earn its place against that.
+# **到了这里，排序能力与策略表现开始分开。** 各模型先前按横截面排序的准确性评分。能赚多少钱既取决于排序本身，也取决于排名变动的频率，因为每次改变持仓都需要交易。模型即使排序准确，也可能因为组合换手太快而耗尽排序带来的收益，前面各本笔记本无法揭示这一点。
 #
-# **Top-*k* is a strategy axis, not a tuning axis.** Twenty names a side and fifty are different
-# strategies - different concentration, different turnover, different capacity - and both are
-# backtested rather than one being chosen up front.
+# **等权使比较聚焦于模型。** 除了预测本身，这里无需再从数据估计其他要素；在相同仓位规则下，两条模型记录的差异来自预测排名。后来增添的每一种仓位配置规则，都须证明相对于这个基准有额外价值。
 #
-# **Everything here is gross.** No commission, no spread, no borrow cost on the short leg. On a
-# daily-rebalanced long-short book across three thousand names that omission is large and is put
-# back in [`19_costs`](19_costs.ipynb); until then no number on this page is what anyone would have
-# received.
+# **前 *k* 名是策略设计的一个维度。** 每侧持有二十只和五十只股票意味着不同的集中度、换手率和策略容量，故应视为两种策略并分别回测，无需预先选定其中一种。
 #
-# **Known limitations.** Validation folds have been read many times over by the time a case study
-# reaches this notebook, so a validation Sharpe is a selection statistic rather than an estimate of
-# future performance - the holdout, opened once at the end, is what speaks to that. The book is
-# rebalanced on a fixed schedule with no capacity constraint, so a position is taken at whatever
-# size the rule implies whether or not the stock trades enough to absorb it.
+# **这里全是扣成本前的结果。** 没有佣金、买卖价差，也没有空头侧的借券成本。对于覆盖三千只股票的日频调仓多空组合，这项遗漏的影响很大，将到 [`19_costs`](19_costs.ipynb) 中才补入。在此之前，本页没有一个数字等于投资者实际能拿到的结果。
 #
-# **Next**: [`17_portfolio_management`](17_portfolio_management.ipynb) keeps these names and
-# changes how the money is spread across them.
+# **已知局限。** 案例推进到这本笔记本时，验证折已经反复看过多次，因此验证集夏普比率用于选择，不能充当未来业绩估计；用于衡量未来表现的是最后才打开一次的留出集。组合按固定日期调仓且没有容量限制，只要规则给出仓位大小，回测就会照数建仓，无论该股票的成交量能否承接。
+#
+# **下一步**：[`17_portfolio_management`](17_portfolio_management.ipynb) 将保留这批股票，
+# 改变资金在它们之间的分配方式。

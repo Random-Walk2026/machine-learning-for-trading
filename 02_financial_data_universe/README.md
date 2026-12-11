@@ -47,11 +47,11 @@
 
 ### 2.3 数据采购尽职调查框架
 
-本节构成本章的风险控制核心。许多看似成功的研究其实是数据缺陷造成的假象。尽职调查需要综合考虑通用的质量维度、金融数据特有的故障、供应商评估和内部治理。落实到操作上，包括检查各时点可得的信息、处理幸存者偏差、核实公司行动调整方法、维护标识符完整性、厘清使用权，并保留可复现的数据版本。
+本节是本章风险控制的核心。许多看似成功的研究结果其实是数据缺陷造成的假象。本节从通用数据质量维度、金融数据特有的问题、供应商评估和内部治理四个方面组织尽职调查，并将抽象的风险提示转化为操作规则，涵盖历史时点数据的正确性、幸存者偏差的处理、公司行动调整方法、标识符完整性、数据使用的法律权利和可复现的版本管理。
 
-- [`13_data_quality_framework`](13_data_quality_framework.ipynb) — ml4t-data 库为金融数据质量提供了专用工具。本笔记本使用 us_equities 数据，演示从头到尾的数据质量检查流程。
-- [`14_point_in_time_validation`](14_point_in_time_validation.ipynb) — 有效回测要求各个历史时点的数据都符合当时的实际情况。使用决策时尚未公布的信息会引入前视偏差，使回测表现优于实际交易可能取得的表现。
-- [`15_survivorship_bias_detection`](15_survivorship_bias_detection.ipynb) — 在量化金融中，幸存者偏差可能是最危险的数据污染形式。本笔记本使用美国股票数据集（US Equities，最初为 Quandl WIKI）的真实历史记录，演示如何识别并量化这种偏差。
+- [`13_data_quality_framework`](13_data_quality_framework.ipynb) — ml4t-data 库提供专门用于检查金融数据质量的工具。本笔记本使用 us_equities 数据演示完整的数据质量检查流程。
+- [`14_point_in_time_validation`](14_point_in_time_validation.ipynb) — 有效的回测要求每个历史决策时点都只使用当时可获得的数据。使用决策时尚不可得的信息会引入前视偏差，使回测表现看起来优于实盘交易能够取得的表现。
+- [`15_survivorship_bias_detection`](15_survivorship_bias_detection.ipynb) — 在量化金融中，幸存者偏差可能是最危险的数据污染形式。本笔记本使用美国股票数据集（US Equities，最初为 Quandl WIKI）的真实历史数据，展示这种偏差及其检测和量化方法。
 - [`16_provider_comparison`](16_provider_comparison.ipynb) — 《机器学习交易》第三版，第 2 章：金融数据……
 
 <a id="24-storing-data"></a>

@@ -1,3 +1,12 @@
+# 中文说明
+# ETF 部署循环中仅使用金融指标的特征流程。
+#
+# 复现 `case_studies/etfs/03_financial_features.py` 中金融特征的子集，省略模型生成特征的部分（HMM 市场状态、GARCH 条件波动率）以及质量检查和探索性分析单元。原流程生成 57 列；本模块有意略去 HMM 状态及 GARCH 条件波动率，因为每次数据更新都要逐品种重新拟合，成本较高，对信息系数（IC）的贡献却有限。实盘部署使用其余金融特征列，加上三个状态指标。
+#
+# 公开接口：
+#     compute_financial_features(prices, yield_curve) -> pl.DataFrame
+#
+# 函数要求价格输入采用 `data.load_etfs()` 生成的标准 OHLCV 结构，收益率曲线表则由 FRED 的 `dgs10` / `dgs2` 序列构成。
 """Financial-only feature pipeline for the ETFs deployment loop.
 
 Mirrors the financial-feature subset of `case_studies/etfs/03_financial_features.py`
@@ -32,10 +41,7 @@ MOMENTUM_HORIZONS = [5, 10, 21, 42, 63, 126, 189, 252]
 VOLATILITY_HORIZONS = [21, 63, 126, 252]
 RANK_FEATURES = ["ret_126d", "sharpe_126d", "vol_63d"]
 
-# The regime threshold, the macro availability lag and the z-score window are the case
-# study's, read from its own setup rather than retyped here: this module claims to mirror
-# `case_studies/etfs/03_financial_features.py`, and a second copy of a number is how the
-# two drift apart.
+# 状态阈值、宏观数据的可得滞后期以及 z 分数窗口都直接从案例自身的配置读取。此模块旨在复现 `case_studies/etfs/03_financial_features.py`；若将这些数字手抄一份，两边很容易逐渐偏离。
 _SETUP = yaml.safe_load(
     (
         Path(__file__).resolve().parents[1] / "case_studies" / "etfs" / "config" / "setup.yaml"
@@ -59,6 +65,14 @@ EXCLUDE_COLS = {
 
 
 def build_yield_curve(macro_data: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 构建市场状态指标所需的收益率曲线斜率表。
+    #
+    # 参数：
+    #     macro_data：FRED 宏观数据表，含 `timestamp`、`dgs10`、`dgs2`。
+    #
+    # 返回：
+    #     包含 timestamp、yield_10y、yield_2y、slope 列的 DataFrame。
     """Build the yield-curve slope frame the regime indicator expects.
 
     Args:
@@ -224,9 +238,7 @@ def _compute_regime_volume(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def _compute_cross_asset(df: pl.DataFrame) -> pl.DataFrame:
-    # Hard-fail when either anchor symbol is missing rather than silently
-    # populating ``corr_spy_tlt_63d`` with NULLs (an empty inner-join would
-    # do exactly that, which the model has never seen during training).
+    # 若任一基准品种缺失，立即报错。否则空的内连接会让 ``corr_spy_tlt_63d`` 被悄然填成 NULL，而模型在训练期间并未见过这种输入。
     available = set(df["symbol"].unique().to_list())
     missing = [s for s in ("SPY", "TLT") if s not in available]
     if missing:
@@ -270,6 +282,14 @@ def _add_cross_sectional_ranks(df: pl.DataFrame) -> pl.DataFrame:
 def _add_regime_indicators(
     df: pl.DataFrame, yield_curve: pl.DataFrame, threshold: float = REGIME_THRESHOLD
 ) -> pl.DataFrame:
+    # 中文说明
+    # 在交易日历上并考虑数据发布滞后，附加三个收益率曲线指标。
+    #
+    # 以下两步直接沿用案例研究，顺序不能交换。
+    #
+    # 某日的国债利差要等当天结束后才发布。因此，在任何交易日读取该值前，先将其时间戳改为实际可以读取的日期。若直接按交易日自身的日期连接，训练面板便会包含部署循环在当日收盘前无法获得的值，从而导致训练与部署输入不同。
+    #
+    # 随后先将按可得日期标记的序列缩减到交易日历，再运行 z 分数窗口。国债数据表每个日历日都有一行，如果直接在其上取 252 行窗口，就会连周末也计入，实际只涵盖约 180 个交易日。
     """Attach the three curve indicators, on the session calendar and behind the lag.
 
     Two steps have to happen in this order, both taken from the case study.
@@ -305,6 +325,15 @@ def _add_regime_indicators(
 
 
 def compute_financial_features(prices: pl.DataFrame, yield_curve: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 为 ETF 部署循环计算仅由金融指标构成的特征子集。
+    #
+    # 参数：
+    #     prices：OHLCV 表，包含 timestamp、symbol、open、high、low、close、volume。
+    #     yield_curve：由 `build_yield_curve(load_macro())` 生成的收益率曲线表。
+    #
+    # 返回：
+    #     含 timestamp、symbol、各项金融特征（动量、技术指标、状态与成交量、跨资产特征、横截面排名）以及三个状态指标（regime、yield_curve_slope、yield_curve_zscore）的 DataFrame。具体列数由 ``feature_columns()`` 固定。
     """Compute the financial-only feature subset for the ETFs deployment loop.
 
     Args:
@@ -329,5 +358,7 @@ def compute_financial_features(prices: pl.DataFrame, yield_curve: pl.DataFrame) 
 
 
 def feature_columns(features: pl.DataFrame) -> list[str]:
+    # 中文说明
+    # 按确定的顺序返回部署模型使用的特征列清单。
     """Return the deployment-model feature column list (deterministic order)."""
     return sorted(c for c in features.columns if c not in EXCLUDE_COLS)

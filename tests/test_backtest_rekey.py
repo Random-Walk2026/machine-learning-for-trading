@@ -1,3 +1,5 @@
+# 中文说明
+# 回测换键的验收检查：哪些位置保存了地址，这些地址能否解析。
 """The acceptance apparatus for a backtest re-key: what holds an address, and does it resolve."""
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from case_studies.utils.registry.backtest_rekey import (
 from case_studies.utils.registry.specs import backtest_hash_from_parts
 from case_studies.utils.registry.store import REGISTRY_SCHEMA_SQL
 
-#: Addresses are twelve hex characters, so the fixtures spell real ones rather than labels.
+# : 地址由十二个十六进制字符组成，因此测试夹具直接写出符合格式的地址，不用标签代替。
 ALPHA = "aaaaaaaaaaa1"
 BETA = "bbbbbbbbbbb2"
 GAMMA = "ccccccccccc3"
@@ -39,6 +41,8 @@ _PREDICTION = "2222222222b0"
 
 
 def _registry(case_dir: Path, addresses: list[str]) -> Path:
+    # 中文说明
+    # 采用实际数据库模式的注册表，保存 *addresses* 中的地址，每个地址都有自己的产物目录。
     """A registry on the real schema holding *addresses*, with an artifact directory each."""
     run_log = case_dir / "run_log"
     (run_log / "backtest").mkdir(parents=True, exist_ok=True)
@@ -142,13 +146,13 @@ def _site(sites, table: str, column: str):
 
 
 # --------------------------------------------------------------------------------------
-# The site scan
+# 扫描地址引用位置
 # --------------------------------------------------------------------------------------
 
 
 def test_the_reader_closes_the_registry_it_opened(case_dir: Path) -> None:
-    # `sqlite3.Connection.__exit__` ends the transaction and leaves the handle open, so a
-    # scan over the nine shared registries would hold every descriptor until collection.
+    # `sqlite3.Connection.__exit__` 会结束事务，但会让句柄保持打开，因此
+    # 扫描九个共享注册表时，所有文件描述符都会一直占用到垃圾回收为止。
     with open_readonly(_registry_path(case_dir)) as db:
         assert registered_addresses(db) == {ALPHA, BETA, GAMMA}
     with pytest.raises(sqlite3.ProgrammingError):
@@ -205,6 +209,8 @@ def test_the_scan_reads_the_schema_so_a_table_added_later_is_covered(case_dir: P
 
 
 def test_a_sha256_digest_is_not_read_as_a_reference(case_dir: Path) -> None:
+    # 中文说明
+    # ``cohort_metrics.member_digest`` 由地址计算得出，本身不是地址。
     """``cohort_metrics.member_digest`` is derived from addresses and is not one."""
     _add_cohort(_registry_path(case_dir), ALPHA, [ALPHA, BETA])
     with open_readonly(_registry_path(case_dir)) as db:
@@ -223,7 +229,7 @@ def test_the_scan_asks_only_about_the_addresses_it_is_given(case_dir: Path) -> N
 
 
 # --------------------------------------------------------------------------------------
-# The referential delta
+# 悬空引用数的变化量
 # --------------------------------------------------------------------------------------
 
 
@@ -240,6 +246,11 @@ def test_a_retired_token_inside_a_document_dangles(case_dir: Path) -> None:
 
 
 def test_a_document_dangles_when_any_one_of_its_tokens_does(case_dir: Path) -> None:
+    # 中文说明
+    # 一个成员的地址能解析，并不能保证列表中其他成员的地址也能解析。
+    #
+    # 2026-09-14 的验收检查只看文档中是否有*任意一个*地址标记能解析，因此，
+    # 即使快照列出了一个有效成员和二十个已停用的成员，也会被判为正常。
     """One resolving member does not vouch for the rest of the list.
 
     The 2026-09-14 gate asked whether a document held *any* token that resolved, so a
@@ -251,6 +262,12 @@ def test_a_document_dangles_when_any_one_of_its_tokens_does(case_dir: Path) -> N
 
 
 def test_a_document_dangles_once_per_broken_token_and_not_once_per_row(case_dir: Path) -> None:
+    # 中文说明
+    # 如果按行计数，已有悬空引用的快照无论再增加多少个失效引用，计数都不会变。
+    #
+    # 快照列出一个有效成员和一个已停用的成员时，计数为 1。再停用一个成员，
+    # 计数就必须变为 2，否则，用于决定迁移能否通过的计数差值
+    # 就无法反映它所检查的那两列中新出现的失效引用。
     """Counting rows would let a snapshot that already dangles absorb any number of breaks.
 
     A snapshot naming one live member and one retired one counts 1. Retiring a second member
@@ -274,6 +291,11 @@ def test_a_document_dangles_once_per_broken_token_and_not_once_per_row(case_dir:
 def test_an_identity_of_another_kind_is_a_declaration_and_does_not_dangle(
     case_dir: Path,
 ) -> None:
+    # 中文说明
+    # ``decision_artifacts`` 和 ``causal_runs`` 各自声明自己的标识。
+    #
+    # 如果不把这些标识纳入标识全集，``sp500_options`` 中就会有 879 个标识被误判为悬空引用，
+    # 涉及该案例研究记录的每一项决策。
     """``decision_artifacts`` and ``causal_runs`` declare their own identities.
 
     Left out of the universe they read as 879 dangling references in ``sp500_options``,
@@ -290,6 +312,8 @@ def test_an_identity_of_another_kind_is_a_declaration_and_does_not_dangle(
 
 
 def test_a_dangling_count_that_did_not_move_is_not_a_regression(case_dir: Path) -> None:
+    # 中文说明
+    # 按设计，正常的注册表也允许有悬空引用，因此验收依据是悬空引用数的变化量，而非其绝对数量。
     """A healthy registry dangles by design, so the gate is a delta and not an absolute."""
     _add_population(_registry_path(case_dir), "fffffffffff6", [ABSENT])
     with open_readonly(_registry_path(case_dir)) as db:
@@ -307,6 +331,8 @@ def test_a_dangling_count_that_rose_is_a_regression() -> None:
 
 
 def test_breaking_a_reference_shows_up_as_a_regression(case_dir: Path) -> None:
+    # 中文说明
+    # 验收检查的端到端测试：只改写一处的哈希值，让另一处保留原值。
     """The end-to-end shape of the gate: rewrite a hash in one place and not the other."""
     _add_candidate_set(_registry_path(case_dir), "eeeeeeeeeee5", [ALPHA, BETA])
     with open_readonly(_registry_path(case_dir)) as db:
@@ -324,7 +350,7 @@ def test_breaking_a_reference_shows_up_as_a_regression(case_dir: Path) -> None:
 
 
 # --------------------------------------------------------------------------------------
-# The row-to-directory bijection
+# 数据行与目录的一一对应关系
 # --------------------------------------------------------------------------------------
 
 
@@ -351,6 +377,8 @@ def test_the_bijection_reports_a_directory_with_no_row(case_dir: Path) -> None:
 
 
 def test_a_rename_shows_up_as_a_symmetric_pair_of_counts(case_dir: Path) -> None:
+    # 中文说明
+    # 两侧未匹配项的数量对称，表明发生的是重命名而非数据丢失，因此两侧都要计数。
     """The symmetry is what says a rename rather than data loss, so both sides are counted."""
     backtests = case_dir / "run_log" / "backtest"
     (backtests / ALPHA).rename(backtests / ABSENT)
@@ -366,7 +394,7 @@ def test_the_bijection_ignores_a_quarantined_directory(case_dir: Path) -> None:
 
 
 # --------------------------------------------------------------------------------------
-# Planning a re-key
+# 制定换键计划
 # --------------------------------------------------------------------------------------
 
 ALL_ELIDED = ("account", "position_sizing", "feed")
@@ -375,6 +403,8 @@ OTHER_DIGESTS = {"daily_returns.parquet": "c3" * 8, "weights.parquet": "d4" * 8}
 
 
 def _write_artifacts(case_dir: Path, address: str, returns: list[float | None]) -> None:
+    # 中文说明
+    # 写入 `DIGESTS` 列出的两个产物，以便在摘要不匹配时继续读取并比较实际内容。
     """The two artifacts `DIGESTS` names, so a digest mismatch can be read past."""
     directory = case_dir / "run_log" / "backtest" / address
     directory.mkdir(parents=True, exist_ok=True)
@@ -390,6 +420,13 @@ def _write_artifacts(case_dir: Path, address: str, returns: list[float | None]) 
 
 
 def _spec(rank: int, *, elided: tuple[str, ...] = ()) -> dict:
+    # 中文说明
+    # 一份供存储的规格，由 *elided* 指定要在其中显式写出哪些采用引擎默认值的键。
+    #
+    # 显式写出其中任意一个键的行是修复前的引擎登记的，而当前的哈希函数
+    # 恰好无法再为这样的行算出原先存储的地址。每种变体都归约为同一个可哈希表示，
+    # 因此它们现在算出的地址相同，只有修复前算出的地址不同。
+    # 实际发生的地址冲突正是这种情形。
     """A stored spec, written with *elided* naming which engine-default keys it spells out.
 
     A row that spells any of them out is what a pre-fix engine registered, and it is exactly
@@ -444,6 +481,8 @@ def empty_case(tmp_path: Path) -> Path:
 
 
 def _moved_pair(rank: int) -> tuple[str, str, dict]:
+    # 中文说明
+    # 修复前登记的一行所对应的``（已存储的地址，当前算出的地址，规格）``。
     """``(stored address, address it computes today, spec)`` for a pre-fix row."""
     spec = _spec(rank, elided=ALL_ELIDED)
     return (
@@ -492,6 +531,12 @@ def test_an_address_neither_hasher_computes_refuses_the_whole_registry(empty_cas
 
 
 def test_a_target_that_is_another_kind_of_identity_refuses_the_registry(empty_case: Path) -> None:
+    # 中文说明
+    # ``official_population_members.member_hash`` 存储哪类标识，取决于该总体选取的是哪类成员。
+    # 九个注册表中有四个存储预测哈希，``crypto_perps_funding`` 存储回测地址。
+    # 因此，如果映射只以回测地址为键，那么两个命名空间一旦出现相同的值，
+    # 预测引用就会被改写。目前这九个注册表中都没有这种重叠，
+    # 这一点由检查确认，而非想当然的假设。
     """``official_population_members.member_hash`` holds whichever kind the population was
     cut over - prediction hashes in four of the nine registries and backtest addresses in
     ``crypto_perps_funding`` - so a mapping keyed on backtest addresses alone would rewrite
@@ -509,6 +554,11 @@ def test_a_target_that_is_another_kind_of_identity_refuses_the_registry(empty_ca
 
 
 def test_an_address_being_vacated_that_is_another_identity_refuses_too(empty_case: Path) -> None:
+    # 中文说明
+    # 旧地址上的冲突更难察觉。换键时会按已存储的值匹配并改写引用位置，因此，
+    # 如果旧地址同时也是预测哈希，预测引用就会变成回测引用，
+    # 下游无法察觉。若发生冲突的是新生成的地址，后果仅是
+    # 两类标识共用同一个值。
     """The silent side. A re-key rewrites a reference site by matching the stored value, so
     an old address that is also a prediction hash turns a prediction reference into a
     backtest one and nothing downstream can tell. A minted address that clashes only leaves
@@ -524,6 +574,8 @@ def test_an_address_being_vacated_that_is_another_identity_refuses_too(empty_cas
 
 
 def test_a_collision_keeps_the_earlier_row_when_it_is_the_mover(empty_case: Path) -> None:
+    # 中文说明
+    # 在 nasdaq 中，已经位于目标地址的那一行是两行中创建较晚的一行。
     """nasdaq's shape: the row already at the target address is the later of the two."""
     stored, computed, spec = _moved_pair(0)
     _insert_run(_registry_path(empty_case), stored, spec, created_at="2026-09-12T00:00:00+00:00")
@@ -544,6 +596,8 @@ def test_a_collision_keeps_the_earlier_row_when_it_is_the_mover(empty_case: Path
 def test_a_collision_keeps_the_earlier_row_when_it_is_already_at_the_target(
     empty_case: Path,
 ) -> None:
+    # 中文说明
+    # 其他注册表中的情形不同，但规则相同：根据 created_at 选择要保留的行。
     """The other registries' shape, and the same rule: the survivor is chosen on created_at."""
     stored, computed, spec = _moved_pair(0)
     _insert_run(
@@ -585,6 +639,9 @@ def test_a_collision_whose_rows_hold_different_artifacts_refuses(empty_case: Pat
 def test_a_collision_differing_only_in_the_last_bit_of_a_float_is_proved(
     empty_case: Path,
 ) -> None:
+    # 中文说明
+    # 在 us_firm_characteristics 的 81 对结果中，有 47 对各有 110 个值中的 4 个相差 5.6e-17，
+    # 原因是浮点加法不满足结合律。按摘要比较，就会判为两个不同的结果。
     """us_firm_characteristics' shape: 47 of its 81 pairs differ by 5.6e-17 on 4 of 110
     values, because a float sum is not associative. A digest reads that as two results.
     """
@@ -608,13 +665,13 @@ def test_a_collision_differing_only_in_the_last_bit_of_a_float_is_proved(
 @pytest.mark.parametrize(
     ("left", "right", "proved", "pins"),
     [
-        # Only the absolute tolerance can carry this: the relative one is a multiple of a
-        # value that is zero.
+        # 只有绝对容差能涵盖这个差值，因为相对容差项是用一个
+        # 等于零的值乘以系数得出的。
         (0.0, 1e-17, True, "atol"),
-        # Only the relative one can carry this: the gap is a thousand times the absolute
-        # tolerance, and a millionth of the value.
+        # 只有相对容差能涵盖这个差值，因为它是绝对容差的千倍，
+        # 却只有被比较数值的百万分之一。
         (1.0, 1.0 + 1e-10, True, "rtol"),
-        # And neither carries a gap this wide, which is what keeps the window honest.
+        # 这么大的差值则超出了两种容差，这也验证了容差范围确实有上限。
         (1.0, 1.0 + 1e-7, False, "the upper bound"),
     ],
 )
@@ -644,6 +701,9 @@ def test_the_artifact_tolerance_window(
 def test_a_missing_value_against_a_present_one_refuses(
     empty_case: Path, left: float | None, right: float | None
 ) -> None:
+    # 中文说明
+    # 一侧缺值、另一侧有值是最明显的差异，容差检查却看不出来：`null - x`
+    # 得到 null，`null > tolerance` 也得到 null，而 Polars 的 `.any()` 会跳过空值。
     """The loudest difference there is, and the one a tolerance test cannot see: `null - x`
     is null, `null > tolerance` is null, and polars' `.any()` skips nulls.
     """
@@ -684,6 +744,8 @@ def test_two_nulls_in_the_same_place_are_agreement(empty_case: Path) -> None:
 
 
 def test_a_digest_mismatch_with_no_artifact_to_read_refuses(empty_case: Path) -> None:
+    # 中文说明
+    # 目录树不存在时采取保守做法：产物不可读，就无法证明可以合并。
     """Conservative when the tree is not there: an unreadable artifact is not a proof."""
     stored, computed, spec = _moved_pair(0)
     _insert_run(_registry_path(empty_case), stored, spec, created_at="2026-09-06T00:00:00+00:00")
@@ -714,6 +776,8 @@ def test_a_collision_whose_rows_record_no_digests_refuses(empty_case: Path) -> N
 
 
 def test_the_digest_maps_are_compared_whole_rather_than_counted() -> None:
+    # 中文说明
+    # ``us_firm_characteristics`` 记录两个产物摘要，其他注册表则记录六个。
     """``us_firm_characteristics`` records two artifact digests where the others record six."""
     two = {"daily_returns.parquet": "a1" * 8, "weights.parquet": "b2" * 8}
     rows = [
@@ -734,6 +798,8 @@ def test_the_digest_maps_are_compared_whole_rather_than_counted() -> None:
 
 
 def test_rows_that_differ_after_the_elided_keys_are_stripped_refuse() -> None:
+    # 中文说明
+    # 在实际的地址冲突中，只有发生哈希碰撞才会进入这个分支。
     """The branch a real collision cannot reach without a hash collision."""
     rows = [
         Row(

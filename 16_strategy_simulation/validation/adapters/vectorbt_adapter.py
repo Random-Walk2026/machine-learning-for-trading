@@ -1,3 +1,9 @@
+# 中文说明
+# 用于验证回测结果的 VectorBT OSS 适配器。
+#
+# 接收预先计算的目标权重，调用 VectorBT 的 Portfolio.from_orders 执行，设置 size_type='targetpercent'。
+#
+# VectorBT 在当前价格柱的收盘价成交，与 ml4t-backtest 的 SAME_BAR 模式一致。
 """VectorBT OSS adapter for backtesting validation.
 
 Takes pre-computed target weights and runs them through VectorBT's
@@ -20,6 +26,19 @@ def run_vectorbt(
     initial_cash: float = 1_000_000,
     commission_rate: float = 0.001,
 ) -> BacktestResult:
+    # 中文说明
+    # 按预先计算的目标权重运行 VectorBT OSS。
+    #
+    # VectorBT 在当前柱收盘价执行，与 ml4t 的 SAME_BAR 模式一致。
+    #
+    # 参数：
+    #     prices：含 [timestamp, asset, open, high, low, close, volume] 的 Polars DataFrame。
+    #     weights：采用 DatetimeIndex 的 Pandas DataFrame，各列为资产、各单元格为权重。
+    #     initial_cash：初始资本。
+    #     commission_rate：每笔交易的佣金费率，以小数表示。
+    #
+    # 返回值：
+    #     包含权益曲线、成交和各项指标的 BacktestResult。
     """Run VectorBT OSS with pre-computed target weights.
 
     VectorBT executes at close price (same-bar), matching ml4t SAME_BAR mode.

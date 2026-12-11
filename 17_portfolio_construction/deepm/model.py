@@ -1,3 +1,11 @@
+# 中文说明
+# DeePM 深度组合管理器的 PyTorch 实现。
+#
+# 架构组成：
+# 1. 各资产共享权重的时序主干：FiLM 条件调节、变量选择、LSTM 和时间维度的自注意力。
+# 2. 使用定向延迟保持因果时序的横截面注意力。
+# 3. 以带邻接掩码的注意力表示宏观经济图先验。
+# 4. 输出：通过 tanh 得到位于 (-1, 1) 内的有界风险权重 p_{i,t}。
 """PyTorch implementation of the DeePM deep portfolio manager.
 
 Architecture components:
@@ -18,6 +26,8 @@ from .utils import causal_attention_mask
 
 
 class StaticContextEncoder(nn.Module):
+    # 中文说明
+    # 编码资产的静态上下文（资产编号、分组编号、成本）。
     """Encode per-asset static context (asset id, group id, costs)."""
 
     def __init__(
@@ -55,6 +65,8 @@ class StaticContextEncoder(nn.Module):
         group_ids: torch.Tensor | None,
         costs: torch.Tensor | None,
     ) -> torch.Tensor:
+        # 中文说明
+        # 返回形状为 (N, C) 的上下文嵌入。
         """Return context embedding of shape (N, C)."""
         emb_list = [self.asset_emb(asset_ids)]
 
@@ -72,6 +84,8 @@ class StaticContextEncoder(nn.Module):
 
 
 class FiLM(nn.Module):
+    # 中文说明
+    # 逐特征线性调节：x -> x * (1 + gamma) + beta。
     """Feature-wise linear modulation: x -> x * (1 + gamma) + beta."""
 
     def __init__(self, *, context_dim: int, n_features: int) -> None:
@@ -80,14 +94,16 @@ class FiLM(nn.Module):
         self.n_features = n_features
 
     def forward(self, x: torch.Tensor, context: torch.Tensor) -> torch.Tensor:
-        gb = self.proj(context)  # (N, 2F)
+        gb = self.proj(context)  # 形状 (N, 2F)
         gamma, beta = gb[:, : self.n_features], gb[:, self.n_features :]
-        gamma = gamma.unsqueeze(0).unsqueeze(0)  # (1, 1, N, F)
+        gamma = gamma.unsqueeze(0).unsqueeze(0)  # 形状 (1, 1, N, F)
         beta = beta.unsqueeze(0).unsqueeze(0)
         return x * (1.0 + gamma) + beta
 
 
 class VectorizedVariableSelection(nn.Module):
+    # 中文说明
+    # 轻量化变量选择网络（V-VSN）。
     """Lightweight variable selection network (V-VSN)."""
 
     def __init__(
@@ -127,6 +143,8 @@ class VectorizedVariableSelection(nn.Module):
 
 
 class AdapterBlock(nn.Module):
+    # 中文说明
+    # 带残差连接和 LayerNorm 的前馈网络适配层。
     """FFN adapter with residual connection and LayerNorm."""
 
     def __init__(self, *, d_model: int, hidden_mult: int, dropout: float) -> None:
@@ -143,6 +161,8 @@ class AdapterBlock(nn.Module):
 
 
 class TemporalSelfAttentionBlock(nn.Module):
+    # 中文说明
+    # 各资产独立的因果时序自注意力。
     """Causal temporal self-attention per asset."""
 
     def __init__(self, *, d_model: int, n_heads: int, dropout: float, adapter_mult: int) -> None:
@@ -163,6 +183,8 @@ class TemporalSelfAttentionBlock(nn.Module):
 
 
 class CrossSectionalAttention(nn.Module):
+    # 中文说明
+    # 带定向延迟（时间滞后）的跨资产注意力。
     """Cross-asset attention with Directed Delay (time lag)."""
 
     def __init__(self, *, d_model: int, n_heads: int, dropout: float, lag: int) -> None:
@@ -190,10 +212,7 @@ class CrossSectionalAttention(nn.Module):
         kv = h_kv.reshape(b * t, n, d)
         key_padding_mask = m_kv.reshape(b * t, n) < 0.5
 
-        # When lag > 0, the first `lag` timesteps have all-zero keys and masks.
-        # All keys masked → softmax(all -inf) → NaN. Unmask all positions for
-        # those rows; attention over zero-valued keys yields zero, so the
-        # residual connection passes through h unchanged.
+        # lag > 0 时，前 `lag` 个时间步的键和掩码均为零。若所有键都被屏蔽，softmax(all -inf) 将得到 NaN。对这些行解除所有位置的屏蔽；零值键对应的注意力输出为零，因此残差连接直接传递原来的 h。
         all_masked = key_padding_mask.all(dim=-1, keepdim=True)
         if all_masked.any():
             key_padding_mask = key_padding_mask & ~all_masked
@@ -205,6 +224,8 @@ class CrossSectionalAttention(nn.Module):
 
 
 class MacroGraphAttention(nn.Module):
+    # 中文说明
+    # 带邻接掩码的跨资产注意力（类似图注意力网络 GAT）。
     """Adjacency-masked cross-asset attention (GAT-like)."""
 
     def __init__(
@@ -228,10 +249,9 @@ class MacroGraphAttention(nn.Module):
         x = h.reshape(b * t, n, d)
         key_padding_mask = mask.reshape(b * t, n) < 0.5
 
-        # Guard: if adjacency_mask + key_padding_mask blocks ALL keys for any
-        # query, softmax produces NaN. Unmask everything for those rows.
+        # 保护措施：若 adjacency_mask + key_padding_mask 对某个查询屏蔽全部键，softmax 将产生 NaN。对这些行解除全部屏蔽。
         combined = self.adjacency_mask.unsqueeze(0) | key_padding_mask.unsqueeze(1)
-        all_blocked = combined.all(dim=-1)  # (B*T, N) — True if query i has no valid key
+        all_blocked = combined.all(dim=-1)  # (B*T, N)：如果查询 i 没有有效的键，则为 True
         if all_blocked.any():
             key_padding_mask = key_padding_mask & ~all_blocked
 
@@ -241,6 +261,8 @@ class MacroGraphAttention(nn.Module):
 
 
 class DeepmPolicy(nn.Module):
+    # 中文说明
+    # DeePM 策略网络，输出位于 (-1, 1) 的风险权重 p_{i,t}。
     """DeePM policy network that outputs risk weights p_{i,t} in (-1, 1)."""
 
     def __init__(
@@ -318,14 +340,16 @@ class DeepmPolicy(nn.Module):
         group_ids: torch.Tensor | None,
         costs: torch.Tensor | None,
     ) -> torch.Tensor:
+        # 中文说明
+        # 前向传播：将特征 (B,T,N,F) 映射为形状 (B,T,N)、取值位于 (-1,1) 的风险权重。
         """Forward pass: features (B,T,N,F) -> risk weights (B,T,N) in (-1,1)."""
         b, t, n, f = x.shape
 
         context = self.context_encoder(asset_ids=asset_ids, group_ids=group_ids, costs=costs)
         x_mod = self.film(x, context)
-        h = self.vvsn(x_mod, context)  # (B,T,N,D)
+        h = self.vvsn(x_mod, context)  # 形状 (B,T,N,D)
 
-        # Per-asset temporal backbone
+        # 逐资产的时序主干
         h_bn = h.permute(0, 2, 1, 3).reshape(b * n, t, self.cfg.d_model)
 
         ctx_bn = context.unsqueeze(0).expand(b, n, -1).reshape(b * n, -1)
@@ -349,11 +373,11 @@ class DeepmPolicy(nn.Module):
 
         h = h_bn.reshape(b, n, t, self.cfg.d_model).permute(0, 2, 1, 3).contiguous()
 
-        # Cross-sectional blocks
+        # 横截面模块
         h = self.cross_attn(h, mask)
         if self.macro_graph is not None:
             h = self.macro_graph(h, mask)
 
-        # Output head -> tanh
+        # 输出头 → tanh
         p = torch.tanh(self.head(h).squeeze(-1))
         return p * mask

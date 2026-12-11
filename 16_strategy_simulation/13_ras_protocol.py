@@ -14,57 +14,65 @@
 # ---
 
 # %% [markdown]
-# # Charging a strategy for the class it was chosen from
+# <a id="charging-a-strategy-for-the-class-it-was-chosen-from"></a>
 #
-# **Docker image**: `ml4t`
+# # 为策略所出自的候选集合扣除选择偏差
 #
-# **Book Reference**: Chapter 16, §16.7 - strategy-level overfitting control.
+# **Docker 镜像**：`ml4t`
 #
-# This notebook demonstrates the Rademacher Anti-Serum (RAS) protocol for
-# backtest overfitting detection using `ml4t-diagnostic`.
+# **书中对应内容**：第 16 章第 16.7 节，策略层面的过拟合控制。
 #
-# **Learning objectives**
+# 本篇通过 `ml4t-diagnostic` 演示 Rademacher Anti-Serum（RAS）方法，用它识别回测过拟合。
 #
-# - Estimate empirical Rademacher complexity for a finite strategy class.
-# - Apply RAS bounds in native-frequency units before annualizing the result.
-# - Contrast the assumptions and outputs of RAS and the Deflated Sharpe Ratio (DSR).
-# - Interpret RAS diagnostics for Sharpe ratios, information coefficients, and parameter grids.
+# **学习目标**
 #
-# **Prerequisites**: Familiarity with Sharpe ratios, information coefficients,
-# multiple testing, and NumPy array operations.
+# - 为有限候选策略集合估计经验 Rademacher 复杂度。
+# - 在原始采样频率的单位上计算 RAS 下界，再将结果年化。
+# - 对比 RAS 与经选择偏差校正的夏普比率（DSR）的假设和输出。
+# - 解读针对夏普比率、信息系数及参数网格的 RAS 诊断。
 #
-# ## Two corrections, two different questions
+# **前置知识**：了解夏普比率、信息系数、多重检验及 NumPy 数组操作。
 #
-# | Aspect | DSR | RAS |
+# <a id="two-corrections-two-different-questions"></a>
+#
+# ## 两种修正，各自回答什么问题？
+#
+# | 维度 | DSR | RAS |
 # |--------|-----|-----|
-# | Correlation | Raw trial count needs a separate effective-trials adjustment | Uses the candidate performance matrix |
-# | Assumption | Asymptotic Sharpe sampling approximation | Finite-sample sub-Gaussian lower bound |
-# | Output | Tail probability above a selection benchmark | Lower performance bound |
-# | Computation | Closed form after trial statistics are known | Monte Carlo complexity estimate |
+# | 相关性 | 若使用原始试验次数，需要单独估算有效试验数 | 使用候选策略的表现矩阵 |
+# | 假设 | 对夏普比率抽样分布作渐近近似 | 适用于次高斯情形的有限样本下界 |
+# | 输出 | 高于选择基准的尾概率 | 表现的下界 |
+# | 计算 | 在取得各次试验统计量后有闭式解 | 用蒙特卡洛方法估计复杂度 |
 #
-# ## The vocabulary, defined once
+# <a id="the-vocabulary-defined-once"></a>
 #
-# - **Rademacher Complexity (R̂)**: Measures a candidate class's capacity to fit random signs
-# - **Massart's Bound**: A scale-aware upper bound for a finite candidate class
-# - **RAS Adjustment**: θ ≥ θ̂ - 2R̂ - estimation_error
-# - **Data Snooping Bias**: Selection bias from picking the "best" strategy
+# ## 术语说明
 #
-# ## References
+# - **Rademacher 复杂度（R̂）**：衡量一组候选拟合随机正负符号的能力。
+# - **Massart 界**：为有限候选集合提供一个考虑尺度的上界。
+# - **RAS 调整**：θ ≥ θ̂ - 2R̂ - estimation_error，其中最后一项是估计误差。
+# - **数据窥探偏差**：从多个策略中选出“最佳”策略而产生的选择偏差。
 #
-# - Paleologo, G. (2024). "Elements of Quantitative Investing", Chapter 8
-# - Mohri, Rostamizadeh & Talwalkar (2018). "Foundations of Machine Learning"
+# <a id="references"></a>
+#
+# ## 参考文献
+#
+# - Paleologo, G.（2024），《量化投资要素》（Elements of Quantitative Investing），第 8 章。
+# - Mohri、Rostamizadeh 和 Talwalkar（2018），《机器学习基础》（Foundations of Machine Learning）。
 
 # %%
+# 中文说明
+# 演示如何以 Rademacher 复杂度校正策略选择带来的偏差。
 """Demonstrate Rademacher complexity adjustments for strategy selection."""
 
 import math
 
 import numpy as np
 
-# Visualization
+# 可视化
 import plotly.graph_objects as go
 
-# ml4t-diagnostic RAS functions
+# ml4t-diagnostic 的 RAS 函数
 from ml4t.diagnostic.evaluation.stats import (
     deflated_sharpe_ratio_from_statistics,
     rademacher_complexity,
@@ -78,7 +86,7 @@ from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, show_plotly_with_alt
 
 # %% tags=["parameters"]
-# Production defaults - Papermill injects overrides after this cell
+# 正式运行的默认设置；Papermill 在此单元之后注入覆盖值
 N_SIMULATIONS = 5000
 CLASS_PERIODS = 252
 CLASS_CANDIDATES = 100
@@ -100,38 +108,36 @@ CONFIDENCE = 0.05
 SEED = 42
 
 # %% [markdown]
-# ### What each setting decides
+# <a id="what-each-setting-decides"></a>
 #
-# **Monte Carlo draws.** How many random sign vectors the complexity estimate averages over. It
-# controls the precision of the complexity number and nothing else.
+# ### 各项设置决定什么？
 #
-# **Candidate-class experiment.** How many candidates and how much history, for the section that
-# compares independent, correlated and identical candidate sets at a fixed count. Holding the count
-# and the history fixed is what makes the comparison about dependence rather than about size.
+# **蒙特卡洛抽样次数。** 复杂度估计要对多少个随机符号向量取平均。它只控制复杂度估计的精度。
 #
-# **Sweep experiment.** A larger, correlated candidate set on which the Sharpe adjustment is
-# applied. More candidates means a larger charge; more history means a smaller one.
+# **候选策略集合实验。** 设定候选个数及历史长度，在相同数量下比较独立、相关和完全相同的候选集合。固定数量与历史长度，才能让差异反映依赖关系，而非规模不同。
 #
-# **Signal experiment.** How many candidate signals, how many of them are real, and how strong the
-# real ones are. The values are chosen so a handful of genuine signals sit inside a much larger set
-# of noise, which is the situation the adjustment exists for.
+# **参数扫描实验。** 在一个较大的相关候选集合上应用夏普比率调整。候选越多，扣减越大；历史越长，扣减越小。
 #
-# **Confidence.** The failure probability the bound is allowed. A smaller value buys a stronger
-# guarantee and charges more for it.
+# **信号实验。** 确定候选信号数、其中真实信号的数目，以及真实信号的强度。所选参数让少数真信号混在大量噪声中，这正是调整所应对的情况。
+#
+# **置信度。** 定义允许下界失效的概率。数值越小，所要求的保证越强，相应扣减也越大。
 
 # %%
 set_global_seeds(SEED)
 EULER_MASCHERONI = 0.5772156649
 
 # %% [markdown]
-# ### A deflated Sharpe ratio to compare against
+# <a id="a-deflated-sharpe-ratio-to-compare-against"></a>
 #
-# We include a self-contained DSR helper so we can compare its
-# output against the RAS adjustment on the same data.
+# ### 用于对照的经校正夏普比率
+#
+# 这里包含一个独立的 DSR 辅助函数，使我们能在相同数据上比较其输出与 RAS 调整。
 
 
 # %%
 def _expected_max_sharpe(variance_trials: float, n_trials: int) -> float:
+    # 中文说明
+    # 以原始采样频率为单位的试验夏普比率最大值的期望。
     """Expected maximum trial Sharpe in its native sampling frequency."""
     if n_trials <= 1 or variance_trials <= 0:
         return 0.0
@@ -142,9 +148,7 @@ def _expected_max_sharpe(variance_trials: float, n_trials: int) -> float:
 
 
 # %% [markdown]
-# The formatter keeps native-frequency computation separate from annualized
-# presentation. This prevents the DSR benchmark and observed Sharpe from being
-# compared in different units.
+# 格式化函数将按原频率计算与年化展示分开，以免 DSR 基准与实际观察到的夏普比率使用不同单位。
 
 
 # %%
@@ -156,13 +160,14 @@ def _format_dsr_result(
     observed_sharpe: float,
     confidence_level: float,
 ) -> dict[str, float | bool]:
+    # 中文说明
+    # 按本篇使用的年化尺度给出 DSR 的各组成项。
     """Expose DSR components on the annualized scale used by the notebook."""
     expected_max_annual = expected_max * annualizer
     return {
         "dsr": probability,
         "z_score": z_score,
-        # `sf` rather than `1 - cdf`: subtracting a probability near one from one keeps
-        # only the digits that survive the cancellation, and from z = 9 it returns exactly 0.
+        # 采用 `sf` 而非 `1 - cdf`：用一减去接近一的概率会发生相消，只剩少量有效数字，从 z = 9 起甚至恰好返回 0。
         "p_value": float(stats.norm.sf(z_score)),
         "expected_max_sharpe": expected_max_annual,
         "adjusted_sharpe": observed_sharpe - expected_max_annual,
@@ -171,9 +176,7 @@ def _format_dsr_result(
 
 
 # %% [markdown]
-# The local DSR helper makes that unit conversion explicit. It is an educational
-# baseline for the fixed-input comparison below, not a replacement for the
-# library implementation.
+# 本地 DSR 函数将这种单位转换明确写出。它是下文用固定输入进行比较的教学基准，实际库实现仍有其作用。
 
 
 # %%
@@ -189,6 +192,8 @@ def deflated_sharpe_ratio(
     return_components: bool = False,
     periods_per_year: int = 252,
 ) -> float | dict[str, float | bool]:
+    # 中文说明
+    # 根据年化夏普统计量和原始频率的观测数计算 DSR。
     """Compute DSR from annualized Sharpe statistics and native observations."""
     annualizer = np.sqrt(periods_per_year)
     observed_native = observed_sharpe / annualizer
@@ -215,12 +220,11 @@ def deflated_sharpe_ratio(
 
 
 # %% [markdown]
-# ### The same inputs through the library
+# <a id="the-same-inputs-through-the-library"></a>
 #
-# The helper above writes the paper's equation out with the observed Sharpe in the non-normal
-# variance term. The library evaluates that variance at the adjusted benchmark instead and supports
-# corrections this helper does not, so the two agree in behaviour and not to the last digit. The
-# comparison is here so the difference is visible rather than discovered later.
+# ### 用库函数处理相同输入
+#
+# 上方辅助函数按论文列出方程，在非正态方差项中代入观察到的夏普比率。库函数则以调整后的基准评估该方差，还支持辅助函数未实现的修正。两者行为一致，但小数末位可能不同。这里并排比较，让差异显而易见。
 
 # %%
 local_probability = deflated_sharpe_ratio(
@@ -240,22 +244,26 @@ library_probability = deflated_sharpe_ratio_from_statistics(
     skewness=0.0,
     excess_kurtosis=0.0,
 ).probability
+# 显示文字：本地实现：`{local_probability:.4f}`
 print(f"Local implementation: {local_probability:.4f}")
 print(f"ml4t-diagnostic:      {library_probability:.4f}")
 
 # %% [markdown]
-# ## 1. What Rademacher complexity measures
+# <a id="1-what-rademacher-complexity-measures"></a>
 #
-# Rademacher complexity measures how well a set of strategies can fit random noise:
+# ## 1. Rademacher 复杂度衡量什么？
+#
+# Rademacher 复杂度衡量一组策略拟合随机噪声的能力：
 #
 # $$\hat{R} = \mathbb{E}_\epsilon\left[\max_n \frac{\epsilon^T x^n}{T}\right]$$
 #
-# Where $\epsilon$ is a vector of independent random signs, each plus or minus one with equal
-# probability.
+# 其中 $\epsilon$ 是由相互独立的随机符号构成的向量，每个分量以相同概率取正一或负一。
 
 
 # %%
 def normalize_column_norms(values: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 将各候选路径归一化，使欧几里得范数为 sqrt(T)。
     """Normalize each candidate path to Euclidean norm sqrt(T)."""
     target_norm = np.sqrt(values.shape[0])
     norms = np.linalg.norm(values, axis=0)
@@ -263,12 +271,13 @@ def normalize_column_norms(values: np.ndarray) -> np.ndarray:
 
 
 # %% [markdown]
-# Massart's finite-class bound depends on the largest candidate-path norm.
-# Retaining that scale is essential when the input matrix is not normalized.
+# Massart 有限集合上界取决于候选路径范数中的最大值。如果输入矩阵没有归一化，必须保留这一尺度。
 
 
 # %%
 def massart_upper_bound(performance: np.ndarray) -> float:
+    # 中文说明
+    # 按矩阵自身的单位返回 Massart 的有限集合上界。
     """Return Massart's finite-class bound in the matrix's native units."""
     n_periods, n_candidates = performance.shape
     max_norm = np.linalg.norm(performance, axis=0).max()
@@ -291,14 +300,19 @@ R_correlated = rademacher_complexity(X_correlated, N_SIMULATIONS, SEED)
 R_identical = rademacher_complexity(X_identical, N_SIMULATIONS, SEED)
 massart_bound = massart_upper_bound(X_uncorrelated)
 
+# 显示文字：每个集合有 `{CLASS_CANDIDATES}` 个候选，横跨 `{CLASS_PERIODS}` 个时期
 print(f"Candidates in each class: {CLASS_CANDIDATES}, over {CLASS_PERIODS} periods")
+# 显示文字：该候选数与尺度对应的 Massart 上界：`{massart_bound:.4f}`
 print(f"Massart bound for this count and scale: {massart_bound:.4f}")
+# 显示文字：独立候选：`{R_uncorrelated:.4f}`（`{R_uncorrelated / massart_bound:.0%}`）
 print(f"  Independent candidates: {R_uncorrelated:.4f} ({R_uncorrelated / massart_bound:.0%})")
+# 显示文字：相关候选：`{R_correlated:.4f}`（`{R_correlated / massart_bound:.0%}`）
 print(f"  Correlated candidates:  {R_correlated:.4f} ({R_correlated / massart_bound:.0%})")
+# 显示文字：完全相同的候选：`{R_identical:.4f}`（`{R_identical / massart_bound:.0%}`）
 print(f"  Identical candidates:   {R_identical:.4f} ({R_identical / massart_bound:.0%})")
 
 # %%
-# Compare empirical complexities against the shared normalized bound.
+# 将经验复杂度与相同的标准化上界比较。
 fig = go.Figure()
 
 strategies = ["Uncorrelated", "Correlated", "Identical"]
@@ -320,12 +334,15 @@ fig.add_hline(
     annotation_text="Massart's bound",
 )
 
+# 显示文字：不同候选相关结构的 Rademacher 复杂度
+# 显示文字：Rademacher 复杂度（R̂）
 fig.update_layout(
     title="Rademacher complexity by candidate correlation structure",
     yaxis_title="Rademacher Complexity (R̂)",
     height=400,
 )
 
+# 显示文字：柱形图比较 `{len(strategies)}` 种候选集合结构的 Rademacher 复杂度估计，每个结构一根柱。红色虚线标出这一规模下有限集合的 Massart 上界。在这里统一了尺度，上界仅取决于候选数，因此每根柱都以同一条线作参照。
 show_plotly_with_alt(
     fig,
     (
@@ -338,20 +355,18 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# With candidate count, sample size, and column norms fixed, greater shared
-# variation lowers the empirical complexity of this constructed class. RAS can
-# therefore distinguish a tightly related parameter family from the same number
-# of nearly independent trials.
+# 固定候选个数、样本量和列范数之后，各候选之间的共同变动越多，构造出的集合的经验复杂度就越低。RAS 因而能区分紧密相关的一组参数与相同数量、彼此几乎独立的多次试验。
 
 # %% [markdown]
-# ## 2. The charge applied to a candidate class
+# <a id="2-the-charge-applied-to-a-candidate-class"></a>
 #
-# The bound, which is Paleologo's Rademacher Anti-Serum procedure:
+# ## 2. 候选策略集合需要扣减多少？
+#
+# Paleologo 的 Rademacher Anti-Serum 方法给出的下界为：
 #
 # $$\theta_n \geq \hat{\theta}_n - 2\hat{R} - 3\sqrt{\frac{2\log(2/\delta)}{T}} - \sqrt{\frac{2\log(2N/\delta)}{T}}$$
 #
-# Every term in this bound uses per-period, volatility-standardized return
-# units. We annualize the observed estimate and its lower bound only for display.
+# 界中每一项均以单期、按波动率标准化的收益为单位。仅在展示时才将观察到的估计值及其下界年化。
 
 # %%
 sweep_rng = np.random.default_rng(SEED)
@@ -360,14 +375,17 @@ strategy_returns = (
     sweep_base[:, None] + sweep_rng.standard_normal((SWEEP_PERIODS, SWEEP_CANDIDATES)) * 0.005
 )
 
-# Express each path in per-period Sharpe units without removing its mean.
+# 用单期夏普比率单位表示每条路径，不减去其均值。
 return_volatility = np.std(strategy_returns, axis=0, ddof=1)
 standardized_returns = strategy_returns / return_volatility
 observed_sharpe_native = np.mean(standardized_returns, axis=0)
 observed_sharpe = observed_sharpe_native * np.sqrt(252)
 
+# 显示文字：候选数：`{SWEEP_CANDIDATES}`，覆盖 `{SWEEP_PERIODS}` 天
 print(f"Candidates: {SWEEP_CANDIDATES} over {SWEEP_PERIODS} days")
+# 显示文字：观察到的最高年化夏普比率：`{np.max(observed_sharpe):.3f}`
 print(f"  Largest observed annualized Sharpe: {np.max(observed_sharpe):.3f}")
+# 显示文字：均值：`{np.mean(observed_sharpe):.3f}`
 print(f"  Mean:                               {np.mean(observed_sharpe):.3f}")
 print(f"  Smallest:                           {np.min(observed_sharpe):.3f}")
 
@@ -375,12 +393,15 @@ print(f"  Smallest:                           {np.min(observed_sharpe):.3f}")
 R_hat = rademacher_complexity(standardized_returns, N_SIMULATIONS, SEED)
 massart_returns = massart_upper_bound(standardized_returns)
 
+# 显示文字：该候选集合的 Rademacher 复杂度：`{R_hat:.4f}`
 print(f"Rademacher complexity of this candidate class: {R_hat:.4f}")
+# 显示文字：相同数量及尺度下的 Massart 上界：`{massart_returns:.4f}`
 print(f"Massart bound for the same count and scale:    {massart_returns:.4f}")
+# 显示文字：该集合的复杂度达到上界的 `{R_hat / massart_returns:.0%}`
 print(f"The class realizes {R_hat / massart_returns:.0%} of the bound")
 
 # %%
-# Apply the bound in native units, then annualize its result for display.
+# 先用原始单位计算下界，再为展示而年化。
 adjusted_sharpe_native = ras_sharpe_adjustment(
     observed_sharpe=observed_sharpe_native,
     complexity=R_hat,
@@ -390,22 +411,28 @@ adjusted_sharpe_native = ras_sharpe_adjustment(
 )
 adjusted_sharpe = adjusted_sharpe_native * np.sqrt(252)
 
-# Compare positive point estimates with positive RAS lower bounds.
+# 比较点估计为正和 RAS 下界为正的候选数。
 n_positive_raw = np.sum(observed_sharpe > 0)
 n_positive_ras = np.sum(adjusted_sharpe > 0)
 
 sweep_best = int(np.argmax(observed_sharpe))
+# 显示文字：夏普比率为正的候选：
 print("Candidates whose Sharpe is positive:")
+# 显示文字：按点估计：`{n_positive_raw}`/`{SWEEP_CANDIDATES}`（`{n_positive_raw / SWEEP_CANDIDATES:.0%}`）
 print(
     f"  As a point estimate:  {n_positive_raw}/{SWEEP_CANDIDATES}"
     f" ({n_positive_raw / SWEEP_CANDIDATES:.0%})"
 )
+# 显示文字：按下界：`{n_positive_ras}`/`{SWEEP_CANDIDATES}`（`{n_positive_ras / SWEEP_CANDIDATES:.0%}`）
 print(
     f"  As a lower bound:     {n_positive_ras}/{SWEEP_CANDIDATES}"
     f" ({n_positive_ras / SWEEP_CANDIDATES:.0%})"
 )
+# 显示文字：观察值最高的候选：
 print("Largest observed candidate:")
+# 显示文字：点估计：`{observed_sharpe[sweep_best]:.3f}`
 print(f"  Point estimate: {observed_sharpe[sweep_best]:.3f}")
+# 显示文字：下界：`{adjusted_sharpe[sweep_best]:.3f}`
 print(f"  Lower bound:    {adjusted_sharpe[sweep_best]:.3f}")
 print(f"  Charged:        {observed_sharpe[sweep_best] - adjusted_sharpe[sweep_best]:.3f}")
 
@@ -481,11 +508,16 @@ fig.update_layout(
     barmode="overlay",
     margin=dict(t=110),
 )
+# 显示文字：观察到的夏普比率
 fig.update_xaxes(title_text="Observed Sharpe ratio", row=1, col=1)
+# 显示文字：夏普比率下界
 fig.update_yaxes(title_text="Lower bound on the Sharpe ratio", row=1, col=1)
+# 显示文字：年化夏普比率
 fig.update_xaxes(title_text="Annualized Sharpe ratio", row=1, col=2)
+# 显示文字：候选数
 fig.update_yaxes(title_text="Candidate count", row=1, col=2)
 
+# 显示文字：对 `{SWEEP_CANDIDATES:,}` 个相关候选进行扫描，以两幅图显示结果。左图为观察到的夏普比率与 RAS 下界的散点，每个点一个候选，对角虚线代表没有调整。右图在同一夏普比率坐标轴上叠加观察值与调整后下界的直方图，两者的偏移就是扣减效果。这里使用相关候选，是因为 Rademacher 界本来就旨在处理这种情况。
 show_plotly_with_alt(
     fig,
     (
@@ -500,22 +532,21 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# The lower-bound distribution shifts left of the point estimates because RAS
-# charges for both class complexity and finite-sample uncertainty. A promising
-# selected Sharpe is therefore not enough: the lower bound must clear the
-# decision hurdle for the evidence to survive the search adjustment.
+# 下界的分布相对点估计左移，因为 RAS 同时扣除候选集合的复杂度和有限样本的不确定性。因此，选中的夏普比率即使看似诱人，也必须在扣减之后让下界越过决策门槛，证据才能经得起对搜索过程的校正。
 
 # %% [markdown]
-# ## 3. The same class through both corrections
+# <a id="3-the-same-class-through-both-corrections"></a>
 #
-# Compare the two multiple testing corrections.
+# ## 3. 用两种方法修正同一个集合
+#
+# 对比两种多重检验校正方法。
 
 # %%
-# Compare RAS and DSR
+# 比较 RAS 与 DSR
 best_sharpe = np.max(observed_sharpe)
 variance_trials = np.var(observed_sharpe, ddof=1)
 
-# DSR analysis
+# DSR 分析
 dsr_result = deflated_sharpe_ratio(
     observed_sharpe=best_sharpe,
     n_trials=SWEEP_CANDIDATES,
@@ -524,30 +555,38 @@ dsr_result = deflated_sharpe_ratio(
     return_components=True,
 )
 
-# RAS analysis (best strategy)
+# RAS 分析（最佳策略）
 ras_adjusted_best = adjusted_sharpe[sweep_best]
 
+# 显示文字：=== RAS 与 DSR 的比较 ===
 print("=== RAS vs DSR Comparison ===")
+# 显示文字：观察到的最佳夏普比率：`{best_sharpe:.3f}`
 print(f"\nBest observed Sharpe: {best_sharpe:.3f}")
 print("\nDSR Analysis:")
+# 显示文字：最大值的期望（E[max]）：`{dsr_result['expected_max_sharpe']:.3f}`
 print(f"  Expected max (E[max]): {dsr_result['expected_max_sharpe']:.3f}")
+# 显示文字：DSR 概率：`{dsr_result['dsr']:.3f}`
 print(f"  DSR probability: {dsr_result['dsr']:.3f}")
 print(f"  p-value: {dsr_result['p_value']:.4f}")
 
+# 显示文字：RAS 分析：
 print("\nRAS Analysis:")
+# 显示文字：Rademacher 复杂度：`{R_hat:.4f}`
 print(f"  Rademacher complexity: {R_hat:.4f}")
+# 显示文字：调整后的夏普比率 SR：`{ras_adjusted_best:.3f}`
 print(f"  Adjusted SR: {ras_adjusted_best:.3f}")
+# 显示文字：调整幅度：`{best_sharpe - ras_adjusted_best:.3f}`
 print(f"  Adjustment magnitude: {best_sharpe - ras_adjusted_best:.3f}")
+# 显示文字：95% 下界是否为正：`{('Yes' if ras_adjusted_best > 0 else 'No')}`
 print(f"  Positive 95% lower bound: {'Yes' if ras_adjusted_best > 0 else 'No'}")
 
 # %% [markdown]
-# DSR and RAS answer different questions. DSR reports a tail probability relative
-# to a selection benchmark, while RAS reports a finite-sample lower bound. Reading
-# both prevents a probability from being mistaken for a guaranteed performance
-# floor.
+# DSR 与 RAS 回答不同问题。DSR 给出相对于选择基准的尾概率；RAS 给出有限样本下界。两者同时阅读，才不至于把概率错当成有保证的最低表现。
 
 # %% [markdown]
-# ## 4. The same charge on signal quality rather than returns
+# <a id="4-the-same-charge-on-signal-quality-rather-than-returns"></a>
+#
+# ## 4. 将相同的扣减用于信号质量
 
 # %%
 ic_rng = np.random.default_rng(SEED)
@@ -555,16 +594,20 @@ ic_matrix = ic_rng.uniform(-0.05, 0.05, size=(IC_PERIODS, IC_SIGNALS))
 ic_matrix[:, :IC_TRUE_SIGNALS] += IC_TRUE_VALUE
 observed_ic = np.mean(ic_matrix, axis=0)
 
+# 显示文字：候选信号：`{IC_SIGNALS}` 个，其中 `{IC_TRUE_SIGNALS}` 个具有真实信号值
 print(f"Candidate signals: {IC_SIGNALS}, of which {IC_TRUE_SIGNALS} carry a real value")
+# 显示文字：每个信号的观测数：`{IC_PERIODS}`
 print(f"Observations per signal: {IC_PERIODS}")
+# 显示文字：观察到的最高均值：`{np.max(observed_ic):.4f}`
 print(f"Largest observed mean:   {np.max(observed_ic):.4f}")
+# 显示文字：所有候选的平均值：`{np.mean(observed_ic):.4f}`
 print(f"Mean across candidates:  {np.mean(observed_ic):.4f}")
 
 # %%
-# Compute complexity in the same bounded IC units used by the adjustment.
+# 以调整所用的相同有界 IC 单位计算复杂度。
 R_hat_ic = rademacher_complexity(ic_matrix, N_SIMULATIONS, SEED)
 
-# Apply RAS adjustment for IC
+# 对 IC 进行 RAS 调整
 adjusted_ic = ras_ic_adjustment(
     observed_ic=observed_ic,
     complexity=R_hat_ic,
@@ -580,33 +623,31 @@ real_above_ras = int(np.sum(adjusted_ic[:IC_TRUE_SIGNALS] > IC_HURDLE))
 noise_above_raw = int(np.sum(observed_ic[IC_TRUE_SIGNALS:] > IC_HURDLE))
 noise_above_ras = int(np.sum(adjusted_ic[IC_TRUE_SIGNALS:] > IC_HURDLE))
 
+# 显示文字：信号集合的 Rademacher 复杂度：`{R_hat_ic:.4f}`
 print(f"Rademacher complexity of the signal class: {R_hat_ic:.4f}")
+# 显示文字：按点估计越过门槛的信号：`{ic_above_raw}`/`{IC_SIGNALS}`
 print(f"Signals clearing the hurdle, as a point estimate: {ic_above_raw}/{IC_SIGNALS}")
+# 显示文字：按下界越过门槛的信号：`{ic_above_ras}`/`{IC_SIGNALS}`
 print(f"Signals clearing it as a lower bound:             {ic_above_ras}/{IC_SIGNALS}")
+# 显示文字：在 `{IC_TRUE_SIGNALS}` 个真信号中：原始估计通过 `{real_above_raw}` 个，下界通过 `{real_above_ras}` 个
 print(f"  Of the {IC_TRUE_SIGNALS} real signals:   {real_above_raw} raw, {real_above_ras} bounded")
+# 显示文字：在 `{IC_SIGNALS - IC_TRUE_SIGNALS}` 个零假设信号中：原始估计通过 `{noise_above_raw}` 个，下界通过 `{noise_above_ras}` 个
 print(
     f"  Of the {IC_SIGNALS - IC_TRUE_SIGNALS} null signals:  "
     f"{noise_above_raw} raw, {noise_above_ras} bounded"
 )
 
 # %% [markdown]
-# The raw hurdle identifies the deliberately shifted signals in this bounded
-# construction, but the RAS lower bounds remain more conservative. This is a
-# diagnostic of finite-sample search uncertainty, not a claim that the synthetic
-# signals would trade profitably.
+# 在这个有界的构造示例中，原始门槛识别出了人为设置均值偏移的信号，但 RAS 下界仍较保守。它诊断的是有限样本下搜索产生的不确定性，不能据此认为这些合成信号可以盈利交易。
 
 # %% [markdown]
-# ## 5. A parameter sweep is a candidate class
+# <a id="5-a-parameter-sweep-is-a-candidate-class"></a>
 #
-# A grid search over three settings does not feel like testing hundreds of strategies, and that is
-# precisely why it is dangerous: the count is the product of the axes, and nobody writes it down.
-# Seven lookbacks times five holding periods times four position counts is a hundred and forty
-# candidates, every one of them a trial.
+# ## 5. 参数网格本身就是候选集合
 #
-# The paths below are correlated synthetic draws, not a momentum strategy run on prices. Nothing
-# here computes a rank or rebalances anything, and no parameter value influences any return series;
-# the grid is used only for its size. What the section measures is how a class of this shape and
-# this much shared variation is charged.
+# 只对三个设置做网格搜索，感觉不像是在测试上百种策略，危险之处正源于此：候选数是各轴取值数的乘积，而人们常常没有把它记下来。七个回看期乘五个持有期再乘四个持仓个数，就是一百四十个候选，每一个都算一次试验。
+#
+# 下方路径是人工生成的相关抽样，并非在真实价格上运行的动量策略。这里没有计算排名或再平衡，任何参数值都没有实际影响收益序列，网格只用来确定候选规模。本节衡量的是具有这种网格形态与共同波动程度的集合应被扣减多少。
 
 # %%
 grid_rng = np.random.default_rng(SEED)
@@ -630,38 +671,36 @@ adjusted_sharpe_daily = ras_sharpe_adjustment(
 ) * np.sqrt(252)
 
 grid_best = int(np.argmax(sharpe_ratios))
+# 显示文字：网格维度：`{grid_axes}`
 print(f"Grid axes: {grid_axes}")
+# 显示文字：网格实际检验的候选数：`{grid_size}`
 print(f"Candidates the grid actually tests: {grid_size}")
+# 显示文字：Rademacher 复杂度：`{R_hat_daily:.4f}`，Massart 上界：`{massart_daily:.4f}`
 print(f"Rademacher complexity: {R_hat_daily:.4f}, Massart bound: {massart_daily:.4f}")
+# 显示文字：观察到的最高年化夏普比率：`{sharpe_ratios[grid_best]:.3f}`
 print(f"Largest observed annualized Sharpe: {sharpe_ratios[grid_best]:.3f}")
+# 显示文字：扣减后该值的下界：`{adjusted_sharpe_daily[grid_best]:.3f}`
 print(f"Its lower bound after the charge:   {adjusted_sharpe_daily[grid_best]:.3f}")
+# 显示文字：夏普比率超过 `{GRID_HURDLE}` 的候选：
 print(f"Candidates clearing a Sharpe of {GRID_HURDLE}:")
+# 显示文字：按点估计：`{int(np.sum(sharpe_ratios > GRID_HURDLE))}`
 print(f"  As point estimates: {int(np.sum(sharpe_ratios > GRID_HURDLE))}")
+# 显示文字：按下界：`{int(np.sum(adjusted_sharpe_daily > GRID_HURDLE))}`
 print(f"  As lower bounds:    {int(np.sum(adjusted_sharpe_daily > GRID_HURDLE))}")
 
 # %% [markdown]
-# The largest of a hundred and forty correlated draws is large because a hundred and forty draws
-# were taken, and the bound charges for exactly that. The charge here is severe enough to push the
-# lower bound deeply negative, which is what a finite-sample guarantee looks like when two years of
-# data are asked to support a hundred and forty candidates: it does not say the strategy is bad, it
-# says the evidence cannot rule out that it is.
+# 在一百四十次相关抽样中观察到的最大值之所以很大，正因为进行了这么多次抽样，这正是下界要扣减的因素。此处的扣减足以将下界推至远低于零。用两年数据支撑一百四十个候选时，有限样本保证就是如此严格。它并未断定策略不好，只是说明证据无法排除其表现不佳的可能。
 #
-# The practical consequence is about bookkeeping rather than statistics. The trial count for a grid
-# search is the product of the axes, including the axes somebody swept once and discarded. A
-# correction fed the number of strategies you remember running is not a correction.
+# 实际教训更多关乎记录。网格搜索的试验数是所有轴的乘积，也要计入某人曾经扫描、后来弃用的轴。如果只把自己还记得的策略数输入校正，就没有真正校正整个搜索过程。
 
 # %% [markdown]
-# ## 6. The same class at a different sampling frequency
+# <a id="6-the-same-class-at-a-different-sampling-frequency"></a>
 #
-# One thing the bound is easy to get wrong is where the annualization goes. Every term in the RAS
-# expression is in per-period, volatility-standardized units, so the bound has to be computed at
-# the frequency the data arrives at and scaled afterwards. Doing it the other way - annualizing the
-# observed Sharpes first and then subtracting a per-period complexity - mixes units and silently
-# under-charges.
+# ## 6. 在另一采样频率上考察同类候选
 #
-# An hourly series makes the difference visible because its annualizer is not the square root of
-# 252. The paths are again synthetic and correlated; no funding rate is loaded and no position is
-# formed.
+# 下界计算中很容易弄错年化的位置。RAS 表达式中每一项均按单期、波动率标准化的单位计算，因此要先在数据原本的频率上计算下界，再缩放。若先将观察到的夏普比率年化，再减去单期复杂度，就混用了单位，会悄悄低估应扣的幅度。
+#
+# 小时序列能让差异显现，因为其年化系数不是 252 的平方根。这里的路径仍是人工生成、彼此相关的序列，没有载入资金费率，也没有构建任何仓位。
 
 # %%
 hourly_rng = np.random.default_rng(SEED)
@@ -672,9 +711,10 @@ hourly_base = hourly_rng.standard_normal(hourly_periods) * 0.002 + 0.00005
 hourly_returns = (
     hourly_base[:, None] + hourly_rng.standard_normal((hourly_periods, hourly_grid_size)) * 0.001
 )
+# 显示文字：小时频率的候选：`{hourly_grid_size}` 个，共 `{hourly_periods:,}` 个小时观测
 print(f"Hourly candidates: {hourly_grid_size} over {hourly_periods:,} hourly observations")
 
-# Compute native and annualized Sharpe estimates from the standardized paths.
+# 根据标准化路径计算原频率和年化的夏普比率估计。
 hourly_annualizer = np.sqrt(24 * 365)
 hourly_volatility = np.std(hourly_returns, axis=0, ddof=1)
 standardized_hourly = hourly_returns / hourly_volatility
@@ -682,7 +722,7 @@ hourly_sharpe_native = np.mean(standardized_hourly, axis=0)
 hourly_sharpe = hourly_sharpe_native * hourly_annualizer
 
 # %%
-# Apply RAS in per-period Sharpe units.
+# 在每期夏普比率的单位上应用 RAS。
 R_hat_hourly = rademacher_complexity(standardized_hourly, N_SIMULATIONS, SEED)
 massart_hourly = massart_upper_bound(standardized_hourly)
 
@@ -695,55 +735,51 @@ adjusted_hourly_native = ras_sharpe_adjustment(
 )
 adjusted_hourly = adjusted_hourly_native * hourly_annualizer
 
+# 显示文字：此频率的年化系数：sqrt(24 x 365) = `{hourly_annualizer:.1f}`
 print(f"Annualizer at this frequency: sqrt(24 x 365) = {hourly_annualizer:.1f}")
+# 显示文字：Rademacher 复杂度：`{R_hat_hourly:.4f}`，Massart 上界：`{massart_hourly:.4f}`
 print(f"Rademacher complexity: {R_hat_hourly:.4f}, Massart bound: {massart_hourly:.4f}")
+# 显示文字：观察到的最高年化夏普比率：`{np.max(hourly_sharpe):.2f}`
 print(f"Largest observed annualized Sharpe: {np.max(hourly_sharpe):.2f}")
+# 显示文字：最高下界：`{np.max(adjusted_hourly):.2f}`
 print(f"Largest lower bound:                {np.max(adjusted_hourly):.2f}")
+# 显示文字：夏普比率下界超过 1 的候选：`{int(np.sum(adjusted_hourly > 1.0))}`/`{hourly_grid_size}`
 print(
     f"Candidates whose lower bound clears a Sharpe of 1: "
     f"{int(np.sum(adjusted_hourly > 1.0))}/{hourly_grid_size}"
 )
 
 # %% [markdown]
-# The hourly series carries an order of magnitude more observations than the daily one, and the
-# charge does not disappear. Sample size shrinks the estimation-error terms of the bound, not the
-# complexity term, and complexity is a property of how well the candidate set can align with noise
-# rather than of how much noise there is.
+# 小时序列的观测数比日度序列多一个数量级，但扣减并没有消失。样本量增加缩小的是下界中的估计误差项，不是复杂度项；复杂度取决于候选集合与噪声能对齐得多好，而不只是有多少噪声。
 #
-# The annualizer here is the square root of 8,760 rather than of 252, which is why the bound was
-# computed before it was applied. Annualizing the observed Sharpes first and subtracting a
-# per-period complexity from them would have charged a strategy at this frequency roughly a sixth
-# of what it owes.
+# 这里的年化系数是 8,760 的平方根，而非 252 的平方根，因此必须先在原频率上计算下界，再应用年化系数。若先年化观察到的夏普比率，再减去单期复杂度，对这种频率的策略所扣减幅度约只有应扣的六分之一。
 
 # %% [markdown]
-# ## References
+# <a id="references"></a>
 #
-# - Paleologo, G. (2024). "Elements of Quantitative Investing", Chapter 8
-# - Mohri, Rostamizadeh & Talwalkar (2018). "Foundations of Machine Learning"
-# - GitHub: https://github.com/RSv618/rademacher-anti-serum
+# ## 参考文献
+#
+# - Paleologo, G.（2024），《量化投资要素》（Elements of Quantitative Investing），第 8 章。
+# - Mohri、Rostamizadeh 和 Talwalkar（2018），《机器学习基础》（Foundations of Machine Learning）。
+# - GitHub 项目：https://github.com/RSv618/rademacher-anti-serum
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# - Rademacher complexity measures the realized capacity of the candidate matrix,
-#   so dependence among trials enters directly rather than through a raw count.
-# - RAS must be computed from per-period volatility-standardized returns without
-#   demeaning; annualization is a presentation step applied afterward.
-# - DSR supplies a selection-adjusted probability, while RAS supplies a lower
-#   performance bound. They are complementary, not interchangeable.
-# - A strong point estimate can fail a lower-bound hurdle once class complexity
-#   and sampling uncertainty are included.
+# ## 要点回顾
 #
-# **Limitations.** These examples use synthetic IID paths to isolate the formulas.
-# Real trading returns often exhibit serial dependence and regime changes, which
-# require a dependence-aware resampling or concentration design. The examples
-# also omit transaction costs and portfolio construction.
+# - Rademacher 复杂度衡量候选矩阵实际能拟合随机符号的程度，因此试验之间的依赖关系会直接进入计算，而非仅以试验总次数代替。
+# - RAS 必须使用按单期波动率标准化、同时保留均值的收益计算；年化应在最后展示时进行。
+# - DSR 提供考虑选择偏差后的概率，RAS 提供表现下界。两者互补，不能互换。
+# - 纳入集合复杂度与抽样不确定性后，即使点估计很强，其下界也可能无法越过门槛。
 #
-# This notebook implements the strategy-level overfitting controls discussed in
-# Chapter 16, §16.7. Continue to `14_cost_sensitivity` to test whether a selected
-# strategy remains viable when execution-cost assumptions change.
+# **局限。** 示例使用人工生成的独立同分布路径来单独演示公式。真实交易收益往往存在序列依赖和市场状态变化，需要能处理依赖结构的重抽样方法或集中不等式设计。这些示例还省略了交易成本与组合构建。
 #
-# ## The three calls, in order
+# 本篇实现了第 16 章第 16.7 节所讨论的策略层面过拟合控制方法。接下来可读 `14_cost_sensitivity`，检验改变交易成本假设后，已选策略是否依然可行。
+#
+# <a id="the-three-calls-in-order"></a>
+#
+# ## 按顺序执行三次调用
 #
 # ```python
 # from ml4t.diagnostic.evaluation.stats import (
@@ -771,11 +807,15 @@ print(
 # positive_lower_bound = adjusted_sharpe > 0
 # ```
 #
-# ## Which correction to reach for
+# 代码注释的三步依次是：第一步，以单期夏普比率的单位计算策略集合的复杂度；第二步，应用 RAS 调整；第三步，先计算原频率下界，再将结果年化。
 #
-# | Scenario | Use |
+# <a id="which-correction-to-reach-for"></a>
+#
+# ## 何时用哪种校正？
+#
+# | 情形 | 做法 |
 # |----------|-----|
-# | Independent, low-correlation trials | Compare both and state each assumption |
-# | Correlated parameter sweep | Use RAS or estimate effective trials before DSR |
-# | Quick diagnostic | Use DSR, with the raw-trial-count caveat |
-# | Reported research result | Report the diagnostic, inputs, and assumptions |
+# | 试验彼此独立或相关性低 | 比较两种方法，并说明各自假设 |
+# | 参数扫描产生相关候选 | 使用 RAS，或先估算有效试验数再用 DSR |
+# | 快速诊断 | 可用 DSR，同时说明原始试验数的局限 |
+# | 正式报告研究结果 | 同时报告诊断、输入与假设 |

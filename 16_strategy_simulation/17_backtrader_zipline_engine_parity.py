@@ -14,25 +14,29 @@
 # ---
 
 # %% [markdown]
-# # Backtrader and Zipline on Current Case-Study Strategies
+# <a id="backtrader-and-zipline-on-current-case-study-strategies"></a>
 #
-# This notebook reports the Backtrader and Zipline Reloaded rows from the current real-strategy
-# audit. It does not infer asset support from ML4T's configurability: a pair is included only when
-# the external engine and frozen bundle can express the same native contract.
+# # 当前案例策略在 Backtrader 和 Zipline 中的表现
 #
-# **Learning objectives**
+# 本篇报告真实策略核验中 Backtrader 与 Zipline Reloaded 的结果。能否支持一种资产，必须看外部引擎与冻结输入能否表达相同的原生合约，不能从 ML4T 能否配置来推断。只有符合条件的组合才纳入比较。
 #
-# - Compare Backtrader and Zipline against ML4T on supported real strategies
-# - Apply a monetary comparison unit to account values without weakening fill comparison
-# - Interpret the measured engine-only runtime boundary
-# - Use synthetic stress evidence as a secondary conformance result
+# **学习目标**
 #
-# **Book reference**: Chapter 16, Section 16.3
+# - 在支持的真实策略上比较 Backtrader、Zipline 与 ML4T。
+# - 对账户价值采用货币最小比较单位，同时保留成交比较的精度。
+# - 理解实测的纯引擎耗时覆盖哪些环节。
+# - 将合成压力测试证据用作辅助的一致性结果。
+#
+# **书中对应内容**：第 16 章第 16.3 节。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 环境设置
 
 # %%
+# 中文说明
+# 当前 Backtrader 和 Zipline 的一致性验证证据。
 """Current Backtrader and Zipline parity evidence."""
 
 import json
@@ -43,7 +47,7 @@ from IPython.display import display
 from utils.paths import get_chapter_dir
 
 # %% tags=["parameters"]
-# Production defaults - Papermill injects overrides after this cell
+# 正式运行的默认设置；Papermill 在此单元之后注入覆盖值
 ROUND_SECONDS = 3
 
 # %%
@@ -63,7 +67,9 @@ CASE_NAMES = {
 }
 
 # %% [markdown]
-# ## 1. Required comparisons
+# <a id="1-required-comparisons"></a>
+#
+# ## 1. 必须进行的比较
 
 # %% tags=["results"]
 results = (
@@ -95,14 +101,12 @@ assert results["valuation_timestamps_match"].all()
 display(results)
 
 # %% [markdown]
-# Backtrader and Zipline both participate in the ETF and US equity-panel comparisons. Backtrader
-# also participates in the CME and USD-quoted foreign-exchange comparisons. The fill stream is
-# compared at eight-decimal price precision and five-decimal quantity precision, while account
-# values must round to the same cent. Zipline has no required CME or spot-FX row because the frozen
-# inputs do not map to its native asset models.
+# Backtrader 和 Zipline 都参与 ETF 与美国股票面板的比较。Backtrader 还参加 CME 期货与美元报价外汇的比较。核对成交流时，价格保留八位小数，数量保留五位；账户价值则要求四舍五入到美分后相同。由于冻结输入无法映射至 Zipline 的原生资产模型，CME 或现货外汇并非 Zipline 的必测项目。
 
 # %% [markdown]
-# ## 2. Unsupported asset models
+# <a id="2-unsupported-asset-models"></a>
+#
+# ## 2. 不支持的资产模型
 
 # %% tags=["results"]
 unsupported = (
@@ -118,13 +122,14 @@ unsupported = (
 display(unsupported)
 
 # %% [markdown]
-# Neither engine is credited with crypto-perpetual funding support it does not natively provide.
-# Unsupported rows are excluded from the pass denominator.
+# 两个引擎都未原生提供加密货币永续合约的资金费机制，因此都没有被记为支持该项。不支持的行从通过率的分母中剔除。
 
 # %% [markdown]
-# ## 3. Engine-only timing
+# <a id="3-engine-only-timing"></a>
 #
-# Timing is retained only for correctness-passing rows and covers the engine call only.
+# ## 3. 纯引擎耗时
+#
+# 只为正确性核验通过的各行保留耗时记录，并且只计引擎调用。
 
 # %% tags=["results"]
 timing = (
@@ -144,11 +149,12 @@ assert timing.height == 6
 display(timing)
 
 # %% [markdown]
-# The timer excludes data and adapter preparation. The ratios should not be applied to other
-# strategies or machines.
+# 计时不包括数据和适配器的准备工作。这里的耗时比不能直接套用到其他策略或机器上。
 
 # %% [markdown]
-# ## 4. Synthetic stress evidence
+# <a id="4-synthetic-stress-evidence"></a>
+#
+# ## 4. 合成压力测试证据
 
 # %% tags=["results"]
 stress = (
@@ -160,7 +166,4 @@ stress = (
 display(stress)
 
 # %% [markdown]
-# Both synthetic stress rows pass against their matching ML4T profiles. Their terminal values differ
-# because the profiles reproduce different framework conventions. The test is pairwise: ML4T versus
-# Backtrader and ML4T versus Zipline. The workload tests scale and event conventions, while the
-# required rows above determine the real-data comparison.
+# 两项合成压力测试均在与各自匹配的 ML4T 配置对照时通过。它们的期末价值不同，因为两套配置重现的是不同框架的约定。检验是成对进行的，即 ML4T 对 Backtrader、ML4T 对 Zipline。压力测试验证规模和事件处理约定，真实数据的比较则以上述必测行为依据。

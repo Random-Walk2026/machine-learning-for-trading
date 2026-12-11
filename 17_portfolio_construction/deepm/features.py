@@ -1,3 +1,11 @@
+# 中文说明
+# DeePM 式系统化宏观策略的特征工程。
+#
+# 从每日收盘价构造一组精简的特征：
+# 1. 计算 {1, 21, 63, 252} 中各个期限 h 的波动率归一化收益
+# 2. 对 (8,24)、(16,48)、(32,96) 三种尺度计算 MACD 信号，再做归一化
+# 3. 对 {21, 252} 中各个窗口 l 计算对数价格的 z 分数
+# 4. 用 252 日滚动中位数和中位数绝对偏差（MAD）做稳健截断
 """Feature engineering for DeePM-style systematic macro models.
 
 Constructs a compact feature set from daily closes:
@@ -20,17 +28,19 @@ from .configs import FeatureConfig
 
 @dataclass(frozen=True, slots=True)
 class FeaturePanel:
+    # 中文说明
+    # 面向端到端组合学习、各项均已对齐的特征面板。
     """A fully-aligned feature panel for end-to-end portfolio learning."""
 
     dates: pd.DatetimeIndex
     assets: list[str]
 
-    x: np.ndarray  # (T, N, F)
-    r_fwd1: np.ndarray  # (T, N) forward raw returns
-    sigma_hat: np.ndarray  # (T, N) ex-ante volatility
+    x: np.ndarray  # 形状 (T, N, F)
+    r_fwd1: np.ndarray  # (T, N)，未经缩放的前瞻收益
+    sigma_hat: np.ndarray  # (T, N)，事前波动率
     vol_scale: np.ndarray  # (T, N) = 1 / (sigma_hat + eps)
-    y_fwd1: np.ndarray  # (T, N) vol-scaled forward return
-    mask: np.ndarray  # (T, N) availability mask
+    y_fwd1: np.ndarray  # (T, N)，按波动率缩放的前瞻收益
+    mask: np.ndarray  # (T, N)，数据可用性掩码
 
     feature_names: list[str]
 
@@ -42,6 +52,8 @@ def _robust_clip(
     k: float,
     mad_scale: float,
 ) -> pd.DataFrame:
+    # 中文说明
+    # 使用滚动中位数与 MAD 稳健截断，不读取未来信息。
     """Robust, no-lookahead clipping using rolling median and MAD."""
     median = df.rolling(window=window, min_periods=window).median()
     mad = (df - median).abs().rolling(window=window, min_periods=window).median()
@@ -55,6 +67,8 @@ def compute_ex_ante_volatility(
     span: int,
     min_periods: int | None = None,
 ) -> pd.DataFrame:
+    # 中文说明
+    # 根据日收益率以 EWMA 估计波动率（sigma_hat）。
     """EWMA volatility estimate (sigma_hat) from daily returns."""
     mp = span if min_periods is None else min_periods
     return daily_returns.ewm(span=span, adjust=False, min_periods=mp).std(bias=False)
@@ -64,6 +78,13 @@ def build_feature_panel(
     prices: pd.DataFrame,
     cfg: FeatureConfig,
 ) -> FeaturePanel:
+    # 中文说明
+    # 计算 DeePM 式特征、收益、波动率缩放系数和掩码。
+    #
+    # 参数
+    # ---------- prices：收盘价宽表（日期 × 资产），缺失值为 NaN。
+    #
+    # cfg：特征工程配置。
     """Compute DeePM-style features, returns, vol scaling, and masks.
 
     Parameters
@@ -95,7 +116,7 @@ def build_feature_panel(
 
     y_fwd1 = vol_scale * r_fwd1
 
-    # Build feature blocks
+    # 构建各组特征
     feature_dfs: list[tuple[str, pd.DataFrame]] = []
 
     if cfg.feature_set == "signal":
@@ -128,7 +149,7 @@ def build_feature_panel(
         z = (log_prices - mu) / (sd + cfg.vol_eps)
         feature_dfs.append((f"zscore_{w}", z))
 
-    # Robust clipping
+    # 稳健截断
     clipped_features: list[np.ndarray] = []
     feature_names: list[str] = []
 

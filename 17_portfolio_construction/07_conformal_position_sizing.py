@@ -14,32 +14,28 @@
 # ---
 
 # %% [markdown]
-# # Conformal Prediction Position Sizing: Two Case Studies
+# <a id="conformal-prediction-position-sizing-two-case-studies"></a>
 #
-# **Docker image**: `ml4t`
+# # 用保形预测决定仓位：两个案例
 #
-# This notebook builds uncertainty-based position sizing on top of registered
-# walk-forward validation predictions for ETFs (`fwd_ret_21d`) and CME futures
-# (`fwd_ret_5d`), then
-# compares three allocation rules at the same top-K selection: equal weight,
-# conformal-width-weighted ($w_i \propto 1/\Delta_i$), and score-weighted
-# ($w_i \propto \hat y_i$ for positive scores).
+# **Docker 镜像**：`ml4t`
 #
-# **Learning Objectives**:
-# - Compute per-entity Mondrian split-conformal interval widths from strictly
-#   prior, horizon-embargoed validation residuals
-# - Translate widths into position sizes via the inverse-width transform
-# - Compare uncertainty-weighted, score-weighted, and equal-weighted top-K
-#   allocations on the same prediction panel
-# - Identify when uncertainty-based sizing helps versus hurts
+# 本篇使用 ETF（`fwd_ret_21d`）和 CME 期货（`fwd_ret_5d`）已登记的向前滚动验证预测，按不确定性决定仓位。在相同的前 K 名标的上比较三种配置：等权、按保形区间宽度加权（$w_i \propto 1/\Delta_i$），以及按得分加权（对正得分使用 $w_i \propto \hat y_i$）。
 #
-# **Book Reference**: Chapter 17, Section 17.4 (Defining baseline allocators)
+# **学习目标**：
+# - 仅使用来自严格较早日期、且已按预测期限剔除重叠的验证残差，逐标的计算 Mondrian 拆分式保形预测区间宽度
+# - 通过区间宽度的倒数将宽度转换为仓位
+# - 在相同预测面板上比较前 K 名标的的不确定性加权、得分加权与等权配置
+# - 识别按不确定性配置仓位在何种情况下有益或有害
 #
-# **Prerequisites**: `02_mean_variance_optimization`; conformal prediction from
-# Chapter 11 (`06_conformal_prediction`); registered GBM predictions for the
-# ETFs and CME futures case studies.
+# **书中对应内容**：第 17 章第 17.4 节“定义基准配置方法”
+#
+# **先修内容**：`02_mean_variance_optimization`；第 11 章的保形预测
+# （`06_conformal_prediction`）；ETF 和 CME 期货案例已登记的 GBM 预测。
 
 # %%
+# 中文说明
+# 在已登记的梯度提升模型（GBM）预测上比较按保形区间、得分和等权配置仓位。
 """Compare conformal, score, and equal-weight sizing on registered GBM predictions."""
 
 import sqlite3
@@ -56,50 +52,38 @@ from utils.paths import get_case_study_dir, registry_readonly_uri
 from utils.style import COLORS, FIGSIZE, add_message_title, ml4t_palette, show_with_alt, zero_line
 
 # %% tags=["parameters"]
-# Production defaults - Papermill overrides for CI testing
-CONFORMAL_ALPHA = 0.20  # 80% prediction interval
-TOP_K_ETF = 20  # number of ETFs in the portfolio
-TOP_K_CME = 10  # number of CME products in the portfolio
-HORIZON_ETF = 21  # fwd_ret_21d → 21 trading days between non-overlapping rebalances
-HORIZON_CME = 5  # fwd_ret_5d  → 5 trading days
+# 生产配置的默认值；在持续集成测试中由 Papermill 覆盖
+CONFORMAL_ALPHA = 0.20  # 80% 预测区间
+TOP_K_ETF = 20  # 组合中的 ETF 数量
+TOP_K_CME = 10  # 组合中的 CME 期货品种数
+HORIZON_ETF = 21  # fwd_ret_21d → 不重叠调仓日间隔 21 个交易日
+HORIZON_CME = 5  # fwd_ret_5d → 间隔 5 个交易日
 TRADING_DAYS_PER_YEAR = 252
 
 # %% [markdown]
-# ## 1. The Conformal-to-Confidence Transform
+# <a id="1-the-conformal-to-confidence-transform"></a>
 #
-# Conformal prediction produces prediction intervals
-# $[\hat{y}_i - q, \hat{y}_i + q]$ where the width $2q$ reflects model uncertainty.
-# Here the calibration sample is strictly prior and horizon-embargoed. Narrower
-# intervals indicate lower historical residual dispersion for that entity and model,
-# which we use as a confidence proxy rather than a guarantee of future coverage.
+# ## 1. 将保形区间转化为置信度
 #
-# The confidence-weighted position for entity $i$ at time $t$ within a top-$K$
-# selection is:
+# 保形预测给出区间 $[\hat{y}_i - q, \hat{y}_i + q]$，宽度 $2q$ 反映模型不确定性。本例只使用严格早于决策时间、且按标签期限保留隔离期的校准样本。某标的的区间较窄，表示该模型过去在它身上的残差较不分散；我们仅以此作为置信度代理，不能据此保证未来覆盖率。
+#
+# 在时点 $t$ 从前 $K$ 名标的中配置时，标的 $i$ 的置信度加权仓位为：
 #
 # $$w_{i,t}^{conf} = \frac{1 / \Delta_{i,t}}{\sum_{j \in \text{top-}K} 1 / \Delta_{j,t}}$$
 #
-# where $\Delta_{i,t}$ is the per-entity interval width. To produce cross-sectional
-# variation in $\Delta_i$, we use **Mondrian split-conformal calibration**:
-# for each fold $k$, the conformal quantile $q_i$ is computed separately for each
-# entity from residuals whose forward-return labels were observable before fold $k$
-# began. Entities with historically wider residuals get larger $\Delta_i$ and
-# therefore smaller weight.
+# 其中 $\Delta_{i,t}$ 是单个标的的区间宽度。为使 $\Delta_i$ 在横截面上有差异，采用 **Mondrian 分组拆分式保形校准**：对每一折 $k$，根据在折 $k$ 开始前已能观察到前瞻收益标签的残差，为各标的分别计算保形分位数 $q_i$。过去残差较宽的标的会得到更大的 $\Delta_i$，因而权重更低。
 
 # %% [markdown]
-# ## 2. Load Registered Predictions
+# <a id="2-load-registered-predictions"></a>
 #
-# For each case study, the GBM validation prediction set with the highest recorded IC is loaded
-# from its registry. During publication verification, `ML4T_OUTPUT_DIR` points to the
-# immutable teaching-registry overlay; readers can omit it to use their local run logs.
+# ## 2. 读取已登记的预测
+#
+# 从各案例的登记库中加载记录 IC 最高的 GBM 验证预测集。在发布核验时，`ML4T_OUTPUT_DIR` 指向不可变的教学登记库覆盖层；读者可省略此项，以本地运行日志为准。
 
 # %% [markdown]
-# Both panels name their entity column `symbol`. That is a property of the prediction artifact
-# rather than of the case study: CME futures call the entity `product` in their labels and
-# features, and the training step writes the same product roots (`ES`, `CL`, `6E`, and so on)
-# under `symbol` when it records a prediction set.
+# 两个面板的实体列都叫 `symbol`。这是预测产物的约定，不取决于案例原始字段名：CME 期货的标签和特征里，实体列称为 `product`；训练程序记录预测集时，会把同一批品种根代码（`ES`、`CL`、`6E` 等）写入 `symbol`。
 #
-# Selection is on the validation IC recorded in the registry, so everything measured below is
-# conditioned on that selection and is not a holdout estimate.
+# 按登记库中的验证 IC 选模，因此下面所有测量都以这一步选择为条件，不能当成最终留出集的估计。
 
 # %%
 REGISTRY_ROOTS = {
@@ -113,13 +97,13 @@ BEST_GBM = {
 }
 
 # %% [markdown]
-# Registry reads are opened read-only, which is what stops this notebook writing to a
-# registry the case studies own. The query excludes prediction sets with a degenerate
-# fold before ranking by the daily-pooled IC.
+# 以只读模式打开登记库，防止本篇写入属于各案例的登记记录。查询先排除存在退化折的预测集，再按逐日汇总的 IC 排名。
 
 
 # %%
 def resolve_best_prediction(case_study: str, label: str) -> dict[str, str | float]:
+    # 中文说明
+    # 找出验证 IC 最高的 GBM 预测集，不写入登记库。
     """Resolve the top validation GBM prediction set without writing to the registry."""
     registry = REGISTRY_ROOTS[case_study] / "registry.db"
     connection = sqlite3.connect(registry_readonly_uri(registry), uri=True)
@@ -157,6 +141,7 @@ def resolve_best_prediction(case_study: str, label: str) -> dict[str, str | floa
 for _case_study, _config in BEST_GBM.items():
     _best = resolve_best_prediction(_case_study, _config["label"])
     _config.update(_best)
+    # 显示文字：`{_case_study}`：验证 GBM `{_best['config_name']}`（`{_best['prediction_hash']}`），选模 IC=`{_best['ic_mean']:.4f}`
     print(
         f"{_case_study}: validation GBM {_best['config_name']} "
         f"({_best['prediction_hash']}), selection IC={_best['ic_mean']:.4f}"
@@ -165,6 +150,8 @@ for _case_study, _config in BEST_GBM.items():
 
 # %%
 def load_predictions(case_study: str) -> pl.DataFrame:
+    # 中文说明
+    # 读取一份标准格式的验证预测面板，并拒绝不合规的键。
     """Load one canonical validation prediction panel and reject malformed keys."""
     cfg = BEST_GBM[case_study]
     path = (
@@ -185,28 +172,22 @@ def load_predictions(case_study: str) -> pl.DataFrame:
 preds = {cs: load_predictions(cs) for cs in REGISTRY_ROOTS}
 for cs, df in preds.items():
     cfg = BEST_GBM[cs]
+    # 显示文字：`{cs}`：`{df.height:,}` 行，`{df[cfg['id_col']].n_unique()}` 个标的，`{df['fold'].n_unique()}` 个验证折，日期从 `{df['timestamp'].min():%Y-%m-%d}` 至 `{df['timestamp'].max():%Y-%m-%d}`
     print(
         f"{cs}: {df.height:,} rows, {df[cfg['id_col']].n_unique()} entities, "
         f"{df['fold'].n_unique()} validation folds, "
-        # strftime, not .date(): a prediction artifact's timestamp is Date in some case
-        # studies and Datetime in others - etfs ships both - and `datetime.date` has no
-        # .date(). Both types format the same way.
+        # 使用 strftime 而非 .date()：有的预测产物时间戳是 Date，有的为 Datetime，etfs 中两种都有；`datetime.date` 本身没有 .date() 方法，两种类型则都可按同样方式格式化。
         f"{df['timestamp'].min():%Y-%m-%d} to {df['timestamp'].max():%Y-%m-%d}"
     )
 
 # %% [markdown]
-# ## 3. Signal Strength of the Underlying GBM Predictions
+# <a id="3-signal-strength-of-the-underlying-gbm-predictions"></a>
 #
-# Conformal position sizing only adds value when the underlying signal has
-# meaningful cross-sectional predictive power. If IC is near zero, weighting
-# *anything* by inverse uncertainty cannot rescue the strategy - the
-# conformal widths just rescale noise.
+# ## 3. 基础 GBM 预测的信号强度
 #
-# We summarize daily cross-sectional Spearman IC and use Newey-West inference
-# with at least $h-1$ lags. That horizon-aware correction matters because daily
-# IC observations share overlapping 5-day or 21-day forward returns. These are
-# descriptive diagnostics on the same validation panel used to select the GBM,
-# so they do not establish an unbiased out-of-sample edge.
+# 基础信号确有横截面预测力时，保形仓位配置才可能增加价值。如果 IC 接近零，无论给*什么*信号按不确定性的倒数加权，都无法挽救策略，区间宽度只是在重新缩放噪声。
+#
+# 汇总逐日横截面 Spearman IC，并以至少 $h-1$ 阶滞后进行 Newey–West 推断。每日 IC 共享重叠的 5 日或 21 日前瞻收益，因此须考虑标签期限。这些描述性诊断仍在用于选择 GBM 的同一验证面板上计算，不能证明不存在选模偏差的样本外优势。
 
 # %%
 ic_summaries = {}
@@ -237,6 +218,7 @@ for cs, df in preds.items():
     }
 
 for cs, s in ic_summaries.items():
+    # 显示文字：`{cs}`：平均 IC=`{s['mean']:+.4f}`，HAC t 统计量=`{s['t_stat']:+.2f}`（滞后=`{s['effective_lags']}`），`{s['n_dates']:,}` 个验证日中 `{s['pct_positive']:.1%}` 日为正
     print(
         f"{cs}: mean IC={s['mean']:+.4f}, HAC t={s['t_stat']:+.2f} "
         f"(lags={s['effective_lags']}), positive on {s['pct_positive']:.1%} "
@@ -244,40 +226,30 @@ for cs, s in ic_summaries.items():
     )
 
 # %% [markdown]
-# Mean IC and the share of positive dates describe whether the selected signal
-# ranks returns at all; the HAC statistic prevents overlapping labels from
-# manufacturing precision. The result remains selection-conditioned validation
-# evidence. The next section asks a separate question: whether residual widths
-# vary enough across entities for inverse-width sizing to differ from equal weight.
+# 平均 IC 和正 IC 日期占比描述选定信号是否真的能排序收益。HAC 统计量防止因标签重叠而高估精度。结果仍是选模后的验证证据。下一节问另一个问题：不同标的的残差宽度是否差异足够大，让按宽度倒数配置与等权配置有实质区别？
 
 # %% [markdown]
-# ## 4. Per-Entity Mondrian Widths Without Future-Fold Calibration
+# <a id="4-per-entity-mondrian-widths-without-future-fold-calibration"></a>
 #
-# For each fold $k$ and entity $i$, we compute the conformal order statistic from
-# absolute residuals on chronologically prior folds. We also remove the trailing
-# $h$ timestamps whose labels would not yet be observable when fold $k$ begins.
-# The width applied to fold-$k$ predictions is
+# ## 4. 逐标的计算 Mondrian 宽度，避免用未来折校准
+#
+# 对每个折 $k$ 和标的 $i$，用严格早于该折的各折绝对残差计算保形顺序统计量。另剔除最后 $h$ 个时间戳，因为折 $k$ 开始时这些标签还不可观察。用于第 $k$ 折预测的宽度为
 #
 # $$\Delta_{i,k} = 2 \cdot r_{(\lceil(n+1)(1-\alpha)\rceil)},$$
 #
-# where $r_{(j)}$ is the $j$th ordered residual and the rank is capped at $n$.
-# The earliest fold has no valid prior calibration pool and is excluded rather
-# than borrowing future residuals. Consequently, all evaluated folds obey the
-# same walk-forward contract.
+# 其中 $r_{(j)}$ 是排序后的第 $j$ 个残差，秩的上限为 $n$。最早一折没有合格的历史校准池，因此直接排除，不借用未来残差。如此一来，所有纳入评估的折都遵循同一向前滚动约定。
 #
-# Per-entity calibration produces the cross-sectional width variation that
-# drives $1/\Delta_i$ weighting. Pooled calibration
-# split conformal would produce a single width per fold, collapsing the
-# conformal weights to equal weights.
+# 逐标的校准带来横截面宽度差异，构成 $1/\Delta_i$ 加权的依据。若将标的合在一起做拆分式保形校准，每折只会得到一个宽度，保形加权就会退化成等权。
 
 
 # %% [markdown]
-# The finite-sample rank uses the standard split-conformal $(n+1)$ correction.
-# This small helper is also exercised against a hand-calculated oracle before execution.
+# 有限样本的秩采用标准拆分式保形的 $(n+1)$ 修正。执行前也会用手算的基准答案检验这个小函数。
 
 
 # %%
 def conformal_order_stat(residuals: np.ndarray, alpha: float) -> float:
+    # 中文说明
+    # 返回有限样本拆分式保形残差的顺序统计量。
     """Return the finite-sample split-conformal residual order statistic."""
     ordered = np.sort(np.asarray(residuals, dtype=float))
     if ordered.size == 0:
@@ -287,13 +259,13 @@ def conformal_order_stat(residuals: np.ndarray, alpha: float) -> float:
 
 
 # %% [markdown]
-# Fold order is derived from timestamps rather than numeric fold IDs. A residual
-# enters fold $k$'s calibration pool only when its origin plus the label horizon
-# is strictly earlier than fold $k$'s first timestamp.
+# 各折顺序按时间戳而非数字编号确定。只有当残差的起始时间加上标签期限仍严格早于折 $k$ 的第一个时间戳时，才准许该残差进入折 $k$ 的校准池。
 
 
 # %%
 def mondrian_widths(df: pl.DataFrame, id_col: str, horizon: int, alpha: float) -> pl.DataFrame:
+    # 中文说明
+    # 对每个可评估折，按严格先于当前且留足标签隔离期的样本计算宽度。
     """Compute strictly prior, horizon-embargoed widths for each evaluable fold."""
     calendar = df.select("timestamp").unique().sort("timestamp").with_row_index("time_index")
     panel = df.join(calendar, on="timestamp").with_columns(
@@ -336,6 +308,7 @@ for cs, df in preds.items():
     widths[cs] = mondrian_widths(df, config["id_col"], horizon, CONFORMAL_ALPHA)
 
 for cs, w in widths.items():
+    # 显示文字：`{cs}`：`{w['fold'].n_unique()}` 个可评估折中共有 `{w.height}` 个标的–折宽度；中位数=`{w['width'].median():.4f}`，范围 `{w['width'].min():.4f}` 至 `{w['width'].max():.4f}`
     print(
         f"{cs}: {w.height} entity-fold widths across {w['fold'].n_unique()} evaluable folds; "
         f"median={w['width'].median():.4f}, range={w['width'].min():.4f} to "
@@ -343,10 +316,7 @@ for cs, w in widths.items():
     )
 
 # %% [markdown]
-# Because the two labels have different horizons, raw widths are not directly
-# comparable. Normalizing each width by its case-study median isolates relative
-# cross-sectional dispersion, the quantity that makes inverse-width weights depart
-# from equal weight.
+# 两种标签的预测期限不同，不能直接比较原始宽度。将每个宽度除以本案例的宽度中位数，可以单独衡量相对横截面离散程度；正是这个量决定宽度倒数配置偏离等权多少。
 
 
 # %%
@@ -358,46 +328,47 @@ for (cs, w), color in zip(widths.items(), ml4t_palette(2, categorical=True), str
 
 ax.axvline(1.0, color=COLORS["neutral"], linewidth=0.8, linestyle="--")
 ax.set_xscale("log")
+# 显示文字：保形区间宽度／本案例中位数（对数刻度）
 ax.set_xlabel("Conformal width / case-study median (log scale)")
+# 显示文字：标的–折宽度的累积占比
 ax.set_ylabel("Cumulative share of entity-fold widths")
+# 显示文字：验证面板
 ax.legend(title="Validation panel")
+# 显示文字：相对各自面板中位数的保形区间宽度
+# 显示文字：有限样本 Mondrian 宽度；仅用严格较早且已留出标签隔离期的数据校准
 add_message_title(
     ax,
     "Conformal widths relative to each panel's own median",
     subtitle="Finite-sample Mondrian widths; strictly prior, horizon-embargoed calibration",
 )
+# 显示文字：两条阶梯曲线显示标的–折宽度的累积占比。横轴按对数刻度表示宽度除以本案例中位数，虚线标出中位数。CME 曲线较平缓。
 show_with_alt(
     fig,
     "Two step curves of the cumulative share of entity-fold conformal widths against width divided by the case study's own median, on a logarithmic horizontal axis, with a dashed line at the median. The CME curve is the flatter of the two.",
 )
 
 # %% [markdown]
-# ## 5. Allocation Rules
+# <a id="5-allocation-rules"></a>
 #
-# At each timestamp $t$ we (a) select the top-$K$ entities by signed
-# $\hat y_{i,t}$, restricted to rows whose prediction is positive (long-only
-# return-score allocation), then (b) form weights using each rule:
+# ## 5. 配置规则
 #
-# - **Equal weight**: $w_i = 1/K$.
-# - **Conformal-weighted**: $w_i = (1/\Delta_{i,t}) / \sum_{j \in \text{top-}K}(1/\Delta_{j,t})$.
-# - **Score-weighted**: $w_i = \hat y_{i,t} / \sum_{j \in \text{top-}K}\hat y_{j,t}$.
+# 在每个时间戳 $t$，先按有正负号的 $\hat y_{i,t}$ 取前 $K$ 个标的，只在预测为正的行中选择（根据收益得分构建纯多头组合）；再分别按三条规则形成权重：
 #
-# All weights are non-negative and sum to one - long-only by construction. The
-# realized portfolio return at $t$ is $r_t = \sum_i w_{i,t}\,y_{i,t}$, where
-# $y_{i,t}$ is the realized forward return label aligned to the prediction
-# timestamp (`actual` column in the parquet). If fewer than $K$ entities have
-# a positive predicted return at $t$, the selection drops to that smaller
-# size; if none are positive the timestamp is skipped.
+# - **等权**：$w_i = 1/K$。
+# - **保形区间加权**：$w_i = (1/\Delta_{i,t}) / \sum_{j \in \text{top-}K}(1/\Delta_{j,t})$。
+# - **得分加权**：$w_i = \hat y_{i,t} / \sum_{j \in \text{top-}K}\hat y_{j,t}$。
+#
+# 所有权重非负且和为一，保证组合只做多。在 $t$ 时，对应的已实现组合收益为 $r_t = \sum_i w_{i,t}\,y_{i,t}$，其中 $y_{i,t}$ 为与预测时间戳对齐的前瞻收益标签（Parquet 中的 `actual` 列）。若在 $t$ 预测收益为正的标的少于 $K$ 个，就以实际数量组建组合；如果没有正值则跳过该时间戳。
 
 
 # %% [markdown]
-# A single global schedule is built after the uncalibrated first fold is removed.
-# It never resets at fold boundaries, so adjacent folds cannot reintroduce
-# overlapping forward-return windows.
+# 剔除无法校准的第一折后，对其余数据只生成一份全局调仓日历。日历不在折边界重置，因而相邻折不会重新引入重叠的前瞻收益窗口。
 
 
 # %%
 def nonoverlap_schedule(df: pl.DataFrame, horizon: int) -> pl.DataFrame:
+    # 中文说明
+    # 在整个评估面板上按标签期限等距选日期，统一确定调仓时间戳。
     """Select every horizon-th timestamp once across the full evaluation panel."""
     return (
         df.select("timestamp")
@@ -410,8 +381,7 @@ def nonoverlap_schedule(df: pl.DataFrame, horizon: int) -> pl.DataFrame:
 
 
 # %% [markdown]
-# The three allocators share the same positive-score top-$K$ selection. Only the
-# within-selection weights differ, which isolates the sizing decision.
+# 三种配置方法共用得分为正的前 $K$ 名标的。只有入选标的内部的权重不同，从而隔离仓位配置决策的影响。
 
 
 # %%
@@ -422,6 +392,8 @@ def build_portfolio_returns(
     top_k: int,
     horizon: int,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
+    # 中文说明
+    # 生成不重叠的验证期收益及保留原始标的标识的权重。
     """Build non-overlapping validation returns and native-identifier weights."""
     panel = df.join(
         widths.select(id_col, "fold", "width"), on=[id_col, "fold"], how="inner"
@@ -457,12 +429,13 @@ def build_portfolio_returns(
 
 
 # %% [markdown]
-# One-way turnover is half the $L_1$ change in weights. The factor of one-half
-# avoids counting every sale and offsetting purchase as two separate reallocations.
+# 单边换手率是权重 $L_1$ 变化的一半。除以二可避免将一次卖出和与之对应的买入记成两次资金重新配置。
 
 
 # %%
 def compute_turnover(weights_long: pl.DataFrame, id_col: str, weight_col: str) -> float:
+    # 中文说明
+    # 返回相邻调仓期之间单边换手率的均值。
     """Return mean one-way turnover across consecutive rebalances."""
     w = weights_long.pivot(
         index="timestamp", on=id_col, values=weight_col, aggregate_function="first"
@@ -474,18 +447,15 @@ def compute_turnover(weights_long: pl.DataFrame, id_col: str, weight_col: str) -
 
 
 # %% [markdown]
-# The four statistics come from `ml4t.diagnostic` rather than being written out here, and each
-# is passed the number of non-overlapping horizon periods in a year instead of the daily 252:
-# the return series has one observation per rebalance, not one per session, so annualizing it as
-# if it were daily would inflate every ratio. `annual_return` compounds the realized path rather
-# than the arithmetic mean return, which is what makes it consistent with the drawdown computed
-# from the same path.
+# 四项统计量直接来自 `ml4t.diagnostic`，未在这里重写；传入各函数的年化期数是每年不重叠的持有期个数，而非日频的 252。因为收益序列在每次调仓时才有一条观测，误按日频年化会夸大各比率。`annual_return` 根据实际收益路径做复利，而非使用收益算术均值，因此与在同一路径上计算的回撤一致。
 
 
 # %%
 def metric_block(
     rets: pl.DataFrame, weights: pl.DataFrame, id_col: str, horizon: int
 ) -> dict[str, dict[str, float]]:
+    # 中文说明
+    # 计算三种配置方法与实际净值路径一致的验证指标。
     """Compute path-consistent validation metrics for the three allocators."""
     periods_per_year = TRADING_DAYS_PER_YEAR / horizon
 
@@ -509,22 +479,16 @@ def metric_block(
 
 
 # %% [markdown]
-# **On rebalancing and annualization.** The prediction panel is daily but each
-# row's `actual` is a forward 5-day or 21-day return. To avoid the overlap that
-# would inflate Sharpe and break drawdown accounting, one global schedule keeps
-# every `HORIZON`th trading date without restarting at fold boundaries. The
-# Sharpe is annualized by $\sqrt{252/h}$ - for ETFs with $h=21$ this is
-# $\sqrt{252/21}$; for CME with $h=5$ it is $\sqrt{252/5}$. The realized portfolio
-# return at each rebalance date $t$ is $\sum_i w_{i,t}\,y_{i,t}$, where $y_{i,t}$
-# is the $h$-day forward return and the cohort is held to maturity (no
-# intra-period rebalancing).
+# **关于再平衡与年化。** 尽管预测面板为日频，每行的 `actual` 却是 5 日或 21 日前瞻收益。为免重叠抬高夏普比率、扰乱回撤核算，全局日历每隔 `HORIZON` 个交易日取一个日期，在折边界不重新开始。夏普比率按 $\sqrt{252/h}$ 年化：对 $h=21$ 的 ETF，年化因子为 $\sqrt{252/21}$；对 $h=5$ 的 CME，则是 $\sqrt{252/5}$。在调仓日 $t$，组合已实现收益为 $\sum_i w_{i,t}\,y_{i,t}$，其中 $y_{i,t}$ 为 $h$ 日前瞻收益，入选组合持有至该期结束，中途不调仓。
 
 # %% [markdown]
-# One table shape for both case studies, so the two sections are read the same way.
+# 两个案例均用相同的表结构，便于以同样的方式阅读。
 
 
 # %%
 def allocator_table(metrics: dict[str, dict[str, float]]) -> pl.DataFrame:
+    # 中文说明
+    # 每个仓位规则占一行，列出第 8 节绘制的四项指标。
     """One row per sizing rule, carrying the four measures section 8 draws."""
     labels = {
         "baseline_equal_weight": "Equal weight",
@@ -546,47 +510,47 @@ def allocator_table(metrics: dict[str, dict[str, float]]) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ## 6. ETFs (`fwd_ret_21d`)
+# <a id="6-etfs-fwd_ret_21d"></a>
 #
-# The first validation fold is excluded because it has no strictly prior
-# calibration residuals. The remaining folds share one global 21-session
-# rebalance schedule. These metrics compare allocators on the selected GBM's
-# validation panel; they are not final holdout performance.
+# ## 6. ETF（`fwd_ret_21d`）
+#
+# 第一折没有严格位于其前的校准残差，因而排除。其余各折共用一份每隔 21 个交易日调仓的全局日历。指标比较的是选定 GBM 的验证面板上各配置方法的表现，并非最终留出测试表现。
 
 # %%
 etf_rets, etf_weights = build_portfolio_returns(
     preds["etfs"], widths["etfs"], "symbol", TOP_K_ETF, HORIZON_ETF
 )
 etf_metrics = metric_block(etf_rets, etf_weights, "symbol", HORIZON_ETF)
+# 显示文字：ETF：`{etf_rets.height}` 次互不重叠的验证期调仓
 print(f"ETFs: {etf_rets.height} non-overlapping validation rebalances")
 
 # %%
 allocator_table(etf_metrics)
 
 # %% [markdown]
-# ## 7. CME Futures (`fwd_ret_5d`)
+# <a id="7-cme-futures-fwd_ret_5d"></a>
 #
-# The same protocol excludes the first fold and uses a global five-session
-# schedule across the rest. The entity values are CME product roots; the
-# prediction artifact stores them under `symbol`, as it does for every case
-# study.
+# ## 7. CME 期货（`fwd_ret_5d`）
+#
+# 同样剔除第一折，其余各折采用统一的五交易日调仓安排。实体标识值是 CME 品种根代码，预测文件与其他案例一样将其存在 `symbol` 下。
 
 # %%
 cme_rets, cme_weights = build_portfolio_returns(
     preds["cme_futures"], widths["cme_futures"], "symbol", TOP_K_CME, HORIZON_CME
 )
 cme_metrics = metric_block(cme_rets, cme_weights, "symbol", HORIZON_CME)
+# 显示文字：CME 期货：`{cme_rets.height}` 次互不重叠的验证期调仓
 print(f"CME futures: {cme_rets.height} non-overlapping validation rebalances")
 
 # %%
 allocator_table(cme_metrics)
 
 # %% [markdown]
-# ## 8. Allocation Trade-offs on Validation
+# <a id="8-allocation-trade-offs-on-validation"></a>
 #
-# Each panel uses the same case-study axis and allocator colors. Sharpe and
-# annual return measure reward, max drawdown measures path risk, and one-way
-# turnover shows how aggressively each sizing rule changes positions.
+# ## 8. 验证期内各配置规则的取舍
+#
+# 各图使用相同的案例横轴及配置方法颜色。夏普比率和年化收益衡量回报，最大回撤衡量路径风险，单边换手率则显示各仓位规则改变头寸的力度。
 
 # %%
 case_metrics = {"ETFs": etf_metrics, "CME futures": cme_metrics}
@@ -620,54 +584,39 @@ for panel_index, (ax, (metric, label)) in enumerate(zip(axes.flat, metric_specs,
     if metric in {"ann_return", "max_drawdown"}:
         ax.yaxis.set_major_formatter(lambda value, _: f"{value:.0%}")
 
+# 显示文字：两个案例面板、同样三种仓位规则的四项指标
 fig.suptitle("Four measures of the same three sizing rules, on two panels")
 fig.legend(legend_handles, method_labels, loc="outside lower center", ncol=3)
+# 显示文字：四幅图分别比较 ETF 与 CME 面板上的等权、保形加权和得分加权：年化夏普比率、年化收益率、最大回撤与平均单边换手率。每幅图中每个案例各三根柱。
 show_with_alt(
     fig,
     "Four panels comparing equal-weight, conformal and score-weighted sizing on the ETF and CME panels: annualized Sharpe, annualized return, maximum drawdown and mean one-way turnover, three grouped bars per case study in each panel.",
 )
 
 # %% [markdown] tags=["results"]
-# ### What this run produced
+# <a id="what-this-run-produced"></a>
 #
-# Two panels, three sizing rules, four measures each - tabulated in sections 6 and 7 and drawn
-# together in the four-panel figure. The three rules share one selection at every rebalance, so
-# any difference between them comes from the weights alone.
+# ### 本次运行的结果
 #
-# Read the Sharpe panel against the turnover panel rather than on its own. A sizing rule that
-# improves Sharpe while turning over more has not been shown to be worth using: this comparison
-# is gross of the cost of that turnover, and Chapter 18 measures what it would take out. The two
-# case studies also differ in how strong the underlying signal is, which section 3 reports as a
-# HAC t-statistic on the mean IC - a sizing rule applied to a signal that does not rank returns
-# is rescaling noise, whatever its Sharpe ratio comes out at.
+# 两个面板、三种仓位规则，每种各有四项指标。第 6、7 节已经制表，这里在四幅图中集中展示。每次调仓三条规则都选择相同标的，结果差别仅由权重造成。
+#
+# 阅读夏普比率图时应结合换手率图。如果某规则夏普比率提高，却也带来更多换手，目前还不能证明值得使用，因为比较用的是扣除换手成本前的毛收益。第 18 章才估算会被成本吃掉多少。两案例的底层信号强度也不同，第 3 节以平均 IC 的 HAC t 统计量报告了这一点。若信号不能为收益排序，调整仓位只是在重新缩放噪声，最后的夏普比率多高也改变不了这一事实。
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Per-entity calibration creates the sizing signal.** Pooled calibration
-#    would produce one width per fold and collapse inverse-width sizing to equal
-#    weight. The finite-sample Mondrian widths use only prior residuals whose
-#    labels are available before the next fold; the uncalibrated first fold is
-#    excluded rather than filled from the future.
+# ## 要点回顾
 #
-# 2. **Inverse-width sizing is a bet on the residual dispersion being stable.** It puts more
-#    capital where the model's past residuals were narrow. That helps only if an entity whose
-#    residuals were narrow in the calibration window stays that way in the evaluation window;
-#    nothing in conformal prediction guarantees it, and the printed comparison is what says
-#    whether it held here.
+# 1. **逐标的校准产生仓位信号。** 若合并标的校准，每折只有一个宽度，按倒数配置就会退化为等权。有限样本 Mondrian 宽度仅用下一折开始前标签已兑现的历史残差；没有历史可校准的第一折剔除，不从未来补值。
 #
-# 3. **Width dispersion is necessary but not sufficient.** Inverse-width weights depart from
-#    equal weight only in proportion to how much the widths differ across entities, so a panel
-#    with tight dispersion cannot produce a materially different portfolio. Dispersion is what
-#    makes the rule able to act; it is not what makes the action pay. Uncertainty changes
-#    position size and cannot manufacture predictive direction.
+# 2. **按宽度倒数配置，依赖残差离散程度能够延续。** 它将更多资本分给模型过去残差较窄的标的。只有当这类标的在评估窗口中的残差仍然较窄时，规则才有帮助；保形预测并不保证这一点，要由打印的比较结果来判断本例是否成立。
 #
-# 4. **Treat these results as validation diagnostics.** The GBM was selected by
-#    validation IC from the same registry panel. A holdout that no selection step has seen is
-#    required before any allocator ranking counts as out-of-sample evidence.
+# 3. **宽度有差异是必要条件，但不足以带来收益。** 标的间宽度差异越大，按宽度倒数配置才越可能偏离等权。宽度十分集中的面板无法产生明显不同的组合。离散使规则能够改变仓位，却不能保证改变后赚钱。不确定性可以改变仓位大小，无法凭空产生正确的预测方向。
 #
-# **Next**: [`08_library_comparison`](08_library_comparison.ipynb) puts four allocation
-# libraries on the same problem and compares what each one produces.
+# 4. **将这些结果作为验证诊断。** GBM 是按同一登记面板上的验证 IC 选出的。只有在任何选择步骤都未见过的留出集上评估，配置方法的排名才能算作样本外证据。
 #
-# **Book**: Section 17.4 lists conformal-weighted allocation alongside the
-# inverse-volatility, score-weighted, and equal-weight baselines.
+# **下一篇**：[`08_library_comparison`](08_library_comparison.ipynb) 在同一问题上比较四种资产配置
+# 程序库，观察各自给出的结果。
+#
+# **书中对应内容**：第 17.4 节将保形区间加权与波动率倒数、
+# 得分加权以及等权基准并列讨论。

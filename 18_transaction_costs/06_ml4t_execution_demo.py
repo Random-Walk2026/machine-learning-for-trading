@@ -14,48 +14,41 @@
 # ---
 
 # %% [markdown]
-# # ML4T Library: Market Impact Models
+# <a id="ml4t-library-market-impact-models"></a>
 #
-# **Docker image**: `ml4t`
+# # ML4T 库：市场冲击模型
 #
-# The previous notebooks derived impact models by hand. A backtest needs them as code it can call
-# on every fill, and `ml4t.backtest.execution` provides four:
+# **Docker 镜像**：`ml4t`
 #
-# 1. **NoImpact** charges nothing, which is what a backtest does by default and why backtests
-#    flatter strategies that trade a lot.
-# 2. **LinearImpact** charges in proportion to the participation rate.
-# 3. **SquareRootImpact** charges in proportion to volatility times the square root of
-#    participation, which is the shape `03_market_impact_calibration` argues for.
-# 4. **PowerLawImpact** takes the exponent as a parameter, so it covers both of the above and
-#    everything between.
+# 前面的笔记本手工推导了冲击模型。回测需要在每笔成交时调用这些模型，`ml4t.backtest.execution` 提供了四种实现：
 #
-# All four answer the same question - given an order of this size against this much volume, how far
-# does the price move against me - and all four return a **signed per-share price move**: positive
-# for a buy, negative for a sell, so that adding it to the decision price always makes the fill
-# worse. What separates them is the shape of the relationship and the parameters that scale it.
+# 1. **NoImpact** 不计冲击成本。回测默认如此，这也解释了为什么交易频繁的策略在回测中显得格外出色。
+# 2. **LinearImpact** 按成交量参与率成比例计费。
+# 3. **SquareRootImpact** 按波动率与参与率平方根的乘积成比例计费，曲线形状与 `03_market_impact_calibration` 的论证一致。
+# 4. **PowerLawImpact** 将指数作为参数，因此既能表示上述两种形状，也能表示介于两者之间的形状。
 #
-# **Learning Objectives**
-# - Call any of the four models through one interface and read the sign convention correctly
-# - Separate what an impact model's exponent decides from what its coefficient decides, and see why
-#   two models' levels cannot be compared until their coefficients are put on the same footing
-# - Compose an impact model with a participation limit to produce the fill a backtest would record
-# - Substitute a measured volatility into a model whose coefficient you have not measured, and say
-#   what that does and does not establish
-# - Recognize that these models are stateless, and supply persistence across child orders yourself
-#   when you need it
+# 四个模型回答的是同一个问题：在给定市场成交量下，提交这么大的订单，会使价格朝不利于我的方向移动多少？它们都返回**带符号的每股价格变动**：买入取正，卖出取负，因此加到决策价上总会使成交价变差。它们的区别在于函数形状，以及决定冲击幅度的参数。
 #
-# **Book Reference:** Chapter 18, Section 18.4
+# **学习目标**
 #
-# **Prerequisites:** Read
-# [`03_market_impact_calibration`](03_market_impact_calibration.ipynb) for the economic meaning of
-# impact coefficients and
-# [`07_ml4t_volume_participation`](07_ml4t_volume_participation.ipynb) for quantity constraints per
-# bar.
+# - 通过同一个接口调用四种模型，并正确理解返回值的符号。
+# - 区分冲击模型的指数和系数各自决定什么，并理解为何比较两个模型的冲击水平之前必须统一系数口径。
+# - 将冲击模型与参与率上限结合，得到回测实际应记录的成交结果。
+# - 在系数未经测量的模型中代入实测的波动率，说明这一做法能证实什么、还有什么无法证实。
+# - 理解这些模型没有状态，需要跨子单保留冲击时，自行传递其持续影响。
+#
+# **书中位置：**第 18 章第 18.4 节。
+#
+# **预备知识：**冲击系数的经济含义见 [`03_market_impact_calibration`](03_market_impact_calibration.ipynb)，每根行情柱的数量约束见 [`07_ml4t_volume_participation`](07_ml4t_volume_participation.ipynb)。
 
 # %% [markdown]
-# ## Imports & Setup
+# <a id="imports--setup"></a>
+#
+# ## 导入与设置
 
 # %%
+# 中文说明
+# ML4T 库：市场冲击模型——比较回测可调用的冲击模型接口。
 """ML4T Library: Market Impact Models - Comparing impact model APIs for backtesting."""
 
 from datetime import timedelta
@@ -92,28 +85,21 @@ PERSISTENCE_FRACTION = 0.50
 set_global_seeds(SEED)
 
 # %% [markdown]
-# What each setting decides:
+# 各项设置的作用如下。
 #
-# - `UNIVERSE` and `LOOKBACK_DAYS` fix the five ETFs and the trailing window their prices, volumes
-#   and volatilities are measured over. The five span a range of volatility wide enough that the
-#   model's volatility term visibly changes the answer.
-# - `IMPACT_COEFFICIENT` is the library's own default for the square-root model. It is a stated
-#   figure and every impact level in this notebook scales directly with it.
-# - `SCENARIO_VOLATILITY` is the daily volatility used wherever a single round number is wanted
-#   instead of a measured one, so the scenario sections stay comparable with each other.
-# - `MAX_PARTICIPATION` caps how much of a bar's volume one order may take. Anything above it is
-#   filled partially and the remainder is carried, which is what a backtest must do rather than
-#   pretending an unlimited order filled at one price.
-# - `PARAMETERIZATION_PARTICIPATION` is the fixed rate at which the five ETFs are compared, so that
-#   the only thing differing between them is their measured volatility.
-# - `PERSISTENCE_FRACTION` is the share of each child order's impact that the notebook carries into
-#   the next child's reference price. The library models are stateless and do not do this; the
-#   value is the notebook's own assumption.
+# - `UNIVERSE` 和 `LOOKBACK_DAYS` 确定五只 ETF，以及用来测量价格、成交量和波动率的历史窗口。五只基金的波动率差异足够大，可以清楚地观察模型中波动率项的影响。
+# - `IMPACT_COEFFICIENT` 取库中平方根模型的默认系数。这是预设数值，笔记本中每个冲击水平都与它成正比。
+# - `SCENARIO_VOLATILITY` 是情景日波动率。需要用一个便于演算的数值代替实测值时都采用它，使各情景可以相互比较。
+# - `MAX_PARTICIPATION` 限制每笔订单最多能占用一根行情柱成交量的多少。超过上限时只成交一部分，余量递延。这是在回测中落实限制的必要步骤，否则就等于假定任意规模的订单都可以按同一个价格全部成交。
+# - `PARAMETERIZATION_PARTICIPATION` 固定比较五只 ETF 时采用的参与率，这样它们之间唯一变化的输入就是实测波动率。
+# - `PERSISTENCE_FRACTION` 表示每笔子单的冲击有多大比例会计入下一笔子单的参考价。库中的模型没有状态，这个比例由笔记本设定，并由笔记本负责传递。
 
 # %% [markdown]
-# ## Part 1: Understanding the Impact Model API
+# <a id="part-1-understanding-the-impact-model-api"></a>
 #
-# All impact models inherit from `MarketImpactModel` and implement a single method:
+# ## 第 1 部分：理解冲击模型接口
+#
+# 所有冲击模型都继承自 `MarketImpactModel`，并实现同一个方法：
 #
 # ```python
 # def calculate(
@@ -125,23 +111,14 @@ set_global_seeds(SEED)
 # ) -> float:            # Signed per-share price move
 # ```
 #
-# The return is a **signed per-share price move** in currency units, not basis points: positive for
-# buys and negative for sells, so adding it to the decision price always moves the fill against the
-# trader. Its absolute value is the per-share cost.
+# 返回值是用货币单位表示的**带符号的每股价格变动**，单位不是基点。买入时为正，卖出时为负，所以加到决策价上总是使成交价朝交易者不利的方向移动。其绝对值就是每股成本。
 #
-# The `volume` argument deserves care, because it is where look-ahead enters a backtest most
-# easily. A bar's total volume is known only once the bar has closed, so sizing an order against it
-# uses information the order did not have. Use volume accumulated so far, a lagged or forecast
-# figure, or execute on the following bar. Every example below supplies volume as a stated scenario
-# input rather than reading it from a bar the order is supposedly trading inside.
+# `volume` 参数需要格外留意，因为回测最容易在这里引入前视信息。一根行情柱的总成交量要等到收盘后才知道，用它确定柱内订单的规模，就用到了下单时未知的信息。可以用截至下单时累计的成交量、滞后值或预测值，也可以等到下一根行情柱执行。以下各例均把成交量当作明确给出的情景输入，不会一边假设在某根行情柱内交易，一边读取该柱最终的成交量。
 #
-# These models are also **stateless**: each call sees one order and knows nothing about the ones
-# before it. That matters for a parent order worked in slices, because permanent impact - the part
-# of the move that does not revert - should be paid again by every later slice. Part 4 supplies
-# that persistence explicitly, outside the model.
+# 这些模型也都**没有状态**：每次调用只处理一笔订单，对之前的订单一无所知。母单分批执行时，这一点很重要，因为永久性冲击是价格变动中不会回撤的部分，之后的每笔子单都要为此付出代价。第 4 部分会在模型外显式传递这种持续影响。
 
 # %%
-# Instantiate all four models with default parameters
+# 使用默认参数实例化全部四种模型
 models = {
     "NoImpact": NoImpact(),
     "LinearImpact": LinearImpact(coefficient=0.1),
@@ -151,12 +128,12 @@ models = {
     "PowerLawImpact": PowerLawImpact(coefficient=0.1, exponent=0.5),
 }
 
-# Sample trade parameters
+# 示例交易参数
 price = 100.0
-volume = 1_000_000  # Daily volume
+volume = 1_000_000  # 日成交量
 is_buy = True
 
-# Impact (price units) at 1% / 5% / 10% participation, buying a $100 stock vs 1M ADV
+# 买入一只股价为 100 美元、日均成交量为 100 万股的股票：参与率分别为 1% / 5% / 10% 时的冲击（价格单位）
 impact_comparison = pl.DataFrame(
     [
         {
@@ -171,60 +148,55 @@ impact_comparison = pl.DataFrame(
 impact_comparison
 
 # %% [markdown]
-# **Finding**: Model levels are not comparable until their coefficients, volatility inputs, and
-# volume conventions are aligned. This table is an API and unit check; it shows how the illustrative
-# parameterizations differ rather than which model is most accurate.
+# **观察结果**：统一系数、波动率输入和成交量口径后，才能比较模型的冲击水平。这张表用于核对接口和单位，展示不同示例参数得到的差异，不能用来判断哪个模型最准。
 
 # %% [markdown]
-# ## Part 2: Model Deep Dive
+# <a id="part-2-model-deep-dive"></a>
+#
+# ## 第 2 部分：逐一剖析模型
 #
 # ### LinearImpact
 #
 # $$\text{Impact} = \text{coefficient} \times \frac{Q}{V} \times P$$
 #
-# - Simple, intuitive model
-# The coefficient is the whole model. It is the per-share concession, as a fraction of price, that
-# an order equal to the market's entire volume would pay, and every smaller order pays that
-# fraction scaled down in proportion. Multiply the coefficient by ten thousand to read it as the
-# cost in basis points at full participation.
+# - 简单直观的模型
+#
+# 整个模型由系数决定。当一笔订单等于市场全部成交量时，系数表示它每股需要让出的价格占股价的比例。对较小的订单，这一比例按参与率等比例缩小。将系数乘以一万，即可得到参与率为 100% 时以基点表示的成本。
 
 # %%
-# LinearImpact sensitivity analysis
+# LinearImpact 敏感性分析
 linear = LinearImpact(coefficient=0.1)
 
 participation_rates = np.linspace(0.001, 0.20, 100)
 quantities = participation_rates * volume
 
 linear_impacts = [linear.calculate(q, price, volume, is_buy) for q in quantities]
+# 显示文字：LinearImpact 的系数为 `{linear.coefficient}`，买入股价为 `{price:.0f}` 美元的股票：
 print(f"LinearImpact with coefficient {linear.coefficient}, buying a ${price:.0f} stock:")
 for participation in (0.01, 0.10, 1.00):
     impact = linear.calculate(volume * participation, price, volume, is_buy)
+    # 显示文字：占成交量的 `{participation:>5.0%}` → 每股 `{impact:.4f}` 美元，合 `{impact / price * 10000:>6.0f}` 个基点
     print(
         f"  {participation:>5.0%} of volume -> ${impact:.4f} per share, "
         f"{impact / price * 10_000:>6.0f} bps"
     )
 
 # %% [markdown]
-# **Reading the output**: The three lines are exactly proportional, which is the model. That makes
-# it easy to sanity-check - at full participation the cost in basis points is the coefficient times
-# ten thousand - and it is also its weakness. Proportionality means the last share of a large order
-# costs the same as the first, which contradicts what the square-root shape in
-# `03_market_impact_calibration` was fitted to.
+# **解读输出**：三行结果严格成正比，这正是模型的设定。由此很容易做合理性检查：参与率达到 100% 时，以基点计的成本等于系数乘以一万。这也是模型的弱点，因为正比例关系意味着大额订单中最后一股的成本与第一股相同，而 `03_market_impact_calibration` 拟合平方根曲线所依据的数据与这种假设不符。
 
 # %% [markdown]
-# ### SquareRootImpact (Almgren-Chriss)
+# <a id="squarerootimpact-almgren-chriss"></a>
+#
+# ### SquareRootImpact（Almgren–Chriss）
 #
 # $$\text{Impact} = \text{coefficient} \times \sigma \times \sqrt{\frac{Q}{ADV}} \times P$$
 #
-# - Common research-motivated baseline across asset classes
-# Two things scale this model. The `coefficient` plays the same role as the linear model's, and
-# `volatility` is the instrument's daily standard deviation of returns, which sets how much a given
-# amount of participation costs in a market that moves a lot against one that does not.
-# `adv_factor` converts the `volume` argument into an average daily volume when the bars are
-# shorter than a day: it is the number of bars in a session, so it stays at one for daily bars.
+# - 多种资产类别的研究中常用的基准模型
+#
+# 有两个因素决定冲击的大小。`coefficient` 的作用与线性模型中的系数相同。`volatility` 是该品种日收益率的标准差，决定相同参与率在波动剧烈或平稳的市场中各需负担多少成本。当行情柱短于一天时，`adv_factor` 会将传入的 `volume` 换算成日均成交量。它等于每个交易时段包含的行情柱数，因此日线的取值为一。
 
 # %%
-# SquareRootImpact with different volatility regimes
+# 不同波动率环境下的 SquareRootImpact
 sqrt_low_vol = SquareRootImpact(coefficient=IMPACT_COEFFICIENT, volatility=SCENARIO_VOLATILITY / 2)
 sqrt_mid_vol = SquareRootImpact(coefficient=IMPACT_COEFFICIENT, volatility=SCENARIO_VOLATILITY)
 sqrt_high_vol = SquareRootImpact(coefficient=IMPACT_COEFFICIENT, volatility=SCENARIO_VOLATILITY * 2)
@@ -236,38 +208,34 @@ sqrt_10pct_low = sqrt_low_vol.calculate(volume * 0.10, price, volume, is_buy)
 sqrt_10pct_mid = sqrt_mid_vol.calculate(volume * 0.10, price, volume, is_buy)
 sqrt_10pct_high = sqrt_high_vol.calculate(volume * 0.10, price, volume, is_buy)
 
+# 显示文字：SquareRootImpact 的系数为 `{IMPACT_COEFFICIENT}`，各情景的参与率相同：
 print(f"SquareRootImpact with coefficient {IMPACT_COEFFICIENT}, at the same participation:")
 for model, impact in (
     (sqrt_low_vol, sqrt_10pct_low),
     (sqrt_mid_vol, sqrt_10pct_mid),
     (sqrt_high_vol, sqrt_10pct_high),
 ):
+    # 显示文字：日波动率 `{model.volatility:.1%}`：每股 `{impact:.4f}` 美元，合 `{impact / price * 10000:.1f}` 个基点
     print(
         f"  volatility {model.volatility:.1%} a day: ${impact:.4f} per share, "
         f"{impact / price * 10_000:.1f} bps"
     )
 
 # %% [markdown]
-# **Reading the output**: Doubling the volatility doubles the cost, at every participation rate,
-# because volatility enters the model as a plain multiplier. That is what makes this model
-# responsive to market conditions in a way the linear one is not: the same order in the same
-# instrument costs more in a week when the price is moving, without anything about the order or
-# the instrument's liquidity having changed.
+# **解读输出**：无论参与率多少，波动率翻倍，成本就翻倍，因为波动率直接作为乘数进入模型。这使平方根模型可以对市场状况作出线性模型无法体现的反应。即使订单本身和品种流动性未变，同一品种的同一笔订单在价格波动较大的一周也更昂贵。
 
 # %% [markdown]
 # ### PowerLawImpact
 #
 # $$\text{Impact} = \text{coefficient} \times \left(\frac{Q}{V}\right)^{\text{exponent}} \times P$$
 #
-# The exponent is what the other two models fix and this one exposes. Set it to one and the model
-# is the linear one; set it to a half and it is the square-root one. Any exponent between zero and
-# one makes the curve concave, so each additional unit of participation costs less than the last,
-# and an exponent above one makes it convex, so each costs more.
-# - `min_impact` is a minimum absolute per-share price move, not a fixed dollar trade cost
+# 前两个模型将指数固定，而这个模型允许自行指定。取一即为线性形式，取二分之一即为平方根形式。指数介于零和一之间时曲线为凹，每增加一个单位参与率，成本的增量都会比上一次小。指数超过一时曲线为凸，每增加一个单位参与率，成本的增量都会变大。
+#
+# - `min_impact` 是每股价格变动绝对值的下限，并非每笔交易收取的固定金额。
 
 # %%
-# PowerLawImpact with different exponents
-power_linear = PowerLawImpact(coefficient=0.1, exponent=1.0)  # Same as LinearImpact
+# 不同指数下的 PowerLawImpact
+power_linear = PowerLawImpact(coefficient=0.1, exponent=1.0)  # 与 LinearImpact 相同
 power_sqrt = PowerLawImpact(coefficient=0.1, exponent=0.5)
 power_concave = PowerLawImpact(coefficient=0.1, exponent=0.3)
 power_mild_concave = PowerLawImpact(coefficient=0.1, exponent=0.8)
@@ -282,27 +250,28 @@ power_10pct_linear = power_linear.calculate(volume * 0.10, price, volume, is_buy
 power_10pct_sqrt = power_sqrt.calculate(volume * 0.10, price, volume, is_buy)
 power_10pct_concave = power_concave.calculate(volume * 0.10, price, volume, is_buy)
 
+# 显示文字：PowerLawImpact 的系数为 `{power_linear.coefficient}`，各情景的参与率相同：
 print(f"PowerLawImpact with coefficient {power_linear.coefficient}, at the same participation:")
 for model, impact, shape in (
     (power_linear, power_10pct_linear, "linear"),
     (power_sqrt, power_10pct_sqrt, "square root"),
     (power_concave, power_10pct_concave, "strongly concave"),
 ):
+    # 显示文字：指数 `{model.exponent}`：每股 `{impact:.4f}` 美元，合 `{impact / price * 10000:.1f}` 个基点（`{shape}`）
     print(
         f"  exponent {model.exponent}: ${impact:.4f} per share, "
         f"{impact / price * 10_000:.1f} bps ({shape})"
     )
 
 # %% [markdown]
-# **Finding**: Every exponent between zero and one is concave; smaller exponents bend the curve
-# more strongly. For participation below one, a smaller exponent also raises the level when the
-# coefficient is held fixed, so curvature and coefficient must be chosen or estimated jointly.
+# **观察结果**：指数介于零和一之间时曲线均为凹，指数越小弯曲越明显。当参与率小于一、系数不变时，较小的指数还会抬高冲击水平，所以应当联合选择或估计曲率和系数。
 
 # %% [markdown]
-# ## Part 3: Visual Comparison
+# <a id="part-3-visual-comparison"></a>
 #
-# The first chart compares the illustrative parameter sets used above. Its levels are not a model
-# ranking: `SquareRootImpact` includes volatility in its scale, while `PowerLawImpact` does not.
+# ## 第 3 部分：图形比较
+#
+# 第一张图比较以上各节使用的示例参数。曲线的高低不能用来给模型排名：`SquareRootImpact` 的尺度包含波动率，而 `PowerLawImpact` 不包含。
 
 # %%
 fig = go.Figure()
@@ -319,6 +288,9 @@ for label, impacts, color, dash in comparison_specs:
         name=label,
         line=dict(width=2.5, color=color, dash=dash),
     )
+# 显示文字：不同冲击模型下，买入的带符号冲击随参与率的变化
+# 显示文字：参与率（占成交量的百分比）
+# 显示文字：买入的带符号冲击（基点）
 fig.update_layout(
     title="Signed buy impact against participation rate, by impact model",
     xaxis_title="Participation rate (% of volume)",
@@ -327,6 +299,7 @@ fig.update_layout(
     legend=dict(orientation="h", y=-0.23, x=0.5, xanchor="center"),
     margin=dict(b=105),
 )
+# 显示文字：图中展示冲击随参与率变化的三条曲线。线性模型是一条过原点的直线。平方根与幂律模型呈相同的凹形，在参与率接近零时上升迅速，随后逐渐变平。虽然幂律曲线与平方根曲线形状相同，但在几乎整个参与率区间内，幂律曲线都位于三者的最上方。参与率极小时平方根曲线在线性曲线上方，随后很快与之交叉，从此始终位于三条曲线的最下方。
 show_plotly_with_alt(
     fig,
     "Three impact curves against participation rate. The linear one is a straight line through "
@@ -338,18 +311,14 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# **Reading the chart**: Functional form alone does not rank cost severity. The power-law curve
-# sits above the square-root curve here even though the two have the identical shape, because one
-# of them multiplies by a volatility and the other does not, and their coefficients are on
-# different footings as a result. A reader who took the higher curve to be the more pessimistic
-# model would be reading the coefficients, not the models.
+# **读图**：仅看函数形式无法判断哪种模型给出的成本最高。虽然幂律模型与平方根模型形状完全一样，图中的幂律曲线却在平方根曲线上方。原因是两者中只有一个乘了波动率，因此系数口径不同。如果把曲线较高理解为模型更悲观，那实际上解读的是系数，而非模型本身。
 
 # %% [markdown]
-# ### Volatility Sets Scale
+# <a id="volatility-sets-scale"></a>
 #
-# The coefficient is held at the library's default and only the volatility varies, so the three
-# curves differ by exactly the factor their volatilities differ by. This gets its own chart because
-# its vertical scale is not comparable with the power-law chart that follows.
+# ### 波动率决定尺度
+#
+# 将系数固定为库的默认值，单独改变波动率。因此三条曲线的高度之比恰好等于相应波动率之比。这里单独绘图，是因为本图的纵轴尺度无法与下一张幂律模型的图直接比较。
 
 # %%
 volatility_fig = go.Figure()
@@ -367,6 +336,9 @@ for label, impacts, color, dash in vol_specs:
         name=label,
         line=dict(width=2.5, color=color, dash=dash),
     )
+# 显示文字：不同波动率下，平方根冲击随参与率的变化
+# 显示文字：参与率（占成交量的百分比）
+# 显示文字：买入的带符号冲击（基点）
 volatility_fig.update_layout(
     title="Square-root impact against participation rate, by volatility",
     xaxis_title="Participation rate (% of volume)",
@@ -376,6 +348,7 @@ volatility_fig.update_layout(
     margin=dict(b=100),
 )
 volatility_fig.update_yaxes(rangemode="tozero")
+# 显示文字：三条平方根冲击曲线分别对应一种波动率，形状相同，高度与各自用作乘数的波动率成正比。
 show_plotly_with_alt(
     volatility_fig,
     "Three square-root impact curves, one per volatility, identical in shape and stacked in "
@@ -383,11 +356,11 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ### The Exponent Sets Curvature
+# <a id="the-exponent-sets-curvature"></a>
 #
-# Now the coefficient is held and only the exponent varies. Every exponent shown is between zero
-# and one, so every curve is concave; the ones nearer to one are only mildly so, which is easy to
-# misread as convexity when a curve is close to straight.
+# ### 指数决定曲率
+#
+# 现在固定系数，只改变指数。图中各条曲线的指数都介于零和一之间，因此曲线都是凹的。指数越接近一，凹得越不明显，曲线接近直线时，很容易误读为凸形。
 
 # %%
 EXPONENT_COLORS = ml4t_palette(4, categorical=True)
@@ -408,6 +381,9 @@ for label, impacts, color, dash in exponent_specs:
     )
 
 # %%
+# 显示文字：不同指数下，幂律冲击随参与率的变化
+# 显示文字：参与率（占成交量的百分比）
+# 显示文字：买入的带符号冲击（基点）
 exponent_fig.update_layout(
     title="Power-law impact against participation rate, by exponent",
     xaxis_title="Participation rate (% of volume)",
@@ -417,6 +393,7 @@ exponent_fig.update_layout(
     margin=dict(b=105),
 )
 exponent_fig.update_yaxes(rangemode="tozero")
+# 显示文字：四条幂律冲击曲线共用同一系数。指数为一时是直线。指数越小，曲线向直线上方弯曲得越远，在参与率接近零时上升得越陡。
 show_plotly_with_alt(
     exponent_fig,
     "Four power-law impact curves sharing a coefficient. The exponent-one curve is a straight "
@@ -424,28 +401,24 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# **Finding**: Doubling volatility doubles square-root impact at every participation rate. Changing
-# a positive exponent below one changes concavity, but a coefficient comparison is still required
-# before one shape can be called more expensive than another.
+# **观察结果**：无论参与率多少，波动率翻倍都会使平方根冲击翻倍。改变小于一的正指数会改变曲线的凹度，但要判断哪种形状对应的成本更高，仍须比较系数。
 
 # %% [markdown]
-# ## Part 4: Trade Sequence Simulation
+# <a id="part-4-trade-sequence-simulation"></a>
 #
-# A parent order is worked in equal child orders against a fixed daily volume. Because the models
-# have no memory, the notebook carries a stated fraction of each child's impact into the next
-# child's reference price itself - see `PERSISTENCE_FRACTION` above. That fraction is the
-# notebook's assumption and not something the library tracks, and it is applied identically to
-# every model so the comparison between them is unaffected by it.
+# ## 第 4 部分：模拟一连串交易
+#
+# 将母单拆分为大小相等的子单，日成交量固定。模型没有记忆，因此由笔记本自行将每笔子单冲击的指定比例计入下一笔子单的参考价，见上文的 `PERSISTENCE_FRACTION`。这是笔记本的假设，库本身不跟踪这个比例。对所有模型都采用同一处理方式，以免各模型的比较受不同持续性设定干扰。
 
 # %%
-# Trade sequence simulation
+# 模拟一连串交易
 total_shares = 100_000
 price = 100.0
 adv_shares = 1_000_000
 n_child_orders = 10
 shares_per_order = total_shares / n_child_orders
 
-# Models to compare
+# 待比较的模型
 simulation_models = {
     "NoImpact": NoImpact(),
     "LinearImpact": LinearImpact(coefficient=0.1),
@@ -456,10 +429,12 @@ simulation_models = {
 }
 
 # %% [markdown]
-# ### Simulate Multi-Order Execution
+# <a id="simulate-multi-order-execution"></a>
+#
+# ### 模拟多笔订单的执行
 
 # %%
-# Simulate execution
+# 模拟订单执行
 results = []
 for model_name, model in simulation_models.items():
     exec_price = price
@@ -467,18 +442,18 @@ for model_name, model in simulation_models.items():
     fill_prices = []
 
     for i in range(n_child_orders):
-        # Each 10,000-share child is measured against the full 1,000,000-share ADV.
+        # 每笔 10,000 股的子单都按完整的 1,000,000 股日均成交量计算参与率。
         impact = model.calculate(shares_per_order, exec_price, adv_shares, is_buy=True)
 
-        # Fill at impacted price
+        # 按计入冲击后的价格成交
         fill_price = exec_price + impact
         fill_prices.append(fill_price)
 
-        # Cost for this fill
+        # 本次成交的成本
         order_cost = (fill_price - price) * shares_per_order
         total_cost += order_cost
 
-        # Carry the stated scenario fraction into the next child order.
+        # 将情景指定比例的冲击传递给下一笔子单。
         exec_price = exec_price + impact * PERSISTENCE_FRACTION
 
         results.append(
@@ -494,12 +469,11 @@ for model_name, model in simulation_models.items():
 results_df = pl.DataFrame(results)
 
 # %% [markdown]
-# ### First-Child Unit Oracle
+# <a id="first-child-unit-oracle"></a>
 #
-# The linear model is simple enough to check by hand, which makes it the right place to confirm
-# the units before trusting anything downstream. The first child's participation is its share count
-# divided by the daily volume, and the linear model's signed move must equal the coefficient times
-# that participation times the price. The cell below computes both sides and raises if they differ.
+# ### 用首笔子单手算校验单位
+#
+# 线性模型足够简单，可以手工核算，因此适合在使用后续结果前先确认单位。首笔子单的参与率等于其股数除以日成交量，线性模型返回的带符号变动应等于系数乘以参与率再乘以价格。下方单元分别计算两边的数值，发现两者不一致就抛出异常。
 
 # %% tags=["results"]
 first_linear = results_df.filter((pl.col("model") == "LinearImpact") & (pl.col("order") == 1)).row(
@@ -510,6 +484,7 @@ first_child_impact_per_share = first_linear["impact_per_share_usd"]
 expected_impact = LinearImpact().coefficient * first_child_participation * price
 if not np.isclose(first_child_impact_per_share, expected_impact):
     raise ValueError("Library linear impact disagrees with coefficient x participation x price")
+# 显示文字：**单位校验：**首笔子单为 **`{shares_per_order:,.0f}` 股**，日成交量为 **`{adv_shares:,.0f}` 股**，参与率为 **`{first_child_participation:.1%}`**。库返回的价格变动为**每股 `{first_child_impact_per_share:.4f}` 美元**，相当于 **`{price:.0f}` 美元**参考价的 **`{first_child_impact_per_share / price * 10000:.1f}` 个基点**，与手算结果完全一致。
 display(
     Markdown(
         f"**Unit check:** the first child is **{shares_per_order:,.0f} shares** against "
@@ -522,10 +497,12 @@ display(
 )
 
 # %% [markdown]
-# ### Sequence-Level Cost Summary
+# <a id="sequence-level-cost-summary"></a>
+#
+# ### 全部子单的合计成本
 
 # %%
-# Sequence cost summary: 100,000 shares @ $100
+# 执行序列成本汇总：100,000 股，股价 100 美元
 sequence_summary_rows = []
 for model_name in simulation_models.keys():
     model_data = results_df.filter(pl.col("model") == model_name)
@@ -542,12 +519,10 @@ sequence_summary = pl.DataFrame(sequence_summary_rows)
 sequence_summary
 
 # %% [markdown]
-# **Finding**: The sequence summary holds the parent order, child schedule, and assumed persistence
-# fixed. Differences therefore come from the illustrative model parameterizations, not from the
-# library maintaining cumulative state.
+# **观察结果**：这份汇总固定了母单、子单执行安排以及假设的冲击持续比例。因此，差异来自各模型的示例参数，而非库在累积市场状态。
 
 # %%
-# Visualize execution paths
+# 绘制执行价格路径
 fig = go.Figure()
 sequence_colors = dict(
     zip(
@@ -588,6 +563,9 @@ fig.add_hline(
     annotation_text="Decision price",
 )
 
+# 显示文字：四种冲击模型下各笔子单的成交价
+# 显示文字：子单
+# 显示文字：成交价（美元）
 fig.update_layout(
     title="Fill price by child order, four impact models",
     xaxis_title="Child order",
@@ -596,6 +574,7 @@ fig.update_layout(
     legend=dict(orientation="h", y=-0.23, x=0.5, xanchor="center"),
     margin=dict(b=105),
 )
+# 显示文字：图中按子单编号绘制四种模型的成交价，水平虚线标出决策价。无冲击模型的每笔子单都在这条线上成交。其余三条路径从首笔子单起就高于虚线，随后的成交价稳步升高。幂律模型的路径远高于另两条，线性模型与平方根模型的路径则在整个执行序列中完全重合。
 show_plotly_with_alt(
     fig,
     "Fill price against child-order number for four models, over a dashed horizontal line at "
@@ -606,31 +585,18 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# **Reading the chart**: Carrying half of each slice's impact into the next slice's reference price
-# is what makes the fills climb. Without it every child would fill at the same price, because the
-# models have no memory of the ones before.
+# **读图**：后续子单的成交价上涨，是因为每笔子单的一半冲击被计入下一笔的参考价。如果不作传递，各笔子单就会以同一价格成交，因为模型没有关于此前订单的记忆。
 #
-# The linear and square-root paths lie on top of each other, and that is worth pausing on rather
-# than passing over. Every child order here is the same fraction of volume, and at that particular
-# fraction the two parameterizations happen to charge the same amount: the linear coefficient times
-# the participation rate equals the square-root coefficient times the volatility times the square
-# root of the same rate. They agree at that one participation rate and nowhere else - the matching
-# used
-# deliberately in `05_almgren_chriss_optimal_execution` to compare two shapes without a level
-# difference confusing the comparison. A schedule that varied its participation would pull them
-# apart immediately.
+# 线性与平方根两条路径完全重合，这一点值得仔细推敲。这里每笔子单占成交量的比例相同，而在这个特定比例上，两组参数算出的冲击恰好相等：线性系数乘以参与率，等于平方根系数乘以波动率再乘以同一参与率的平方根。两者只在这一个参与率上吻合。`05_almgren_chriss_optimal_execution` 特意使用这种匹配方法，剔除冲击水平差异的干扰，单独比较两种形状。只要执行计划让参与率有所变化，两条路径就会立即分开。
 
 # %% [markdown]
-# ## Part 5: A Real Universe to Price Orders Against
+# <a id="part-5-a-real-universe-to-price-orders-against"></a>
 #
-# Every number so far has been a round scenario. The rest of the notebook prices orders against
-# five real ETFs - their traded prices, their volumes, and the volatility measured from their
-# returns - so that the participation rates and the resulting costs are ones a reader could
-# actually face.
+# ## 第 5 部分：用真实的投资标的估算订单成本
 #
-# The five are fixed by name and the window is the trailing year of the dataset. That is a
-# retrospective teaching sample, not a universe anyone selected in advance, and nothing in this
-# notebook is held out from anything.
+# 以上均为便于演算的情景数值。从这里开始，使用五只真实 ETF 的成交价格、成交量和收益率的实测波动来估算订单成本，使所考察的参与率和成本接近读者可能真正遇到的情况。
+#
+# 五只 ETF 按名称固定选取，窗口为数据集最后一年。这是回溯选取的教学样本，投资范围未经事前确定。笔记本没有将任何数据单独留作样本外检验。
 
 # %%
 etf_data = load_etfs()
@@ -647,13 +613,11 @@ if missing_symbols:
     raise ValueError(f"Missing required ETF symbols: {missing_symbols}")
 
 # %% [markdown]
-# ### Compute Descriptive Inputs in Polars
+# <a id="compute-descriptive-inputs-in-polars"></a>
 #
-# Three quantities per symbol drive everything that follows: the average traded price, the average
-# daily volume that a participation rate is a fraction of, and the standard deviation of daily
-# returns, which is the volatility the square-root model scales by. The high-low range is reported
-# alongside as a second view of how much each fund moves; it is not a spread and is not passed to
-# any model.
+# ### 在 Polars 中计算描述性输入
+#
+# 后面的分析由每只基金的三个数值驱动：平均成交价、参与率所依据的日均成交量，以及日收益率的标准差。最后一项是平方根模型用来调整冲击大小的波动率。同时列出最高价与最低价之差，从另一个角度观察各基金价格的波动幅度。这一价差不代表买卖价差，也没有输入任何模型。
 
 # %%
 etf_stats = (
@@ -673,6 +637,7 @@ etf_stats = (
 etf_stats
 
 # %% tags=["results"]
+# 显示文字：样本包含 **`{etf_filtered['symbol'].n_unique()}` 只 ETF**，日期从 **`{etf_filtered['timestamp'].min():%Y-%m-%d}`** 到 **`{etf_filtered['timestamp'].max():%Y-%m-%d}`**，各基金的日波动率介于 **`{etf_stats['daily_volatility'].min():.2%}`** 与 **`{etf_stats['daily_volatility'].max():.2%}`** 之间。
 display(
     Markdown(
         f"The sample covers **{etf_filtered['symbol'].n_unique()} ETFs** from "
@@ -684,16 +649,16 @@ display(
 )
 
 # %% [markdown]
-# ## Part 6: Backtest Integration Pattern
+# <a id="part-6-backtest-integration-pattern"></a>
 #
-# `FillExecutor` consumes the limit's `ExecutionResult` internally, uses its fillable quantity,
-# applies the signed impact once to the base price, applies slippage, and emits a `Fill` whose
-# `price` includes those adjustments. The limit result's `adjusted_price` and `impact_cost` remain
-# placeholders. The helper below exposes the intermediate limit-plus-impact arithmetic in an
-# `ExecutionResult`-shaped record for teaching; it is not the production executor's return value.
+# ## 第 6 部分：如何接入回测
+#
+# `FillExecutor` 在内部使用数量限制器返回的 `ExecutionResult`，取出可成交数量，将带符号冲击对基础价格加一次，再计入滑点，最后生成一个 `Fill`，其中的 `price` 已包含这些调整。限制器结果中的 `adjusted_price` 与 `impact_cost` 仍然是占位字段。为便于教学，下面的辅助函数以类似 `ExecutionResult` 的记录展示从数量限制到计入冲击的中间计算，这与生产执行器的实际返回值不同。
 
 # %% [markdown]
-# ### Expose Limit-plus-Impact Arithmetic
+# <a id="expose-limit-plus-impact-arithmetic"></a>
+#
+# ### 展示数量限制与冲击的计算过程
 
 
 # %%
@@ -705,6 +670,8 @@ def compose_limit_and_impact(
     impact_model: MarketImpactModel,
     max_participation: float,
 ) -> ExecutionResult:
+    # 中文说明
+    # 在一条可供检查的记录中展示一次数量限制与冲击计算。
     """Expose one limit-plus-impact calculation in an inspection record."""
     if side not in {"buy", "sell"}:
         raise ValueError("side must be 'buy' or 'sell'")
@@ -735,12 +702,11 @@ def compose_limit_and_impact(
 
 
 # %% [markdown]
-# ### An Order Book Built from the Real Panel
+# <a id="an-order-book-built-from-the-real-panel"></a>
 #
-# One order per ETF, alternating side, each sized as a stated multiple of that fund's own average
-# daily volume. Sizing by participation rather than by share count is what makes the five orders
-# comparable across funds whose volumes differ by orders of magnitude, and it puts two of them
-# above the participation cap on purpose so the partial-fill path is exercised.
+# ### 用真实面板数据构造一组订单
+#
+# 每只 ETF 对应一笔订单，买卖方向交替，订单股数取该基金自身日均成交量的某个指定倍数。不同基金的成交量相差数个数量级，按参与率确定下单量，才可以横向比较五笔订单。特意让其中两笔超过参与率上限，以便观察部分成交的处理过程。
 
 # %%
 order_participations = [0.05, 0.10, 0.15, 0.08, 0.20]
@@ -763,7 +729,9 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ### Compare No-Impact vs Square-Root Impact
+# <a id="compare-no-impact-vs-square-root-impact"></a>
+#
+# ### 比较无冲击与平方根冲击情景
 
 # %%
 integration_rows = []
@@ -797,7 +765,9 @@ integration_results = pl.DataFrame(integration_rows)
 integration_results
 
 # %% [markdown]
-# ### Verify Partial Fills and Adverse Direction
+# <a id="verify-partial-fills-and-adverse-direction"></a>
+#
+# ### 检查部分成交以及价格变动方向是否不利
 
 # %% tags=["results"]
 square_root_results = integration_results.filter(pl.col("model") == "SquareRootImpact")
@@ -809,6 +779,7 @@ sell_direction_ok = (
 )
 if not sell_direction_ok:
     raise ValueError("A sell order's adjusted price must fall below its decision price")
+# 显示文字：**读表：**在 `{MAX_PARTICIPATION:.0%}` 的参与率上限下，**`{square_root_results.height}` 笔订单中有 `{partial_count}` 笔仅部分成交**，余量记录在 `remaining_qty` 中，递延至后续行情柱。在 `NoImpact` 下，每一行的调整价都等于决策价。在平方根模型下，买单价格上升、卖单价格下降，符合所约定的符号方向。
 display(
     Markdown(
         f"**Reading the table:** The {MAX_PARTICIPATION:.0%} cap leaves **{partial_count} of "
@@ -820,7 +791,9 @@ display(
 )
 
 # %% [markdown]
-# ### Hold the Coefficient Fixed and Substitute Realized Volatility
+# <a id="hold-the-coefficient-fixed-and-substitute-realized-volatility"></a>
+#
+# ### 保持系数固定，代入已实现波动率
 
 # %%
 volatility_parameterized_models = {}
@@ -851,12 +824,11 @@ for symbol, model in volatility_parameterized_models.items():
 parameterized_impact = pl.DataFrame(parameterized_impact_rows).sort("impact_bps")
 
 # %% [markdown]
-# ### Model-Implied Impact Mirrors the Volatility Input
+# <a id="model-implied-impact-mirrors-the-volatility-input"></a>
 #
-# The check below recomputes the same quantity from the closed form rather than from the library
-# call, and raises if the two disagree. Reproducing a result a second way is what turns a library
-# call into something a reader can trust; the notebook is otherwise taking the library's word for
-# its own arithmetic.
+# ### 模型推算的冲击反映输入的波动率
+#
+# 下方校验直接使用解析公式重新计算同一个量，而不调用库；若两者不符就抛出异常。用第二种方法复现结果，读者就有依据判断库的计算是否可信，否则只能接受库对自身算术的结论。
 
 # %%
 expected_bps = (
@@ -877,6 +849,7 @@ impact_fig.add_bar(
     text=[f"{value:.1f}" for value in parameterized_impact["impact_bps"]],
     textposition="outside",
 )
+# 显示文字：模型推算的买入冲击（基点）
 impact_fig.update_layout(
     title=(
         "Model-implied buy impact per ETF at a fixed participation rate"
@@ -888,6 +861,7 @@ impact_fig.update_layout(
     margin=dict(r=55),
 )
 impact_fig.update_xaxes(range=[0, parameterized_impact["impact_bps"].max() * 1.18])
+# 显示文字：每只 ETF 对应一条横向柱，按模型推算的冲击从低到高排列，并标注基点数值。五只基金中最高值约为最低值的三倍。
 show_plotly_with_alt(
     impact_fig,
     "A horizontal bar per ETF of model-implied impact in basis points, sorted ascending and "
@@ -900,6 +874,7 @@ show_plotly_with_alt(
 # %% tags=["results"]
 lowest_impact = parameterized_impact.row(0, named=True)
 highest_impact = parameterized_impact.row(-1, named=True)
+# 显示文字：**读图：**当系数固定为 `{IMPACT_COEFFICIENT:.1f}`、参与率固定为 `{PARAMETERIZATION_PARTICIPATION:.0%}` 时，模型推算的冲击从 `{lowest_impact['symbol']}` 的 **`{lowest_impact['impact_bps']:.1f}` 个基点**到 `{highest_impact['symbol']}` 的 **`{highest_impact['impact_bps']:.1f}` 个基点**不等。按固定参与率计算基点时，价格与成交量都被约去，因此排序完全取决于五只基金的波动率。这是模型本身的性质，并非从这几只基金得出的实证发现，无论系数取多少都成立。
 display(
     Markdown(
         f"**Reading the chart:** With the coefficient held at {IMPACT_COEFFICIENT:.1f} and "
@@ -913,16 +888,14 @@ display(
 )
 
 # %% [markdown]
-# ## Part 7: Cross-Model Impact at Increasing Order Sizes
+# <a id="part-7-cross-model-impact-at-increasing-order-sizes"></a>
 #
-# The reference price and volume are round numbers rather than one of the ETFs, because the point
-# of the table is the spread between the four models at a common set of participation rates, and a
-# round price makes the basis-point arithmetic checkable by eye. The four columns are four
-# assumptions, priced identically; the differences between them are what a reader should stress
-# test before choosing one for a backtest.
+# ## 第 7 部分：不同订单规模下的跨模型冲击比较
+#
+# 参考价与成交量取便于演算的整数，而不是直接取自某只 ETF。这张表考察的是相同参与率下四种模型的估算差异，采用整数价格便于心算核查基点。四列各表示一套假设，订单条件完全相同。在选择一种模型用于回测之前，读者应当对这些差异做压力测试。
 
 # %%
-# Summary comparison table
+# 比较汇总表
 summary_data = []
 reference_price = 100.0
 reference_volume = 1_000_000.0
@@ -958,63 +931,31 @@ summary_df = pl.DataFrame(summary_data)
 summary_df
 
 # %% [markdown]
-# **Finding**: The cross-model table keeps price, volume, and participation identical. Its level
-# differences therefore reflect model assumptions and parameter conventions, which should be
-# stress-tested rather than mistaken for observed execution costs.
+# **观察结果**：跨模型比较表固定了价格、成交量和参与率，因此各列的水平差异反映了模型假设与参数口径，应通过压力测试考察，不能把它们当成实测执行成本。
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Add a signed impact to the decision price exactly once.** The models return a positive move
-#    for buys and a negative one for sells, so the arithmetic is the same on both sides and a sign
-#    error shows up as a fill that is better than the decision price. Check that direction on a
-#    sell order before trusting any cost number built on it.
+# ## 要点回顾
 #
-# 2. **An exponent and a coefficient are not independent, so a level comparison between two models
-#    means nothing until they are matched somewhere.** Two of the curves in Part 3 have the same
-#    square-root shape and sit at different levels purely because their coefficients follow
-#    different conventions. Pick a participation rate, match the models there, and compare what is
-#    left.
+# 1. **对决策价恰好加一次带符号的冲击。**模型对买单返回正值，对卖单返回负值，因而两种方向都做同一加法。符号出错时，成交价会好于决策价。在相信据此计算的成本之前，先用一笔卖单检查变动方向。
+# 2. **指数和系数相互关联，应先在某个参与率上对齐模型，再比较成本水平。**第 3 部分中有两条曲线同为平方根形状，仅因系数口径不同就处在不同的水平。可以选择一个参与率，在该点匹配模型，再比较其余差异。
+# 3. **按成交量占比决定订单规模。**各冲击模型的输入、成交量上限的作用对象，都是参与率。不同品种的成交量相差几个数量级时，直接比较股数意义不大，只有参与率才具有可比性。
+# 4. **回测必须保留未成交余量。**限制参与率意味着有些订单只能部分成交。回测若仍悄悄按全部成交处理，就等于假定刚刚引入的约束不存在。
+# 5. **在系数仍靠假设的模型中代入实测波动率，并不构成校准。**ETF 示例改变一个输入、固定另一个，体现的是模型自身对波动率的敏感度。估计系数需要执行记录，详见 `03_market_impact_calibration`。
+# 6. **模型没有记忆，持续性由调用方负责。**每次调用只看到一笔订单。拆成多批执行的母单需要将各笔子单的永久性冲击计入下一笔的参考价。本笔记本自行完成传递。
+# 7. **在一个库的结果上继续分析之前，先用另一种方法复算。**第 5 部分用解析式重新计算平方根冲击，若与库的结果不符便抛出异常，使后续分析建立在经过检验的计算之上。
 #
-# 3. **Size orders as a share of volume, not as a share count.** Participation is what every impact
-#    model consumes and what a volume cap acts on, and it is the only quantity comparable across
-#    instruments whose volumes differ by orders of magnitude.
+# <a id="known-limitations"></a>
 #
-# 4. **A backtest must carry the unfilled remainder.** Capping participation means some orders fill
-#    partially, and a backtest that quietly fills the whole order anyway has assumed away the
-#    constraint it just imposed.
+# ### 已知局限
 #
-# 5. **Substituting a measured volatility into a model whose coefficient you assumed is not
-#    calibration.** The ETF section changes one input and holds the other fixed, so what it shows
-#    is the model's own volatility sensitivity. Estimating the coefficient needs execution records,
-#    as `03_market_impact_calibration` sets out.
+# - 全文的冲击系数都由假设给定，库的默认值也一样。笔记本中的每个成本水平都随对应系数成比例变化，所有系数都未经实际成交记录拟合。
+# - 冲击按日均成交量估算，省略了 `03_market_impact_calibration` 测出的日内变化。在本例中，同一订单以同样的参与率执行，中午与开盘时的成本相同。
+# - 第 4 部分对所有子单统一采用固定的冲击持续比例。真实市场的永久性冲击取决于交易透露了多少信息，随着订单和证券而变。
+# - 五只 ETF 是从数据集最后一年回溯选出的固定样本，选择的目的是覆盖不同波动率，没有进行抽样。
+# - `ExecutionResult.adjusted_price` 和 `impact_cost` 由笔记本自己的辅助函数填入。生产环境的 `FillExecutor` 将冲击计入基础价格，返回 `Fill`；数量限制器自身返回结果中的相关字段属于占位字段。
 #
-# 6. **These models have no memory, so persistence is the caller's job.** Each call sees one order.
-#    A parent order worked in slices needs the permanent part of each slice's impact carried into
-#    the next slice's reference price, and this notebook does that itself rather than expecting the
-#    model to.
+# **下一步**：`07_ml4t_volume_participation` 将这里的参与率上限应用于多根行情柱上的一笔母单，展示其影响。`10_gross_vs_net_performance` 在完整回测中使用这些模型。
 #
-# 7. **Reproduce a library result a second way before building on it.** Part 5 recomputes the
-#    square-root impact from the closed form and raises if the two disagree, which is what makes
-#    the rest of the section evidence rather than trust.
-#
-# ### Known limitations
-#
-# - The impact coefficients throughout are stated, including the library defaults. Every cost level
-#   in the notebook scales directly with them and none of them was fitted to executions.
-# - Impact is charged against average daily volume, so the intraday variation that
-#   `03_market_impact_calibration` measured is absent: the same order at the same participation
-#   costs the same at noon as at the open.
-# - The persistence assumption in Part 4 is a flat fraction applied uniformly. Real permanent
-#   impact depends on how much information the trading reveals, which varies by order and by name.
-# - The five ETFs are a fixed retrospective sample over the trailing year, chosen for a spread of
-#   volatilities rather than sampled from anything.
-# - `ExecutionResult.adjusted_price` and `impact_cost` are populated by the notebook's own helper.
-#   The production `FillExecutor` applies impact to the base price and emits a `Fill`; the fields
-#   on the limit's own result are placeholders.
-#
-# **Next**: `07_ml4t_volume_participation` takes the participation cap used here and shows what it
-# does to a parent order across many bars; `10_gross_vs_net_performance` puts these models into a
-# full backtest.
-#
-# **Book**: Chapter 18, Section 18.4.
+# **书中位置**：第 18 章第 18.4 节。

@@ -1,3 +1,5 @@
+# 中文说明
+# DeePM 式训练与特征的配置数据类。
 """Configuration dataclasses for DeePM-style training and features."""
 
 from __future__ import annotations
@@ -9,6 +11,14 @@ from typing import Literal
 
 @dataclass(frozen=True, slots=True)
 class FeatureConfig:
+    # 中文说明
+    # 特征工程超参数。
+    #
+    # 默认值与 DeePM 论文的特征定义一致：
+    # 1. 针对 {1, 21, 63, 252} 中的各期限 h 计算波动率归一化收益。
+    # 2. 对 {(8, 24), (16, 48), (32, 96)} 中的各组 (S, L) 使用 MACD 滤波器。
+    # 3. 对 {21, 252} 中的各窗口 l 计算对数价格的 z 分数。
+    # 4. 用 252 日滚动中位数与中位数绝对偏差（MAD）做稳健截断。
     """Feature engineering hyperparameters.
 
     Defaults match the DeePM paper's feature definitions:
@@ -40,6 +50,8 @@ class FeatureConfig:
 
 @dataclass(frozen=True, slots=True)
 class ModelConfig:
+    # 中文说明
+    # 神经网络策略架构的超参数。
     """Neural policy architecture hyperparameters."""
 
     d_model: int = 128
@@ -66,6 +78,8 @@ class ModelConfig:
 
 @dataclass(frozen=True, slots=True)
 class TrainingConfig:
+    # 中文说明
+    # 训练与目标函数的超参数。
     """Training and objective hyperparameters."""
 
     seq_len: int = 84
@@ -80,17 +94,17 @@ class TrainingConfig:
     annualization_factor: float = 252.0
     sharpe_eps: float = 1e-8
 
-    # Transaction cost scaling in Eq. (13)
+    # 式 (13) 中的交易成本缩放
     gamma_cost: float = 0.5
 
-    # Robust objective (Eq. (31) and Eq. (33))
+    # 稳健目标函数（式 (31) 和式 (33)）
     softmin_tau: float = 0.2
     softmin_lambda: float = 0.1
 
     max_iters: int = 1000
     eval_every: int = 25
 
-    # Validation metric smoothing and early stopping
+    # 对验证指标进行平滑，并提前停止训练
     metric_ema_alpha: float = 0.45
     metric_min_delta: float = 0.001
     early_stopping_patience: int = 50
@@ -101,6 +115,8 @@ class TrainingConfig:
 
 
 def validate_training_config(cfg: TrainingConfig) -> None:
+    # 中文说明
+    # 验证损失函数与数据集所要求的不变条件。
     """Validate invariants required by the loss and dataset."""
     if cfg.seq_len <= 2:
         raise ValueError("seq_len must be > 2")

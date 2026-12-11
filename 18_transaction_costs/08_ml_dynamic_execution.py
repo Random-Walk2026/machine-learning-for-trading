@@ -14,50 +14,37 @@
 # ---
 
 # %% [markdown]
-# # Reinforcement Learning for Trade Execution
+# <a id="reinforcement-learning-for-trade-execution"></a>
 #
-# **Docker image**: `ml4t`
+# # 将强化学习用于交易执行
 #
-# Static schedules (TWAP, VWAP) commit to a trading path before the session
-# reveals whether liquidity will be cheap or expensive. This notebook frames
-# execution as a **sequential control problem** and learns an adaptive policy
-# with tabular Q-learning, following Nevmyvaka, Feng, and Kearns (2006). The
-# agent decides, interval by interval, how aggressively to trade given the
-# remaining inventory, the time left in the session, and the most recently
-# completed interval's liquidity regime.
+# **Docker 镜像**：`ml4t`
 #
-# The score captures the trade-off emphasized by Almgren and Chriss: minimize
-# **execution cost** (half-spread plus market impact) **plus an exposure penalty**
-# for carrying inventory through volatile intervals. The exposure term used here
-# is a linear, bps-denominated teaching proxy, not the quadratic variance term in
-# the Almgren-Chriss mean-variance objective. Trading fast pays impact; trading
-# slow accepts exposure. An adaptive policy can lean either way using liquidity
-# and volatility already observed - a static schedule cannot.
+# TWAP、VWAP 等静态执行计划在交易时段开始前就确定了路径，此时尚不清楚当日获得流动性会比较便宜还是昂贵。本笔记本跟随 Nevmyvaka、Feng 和 Kearns（2006）的思路，将交易执行表述为一个**序贯控制问题**，通过表格型 Q 学习得到自适应策略。智能体在每个区间根据剩余待成交头寸、距离收盘的时间，以及最近一个已结束区间的流动性状况，决定交易应当多积极。
 #
-# Everything runs on **real AlgoSeek NASDAQ-100 minute bars**: real interval
-# volumes, real volume-weighted prices, real quoted spreads, and real intra-interval
-# volatility. The square-root impact term uses a fixed scenario coefficient (see
-# `03_market_impact_calibration`) applied to those real volumes; it is not presented
-# as an estimate fitted by this notebook.
+# 评分体现了 Almgren 和 Chriss 强调的取舍：尽量降低**执行成本**（半买卖价差加市场冲击）**与风险敞口惩罚之和**。惩罚针对在波动区间内持有的待成交头寸。这里采用以基点计的线性教学近似，与 Almgren–Chriss 均值–方差目标中的二次方差项有所区别。交易快要支付冲击成本，交易慢则要承受敞口风险。自适应策略可利用已经观测到的流动性和波动率向其中任一方向调整，静态计划做不到这一点。
 #
-# **Learning Objectives**
-# - Cast trade execution as a finite-horizon Markov decision process
-# - Build a liquidity-only state (no directional/price features) so the policy
-#   solves execution, not alpha timing
-# - Train a tabular Q-learning policy on real sessions and evaluate it on
-#   held-out sessions against TWAP and VWAP
-# - Read the learned policy to see how it conditions on spread, volatility, and time
+# 整个示例都使用 **AlgoSeek 真实的纳斯达克 100 成分股分钟行情**，包括真实的区间成交量、成交量加权价格、报价价差和区间内波动率。平方根冲击项将预设的情景系数应用于这些真实成交量（见 `03_market_impact_calibration`）。这个系数并非本笔记本拟合得到的估计值。
 #
-# **Book Reference:** Chapter 18, Section 18.5 (Execution Algorithms as Controls)
+# **学习目标**
 #
-# **Prerequisites:** Read [`04_vwap_twap_execution`](04_vwap_twap_execution.ipynb) for the static baselines,
-# [`05_almgren_chriss_optimal_execution`](05_almgren_chriss_optimal_execution.ipynb) for the cost-risk objective,
-# and [`07_ml4t_volume_participation`](07_ml4t_volume_participation.ipynb) for participation mechanics on real liquidity.
+# - 将交易执行表述为有限时域马尔可夫决策过程。
+# - 只用流动性方面的信息构造状态，排除方向和价格特征，使策略专注于执行，不转而利用预测收益做择时。
+# - 在真实交易时段上训练表格型 Q 学习策略，并在留出时段中与 TWAP、VWAP 比较。
+# - 阅读学到的策略，观察决策如何随价差、波动率和时间而变。
+#
+# **书中位置：**第 18 章第 18.5 节（用执行算法实施控制）。
+#
+# **预备知识：**静态基准见 [`04_vwap_twap_execution`](04_vwap_twap_execution.ipynb)，成本与风险目标见 [`05_almgren_chriss_optimal_execution`](05_almgren_chriss_optimal_execution.ipynb)，真实流动性下的参与率约束机制见 [`07_ml4t_volume_participation`](07_ml4t_volume_participation.ipynb)。
 
 # %% [markdown]
-# ## 1. Setup and Imports
+# <a id="1-setup-and-imports"></a>
+#
+# ## 1. 设置与导入
 
 # %%
+# 中文说明
+# 将强化学习用于交易执行：在纳斯达克 100 成分股的真实流动性数据上进行表格型 Q 学习。
 """Reinforcement Learning for Trade Execution - tabular Q-learning on real NASDAQ-100 liquidity."""
 
 from collections import defaultdict
@@ -74,76 +61,57 @@ from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, show_plotly_with_alt
 
 # %% [markdown]
-# Real AlgoSeek NASDAQ-100 minute bars define the execution environment. The parent order is
-# scheduled within a single session across a fifteen-minute grid; the policy is trained on the
-# earlier sessions and evaluated on the later ones.
+# 使用 AlgoSeek 纳斯达克 100 成分股的真实分钟行情定义执行环境。在单个交易时段内，以十五分钟为间隔执行母单。用较早的交易时段训练策略，再用较晚的时段评估。
 
 # %% tags=["parameters"]
 PRIMARY_SYMBOL = "AAPL"
 TAQ_START_DATE = "2021-10-01"
 TAQ_END_DATE = "2021-12-31"
-INTERVAL_MINUTES = 15  # 09:30-16:00 → 26 intervals/session
-ORDER_PCT_ADV = 0.10  # parent order target as a fraction of measured ADV
-IMPACT_COEF_BPS = 10.0  # fixed square-root impact scenario coefficient
-EXPOSURE_WEIGHT = 0.25  # bps penalty per unit normalized inventory-volatility exposure
-MAX_PARTICIPATION = 0.25  # hard cap on realized interval participation
-SHORTFALL_PENALTY_BPS = 100.0  # fixed terminal penalty for each unit of unfilled order fraction
-TRAIN_FRACTION = 0.6  # earlier sessions train the policy; later sessions are held out
-INV_BINS = 10  # inventory-remaining state bins
-N_EPOCHS = 800  # Q-learning passes over the training sessions
-ALPHA = 0.30  # learning rate
-EPSILON_START = 0.5  # exploration rate (linearly decayed to 0)
+INTERVAL_MINUTES = 15  # 09:30–16:00，每个交易时段 26 个区间
+ORDER_PCT_ADV = 0.10  # 母单目标数量占实测日均成交量的比例
+IMPACT_COEF_BPS = 10.0  # 平方根冲击模型的固定情景系数
+EXPOSURE_WEIGHT = 0.25  # 每单位归一化头寸与波动率敞口的惩罚，单位为基点
+MAX_PARTICIPATION = 0.25  # 对区间实际参与率施加硬上限
+SHORTFALL_PENALTY_BPS = 100.0  # 未成交比例每增加一个单位，对应的固定期末惩罚
+TRAIN_FRACTION = 0.6  # 较早的交易时段用于训练策略，较晚的时段留作检验
+INV_BINS = 10  # 剩余头寸状态的分箱
+N_EPOCHS = 800  # Q 学习遍历训练时段的轮数
+ALPHA = 0.30  # 学习率
+EPSILON_START = 0.5  # 探索率（线性衰减至 0）
 SEED = 42
 
 # %% [markdown]
-# Actions are multipliers on the VWAP base slice, the volume-proportional rate. The neutral
-# multiplier reproduces VWAP exactly, so VWAP lies inside the policy class and the agent can only
-# improve on it by conditioning on real-time state - the lagged-regime adaptation
-# f(spread, volatility) discussed in Section 18.5.
+# 动作是对 VWAP 基准子单数量施加的乘数。基准子单按成交量比例分配交易量，采用中性乘数便精确复现 VWAP。因此 VWAP 本身就在策略的可选范围内，智能体要超越它，必须利用当时可观测的状态，即第 18.5 节讨论的、根据滞后市场状态调整的函数 f(spread, volatility)。
 
 # %%
 set_global_seeds(SEED)
 ACTIONS = np.array([0.5, 0.75, 1.0, 1.3, 1.6])
 
 # %% [markdown]
-# ## 2. Execution as a Sequential Control Problem
+# <a id="2-execution-as-a-sequential-control-problem"></a>
 #
-# A desk must trade $Q$ shares before the close. At each of $H$ decision points
-# it chooses how much of the *remaining* inventory to release. The open uses a
-# training-only reference regime; later decisions observe only the most recently
-# completed interval - never the interval about to be traded. The episode is a
-# finite-horizon Markov decision process:
+# ## 2. 将交易执行视为序贯控制问题
 #
-# - **State** $s_t = (\text{time remaining}, \text{inventory remaining}, \text{spread}_{t-1}\text{ regime}, \text{volatility}_{t-1}\text{ regime})$
-# - **Action** $a_t \in \mathcal{A}$ - a multiplier on the VWAP base slice, drawn from the ladder `ACTIONS` set in the parameters cell; its neutral rung trades exactly the VWAP rate this interval
-# - **Reward** $r_t = -\big[\,c_t\,(q_t/Q) + \lambda\,(\bar I_t/Q)\,\sigma_t\,\big]$ - negative execution cost on the fill plus a linear exposure penalty on average inventory $\bar I_t$ carried while the interval unfolds
-# - **Liquidity rule** - realized fills cannot exceed the `MAX_PARTICIPATION` share of
-#   interval volume
-# - **Terminal rule** - unfilled inventory after the close pays an explicit shortfall penalty
+# 交易台必须在收盘前完成 $Q$ 股交易。在 $H$ 个决策时点中的每一个，都要决定释放多少*剩余*待成交头寸。开盘时使用仅依据训练数据确定的参考状态；之后的决策只观察刚结束的区间，绝不观察即将交易的区间。整个交易时段构成一个有限时域马尔可夫决策过程：
 #
-# The score combines two quantities every execution desk trades off: market
-# impact (rises when you trade fast) and inventory exposure (rises when you trade
-# slow and carry inventory through volatile intervals). It is inspired by the
-# Almgren-Chriss cost-risk trade-off but does not claim to reproduce that model's
-# quadratic variance objective. A terminal shortfall term prevents the score from
-# treating infeasible close fills as completed trades.
+# - **状态** $s_t = (\text{time remaining}, \text{inventory remaining}, \text{spread}_{t-1}\text{ regime}, \text{volatility}_{t-1}\text{ regime})$，分别表示剩余时间、剩余头寸、上一区间价差状态和上一区间波动率状态。
+# - **动作** $a_t \in \mathcal{A}$ 是 VWAP 基准子单的乘数，从参数单元的 `ACTIONS` 阶梯中选取。中性档位恰好以 VWAP 基准速度在本区间交易。
+# - **奖励** $r_t = -\big[\,c_t\,(q_t/Q) + \lambda\,(\bar I_t/Q)\,\sigma_t\,\big]$ 将成交执行成本与线性敞口惩罚之和取负。后者作用于区间持续期间持有的平均头寸 $\bar I_t$。
+# - **流动性规则**：实际成交数量不能超过区间成交量的 `MAX_PARTICIPATION` 比例。
+# - **终止规则**：收盘后仍未成交的头寸需要支付明确的未完成惩罚。
 #
-# Crucially, the state contains **no price or return feature**. This keeps the
-# problem a pure execution problem: the policy can only learn to route trades
-# toward cheap-liquidity, low-risk intervals, not to time directional drift. That
-# is the discipline the earlier gradient-boosting version of this notebook lacked.
+# 评分将每个交易台都要权衡的两项成本结合起来：交易越快，市场冲击越大；交易越慢，待成交头寸在波动区间内持有越久，风险敞口越大。这一设计受到 Almgren–Chriss 成本与风险取舍的启发，但并未复现该模型的二次方差目标。期末未完成惩罚防止评分将收盘时无法实现的成交当成已经完成。
 #
-# Nevmyvaka, Feng, and Kearns (2006) introduced exactly this reinforcement-learning
-# formulation and showed that conditioning on real-time market state can improve on
-# static VWAP-style schedules.
+# 重要的是，状态中**没有价格或收益率特征**。这样才能保持纯粹的执行问题：策略只能学会安排交易，以利用获取流动性便宜、风险较低的区间，无法预测方向性漂移来择时。这正是本笔记本早期梯度提升版本欠缺的约束。
+#
+# Nevmyvaka、Feng 和 Kearns（2006）提出的正是这种强化学习表述，并表明根据实时市场状态决策，有可能改善 VWAP 一类静态执行安排。
 
 # %% [markdown]
-# ## 3. Real Intraday Microstructure
+# <a id="3-real-intraday-microstructure"></a>
 #
-# We load AlgoSeek NASDAQ-100 minute bars and aggregate them onto a 15-minute
-# regular-session grid. Each interval carries its real traded volume, its
-# volume-weighted trade price, its volume-weighted relative quoted spread, and its
-# intra-interval realized volatility (the standard deviation of minute returns).
+# ## 3. 真实的日内市场微观结构
+#
+# 加载 AlgoSeek 的纳斯达克 100 成分股分钟行情，聚合至常规交易时段的 15 分钟网格。每个区间包含实际成交量、成交量加权成交价、成交量加权的相对报价价差，以及区间内已实现波动率（分钟收益率的标准差）。
 
 
 # %%
@@ -153,6 +121,10 @@ def load_intraday_panel(
     end_date: str,
     interval_minutes: int,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 将真实分钟行情聚合至日内执行网格。
+    #
+    # 按 (date, bucket) 返回区间成交量、成交量加权成交价、成交量加权相对报价价差（基点）以及区间内已实现波动率（基点），仅使用 09:30–16:00 时段。
     """Aggregate real minute bars onto an intraday execution grid.
 
     Returns per (date, bucket): interval volume, volume-weighted trade price,
@@ -208,6 +180,7 @@ def load_intraday_panel(
 # %%
 N_BUCKETS = (16 * 60 - (9 * 60 + 30)) // INTERVAL_MINUTES
 panel = load_intraday_panel(PRIMARY_SYMBOL, TAQ_START_DATE, TAQ_END_DATE, INTERVAL_MINUTES)
+# 显示文字：`{PRIMARY_SYMBOL}`：共 `{panel.height:,}` 行区间数据，覆盖 `{panel['date'].n_unique()}` 个交易时段（每时段 `{N_BUCKETS}` 个区间）
 print(
     f"{PRIMARY_SYMBOL}: {panel.height:,} interval rows across "
     f"{panel['date'].n_unique()} sessions ({N_BUCKETS} intervals/session)"
@@ -215,14 +188,17 @@ print(
 
 
 # %% [markdown]
-# ### Assemble Per-Session Arrays
+# <a id="assemble-per-session-arrays"></a>
 #
-# Keep only sessions with full interval coverage so each session yields aligned
-# price, volume, spread, and volatility arrays of length `N_BUCKETS`.
+# ### 为每个交易时段构造数组
+#
+# 仅保留所有区间均有数据的交易时段，这样每个时段都会产生长度为 `N_BUCKETS`、彼此对齐的价格、成交量、价差和波动率数组。
 
 
 # %%
 def session_arrays(panel: pl.DataFrame, n_buckets: int) -> dict:
+    # 中文说明
+    # 对区间覆盖完整的交易时段，返回 {date: {price, volume, spread_bps, vol_bps}}。
     """Return {date: {price, volume, spread_bps, vol_bps}} for fully covered sessions."""
     out = {}
     for d in panel["date"].unique().to_list():
@@ -244,8 +220,7 @@ split_idx = int(len(all_days) * TRAIN_FRACTION)
 train_days = all_days[:split_idx]
 test_days = all_days[split_idx:]
 
-# ADV measured on training sessions only so the parent order size that drives
-# every strategy's evaluation does not see held-out volume.
+# 仅用训练时段计算日均成交量，确保决定各策略评估所用母单规模时看不到留出期成交量。
 train_day_set = set(train_days)
 adv = float(
     panel.filter(pl.col("date").is_in(list(train_day_set)))
@@ -254,24 +229,24 @@ adv = float(
     .mean()
 )
 order_shares = int(round(ORDER_PCT_ADV * adv))
+# 显示文字：区间覆盖完整的交易时段：`{len(all_days)}` 个（训练 `{len(train_days)}`，测试 `{len(test_days)}`）
 print(f"Full-coverage sessions: {len(all_days)} ({len(train_days)} train, {len(test_days)} test)")
+# 显示文字：实测日均成交量：`{adv:,.0f}` 股
 print(f"Measured ADV: {adv:,.0f} shares")
+# 显示文字：母单目标数量：`{order_shares:,}` 股（占日均成交量的 `{ORDER_PCT_ADV:.0%}`）
 print(f"Parent order target: {order_shares:,} shares ({ORDER_PCT_ADV:.0%} of ADV)")
 
 # %% [markdown]
-# **Finding**: The parent order is the fraction of a training-window day's volume printed
-# above, scheduled inside a single session, so under a flat trajectory it targets roughly that
-# same share of average interval volume. Realized fills remain subject to the participation cap.
+# **观察结果**：母单规模占训练窗口内日成交量的比例见上方输出，且要求在单个交易时段中执行。若采用匀速路径，则每个区间的目标成交数量约占平均区间成交量的同一比例。实际成交仍受参与率上限约束。
 
 # %%
-# Visualize the real microstructure regimes the policy will condition on.
+# 绘制策略将据以作出不同决策的真实微观结构状态。
 mean_volume = np.vstack([sessions[d]["volume"] for d in train_days]).mean(axis=0)
 mean_spread = np.vstack([sessions[d]["spread_bps"] for d in train_days]).mean(axis=0)
 mean_vol = np.vstack([sessions[d]["vol_bps"] for d in train_days]).mean(axis=0)
 bucket_idx = np.arange(N_BUCKETS)
 
-# VWAP base slice (shares per interval) from the training volume profile. The RL
-# action scales this slice up or down; a multiplier of 1.0 everywhere is VWAP.
+# 由训练期成交量分布得出 VWAP 基准子单（每个区间的股数）。强化学习动作用乘数调大或调小子单数量；如果各区间的乘数都是 1.0，就得到 VWAP。
 volume_profile = mean_volume / mean_volume.sum()
 base_slice = order_shares * volume_profile
 
@@ -301,13 +276,16 @@ fig.add_scatter(
     row=1,
     col=3,
 )
+# 显示文字：区间（每段 `{INTERVAL_MINUTES}` 分钟，0 = 09:30）
 fig.update_xaxes(title_text=f"Interval ({INTERVAL_MINUTES}-min, 0 = 09:30)")
 fig.update_yaxes(title_text="Shares", row=1, col=1)
+# 显示文字：各日内区间的平均成交量、价差与已实现波动率
 fig.update_layout(
     title="Mean volume, spread and realized volatility by intraday interval",
     height=380,
     showlegend=False,
 )
+# 显示文字：三张图采用相同的日内区间网格。平均成交量柱呈 U 形：首个区间最高，盘中回落，临近收盘重新上升。平均价差与平均已实现波动率都从首个区间起迅速下降，盘中处于低位且较为平坦，最后一个区间小幅回升。
 show_plotly_with_alt(
     fig,
     "Three panels over the intraday interval grid. Mean volume is a U-shaped bar series, "
@@ -318,52 +296,46 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# **Finding**: The three regimes pull in different directions. Volume is U-shaped
-# (heavy at the open and close), the relative spread is widest at the open, and
-# realized volatility is also highest at the open. So the open offers the deepest
-# liquidity (low impact) but the widest spread *and* the most volatility - trading
-# there is cheap on impact yet exposes the fill to wide spreads, while *waiting*
-# leaves inventory exposed to open volatility. The policy cannot know the open's
-# completed regime in advance; it may react to that observation only from the
-# following interval.
+# **观察结果**：三方面的市场状态指向不同的选择。成交量呈 U 形，开盘和收盘最集中；相对价差和已实现波动率也都在开盘时最高。因此，开盘既有最深的流动性（冲击低），也有最宽的价差和最高的波动率。此时执行，冲击成本便宜却要承受较宽价差；*等待*则让剩余头寸继续暴露于开盘波动。策略无法提前知道开盘区间结束后的状态，只能从下一个区间开始根据这一观测调整决策。
 
 # %% [markdown]
-# ## 4. An Execution-Plus-Exposure Score on Real Data
+# <a id="4-an-execution-plus-exposure-score-on-real-data"></a>
 #
-# Every fill pays half the quoted spread plus square-root market impact against
-# the interval's **real** volume:
+# ## 4. 用真实数据计算执行与敞口评分
+#
+# 每笔成交支付报价价差的一半，以及按区间**真实**成交量计算的平方根市场冲击：
 #
 # $$c_t = \tfrac{1}{2}\,\text{spread}_t + \kappa\sqrt{\frac{q_t}{V_t}}\ \text{(bps)}$$
 #
-# Carrying inventory is also costly. Because fills are released through interval
-# $t$, average inventory $\bar I_t$ between the pre-fill and post-fill levels is
-# exposed to that interval's realized volatility $\sigma_t$. The linear exposure
-# proxy contributes $\lambda\,(\bar I_t/Q)\,\sigma_t$. Any residual inventory
-# $I_H$ after the final capped fill pays a fixed shortfall penalty $\eta I_H/Q$.
-# The total teaching score is
+# 持有待成交头寸也有成本。由于订单在区间 $t$ 内逐步成交，成交前后头寸的平均值 $\bar I_t$ 会暴露于该区间的已实现波动率 $\sigma_t$。线性敞口近似项贡献 $\lambda\,(\bar I_t/Q)\,\sigma_t$。在最后一次受上限约束的成交后，尚余的头寸 $I_H$ 产生固定比例的未完成惩罚 $\eta I_H/Q$。教学示例的总评分为
 #
 # $$\text{Score} = \underbrace{\sum_t c_t\,\frac{q_t}{Q}}_{\text{execution cost}}
 # \;+\; \underbrace{\lambda\sum_t \frac{\bar I_t}{Q}\,\sigma_t}_{\text{exposure proxy}}
 # \;+\; \underbrace{\eta\frac{I_H}{Q}}_{\text{terminal shortfall}}\quad\text{(bps)}.$$
 #
-# This bps-denominated proxy is deliberately interpretable, but it is not the
-# quadratic inventory-variance term of the Almgren-Chriss mean-variance model.
+# 此处刻意采用便于解读、以基点计的近似指标，与 Almgren–Chriss 均值–方差模型中的二次头寸方差项不同。
 
 
 # %%
 def interval_cost_bps(spread_bps: float, volume: float, shares: float) -> float:
+    # 中文说明
+    # 每笔成交的执行成本（基点）：半买卖价差加平方根冲击。
     """Execution cost (bps) for a fill: half-spread plus square-root impact."""
     participation = np.sqrt(max(shares, 0.0) / max(volume, 1.0))
     return spread_bps / 2.0 + IMPACT_COEF_BPS * participation
 
 
 def capped_fill(requested: float, remaining: float, interval_volume: float) -> float:
+    # 中文说明
+    # 在剩余头寸和参与率上限约束下，执行非负的下单请求。
     """Realize a nonnegative request subject to inventory and participation limits."""
     capacity = MAX_PARTICIPATION * max(interval_volume, 0.0)
     return float(min(max(requested, 0.0), remaining, capacity))
 
 
 def schedule_components(shares: np.ndarray, sess: dict) -> tuple[float, float, float]:
+    # 中文说明
+    # 返回执行、敞口与期末未完成成本，单位均为基点。
     """Return execution, exposure, and terminal-shortfall costs in bps."""
     shares = shares.astype(float)
     if np.any(shares < 0) or np.any(np.cumsum(shares) > order_shares + 1e-8):
@@ -385,18 +357,19 @@ def schedule_components(shares: np.ndarray, sess: dict) -> tuple[float, float, f
 
 
 def schedule_score_bps(shares: np.ndarray, sess: dict) -> float:
+    # 中文说明
+    # 执行、敞口与期末未完成三项合计评分，单位为基点。
     """Execution, exposure, and terminal-shortfall score in bps."""
     exec_cost, exposure_cost, shortfall_cost = schedule_components(shares, sess)
     return exec_cost + exposure_cost + shortfall_cost
 
 
 # %% [markdown]
-# ## 5. State Discretization
+# <a id="5-state-discretization"></a>
 #
-# The continuous state is mapped to a small grid so a tabular Q-table can cover
-# it. Spread and volatility regimes are binned against quantiles measured on the
-# **training** sessions only. The open uses training medians; interval `t > 0`
-# uses the completed aggregates from interval `t - 1`.
+# ## 5. 状态离散化
+#
+# 把连续状态映射到较小的网格，使一张 Q 表能够覆盖。价差和波动率的状态分箱只依据**训练**时段的分位数。开盘使用训练期中位数；在 `t > 0` 时，使用 `t - 1` 区间结束后得到的聚合量。
 
 
 # %%
@@ -409,6 +382,8 @@ initial_vol_bps = vol_median
 
 
 def observable_regime(sess: dict, t: int) -> tuple[float, float]:
+    # 中文说明
+    # 区间 ``t`` 开始前已知的状态；开盘先验仅来自训练数据。
     """Regime known before interval ``t`` starts, with a training-only open prior."""
     if t == 0:
         return initial_spread_bps, initial_vol_bps
@@ -416,30 +391,30 @@ def observable_regime(sess: dict, t: int) -> tuple[float, float]:
 
 
 def encode_state(t: int, remaining: float, spread_bps: float, vol_bps: float) -> tuple:
+    # 中文说明
+    # 将（时间、头寸、价差、波动率）映射为离散 Q 表的键。
     """Map (time, inventory, spread, volatility) to a discrete Q-table key."""
     inv_frac = min(remaining / order_shares, 0.999) if order_shares > 0 else 0.0
     inv_bin = int(inv_frac * INV_BINS)
     spread_bin = int(np.digitize(spread_bps, spread_terciles))  # 0,1,2
-    vol_bin = int(vol_bps >= vol_median)  # 0 calm, 1 volatile
+    vol_bin = int(vol_bps >= vol_median)  # 0 表示平静，1 表示波动剧烈
     return (t, inv_bin, spread_bin, vol_bin)
 
 
 # %% [markdown]
-# ## 6. Tabular Q-Learning
+# <a id="6-tabular-q-learning"></a>
 #
-# We run finite-horizon Q-learning (no discounting) over the training sessions.
-# Before each interval the agent picks an action $\epsilon$-greedily - a multiplier
-# on the VWAP base slice - using only completed-interval information. It releases
-# that request through the real interval, observes the realized cost and exposure,
-# and
-# updates $Q(s,a) \leftarrow Q(s,a) + \alpha\,[\,r + \max_{a'} Q(s',a') - Q(s,a)\,]$.
-# Each request is metered as volume arrives and cannot exceed the capped share of realized
-# interval volume. The final interval requests any residual, but the same cap
-# applies; remaining inventory pays the explicit terminal shortfall penalty.
+# ## 6. 表格型 Q 学习
+#
+# 在训练时段运行有限时域的 Q 学习，不进行折现。每个区间开始前，智能体只利用已结束区间的信息，通过 $\epsilon$-贪心规则选择动作，即 VWAP 基准子单数量的乘数。该请求在真实区间内逐步执行；观测到实际成本和敞口之后，更新 $Q(s,a) \leftarrow Q(s,a) + \alpha\,[\,r + \max_{a'} Q(s',a') - Q(s,a)\,]$。每笔请求随着市场成交量到达而逐步释放，成交量不能超过区间实际成交量的指定上限。最后一个区间请求执行全部余量，但仍受同一上限约束，任何未成交头寸都要支付明确的期末未完成惩罚。
 
 
 # %%
 def run_episode(sess: dict, q_table: dict, epsilon: float, learn: bool) -> tuple[np.ndarray, float]:
+    # 中文说明
+    # 按策略向前模拟一个交易时段，可选择同步更新 Q 值。
+    #
+    # 返回各区间实际成交量以及执行评分（基点）。在 ``learn=False`` 且 ``epsilon=0`` 时，以贪心方式评估当前策略。
     """Roll one session forward under the policy; optionally apply Q-updates.
 
     Returns the realized per-interval fills and execution score (bps). With
@@ -453,7 +428,7 @@ def run_episode(sess: dict, q_table: dict, epsilon: float, learn: bool) -> tuple
         observed_spread, observed_vol = observable_regime(sess, t)
         state = encode_state(t, remaining, observed_spread, observed_vol)
         if t == N_BUCKETS - 1:
-            action_idx = len(ACTIONS) - 1  # request the residual subject to the same cap
+            action_idx = len(ACTIONS) - 1  # 请求执行剩余数量，仍受同一上限约束
         elif learn and np.random.random() < epsilon:
             action_idx = np.random.randint(len(ACTIONS))
         else:
@@ -468,9 +443,7 @@ def run_episode(sess: dict, q_table: dict, epsilon: float, learn: bool) -> tuple
         qty = capped_fill(requested, remaining, sess["volume"][t])
         shares[t] = qty
 
-        # The request fills through interval t. Average pre/post inventory is
-        # exposed while the interval unfolds; realized interval inputs enter only
-        # the reward observed after the action.
+        # 请求在区间 t 内逐步成交。在区间持续期间，成交前后头寸的平均值承受风险；该区间的实际输入只进入动作完成后才观测到的奖励。
         remaining_after = remaining - qty
         average_inventory = 0.5 * (remaining + remaining_after)
         exposure_cost = EXPOSURE_WEIGHT * (average_inventory / order_shares) * sess["vol_bps"][t]
@@ -492,9 +465,7 @@ def run_episode(sess: dict, q_table: dict, epsilon: float, learn: bool) -> tuple
                     t + 1, remaining, sess["spread_bps"][t], sess["vol_bps"][t]
                 )
                 if t + 1 == N_BUCKETS - 1:
-                    # Terminal next state: bootstrap from the final action slot's
-                    # value, not the max over phantom unvisited actions, which would
-                    # zero out the terminal shortfall cost in the value function.
+                    # 处理终止前的下一状态时，用最后一个动作位置的值作自举估计。若对从未访问的虚设动作取最大值，就会抹去价值函数中的期末未完成成本。
                     target = reward + q_table[next_state][len(ACTIONS) - 1]
                 else:
                     target = reward + np.max(q_table[next_state])
@@ -506,11 +477,15 @@ def run_episode(sess: dict, q_table: dict, epsilon: float, learn: bool) -> tuple
 
 
 # %% [markdown]
-# ### Train the Policy
+# <a id="train-the-policy"></a>
+#
+# ### 训练策略
 
 
 # %%
 def train_q_policy(train_days: list, sessions: dict) -> dict:
+    # 中文说明
+    # 在训练时段进行 Q 学习并线性降低探索率。
     """Q-learning over training sessions with linearly decayed exploration."""
     q_table = defaultdict(lambda: np.zeros(len(ACTIONS)))
     order = list(train_days)
@@ -523,25 +498,27 @@ def train_q_policy(train_days: list, sessions: dict) -> dict:
 
 
 # %%
+# 显示文字：正在训练 Q 学习执行策略……
 print("Training Q-learning execution policy...")
 q_table = train_q_policy(train_days, sessions)
+# 显示文字：策略训练完毕：在 `{N_EPOCHS}` 轮训练中访问了 `{len(q_table):,}` 个状态
 print(f"Policy trained: {len(q_table):,} visited states over {N_EPOCHS} epochs")
 
 # %% [markdown]
-# **Finding**: The Q-table covers a few hundred discrete states - small enough to
-# read directly in Section 9, which is the point of a tabular policy: the learned
-# rule is fully inspectable rather than hidden in a function approximator.
+# **观察结果**：Q 表覆盖数百个离散状态，规模小到足以在第 9 节直接阅读。这正是表格型策略的好处：学到的规则可以逐项检查，不会隐藏在函数近似器中。
 
 # %% [markdown]
-# ## 7. Static Baselines
+# <a id="7-static-baselines"></a>
 #
-# TWAP trades an equal share of the order each interval. VWAP allocates shares in
-# proportion to the **training-window** volume profile, so its forecast is strictly
-# out-of-sample on the test sessions.
+# ## 7. 静态基准
+#
+# TWAP 在每个区间执行相同份额的母单。VWAP 按**训练窗口内**各区间成交量的比例分配股数，因此用于测试时段的预测完全来自样本外推。
 
 
 # %%
 def shares_from_weights(weights: np.ndarray, total: int) -> np.ndarray:
+    # 中文说明
+    # 按照权重将整数股分配到各个区间。
     """Allocate integer shares across intervals in proportion to weights."""
     raw = total * (weights / weights.sum())
     shares = np.floor(raw).astype(int)
@@ -557,13 +534,13 @@ vwap_shares = shares_from_weights(mean_volume, order_shares)
 
 
 # %% [markdown]
-# A static schedule defines a target cumulative trajectory. If the participation cap prevents
-# a target fill, the missed quantity carries forward. The close requests all remaining
-# inventory, but the cap still applies and any residual becomes explicit shortfall.
+# 静态计划定义一条目标累计进度路径。如果参与率上限妨碍按目标成交，就将漏掉的数量递延。收盘时请求执行全部余量，但上限仍然有效，任何剩余部分均明确记为未完成。
 
 
 # %%
 def execute_static_schedule(target_shares: np.ndarray, sess: dict) -> np.ndarray:
+    # 中文说明
+    # 沿目标路径执行，因上限未成交的数量递延至后续区间。
     """Follow a target trajectory while carrying capped fills forward."""
     if not np.isclose(target_shares.sum(), order_shares):
         raise ValueError("target schedule must conserve the parent order")
@@ -580,23 +557,25 @@ def execute_static_schedule(target_shares: np.ndarray, sess: dict) -> np.ndarray
 
 
 # %% [markdown]
-# ## 8. Evaluation on Held-Out Sessions
+# <a id="8-evaluation-on-held-out-sessions"></a>
 #
-# We run all three policies on the test sessions and compare the execution,
-# exposure, and shortfall score. The Q-policy acts greedily; the baselines apply
-# their fixed target trajectories. All three pass through the same fill cap,
-# carry missed target quantity forward, and pay the same terminal shortfall
-# penalty. Differences therefore reflect when each policy requests liquidity.
+# ## 8. 留出交易时段的评估
+#
+# 在测试时段运行三种策略，比较执行成本、敞口和未完成惩罚组成的评分。Q 策略按贪心规则行动，基准则采用各自固定的目标路径。三者遵守同一成交上限，将未达到目标的数量递延，且承担同样的期末未完成惩罚。因此差异反映的是各自选择何时获取流动性。
 
 
 # %%
 def participation_diagnostics(shares: np.ndarray, sess: dict) -> tuple[float, float, float]:
+    # 中文说明
+    # 最高参与率、期末参与率和期末股数。
     """Maximum participation, terminal participation, and terminal shares."""
     participation = np.divide(shares, sess["volume"])
     return float(participation.max()), float(participation[-1]), float(shares[-1])
 
 
 def evaluate(test_days: list, sessions: dict, q_table: dict) -> pl.DataFrame:
+    # 中文说明
+    # 留出期各交易时段、各策略的评分分项与参与率。
     """Score components and participation per held-out session and policy."""
     rows = []
     for d in test_days:
@@ -647,6 +626,7 @@ summary = (
     )
     .sort("mean_score")
 )
+# 显示文字：留出期评估：`{eval_df['session'].n_unique()}` 个交易时段（`{PRIMARY_SYMBOL}`）
 print(f"Held-out evaluation: {eval_df['session'].n_unique()} sessions ({PRIMARY_SYMBOL})")
 
 # %%
@@ -662,6 +642,7 @@ twap_median = rl_minus_twap.median()
 twap_q25, twap_q75 = rl_minus_twap.quantile(0.25), rl_minus_twap.quantile(0.75)
 summary_by_strategy = {row["strategy"]: row for row in summary.to_dicts()}
 
+# 显示文字：**留出期结果**：执行成本、敞口和未完成惩罚的平均合计评分，RL 为 `{summary_by_strategy['RL']['mean_score']:.2f}` 个基点，VWAP 为 `{summary_by_strategy['VWAP']['mean_score']:.2f}`，TWAP 为 `{summary_by_strategy['TWAP']['mean_score']:.2f}`。对同一交易时段配对比较，RL 在 `{rl_wins_vwap}`/`{n_test_sessions}` 个时段中低于 VWAP，在 `{rl_wins_twap}`/`{n_test_sessions}` 个时段中低于 TWAP。RL 减 VWAP 的差值中位数为 `{vwap_median:+.2f}` 个基点（四分位区间 `{vwap_q25:+.2f}` 至 `{vwap_q75:+.2f}`）；相对 TWAP 的差值中位数为 `{twap_median:+.2f}` 个基点（四分位区间 `{twap_q25:+.2f}` 至 `{twap_q75:+.2f}`）。这些统计仅描述这段历史留出样本，不能保证实盘表现。
 display(
     Markdown(
         f"**Held-out finding**: Mean execution, exposure, and shortfall score is "
@@ -684,6 +665,7 @@ worst_terminal_participation = float(eval_df["terminal_participation"].max())
 worst_shortfall_fraction = float(eval_df["shortfall_fraction"].max())
 if worst_participation > MAX_PARTICIPATION + 1e-12:
     raise ValueError("a modeled fill exceeds the hard participation cap")
+# 显示文字：**期末流动性核查**：实测参与率最高为 `{worst_participation:.1%}`，最后一个区间的最高值为 `{worst_terminal_participation:.1%}`，因此每笔成交都符合 `{MAX_PARTICIPATION:.0%}` 的硬上限。收盘时最大的未成交余量占母单的 `{worst_shortfall_fraction:.1%}`，每单位未完成比例按 `{SHORTFALL_PENALTY_BPS:.0f}` 个基点计罚。
 display(
     Markdown(
         f"**Terminal-liquidity audit**: The largest realized participation is "
@@ -695,18 +677,21 @@ display(
 )
 
 # %%
-# Distribution of the total score by policy.
+# 按策略展示总评分的分布。
 fig = go.Figure()
 colors = {"RL": COLORS["amber"], "TWAP": COLORS["blue"], "VWAP": COLORS["copper"]}
 for strat in ["RL", "TWAP", "VWAP"]:
     vals = eval_df.filter(pl.col("strategy") == strat)["score_bps"].to_list()
     fig.add_box(y=vals, name=strat, marker_color=colors[strat], boxmean=True)
+# 显示文字：各策略在留出期的执行评分
+# 显示文字：执行、敞口与未完成惩罚合计评分（基点）
 fig.update_layout(
     title="Held-out execution score by policy",
     xaxis_title="Policy",
     yaxis_title="Execution, exposure, and shortfall score (bps)",
     height=450,
 )
+# 显示文字：三张箱线图分别展示各策略在留出期逐交易时段的执行评分，箱内虚线标出均值。强化学习策略的箱体最低、最窄，TWAP 最高、最宽，VWAP 居中。每种策略都有一个远高于上须的高端离群点。
 show_plotly_with_alt(
     fig,
     "Three box plots of the per-session held-out execution score, one per policy, with a dashed "
@@ -716,15 +701,15 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# The marginal distributions show dispersion, while the paired counts above answer
-# the session-by-session question directly. The comparison remains a descriptive
-# result for this chronological holdout.
+# 边际分布展示各策略结果的离散程度，而上方配对计数直接回答同一交易时段内两种策略孰高孰低。比较结果仍仅是对这段按时间顺序留出的样本的描述。
 
 # %% [markdown]
-# ### Cost-vs-Exposure Decomposition
+# <a id="cost-vs-exposure-decomposition"></a>
+#
+# ### 分解执行成本与敞口成本
 
 # %%
-# Show how each policy splits the score between execution cost and exposure.
+# 展示各策略的评分如何分摊在执行成本和敞口成本上。
 fig = go.Figure()
 strategies = summary["strategy"].to_list()
 exec_means = [eval_df.filter(pl.col("strategy") == s)["exec_cost_bps"].mean() for s in strategies]
@@ -739,6 +724,8 @@ fig.add_bar(x=strategies, y=exposure_means, name="Exposure proxy", marker_color=
 fig.add_bar(
     x=strategies, y=shortfall_means, name="Shortfall penalty", marker_color=COLORS["copper"]
 )
+# 显示文字：各策略的平均执行评分及其三个组成部分
+# 显示文字：平均成本（基点）
 fig.update_layout(
     title="Mean execution score by policy, split into its three components",
     xaxis_title="Policy",
@@ -746,6 +733,7 @@ fig.update_layout(
     barmode="stack",
     height=400,
 )
+# 显示文字：堆叠柱展示各策略的平均成本，分为执行成本、敞口近似项与未完成惩罚。每根柱中，敞口项都远高于其余分项，也是策略间差异的主要来源。底部的执行成本在三种策略间几乎相同，未完成惩罚则均在顶部形成一小薄层。
 show_plotly_with_alt(
     fig,
     "Stacked bars of mean cost per policy, split into execution cost, exposure proxy and "
@@ -755,6 +743,7 @@ show_plotly_with_alt(
 )
 
 # %%
+# 显示文字：**分项结果**：RL 的平均执行成本为 `{summary_by_strategy['RL']['mean_exec_cost']:.2f}` 个基点，敞口成本为 `{summary_by_strategy['RL']['mean_exposure_cost']:.2f}` 个基点，另有 `{summary_by_strategy['RL']['mean_shortfall_cost']:.2f}` 个基点的未完成惩罚。VWAP 对应三项平均为 `{summary_by_strategy['VWAP']['mean_exec_cost']:.2f}`、`{summary_by_strategy['VWAP']['mean_exposure_cost']:.2f}` 和 `{summary_by_strategy['VWAP']['mean_shortfall_cost']:.2f}` 个基点。
 display(
     Markdown(
         f"**Decomposition**: RL averages "
@@ -768,16 +757,17 @@ display(
 )
 
 # %% [markdown]
-# ## 9. Reading the Learned Policy
+# <a id="9-reading-the-learned-policy"></a>
 #
-# Because the Q-table is tabular, we can compare calm and volatile decisions while
-# holding time, inventory, and spread regime fixed. This matched-state diagnostic
-# avoids attributing a different time or inventory distribution to volatility. A
-# multiplier above the neutral rung trades faster than the VWAP base slice; below it holds back.
+# ## 9. 解读学到的策略
+#
+# 采用表格型 Q 表后，可以固定时间、剩余头寸和价差状态，比较平静与剧烈波动时作出的决策。这种状态匹配诊断避免把不同时点或不同头寸分布的差异归因于波动率。乘数高于中性档表示交易快于 VWAP 基准子单，低于中性档则表示放慢交易。
 
 
 # %%
 def matched_volatility_policy(q_table: dict) -> pl.DataFrame:
+    # 中文说明
+    # 在时间、头寸和价差匹配的状态下，分别取平静与剧烈波动情景的贪心动作。
     """Greedy calm/volatile actions for matched time, inventory, and spread states."""
     spread_labels = {0: "tight", 1: "medium", 2: "wide"}
     rows = []
@@ -824,6 +814,7 @@ matched_policy_summary.with_columns(pl.col(pl.Float64).round(3))
 matched_state_count = matched_policy.height
 mean_matched_difference = float(matched_policy["volatile_minus_calm"].mean())
 volatile_faster_count = matched_policy.filter(pl.col("volatile_minus_calm") > 0).height
+# 显示文字：**匹配状态诊断**：在时间、头寸和价差都相同的 `{matched_state_count}` 对已学习状态中，剧烈波动状态相对平静状态的乘数差平均为 `{mean_matched_difference:+.3f}`，其中 `{volatile_faster_count}`/`{matched_state_count}` 对的剧烈波动乘数更高。这样可单独测量策略表如何根据滞后波动率调整，而不会混入状态构成的影响。
 display(
     Markdown(
         f"**Matched-state diagnostic**: Across {matched_state_count} learned state pairs that "
@@ -835,41 +826,21 @@ display(
 )
 
 # %% [markdown]
-# ## 10. Summary
+# <a id="10-summary"></a>
 #
-# - **Execution is a control problem, not a prediction problem.** Casting it as a
-#   finite-horizon MDP makes the levers explicit: time remaining, inventory
-#   remaining, and the cost of trading now versus carrying inventory longer.
-# - **A liquidity-only state keeps the policy honest.** With no price or return
-#   feature, the agent cannot drift into directional timing - it can only learn to
-#   route trades using lagged liquidity and volatility regimes. This is the
-#   discipline the earlier gradient-boosting version of this notebook lacked.
-# - **The environment is entirely real.** Volume, price, spread, and volatility
-#   come from AlgoSeek minute bars; the square-root impact coefficient and linear
-#   exposure weight are explicit scenario parameters applied to those inputs.
-#   A hard participation cap prevents fictitious terminal liquidity; residual
-#   inventory is visible and penalized rather than silently force-filled.
+# ## 10. 小结
 #
-# **Next**: [`05_almgren_chriss_optimal_execution`](05_almgren_chriss_optimal_execution.ipynb)
-# derives the closed-form cost-variance optimal trajectory;
-# [`07_ml4t_volume_participation`](07_ml4t_volume_participation.ipynb) covers hard
-# liquidity constraints.
+# - **交易执行要解决的是控制问题。**将其表述为有限时域马尔可夫决策过程，可以明确列出取舍的依据：剩余时间、剩余头寸，以及现在交易与延后持有头寸的相对成本。
+# - **只采用流动性状态，使策略始终聚焦于执行。**没有价格和收益率特征，智能体就无法偏离任务去做方向择时，只能学习依据已观测到的流动性和波动率状态安排交易。这是本笔记本早期的梯度提升版本欠缺的约束。
+# - **环境采用真实数据。**成交量、价格、价差和波动率都来自 AlgoSeek 分钟行情；在这些输入上使用的平方根冲击系数和线性敞口权重是明确给出的情景参数。参与率硬上限防止凭空假设收盘流动性。未成交头寸清晰可见且须计罚，模拟不会悄悄把它强制算作已成交。
+#
+# **下一步**：[`05_almgren_chriss_optimal_execution`](05_almgren_chriss_optimal_execution.ipynb) 推导成本与方差权衡下最优路径的解析解；[`07_ml4t_volume_participation`](07_ml4t_volume_participation.ipynb) 讨论流动性硬约束。
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Execution as sequential control**: trading $Q$ shares before the close is a
-#    finite-horizon MDP whose state is time- and inventory-remaining plus the
-#    most recently completed liquidity regime. Tabular Q-learning solves it on a
-#    discretized grid and yields a fully inspectable policy.
+# ## 要点回顾
 #
-# 2. **Liquidity-only state by design**: the state deliberately excludes price and
-#    return features, so the learned policy optimizes execution cost and inventory
-#    exposure rather than directional drift - the exact failure mode a feature-importance
-#    audit would otherwise have to police.
-#
-# 3. **Lagged conditioning is testable rather than asserted**: the matched-state
-#    table isolates how the learned action changes with the latest completed
-#    volatility regime, while paired held-out counts show how often the resulting
-#    policy has a lower score than each baseline. Both are descriptive results for
-#    this sample, not deployment guarantees.
+# 1. **将执行视为序贯控制。**在收盘前完成 $Q$ 股交易可写成有限时域马尔可夫决策过程，状态包含剩余时间、剩余头寸以及刚结束区间的流动性状况。表格型 Q 学习在离散化的网格上求解，并给出一套完全可以逐项检查的策略。
+# 2. **有意将状态限制为流动性信息。**状态刻意排除价格和收益率特征，使策略优化执行成本和待成交头寸敞口，不会偏向预测价格漂移。否则，就需要通过特征重要性审查来监控策略是否犯了这种错误。
+# 3. **可以检验策略是否确实根据滞后状态调整。**匹配状态表单独呈现学到的动作如何随最近已结束区间的波动率状态而变；留出期的配对计数则说明策略有多少次评分低于各基准。两者都是针对本样本的描述性结果，不构成实盘部署保证。

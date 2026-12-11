@@ -14,62 +14,62 @@
 # ---
 
 # %% [markdown]
-# # ETF momentum: the same strategy run two ways
+# <a id="etf-momentum-the-same-strategy-run-two-ways"></a>
 #
-# **Docker image**: `ml4t`
+# # ETF 动量：用两种方式回测同一策略
 #
-# ## Purpose
-# One rotation rule, one set of monthly target weights, two ways of turning those targets into a
-# track record. The first multiplies a matrix of lagged weights by a matrix of returns, which is
-# how research code written with pandas or a vectorized library usually starts. The second hands
-# the same targets to `ml4t-backtest`, which walks the data one bar at a time, submits orders,
-# fills them at a price, and keeps a share count and a cash balance.
+# **Docker 镜像**: `ml4t`
 #
-# Both runs are given the same universe, the same signal, the same dates and the same total cost
-# per dollar traded. Whatever separates their ending wealth is therefore the execution protocol:
-# when a target is acted on, what price it is filled at, and whether the account has to hold whole
-# shares and enough cash.
+# <a id="purpose"></a>
 #
-# ## Learning objectives
+# ## 目的
+# 同一条轮动规则产生同一组月度目标权重，两种方法分别用这些权重生成策略的业绩记录。第一种方法将滞后权重矩阵与收益率矩阵逐元素相乘，这是用 pandas 或向量化库编写研究代码时常用的起点。第二种方法将同样的目标权重交给 `ml4t-backtest`，由它逐根 K 线处理数据、提交订单、按成交价执行订单，并记录持仓份额和现金余额。
 #
-# - Produce one set of monthly target weights and drive two different simulations from it, so that
-#   nothing about the signal can account for a difference between their results.
-# - Measure how far apart the two finish, in ending wealth and in summary statistics computed by
-#   the same code for both.
-# - List the assumptions that still differ between them - the moment a target is acted on, the
-#   price it fills at, how the cost is charged, whether shares and cash are tracked - and check
-#   each one against the code rather than against the name of the library.
-# - Say what a high correlation between two daily return series does and does not establish about
-#   the two backtests that produced them.
+# 两次回测使用相同的投资标的、信号和日期，每交易一美元的总成本也相同。因此，期末财富的任何差距都来自执行协议：何时按目标调仓、以什么价格成交，以及账户是否必须按整数份额交易并备足现金。
 #
-# ## Book reference
-# Chapter 16, Section 16.3 (the modern backtesting workbench).
+# <a id="learning-objectives"></a>
 #
-# ## Prerequisites
+# ## 学习目标
 #
-# - `01_backtest_first_principles`, which builds this ETF momentum protocol from scratch.
-# - `03_single_asset_vectorbt` and `04_single_asset_ml4t_backtest`, which introduce the two
-#   implementation styles on a single asset.
+# - 生成一组月度目标权重，用它驱动两种不同的模拟，从而排除信号本身造成结果差异的可能。
+# - 衡量两种模拟的期末财富相差多少，并用同一套代码计算和比较两者的汇总统计量。
+# - 列出两者仍有差异的假设，包括执行目标的时点、成交价格、成本的计收方式，以及是否跟踪份额和现金。对照代码逐项核实，不能仅凭库名判断。
+# - 说明两条日收益率序列高度相关，能对产生它们的两次回测说明什么，又不能说明什么。
+#
+# <a id="book-reference"></a>
+#
+# ## 对应书中章节
+# 第 16 章第 16.3 节（现代回测工作台）。
+#
+# <a id="prerequisites"></a>
+#
+# ## 预备知识
+#
+# - `01_backtest_first_principles`，从零构建本例使用的 ETF 动量策略回测协议。
+# - `03_single_asset_vectorbt` 和 `04_single_asset_ml4t_backtest`，以单一资产为例介绍这两种实现方式。
 
 # %% [markdown]
-# ## Two ways to apply one target schedule
+# <a id="two-ways-to-apply-one-target-schedule"></a>
 #
-# | | Array arithmetic | Sequential engine |
+# ## 执行同一份目标权重计划的两种方式
+#
+# | | 数组运算 | 顺序引擎 |
 # |---|---|---|
-# | What it computes | Lagged target weights times asset returns, summed across assets | Orders, fills, share counts and a cash balance, bar by bar |
-# | Where it is quick | Sweeping a grid of parameters, because the whole history is one matrix operation | Nowhere in particular; each run walks every bar |
-# | What it makes you state | Nothing. Timing, fill price and costs are whatever the arithmetic implies | Everything. The configuration has to name an execution mode, a commission and a slippage rate |
-# | What it cannot express | Anything that depends on the account's own state - a stop, an order that fails, running out of cash | - |
+# | 计算什么 | 将滞后的目标权重与各资产的收益率相乘，再对所有资产求和 | 逐根 K 线处理订单和成交，更新持仓份额与现金余额 |
+# | 在哪里有速度优势 | 遍历参数网格时，因为一次矩阵运算就能覆盖整个历史区间 | 没有特别突出的场景，每次运行都要遍历每一根 K 线 |
+# | 必须明确指定什么 | 无须显式指定。时点、成交价和成本都隐含在运算中 | 各项都要明确。配置中必须指定执行模式、佣金和滑点率 |
+# | 无法表达什么 | 任何取决于账户自身状态的情形，例如触发止损、订单执行失败或现金耗尽 | - |
 #
-# The array path here is deliberately the plain version: lagged weights times returns. A vectorized
-# portfolio library such as VectorBT can express next-bar fills and per-trade costs too, and doing
-# so brings the two much closer together. What this notebook isolates is the arithmetic itself, not
-# the ceiling of any particular library.
+# 这里有意采用最简单的数组算法：将滞后权重与收益率相乘。VectorBT 等向量化投资组合库也能模拟下一根 K 线成交和逐笔交易成本，采用这些设置后，两种方法的结果会接近得多。本笔记本单独考察的是这种算法本身，无意衡量任何特定库的能力上限。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 准备工作
 
 # %%
+# 中文说明
+# 检验 ETF 动量策略回测协议的一致性：比较数组实现与顺序实现。
 """ETF momentum protocol parity - compare array and sequential implementations."""
 
 import numpy as np
@@ -89,7 +89,7 @@ from data import load_etfs, load_macro
 from utils.style import COLORS, show_plotly_with_alt
 
 # %% tags=["parameters"]
-# Production defaults - Papermill injects overrides after this cell
+# 生产环境默认值：Papermill 会在此单元格之后注入覆盖值
 START_DATE = "2010-01-01"
 END_DATE = "2024-01-01"
 LOOKBACK_PERIOD = 126
@@ -100,39 +100,45 @@ ENGINE_COMMISSION = 0.0005
 ENGINE_SLIPPAGE = 0.0005
 
 # %% [markdown]
-# ## 1. What each setting decides
+# <a id="1-what-each-setting-decides"></a>
 #
-# Both runs get the same universe, the same lookback, the same number of positions and the same
-# regime threshold, so nothing the ranking does can account for a difference between them.
+# ## 1. 各项设置决定什么
 #
-# They are also charged the same amount per dollar traded. The sequential engine splits its charge
-# in two: a commission, taken as a percentage of the traded notional, and a slippage rate, applied
-# to the fill price. The library adds the two when it reports a total transaction cost, so the
-# array path charges that sum in one piece. Aligning the totals is what leaves the execution
-# protocol - the moment a target is acted on, the price it fills at, and whether whole shares and a
-# cash balance have to be respected - as the only thing that can separate the two results.
+# 两次回测的投资标的、回看期、持仓数量和市场状态判定阈值均相同，因此排名过程不会导致两者的结果出现差异。
 #
-# The ETF basket is fixed and hand-picked, and the macro history is a present-day snapshot rather
-# than a record of what was published at the time, so the numbers below describe this sample and
-# are not an estimate of what the rule would earn live.
+# 两者每交易一美元的成本也相同。顺序引擎将成本分为两部分：佣金按名义成交金额的一定比例收取，滑点按滑点率计入成交价。该库在报告总交易成本时将两者相加，因此数组实现也按两者之和一次计费。统一总费率后，只有执行协议可能导致结果不同：何时按目标调仓、以什么价格成交，以及是否必须遵守整数份额和现金余额约束。
+#
+# 这组 ETF 由人工选定，标的固定不变。宏观历史数据取自今天可见的数据快照，并非各期实际公布值的记录。因此，下列数字只描述本样本的表现，不能用来估计这条规则在实盘中能获得多少收益。
 
 # %%
 ETF_SYMBOLS = ["SPY", "QQQ", "IWM", "EFA", "EEM", "AGG", "TLT", "GLD", "VNQ", "DBC"]
 ARRAY_TURNOVER_COST = ENGINE_COMMISSION + ENGINE_SLIPPAGE
 
+# 显示文字：两次回测共用的策略
 print("Strategy, shared by both runs")
+# 显示文字：投资范围：`{len(ETF_SYMBOLS)}` 只在美国上市的 ETF
 print(f"  Universe: {len(ETF_SYMBOLS)} US-listed ETFs")
+# 显示文字：回看窗口：`{LOOKBACK_PERIOD}` 个交易日
 print(f"  Lookback window: {LOOKBACK_PERIOD} sessions")
+# 显示文字：风险偏好月份的持仓数量：`{TOP_N}`，等权配置
 print(f"  Positions held in a risk-on month: {TOP_N}, equally weighted")
+# 显示文字：10Y-2Y 利差超过以下阈值时进入风险偏好状态：`{REGIME_THRESHOLD:.2%}`
 print(f"  Risk-on while the 10Y-2Y spread exceeds: {REGIME_THRESHOLD:.2%}")
+# 显示文字：样本期：`{START_DATE}` 至 `{END_DATE}`
 print(f"  Sample: {START_DATE} through {END_DATE}")
+# 显示文字：每交易一美元的成本，两次回测相同
 print("Cost per dollar traded, matched between the two runs")
+# 显示文字：顺序引擎：`{ENGINE_COMMISSION * 10000:.0f}` 个基点的佣金
 print(f"  Sequential engine: {ENGINE_COMMISSION * 10_000:.0f} bps commission")
+# 显示文字：+ `{ENGINE_SLIPPAGE * 10000:.0f}` 个基点的滑点
 print(f"                   + {ENGINE_SLIPPAGE * 10_000:.0f} bps slippage")
+# 显示文字：数组运算：   按换手金额收取 `{ARRAY_TURNOVER_COST * 10000:.0f}` 个基点
 print(f"  Array arithmetic:   {ARRAY_TURNOVER_COST * 10_000:.0f} bps on turnover")
 
 # %% [markdown]
-# ## 2. Load the data both runs share
+# <a id="2-load-the-data-both-runs-share"></a>
+#
+# ## 2. 加载两次回测共用的数据
 
 # %%
 etf_pl = load_etfs()
@@ -150,8 +156,7 @@ assert etf_pl.select((pl.col("close") > 0).all()).item()
 assert etf_pl.select((pl.col("volume") >= 0).all()).item()
 
 # %% [markdown]
-# Pivot the canonical long panel at the pandas boundary used by the array
-# implementation. Forward filling carries only observations already available.
+# 在将数据交给数组实现所用的 pandas 之前，通过透视将标准长格式面板转为宽表。向前填充只沿用当时已经可用的观测值。
 
 # %%
 close_prices_pl = etf_pl.pivot(on="symbol", index="timestamp", values="close").sort("timestamp")
@@ -165,8 +170,11 @@ assert available_symbols == ETF_SYMBOLS, (
 close_prices = close_prices[ETF_SYMBOLS].ffill()
 assert not close_prices.isna().any().any()
 
+# 显示文字：面板：`{len(close_prices):,}` 个交易日 x `{len(ETF_SYMBOLS)}` 只 ETF
 print(f"Panel: {len(close_prices):,} sessions x {len(ETF_SYMBOLS)} ETFs")
+# 显示文字：首个交易日：`{close_prices.index.min():%Y-%m-%d}`
 print(f"First session: {close_prices.index.min():%Y-%m-%d}")
+# 显示文字：最后一个交易日：  `{close_prices.index.max():%Y-%m-%d}`
 print(f"Last session:  {close_prices.index.max():%Y-%m-%d}")
 
 # %%
@@ -183,15 +191,17 @@ yield_curve_aligned = yield_curve.reindex(close_prices.index, method="ffill")
 assert not yield_curve_aligned["slope"].isna().any()
 regime = (yield_curve_aligned["slope"] > REGIME_THRESHOLD).astype(int)
 
+# 显示文字：可用的收益率曲线观测数：`{len(yield_curve):,}`
 print(f"Yield-curve observations available: {len(yield_curve):,}")
+# 显示文字：ETF 交易日中处于风险偏好状态的比例：`{regime.mean():.1%}`
 print(f"Risk-on share of ETF sessions: {regime.mean():.1%}")
 
 # %% [markdown]
-# ## 3. Build one set of target weights
+# <a id="3-build-one-set-of-target-weights"></a>
 #
-# Everything from here to the end of this section is shared. The weight matrix it produces is the
-# single input both simulations are given, so any difference between their results has to come
-# from what each does with it.
+# ## 3. 构建一组目标权重
+#
+# 从这里到本节结束，两种模拟共用全部步骤。本节生成的权重矩阵是两种模拟获得的同一份输入，因此结果上的任何差异都只能来自各自使用这份输入的方式。
 
 # %%
 daily_returns = close_prices.pct_change()
@@ -233,23 +243,20 @@ assert not weights.isna().any().any()
 np.testing.assert_allclose(weights.sum(axis=1).to_numpy(), 1.0, rtol=0, atol=1e-12)
 
 # %% [markdown]
-# ## 4. Run it as arithmetic
+# <a id="4-run-it-as-arithmetic"></a>
 #
-# Three lines carry the whole simulation. Lag the weight matrix by one row, so the weight in force
-# over a day is the one the previous close produced. Multiply by the matrix of daily returns and
-# sum across assets to get the portfolio return for that day. Subtract a cost proportional to how
-# much the target moved.
+# ## 4. 用数组运算模拟策略
 #
-# What this never represents is an account. There are no shares, no cash, and no fill: the
-# portfolio is assumed to be at its target continuously and to earn the close-to-close return of
-# whatever it targets, which is a different thing from having bought it.
+# 整个模拟只需三步。将权重矩阵滞后一行，使每个交易日采用前一日收盘时生成的权重。将其与日收益率矩阵逐元素相乘，再对所有资产求和，得到组合当天的收益率。最后扣除与目标权重变动幅度成正比的成本。
+#
+# 这一算法始终没有模拟账户。它不记录份额、现金或成交，而是假定组合始终处于目标权重，并获得目标资产从前一日收盘到当日收盘的收益。这样计算收益与实际买入资产是两回事。
 
 # %%
 shifted_weights_vbt = weights.shift(1).fillna(0)
 returns_vbt = close_prices.pct_change().fillna(0)
 portfolio_returns_vbt = (shifted_weights_vbt * returns_vbt).sum(axis=1)
 
-# A target chosen at t is executed for the t+1 return interval.
+# 在 t 时点选定的目标权重，从 t+1 收益区间开始执行。
 target_turnover = weights.diff().fillna(weights).abs().sum(axis=1)
 executed_turnover = target_turnover.shift(1).fillna(0)
 cost_drag = executed_turnover * ARRAY_TURNOVER_COST
@@ -257,22 +264,25 @@ cost_drag = executed_turnover * ARRAY_TURNOVER_COST
 portfolio_returns_vbt_net = portfolio_returns_vbt - cost_drag
 equity_vbt = INITIAL_CASH * (1 + portfolio_returns_vbt_net).cumprod()
 
+# 显示文字：数组运算的期末净值：$`{equity_vbt.iloc[-1]:,.0f}`
 print(f"Array arithmetic, ending equity: ${equity_vbt.iloc[-1]:,.0f}")
+# 显示文字：样本期内计费的累计换手金额：组合价值的 `{executed_turnover.sum():.1f}` 倍
 print(f"Turnover charged over the sample: {executed_turnover.sum():.1f}x portfolio value")
 
 # %% [markdown]
-# ## 5. Run it as an account
+# <a id="5-run-it-as-an-account"></a>
 #
-# The engine walks the price history one bar at a time and calls a strategy object on each one. The
-# strategy here does nothing except read the target weights it is handed and ask the broker to move
-# the account to them; the weights arrive through the engine's context frame, which is the same
-# matrix section 3 built. Order generation, position sizing and fill simulation are the engine's
-# job, and `ExecutionMode.NEXT_BAR` is what tells it that an order placed on one bar fills at the
-# next bar's open.
+# ## 5. 用账户模拟策略
+#
+# 引擎逐根 K 线遍历历史价格，每根 K 线都调用一次策略对象。这里的策略只读取收到的目标权重，并要求经纪商将账户调至这些权重。权重由引擎的上下文数据表传入，这张表就是第 3 节构建的矩阵。生成订单、确定头寸大小和模拟成交都由引擎负责。`ExecutionMode.NEXT_BAR` 指定在当前 K 线上提交的订单按下一根 K 线的开盘价成交。
 
 
 # %%
 class WeightRebalanceStrategy(Strategy):
+    # 中文说明
+    # 按上下文中预先计算的目标权重调仓。
+    #
+    # 调用 broker.rebalance_to_weights()，由引擎在内部确定头寸大小、生成订单并模拟成交。
     """Rebalance to precomputed target weights from context.
 
     Uses broker.rebalance_to_weights() - the Engine handles position
@@ -292,7 +302,7 @@ class WeightRebalanceStrategy(Strategy):
 
 
 # %%
-# Prepare data for ml4t-backtest Engine (requires long-format prices)
+# 为 ml4t-backtest 引擎准备数据（价格数据须为长格式）
 etf_long = etf_pl.select(
     [
         "timestamp",
@@ -305,7 +315,7 @@ etf_long = etf_pl.select(
     ]
 )
 
-# Build context_df with target weights per timestamp
+# 用各时间戳对应的目标权重构建 context_df
 weight_records = []
 for date in weights.index:
     row = {"timestamp": pd.Timestamp(date)}
@@ -315,14 +325,11 @@ for date in weights.index:
     weight_records.append(row)
 
 context_df = pl.DataFrame(weight_records).with_columns(pl.col("timestamp").cast(pl.Datetime("us")))
-# Align context timestamps with price timestamps
+# 将上下文数据的时间戳与价格数据的时间戳对齐
 etf_long = etf_long.with_columns(pl.col("timestamp").cast(pl.Datetime("us")))
 
 # %% [markdown]
-# The sequential run follows. Two counts come out of it and they answer different questions.
-# `num_fills` counts fills. The `trades` list is not a fill count: the engine appends a trade only
-# when a position is closed, flipped or scaled down, plus every position still open on the last
-# session, marked to market, so opens and scale-ups never appear in it.
+# 下面运行顺序模拟。它给出两个计数，分别回答不同的问题。`num_fills` 统计成交笔数。`trades` 列表的长度并不等于成交笔数：引擎只在平仓、反向开仓或减仓时追加交易记录，并在最后一个交易日将所有未平仓头寸按市价计值后记入列表。因此，开仓和加仓操作都不会出现在列表中。
 
 # %%
 feed = DataFeed(prices_df=etf_long, context_df=context_df)
@@ -345,13 +352,14 @@ equity_ml4t = pd.Series(
 )
 portfolio_returns_ml4t = equity_ml4t.pct_change().dropna()
 
+# 显示文字：顺序模拟账户的期末净值：$`{equity_ml4t.iloc[-1]:,.0f}`
 print(f"Sequential account, ending equity: ${equity_ml4t.iloc[-1]:,.0f}")
 print(f"Fills: {results_ml4t['num_fills']:,}")
+# 显示文字：已平仓、已减仓或仍未平仓的头寸数：`{len(results_ml4t['trades']):,}`
 print(f"Closed, reduced or still-open positions: {len(results_ml4t['trades']):,}")
 
 # %% [markdown]
-# Align both return streams before computing any comparison statistic. This
-# removes date-set differences from the framework comparison.
+# 在计算任何比较统计量之前，先按日期对齐两条收益率序列。这样就能排除日期集合不同对框架比较的影响。
 
 # %%
 array_returns = portfolio_returns_vbt_net.copy()
@@ -365,13 +373,11 @@ assert comparison_returns.index.is_unique
 assert not comparison_returns.isna().any().any()
 
 # %% [markdown]
-# ## 6. Compare the two with one metric implementation
+# <a id="6-compare-the-two-with-one-metric-implementation"></a>
 #
-# Both return streams go through the same `PortfolioAnalysis` object, so Sharpe, Sortino and
-# drawdown are computed by identical code on both sides. That matters more than it sounds: two
-# backtesting libraries reporting different Sharpe ratios for the same returns is a common and
-# entirely uninformative finding, caused by different annualization or risk-free conventions rather
-# than by the strategies. Comparing engines means comparing their return series, not their reports.
+# ## 6. 用同一套指标计算方法比较两次回测
+#
+# 两条收益率序列都交给相同的 `PortfolioAnalysis` 对象处理，因此两边的夏普比率、索提诺比率和回撤都由完全相同的代码计算。这比看起来更重要：两个回测库对同一组收益率报出不同的夏普比率，这种情况很常见，却完全不能说明策略有何差异，因为差别来自年化方法或无风险利率口径。比较引擎，应当比较它们生成的收益率序列，而不能只看各自的报告。
 
 # %%
 vbt_analysis = PortfolioAnalysis(
@@ -411,8 +417,7 @@ ml4t_vals = [
 ]
 
 # %% [markdown]
-# The table uses the same common-date returns and the same metric implementation.
-# Execution and friction assumptions remain intentionally different.
+# 表中两组结果均使用共同日期的收益率，并以同一套代码计算指标。两者在交易执行和交易摩擦方面的假设仍有意保留差异。
 
 # %%
 parity_df = pl.DataFrame(
@@ -437,31 +442,28 @@ rel_diff = abs(vbt_total - ml4t_total) / max(abs(vbt_total), 0.0001)
 ending_gap = float(equity_vbt.iloc[-1] - equity_ml4t.iloc[-1])
 correlation = comparison_returns.corr().iloc[0, 1]
 
+# 显示文字：参与比较的共同交易日收益率观测数：`{len(comparison_returns):,}`
 print(f"Common daily returns compared: {len(comparison_returns):,}")
+# 显示文字：两条收益率序列的相关系数：`{correlation:.4f}`
 print(f"Correlation between the two return series: {correlation:.4f}")
+# 显示文字：总收益率的相对差异：`{rel_diff:.1%}`
 print(f"Total return, relative difference: {rel_diff:.1%}")
+# 显示文字：期末净值差（数组运算减顺序模拟）：$`{ending_gap:,.0f}`
 print(f"Ending equity, array minus sequential: ${ending_gap:,.0f}")
 
 # %% [markdown]
-# Two things to read off those four numbers, in this order.
+# 从这四个数字中可以依次读出两点。
 #
-# The correlation is a statement about days, and it is close to one because both series react to
-# the same universe holding almost the same targets. It says the two runs agree about which days
-# were good and roughly how good. It says nothing about the level: a small constant difference in
-# what each day earns is invisible to a correlation and compounds into everything.
+# 相关系数反映的是逐日表现。两条序列对应同一组标的，目标持仓也几乎相同，因此相关系数接近一。这说明两次回测对于哪些日子表现好、好到什么程度，给出了大体一致的结果。相关系数却不能说明收益水平：即使每天的收益率都相差一个很小的固定值，相关系数也反映不出来，但这一差距会通过复利不断累积，决定最终的财富差距。
 #
-# The relative difference in total return is the part that matters, and it is what compounding a
-# small daily gap over fourteen years does. Both runs pay the same cost per dollar traded, so what
-# is left is the execution protocol: one earns the close-to-close return of a target it is assumed
-# to already hold, the other has to buy it at the next open, in whole shares, with the cash it has.
-# `07_engine_divergence_anatomy` takes those apart one at a time; here they act together and the
-# split between them is not identified.
+# 真正重要的是总收益率的相对差异，它体现了微小的日收益率差距经过十四年复利累积的结果。两次回测每交易一美元的成本相同，因此剩下的差异来自执行协议：一种假定组合已经持有目标资产，直接获得相邻收盘价之间的收益，另一种则必须在下次开盘时用手头的现金按整数份额买入。`07_engine_divergence_anatomy` 将逐项拆解这些因素。在这里，它们共同起作用，无法区分各自的贡献。
 
 # %% [markdown]
-# ## 7. What the gap looks like over time
+# <a id="7-what-the-gap-looks-like-over-time"></a>
 #
-# The first chart puts both equity curves on one axis. The second plots the difference between
-# them, which is the only way to see a slowly widening gap between two lines that look identical.
+# ## 7. 差距如何随时间变化
+#
+# 第一张图用同一坐标轴绘制两条净值曲线。第二张图绘制两者之差。两条线看起来完全重合，要看清它们之间缓慢扩大的差距，只能把差值画出来。
 
 # %%
 fig = go.Figure()
@@ -484,6 +486,8 @@ fig.add_trace(
     )
 )
 
+# 显示文字：日期
+# 显示文字：投资组合净值（美元）
 fig.update_layout(
     title=(
         "Two simulations of one strategy, matched on cost per dollar traded"
@@ -495,6 +499,7 @@ fig.update_layout(
     height=500,
     legend=dict(yanchor="top", y=0.99, xanchor="left", x=0.01),
 )
+# 显示文字：折线图展示同一策略在两种模拟方式下的组合净值，以美元计。深蓝色实线代表数组运算，灰色虚线代表顺序引擎，两条曲线从相同的初始资金出发，共用同一坐标轴。两者使用相同的权重和价格，差别在于前者在整个面板上以向量化运算应用权重，后者则按时间顺序逐个交易日处理。共用坐标轴可以看出方法差异对净值水平的影响。
 show_plotly_with_alt(
     fig,
     (
@@ -508,7 +513,7 @@ show_plotly_with_alt(
 )
 
 # %%
-# Difference over time (align index types)
+# 净值差随时间的变化（对齐索引类型）
 eq_vbt_dt = equity_vbt.copy()
 eq_ml4t_dt = equity_ml4t.copy()
 eq_vbt_dt.index = pd.to_datetime(eq_vbt_dt.index)
@@ -529,6 +534,8 @@ fig.add_trace(
 
 fig.add_hline(y=0, line_dash="dash", line_color=COLORS["neutral"])
 
+# 显示文字：日期
+# 显示文字：净值差：数组运算减顺序模拟（美元）
 fig.update_layout(
     title=(
         "Array equity minus sequential equity, over the sample"
@@ -541,6 +548,7 @@ fig.update_layout(
 )
 _nonzero_diff = diff_series[diff_series.abs() > 0]
 _sign_changes = int(((_nonzero_diff > 0) != (_nonzero_diff > 0).shift(1)).iloc[1:].sum())
+# 显示文字：折线图按日期绘制数组运算净值减去顺序模拟净值的差额，以美元计，零值处用虚线标出。曲线在虚线上方表示数组运算的净值较高，在虚线下方表示顺序引擎的净值较高。这里只画差值，因为这样能分辨出在上图中小于曲线线宽的变化。
 show_plotly_with_alt(
     fig,
     (
@@ -552,92 +560,74 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## 8. What is still different between the two runs
+# <a id="8-what-is-still-different-between-the-two-runs"></a>
 #
-# Cost per dollar traded is matched. Five things are not, and each one is a modelling assumption
-# somebody made rather than a property of a library.
+# ## 8. 两次回测还有哪些差异
 #
-# | | Array arithmetic | Sequential engine |
+# 两次回测每交易一美元的成本相同。仍有五处不同，每一处都是人为选定的建模假设，并非库的固有特性。
+#
+# | | 数组运算 | 顺序引擎 |
 # |---|---|---|
-# | What repositioning costs | The target is re-applied every session for free, and turnover is charged only where the weight matrix changes | Every repositioning is a real order: `on_data` calls `rebalance_to_weights` on every session and each resulting trade pays commission and slippage |
-# | When a target is acted on | Immediately, as the weight in force over the next close-to-close return | An order placed on that bar, filled on the next one |
-# | What price it gets | The close, implicitly, because that is what the return is measured between | The next bar's open, moved against the order by the slippage rate |
-# | What the cost is charged on | The change in the target, whether or not a trade could have been made | The notional actually filled |
-# | What the account holds | A weight, which can be any real number | Whole shares, bought with the cash on hand |
+# | 调仓需要付出什么成本 | 每个交易日都免费恢复目标权重，只有权重矩阵发生变化时才按换手计费 | 每次调整持仓都要实际下单：`on_data` 在每个交易日调用 `rebalance_to_weights`，由此产生的每笔交易都承担佣金和滑点 |
+# | 何时执行目标权重 | 立即生效，作为计算下一个收盘到收盘区间收益率的权重 | 在当前 K 线下单，在下一根 K 线成交 |
+# | 以什么价格成交 | 隐含采用收盘价，因为收益率按相邻两个收盘价计算 | 以下一根 K 线的开盘价为基础，按滑点率向不利于订单的方向调整 |
+# | 按什么计费 | 按目标权重的变化计费，无论交易实际上能否执行 | 按实际成交的名义金额计费 |
+# | 账户持有什么 | 权重，可以取任意实数 | 用现有现金买入的整数份额 |
 #
-# The first row is the largest and the least visible, and the easy way to state it is wrong. It is
-# not that the engine trades and the array form does not. `(weights.shift(1) * returns).sum(axis=1)`
-# re-applies the full target on every session after the first - `weights.shift(1).fillna(0)` leaves
-# the array account holding nothing on the opening session - so it is silently restored to its
-# weights daily too: prices move, the implied holdings drift, and the next line of the formula puts
-# them back. What differs is the bill. `cost_drag` is built from `weights.diff()` and carries the
-# same one-session lag, so the array side is charged only on the 78 target changes printed below,
-# each billed on the session the new target takes effect and starts earning.
+# 第一行的差异影响最大，也最不容易察觉。简单地说成“引擎会交易，数组实现不会交易”是错的。`(weights.shift(1) * returns).sum(axis=1)` 在首日之后的每个交易日都重新应用完整的目标权重，而 `weights.shift(1).fillna(0)` 使数组账户在首日空仓。因此，数组实现实际上也每天恢复目标权重：价格变动使隐含的持仓权重偏离目标，公式算到下一行就将它们调回。差别在于如何计费。`cost_drag` 由 `weights.diff()` 算出，同样滞后一个交易日。因此，数组实现只对下方输出的 78 次目标权重变动计费，每次都在新目标生效并开始产生收益的交易日扣费。
 #
-# The engine cannot do that. Restoring the target means sending orders, and its counts below show
-# the price of the same repositioning: 2,911 of those 3,522 attempted rebalances reach the market
-# and produce 6,518 fills, every one paying commission and slippage. Both models reposition daily.
-# Only one of them pays for it, and that is what this row costs.
+# 引擎无法这样处理。恢复目标权重就要发送订单，下方的计数显示了同样的调仓在引擎中要付出的代价：在 3,522 次调仓尝试中，有 2,911 次实际向市场发出了订单，共产生 6,518 笔成交，每笔都承担佣金和滑点。两种模型都每天调仓，但只有一种为日常恢复目标权重付费。这就是第一行差异所产生的成本。
 #
-# The last row is the one that is easy to miss for a different reason. An account that has to buy
-# whole shares with a finite cash balance cannot sit exactly on its target, and the residual is not
-# centred on zero: rounding down is the only direction that always fits. That is what generates the
-# drift the first row then pays to correct.
+# 最后一行也容易被忽略，原因却不同。账户必须在有限的现金余额内按整数份额买入，因此无法始终精确达到目标权重。残余偏差也不以零为中心，因为只有向下取整才能始终满足现金约束。由此产生的权重偏离，随后就要付出第一行所列的成本来纠正。
 #
-# These five act together here, and this notebook does not separate them.
-# `07_engine_divergence_anatomy` changes one at a time and measures each.
+# 这五项因素在这里共同起作用，本笔记本没有拆分它们的影响。`07_engine_divergence_anatomy` 每次只改变一项，分别衡量其影响。
 
 # %%
-# fillna(weights) so the opening allocation counts, as executed_turnover does in section 5.
+# 用 fillna(weights) 将初始配置也计入换手，与第 5 节中 executed_turnover 的处理方式一致。
 _weight_change_dates = int((weights.diff().fillna(weights).abs().sum(axis=1) > 0).sum())
+# 显示文字：面板中的交易日数：                  `{len(close_prices):,}`
 print(f"Sessions in the panel:                  {len(close_prices):,}")
+# 显示文字：权重矩阵发生变化的交易日数：        `{_weight_change_dates:,}`
 print(f"Dates the weight matrix changes:        {_weight_change_dates:,}")
+# 显示文字：引擎尝试调仓的次数：        `{len(close_prices):,}`
 print(f"Rebalances the engine attempted:        {len(close_prices):,}")
+# 显示文字：其中产生交易的次数：   `{results_ml4t['num_rebalance_events']:,}`
 print(f"Of those, ones that produced a trade:   {results_ml4t['num_rebalance_events']:,}")
 print(f"Fills:                                  {results_ml4t['num_fills']:,}")
+# 显示文字：数组运算计费的累计换手金额：     组合价值的 `{executed_turnover.sum():.1f}` 倍
 print(f"Turnover charged on the array side:     {executed_turnover.sum():.1f}x portfolio value")
 
 # %% [markdown]
-# ## 9. Which one to reach for
+# <a id="9-which-one-to-reach-for"></a>
 #
-# | If the question is | Start with | Because |
+# ## 9. 如何选择实现方式
+#
+# | 要回答的问题 | 优先采用 | 原因 |
 # |---|---|---|
-# | How does this rule behave over a grid of parameters? | Array arithmetic | The whole history is one matrix operation, and a hundred parameter sets are a hundred cheap ones |
-# | Is there any signal here at all? | Array arithmetic | A screening pass does not need fills to be right, only rankings |
-# | What would this actually have earned? | Sequential engine | Fills, cash and share counts are the difference between a return series and a track record |
-# | What happens when an order does not fill, or a stop triggers? | Sequential engine | The array form has nowhere to put a decision that depends on the account's own state |
-# | Do two implementations agree? | Either, once their assumptions are written down | Agreement is a property of the protocol, not of the library |
+# | 这条规则在参数网格上的表现如何？ | 数组运算 | 一次矩阵运算就能覆盖整个历史区间，一百组参数也只需做一百次低成本运算 |
+# | 这里究竟有没有信号？ | 数组运算 | 初筛只需排名准确，无须精确模拟成交 |
+# | 这条规则实际执行下来会赚多少？ | 顺序引擎 | 要从一条收益率序列得到可执行策略的业绩记录，就要考虑成交、现金和持仓份额 |
+# | 订单未成交或触发止损时会怎样？ | 顺序引擎 | 数组实现无法表达依赖账户自身状态的决策 |
+# | 两种实现的结果是否一致？ | 写清各自的假设后，两者均可 | 结果是否一致取决于协议，与选用哪个库无关 |
 #
-# The order matters: decide the trading protocol first, then pick the implementation that makes
-# that protocol easiest to write down and check. Reaching for a library first and inferring the
-# protocol from what it happens to do is how the assumptions in section 8 get made by accident.
+# 顺序很重要：先确定交易协议，再选择最便于明确表述和核查该协议的实现方式。如果先选库，再从库的实际行为反推协议，就会在无意中引入第 8 节所列的假设。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Two runs of one strategy can share a signal, a universe and a cost rate and still finish
-#    apart.** What separates them is the execution protocol, and every part of it is a choice: the
-#    bar an order is placed on, the price it fills at, the granularity of a position, whether cash
-#    is a constraint.
-# 2. **Correlation between daily return series is nearly useless as a parity check.** A small,
-#    persistent difference in daily return compounds into a large difference in wealth while
-#    leaving the correlation essentially at one. Compare levels, and compare them over time.
-# 3. **Compare return series, not reports.** Sharpe and drawdown depend on annualization and
-#    risk-free conventions that differ between libraries, so two engines can disagree on the
-#    statistics of a return series they agree about. Run both through one metric implementation.
-# 4. **Neither style is the reference implementation.** The array form is not an approximation of
-#    the engine, and the engine is not automatically right. The one to trust is whichever encodes
-#    the protocol you intended to test.
+# ## 要点
 #
-# ### Known limitations
+# 1. **同一策略的两次回测即使使用相同的信号、投资标的和成本费率，期末财富也可能不同。** 差距来自执行协议，其中每个环节都需要作出选择：在哪根 K 线上下单、以什么价格成交、头寸可以细分到什么程度，以及是否受现金约束。
+# 2. **日收益率序列的相关系数几乎无法用于检验回测结果是否一致。** 日收益率之间微小而持续的差异会通过复利累积成巨大的财富差距，同时相关系数仍可接近一。应当比较净值水平，并跟踪它们随时间的变化。
+# 3. **直接比较收益率序列，不要只比较报告。** 各库采用的年化方法和无风险利率口径不同，会影响夏普比率和回撤等统计结果。因此，即使两个引擎生成相同的收益率序列，报告的统计量也可能不同。应使用同一套指标代码处理两条序列。
+# 4. **两种方式都不是标准答案。** 数组运算并非顺序引擎的近似，引擎也不一定正确。值得信赖的是准确实现了预期测试协议的那一种。
 #
-# - Both runs use the same fixed, hand-picked basket of ten funds that exist today, so neither is
-#   free of selection or survivorship bias.
-# - The gap measured here is the joint effect of four differences acting together. Nothing in this
-#   notebook attributes a share of it to any one of them.
-# - The sequential engine's slippage is a flat rate on the fill price, which does not depend on
-#   order size or on how much volume the market had. Chapter 18 replaces it with a cost model that
-#   does.
+# <a id="known-limitations"></a>
 #
-# **Next:** `07_engine_divergence_anatomy` changes one execution assumption at a time and measures
-# what each is worth. Section 16.3 covers the speed-fidelity trade-off in depth.
+# ### 已知局限
+#
+# - 两次回测共用同一组固定标的，其中十只基金均由人工挑选，且都存续至今，因此两次回测都存在选择偏差和幸存者偏差。
+# - 此处测得的差距是四项差异共同作用的结果。本笔记本没有将其中任何一部分归因于某一项差异。
+# - 顺序引擎按固定比例将滑点计入成交价，该比例不随订单规模或当时的市场成交量变化。第 18 章将改用同时考虑这两个因素的成本模型。
+#
+# **下一步：** `07_engine_divergence_anatomy` 每次只改变一项执行假设，分别衡量其影响。第 16.3 节深入讨论速度与模拟精度之间的权衡。

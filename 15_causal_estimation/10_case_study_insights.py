@@ -14,29 +14,28 @@
 # ---
 
 # %% [markdown]
-# # Case Study Insights: Causal Estimation
+# <a id="case-study-insights-causal-estimation"></a>
 #
-# **Docker image**: `ml4t`
+# # 案例研究比较：因果估计
 #
-# **Purpose**: compare the orthogonalized treatment effects registered by
-# the nine case studies without treating unlike effect units as a ranking.
+# **Docker 镜像**：`ml4t`
 #
-# **Learning objectives**
+# **目的**：比较九个案例登记的正交化处理效应，同时避免将量纲不同的效应直接排名。
 #
-# - Read DML effects together with HAC uncertainty and block-permutation refutation
-# - Compare naive OLS coefficients with orthogonalized estimates
-# - Separate multiple labels from genuinely different forecast horizons
-# - Interpret causal evidence as an identification diagnostic, not a trading signal
+# **学习目标**
 #
-# **Book reference**: Sections 15.6 and 15.7.
+# - 结合 HAC 不确定性与分块置换反驳检验，解读 DML 效应。
+# - 比较朴素 OLS 系数与正交化估计。
+# - 区分“标签不同”与“预测期限确实不同”。
+# - 将因果证据用于诊断识别假设，不直接充当交易信号。
 #
-# **Prerequisites**: each case study has an intact `run_log/registry.db`, and at least one of
-# them has registered a causal run. A registry whose `causal_runs` table is empty is reported
-# as a case study whose causal stage has not run rather than failing the notebook; every
-# registry empty stops it, because there is nothing left to compare. The notebook reads those
-# registries without modifying them.
+# **对应章节**：第 15.6 与 15.7 节。
+#
+# **前置条件**：每个案例都须有完好的 `run_log/registry.db`，并且至少一个案例已登记因果分析运行。如果完整的注册表中 `causal_runs` 表为空，只会报告该案例尚未运行因果分析；如果所有注册表都为空，由于无结果可比，笔记本会停止。本笔记本仅读取注册表。
 
 # %%
+# 中文说明
+# 案例研究比较：从登记的 DML 结果分析因果估计。
 """Case Study Insights: Causal Estimation from registered DML results."""
 
 import json
@@ -63,11 +62,11 @@ from utils.style import COLORS, add_message_title, show_with_alt
 SIG_T = 1.96
 
 # %% [markdown]
-# ## 1. Registry contract
+# <a id="1-registry-contract"></a>
 #
-# Each case study contributes exactly one row per registered label. The loader opens
-# SQLite in immutable read-only mode, checks integrity, and rejects duplicate labels.
-# The execution evidence pins the nine registry hashes used for publication.
+# ## 1. 注册表数据约定
+#
+# 对每个登记的标签，每个案例只提供一条记录。加载器以只读方式打开 SQLite，视文件条件启用不可变模式，检查完整性，并拒绝重复标签。执行记录固定了发布所用九个注册表的哈希。
 
 # %%
 TREATMENT_LABELS = {
@@ -85,35 +84,17 @@ TREATMENT_LABELS = {
 CASE_ORDER = {case_study: rank for rank, case_study in enumerate(CASE_STUDY_IDS)}
 
 # %% [markdown]
-# The loader returns the current causal row per label from one registry. A refit does not
-# overwrite the row it replaces: it writes a new row whose `supersedes_hash` names the old
-# one, so the registry keeps the history and the query has to exclude every superseded hash
-# to get one row per label. A missing registry, a failed integrity check and a label still
-# carrying two live rows all stop the notebook, because each of those is a broken registry.
-# A registry that is intact and simply holds no causal row is a different thing: that case
-# study has not run its causal stage yet, and the loader returns an empty frame so the
-# section below can name it rather than the notebook failing on it.
+# 加载器从每个注册表按标签返回当前有效的因果分析记录。重新拟合不会覆写旧行，而是新增一行，由其 `supersedes_hash` 指向旧行。注册表因而保留历史，查询时必须排除已被替代的所有哈希，才能做到每标签一行。如果注册表缺失、完整性检查失败，或同一个标签仍有两条当前有效记录，均说明注册表有问题，笔记本将停止。注册表完好而没有因果记录则不同，表示该案例尚未运行因果分析。此时加载器返回空数据框，让下方列出该案例，不会导致整个笔记本失败。
 #
-# Supersession is one of three conditions the case-study code uses to decide what a reader
-# resolves: a current row also has to carry the current identity version and the execution
-# tier asked for. This notebook reads the registries as files and implements the supersession
-# condition alone, so it would admit a row written under an older identity version or at a
-# preview tier. On the registries as they stand the two rules select the same rows.
-# `current_causal_identities` in `case_studies/utils/registry/store.py` is the authority, and
-# a reader who needs the full rule should call it rather than copy the query below.
+# 记录是否被替代，只是案例代码确定当前有效记录时使用的三个条件之一。当前记录还需使用现行的标识版本，并匹配所请求的执行层级。本笔记本将注册表视作文件，仅读取替代关系，因此可能纳入用旧标识版本写入的记录或预览层级的记录。就现有注册表而言，两套规则选出的是同一批行。`case_studies/utils/registry/store.py` 中的 `current_causal_identities` 是权威实现；若需要全部规则，应直接调用它，不要复制下方查询。
 #
-# The connection is read-only, and `registry_readonly_uri` decides whether it may also be
-# immutable. `immutable=1` promises SQLite the file cannot change while it is open, which lets
-# it skip locking and never open the write-ahead log. That is false of a case directory a sweep
-# is writing, and here it would be doubly wrong: the integrity check below runs on the same
-# connection, so it would certify the pre-WAL main file and the query would then read the same
-# stale snapshot the check had just approved. The promise does hold for a downloaded artifact
-# bundle, whose tree is left unwritable, and there the flag is what lets a WAL reader open the
-# file at all.
+# 连接始终为只读。`registry_readonly_uri` 决定是否可进一步设为不可变。`immutable=1` 向 SQLite 保证文件打开期间不会改变，它便可跳过锁定，也不打开预写日志（WAL）。对于正在由批量运行写入的案例目录，这个保证不成立，而且在这里会造成双重错误：下方的完整性检查使用同一个连接，会认证应用 WAL 之前的主文件，而查询也会读取这个刚被认可的过期快照。下载的产物包则不同，目录树不可写，这一保证成立；对于这样的包，正是该标记使 WAL 读取器能够打开文件。
 
 
 # %%
 def _load_causal_runs(case_study: str) -> pl.DataFrame:
+    # 中文说明
+    # 从案例注册表读取每个标签当前有效的因果分析记录。
     """Load the current causal row per label from a case-study registry."""
     db_path = registry_path(case_study).resolve()
     if not db_path.is_file():
@@ -146,12 +127,13 @@ def _load_causal_runs(case_study: str) -> pl.DataFrame:
 
 
 # %% [markdown]
-# Enrichment adds display metadata and derives the HAC statistic, confidence interval,
-# confounder count, and refutation classification directly from each registered row.
+# 补充展示元数据，并直接由各登记行推导 HAC 统计量、置信区间、混杂因素数量与反驳检验分类。
 
 
 # %%
 def _enrich_causal(frame: pl.DataFrame, case_study: str) -> pl.DataFrame:
+    # 中文说明
+    # 添加展示元数据以及推导的不确定性字段。
     """Add display metadata and derived uncertainty fields."""
     return frame.with_columns(
         case_study=pl.lit(case_study),
@@ -176,11 +158,7 @@ def _enrich_causal(frame: pl.DataFrame, case_study: str) -> pl.DataFrame:
 
 
 # %% [markdown]
-# Loading every registry at once makes coverage explicit. A case study that has registered a
-# causal row must have exactly one row at its primary label, and the count every chart and
-# sentence below divides by is the number of case studies that loaded - never the number
-# that exist. The two are printed side by side so a partial chart cannot be read as a
-# complete one.
+# 同时加载全部注册表，便于明确覆盖范围。任何已登记因果记录的案例，在主标签上都必须恰有一条记录。下方图表和文字的所有比例，分母均为实际成功加载的案例数，而非项目中存在的案例总数。两者并列打印，避免把只覆盖部分案例的图当成完整比较。
 
 # %%
 all_frames = []
@@ -205,8 +183,10 @@ if not all_frames:
 all_causal = pl.concat(all_frames, how="diagonal_relaxed")
 primary_df = all_causal.filter(pl.col("label") == pl.col("primary_label")).sort("case_order")
 n_expected = primary_df.height
+# 显示文字：因果分析覆盖：`{len(CASE_STUDY_IDS)}` 个案例中的 `{n_expected}` 个
 print(f"Causal coverage: {n_expected} of {len(CASE_STUDY_IDS)} case studies")
 if missing_causal:
+    # 显示文字：以下案例尚未登记因果分析记录，因此不在下方任何图表与计数中：
     print(
         "No causal row registered yet, so absent from every chart and count below: "
         + ", ".join(SHORT_NAMES[case_study] for case_study in missing_causal)
@@ -225,15 +205,14 @@ coverage_df = primary_df.select(
 coverage_df
 
 # %% [markdown]
-# The table is a provenance surface as well as a coverage check: it shows the selected
-# causal hash, treatment, sample size, and primary label for every panel.
+# 这张表既用于核对覆盖，也支持溯源：每个面板都列出入选的因果记录哈希、处理变量、样本量和主标签。
 
 # %% [markdown]
-# ## 2. Primary-label effects and HAC uncertainty
+# <a id="2-primary-label-effects-and-hac-uncertainty"></a>
 #
-# Effect units differ by panel, so the table reports effects and confidence intervals in
-# native units while the chart compares their dimensionless HAC statistics. Filled
-# markers identify intervals that exclude zero at the conventional two-sided threshold.
+# ## 2. 主标签效应与 HAC 不确定性
+#
+# 各面板效应的量纲不同，因此表格以各自原始单位报告效应及置信区间，图表则比较无量纲的 HAC 统计量。实心标记表示在常用的双侧阈值下区间排除零。
 
 # %%
 forest_df = primary_df.sort("t_hac")
@@ -287,9 +266,12 @@ ax.axvline(0, color=COLORS["neutral"], linewidth=0.7, linestyle="--")
 ax.axvline(SIG_T, color=COLORS["amber"], linewidth=0.8, linestyle=":")
 ax.axvline(-SIG_T, color=COLORS["amber"], linewidth=0.8, linestyle=":")
 ax.set_yticks(forest_y, forest_df["short_name"].to_list())
+# 显示文字：HAC t 统计量（无量纲）
 ax.set_xlabel("HAC t-statistic (dimensionless)")
+# 显示文字：各案例主要效应的 HAC t 统计量
 add_message_title(ax, "HAC t-statistic of each case study's primary effect")
 ax.legend(frameon=False, loc="best")
+# 显示文字：森林图每个案例一行，按 t 统计量从大到小排列。每行从零画线到标记，表示该面板主要 DML 效应的 Driscoll–Kraay t 统计量。垂直虚线位于零，另两条点线表示正负显著性阈值。实心与空心标记区分 t 统计量是否越过相应阈值，图例说明其含义。
 show_with_alt(
     fig,
     "Forest plot with one row per case study, largest t-statistic at the top, plotting the "
@@ -301,6 +283,7 @@ show_with_alt(
 
 # %%
 sig_names = forest_df.filter(pl.col("t_hac").abs() > SIG_T)["short_name"].to_list()
+# 显示文字：在 **`{n_expected}` 个面板中，`{n_sig}` 个**的 HAC 区间排除零（`{n_pos_sig}` 个为正，`{n_neg_sig}` 个为负），分别是 **`{(', '.join(sig_names) if sig_names else 'none')}`**。其余面板在此阈值下仍与正交化效应为零相容。
 display(
     Markdown(
         f"The HAC interval excludes zero for **{n_sig} of {n_expected}** panels "
@@ -311,9 +294,11 @@ display(
 )
 
 # %% [markdown]
-# ## 3. Naive OLS versus orthogonalized effects
+# <a id="3-naive-ols-versus-orthogonalized-effects"></a>
 #
-# Confounding bias is
+# ## 3. 朴素 OLS 与正交化效应
+#
+# 混杂偏差定义为：
 #
 # $$
 # \text{Bias\%}=
@@ -321,8 +306,7 @@ display(
 # {|\hat{\theta}_{\text{DML}}|}\times 100.
 # $$
 #
-# Its sign is directional, not a magnitude ranking. A coefficient sign reversal is
-# reported separately because it changes the qualitative interpretation.
+# 其符号表示偏差方向，不能据此排列效应幅度。如果系数符号反转，会改变定性解读，因此另外报告。
 
 # %%
 bias_df = primary_df.filter(pl.col("confounding_bias_pct").is_not_null()).sort(
@@ -347,7 +331,10 @@ ax.axvline(0, color=COLORS["neutral"], linewidth=0.8)
 for boundary in (-50, 50):
     ax.axvline(boundary, color=COLORS["neutral"], linewidth=0.7, linestyle=":")
 ax.set_yticks(bias_y, bias_df["short_name"].to_list())
+# 显示文字：有符号的混杂偏差（%）
 ax.set_xlabel("Signed confounding bias (%)")
+# 显示文字：各主标签面板上朴素估计的有符号混杂偏差
+# 显示文字：正值表示朴素估计较大
 add_message_title(
     ax,
     "Signed confounding bias of the naive estimate on each primary-label panel",
@@ -361,6 +348,7 @@ ax.legend(
     frameon=False,
     loc="best",
 )
+# 显示文字：水平柱状图每个案例一根柱，按绝对值排序。横轴是朴素估计的有符号混杂偏差，以调整后估计的绝对值为基数换算成百分比。实线标记零，点线标记正负百分之五十。颜色区分朴素估计在两者中较大或较小，图例标明对应关系。
 show_with_alt(
     fig,
     "Horizontal bar chart with one bar per case study, ordered by absolute size, giving the "
@@ -382,6 +370,7 @@ reversal_df.select(
 
 # %%
 reversal_names = reversal_df["short_name"].to_list()
+# 显示文字：绝对偏差中位数为 **`{median_abs_bias:.1f}`%**，**`{n_expected}` 个面板中的 `{n_large_bias}` 个**超过一半。最大绝对偏差为 **`{abs(max_bias_row['confounding_bias_pct']):.1f}`%**，出现在 **`{max_bias_row['short_name']}`**。**`{reversal_df.height}`** 个面板中朴素估计与 DML 的符号不同：**`{', '.join(reversal_names) or 'none'}`**。
 display(
     Markdown(
         f"The median absolute bias is **{median_abs_bias:.1f} percent** and "
@@ -393,40 +382,19 @@ display(
 )
 
 # %% [markdown]
-# ## 4. Parametric and permutation evidence
+# <a id="4-parametric-and-permutation-evidence"></a>
 #
-# The HAC interval and the block-permutation refutation ask different questions. The
-# cross-tabulation keeps their two decisions separate rather than collapsing them into one
-# pass or fail.
+# ## 4. 参数推断与置换检验的证据
 #
-# **What the refutation column inherits.** `refutation_p` is read from each registry rather
-# than computed here, so it is only as good as the run that wrote it, and the provenance
-# stamp says when these rows were read.
+# HAC 区间与分块置换反驳检验回答的是不同问题，交叉表分别列出两项判断，避免压缩成单一的通过或失败。
 #
-# A block permutation that compares raw effects is biased toward "passed" by arithmetic.
-# Permuting the treatment also frees it from the controls, so the placebo estimator divides
-# by a much larger residual variance and its effects come out smaller whether or not there
-# is anything to find. `04_dml_crypto_regime` prints how much of its treatment's variance
-# its controls leave - under a tenth - and moving its own comparison to
-# t-statistics took its permutation p from the floor to the middle of the null.
-# The same correction is carried into `case_studies/utils/causal.py`, the shared runner these
-# registries are written by, and the rows below were refit under the corrected runner. That correction has not landed in this checkout: the runner here still
-# collects each placebo's effect and compares those, so regenerating a registry from this
-# tree reproduces the column as it read before the refit rather than the column below.
+# **反驳检验列继承了什么？** `refutation_p` 取自各注册表，并非在此重新计算。其质量取决于写入它的那次运行，溯源记录给出了读取时间。
 #
-# Comparing t-statistics cancels that one-directional bias and does not make the test
-# calibrated. Measured on twelve synthetic panels with the true effect fixed at exactly
-# zero, highly persistent AR(1) confounders that strongly predict the treatment, and forty
-# placebo draws each: at the conventional five percent level the raw-effect comparison
-# rejects the permutation null on eleven of the twelve and the t-statistic comparison on
-# five, and eleven of the twelve observed t-statistics are negative against a true effect
-# of zero. A rejection is what the column below records as `Passes`, so on those panels the
-# column reads `Passes` for an effect that is exactly zero.
+# 如果分块置换直接比较原始效应，算术上就偏向“通过”。置换处理同时打破它与控制变量的联系，因此安慰剂估计器除以大得多的处理残余方差，不论是否真的存在效应，都会算出较小的值。`04_dml_crypto_regime` 打印了从控制变量中残差化后剩余的处理方差比例，不到十分之一；将那里的比较改为 t 统计量后，置换 p 值便从下限移至零分布中部。负责写入这些注册表的共享执行程序 `case_studies/utils/causal.py` 后来也采用了相同修正，下表的记录由修正后的程序重新拟合得出。不过本次检出的源码尚未包含这一修正：本地执行程序仍收集并比较各安慰剂的效应。因此，用当前代码树重新生成注册表，得到的是重新拟合前的这一列，而非下表所列的数值。
 #
-# The other label carries no more weight. `Fails` says only that the observed statistic was
-# not distinguishable from the permutation distribution, which is as easily a short sample
-# as an unbiased estimate. Either way the column reports the distance between an estimate
-# and its own permutation null, and a biased estimate sits far from that null too.
+# 比较 t 统计量能消除上述单向偏差，却不保证检验得到校准。在十二个真实效应严格设为零的合成面板上，具有高度持续性的 AR(1) 混杂因素能有力预测处理，每个面板抽取四十次安慰剂。在常用的 5% 水平，比较原始效应有十一个面板拒绝置换零假设，比较 t 统计量仍有五个拒绝；在真实效应为零的情况下，十二个观测 t 统计量中有十一个为负。下方把拒绝零假设登记为 `Passes`，因此即使效应恰为零，该列也会在这些面板上显示 `Passes`。
+#
+# 另一种标签也不能说明更多。`Fails` 只表示观测统计量与置换分布难以区分，原因既可能是估计无偏，也可能只是样本太短。无论哪种标签，这一列反映的都是估计与其自身置换零分布之间的距离，而有偏估计同样可能与这个零分布相距很远。
 
 # %%
 HAC_SIG = "HAC clears"
@@ -480,8 +448,10 @@ for row_index, hac in enumerate(sig_order):
         ax.text(column_index, row_index, label, ha="center", va="center", color=color)
 ax.set_xticks(range(len(TIER_ORDER)), [f"Refutation {value.lower()}" for value in TIER_ORDER])
 ax.set_yticks(range(len(sig_order)), sig_order)
+# 显示文字：按 HAC 显著性与反驳检验结果交叉统计的面板
 add_message_title(ax, "Panels by HAC significance against refutation outcome")
 fig.colorbar(image, ax=ax, label="Panels")
+# 显示文字：热力图以 HAC 显著性为纵轴，以反驳检验结果为横轴。每个单元格按面板数着色，并在案例名称上方标明数量，空格对应计数为零。
 show_with_alt(
     fig,
     "Heatmap crossing HAC significance on the vertical axis with the refutation outcome on "
@@ -494,6 +464,7 @@ both_clear = panels[(HAC_SIG, "Passes")]
 hac_only = panels[(HAC_SIG, "Fails")]
 refutation_only = panels[(HAC_NOT, "Passes")]
 neither = panels[(HAC_NOT, "Fails")]
+# 显示文字：两项均达到阈值的面板有 **`{len(both_clear)}`** 个（**`{', '.join(both_clear) or 'none'}`**）。仅 HAC 达标的为 **`{', '.join(hac_only) or 'none'}`**；仅反驳检验达标的为 **`{', '.join(refutation_only) or 'none'}`**；两者均未达标的为 **`{', '.join(neither) or 'none'}`**。
 display(
     Markdown(
         f"Both tracks clear their threshold for **{len(both_clear)}** panels "
@@ -505,17 +476,14 @@ display(
 )
 
 # %% [markdown]
-# A refutation pass means the observed effect is unusual under the registered
-# block-permutation null. It does not remove the unconfoundedness assumption, and would not
-# for SP500 Options, where treatment and outcome both depend on the implied-volatility
-# surface.
+# 通过反驳检验仅表示观测效应在已登记的分块置换零假设下不寻常，不能消除无混杂假设。标普 500 期权就是一例：其处理与结果都取决于隐含波动率曲面，通过反驳检验也不会改变这一点。
 
 # %% [markdown]
-# ## 5. Multiple labels versus multiple horizons
+# <a id="5-multiple-labels-versus-multiple-horizons"></a>
 #
-# Two labels can share a forecast horizon, so label count is not horizon count. The
-# mapping below converts every registered label to trading-day units and fails on an
-# unknown label rather than silently dropping it from the plot.
+# ## 5. 多个标签与多个预测期限
+#
+# 两个标签可能使用同一预测期限，因此标签数不等于期限数。下方映射将每个登记标签换为交易日单位；遇到未知标签时会报错，避免将它无声地从图中删去。
 
 # %%
 HORIZON_DAYS: dict[str, float] = {
@@ -561,9 +529,8 @@ n_panels = len(multi_horizon_names)
 n_columns = 2
 n_rows = int(np.ceil(n_panels / n_columns))
 if n_panels == 0:
-    # Which case studies load is a property of the registries rather than a constant, so
-    # every loaded one registering a single horizon is a reachable state, and
-    # plt.subplots(0, 2) raises on it.
+    # 哪些案例能加载取决于注册表内容，并非固定常数，因此完全可能出现所有已加载案例都只登记一个期限的情况。在此情况下，plt.subplots(0, 2) 会报错。
+    # 显示文字：没有已加载案例登记超过一个预测期限，本节无可绘制的数据。
     print("No loaded case study registers more than one horizon; nothing to plot here.")
 else:
     fig, axes = plt.subplots(n_rows, n_columns, figsize=(10, 3.5 * n_rows), squeeze=False)
@@ -579,13 +546,16 @@ else:
         ax.axhline(0, color=COLORS["neutral"], linewidth=0.7, linestyle="--")
         ax.set_xscale("log")
         ax.set_title(short_name)
+        # 显示文字：预测期限（交易日，对数刻度）
         ax.set_xlabel("Horizon (trading days, log scale)")
+        # 显示文字：DML 效应（各面板自身单位）
         ax.set_ylabel("DML effect (panel units)")
     for index in range(n_panels, n_rows * n_columns):
         axes.flat[index].set_visible(False)
-    # No explicit y: constrained layout places the suptitle, and y=1.01 pushed it into the
-    # per-panel titles, which the render showed running through "CME Futures".
+    # 不显式设置 y，让约束布局放置整图标题。原来设置 y=1.01 会将它推入子图标题区域，渲染时可见文字与“CME Futures”相互重叠。
+    # 显示文字：多个预测期限的面板：DML 效应随标签期限的变化
     fig.suptitle("DML effect against label horizon, for panels with more than one")
+    # 显示文字：小图网格中，每个登记了多个不同标签期限的案例占一个子图。横轴以对数刻度表示期限的交易日数，纵轴为 DML 效应。连线在每个期限处带有标记，周围的阴影带表示置信区间，水平虚线位于零。
     show_with_alt(
         fig,
         "A grid of small panels, one per case study that registers more than one label "
@@ -605,6 +575,7 @@ horizon_df.sort(["case_order", "horizon_days", "label"]).select(
 )
 
 # %%
+# 显示文字：**`{n_panels}`** 个面板包含多个不同的预测期限：**`{', '.join(multi_horizon_names) or 'none'}`**。**`{len(same_horizon_multi)}`** 个面板有多个标签共用一个期限：**`{', '.join(same_horizon_multi) or 'none'}`**。将两类情形区分开，可以避免把风险调整后的标签误解成更长的预测期限。
 display(
     Markdown(
         f"**{n_panels}** panels contain multiple distinct horizons: "
@@ -616,10 +587,11 @@ display(
 )
 
 # %% [markdown]
-# ## 6. Takeaways
+# <a id="6-takeaways"></a>
 #
-# The summary below is generated from the same frames used by the figures, so a registry
-# update changes the displayed interpretation together with the numbers.
+# ## 6. 要点回顾
+#
+# 下方的汇总与图表使用同一批数据框生成，因此更新注册表时，展示的数值和相应解读也会一起更新。
 
 # %%
 takeaway_text = f"""

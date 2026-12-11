@@ -14,55 +14,52 @@
 # ---
 
 # %% [markdown]
-# # Conditional Autoencoders: Nonlinear Factor Loadings
+# <a id="conditional-autoencoders-nonlinear-factor-loadings"></a>
 #
-# **Docker image**: `ml4t-py312`
+# # 条件自编码器：非线性因子载荷
 #
-# **Chapter 14: Latent Factor Models**
+# **Docker 镜像**：`ml4t-py312`
 #
-# The conditional autoencoder (CAE) of Gu, Kelly, and Xiu replaces IPCA's
-# linear characteristic map with a neural beta network:
+# **第 14 章：潜在因子模型**
+#
+# Gu、Kelly 和 Xiu 提出的条件自编码器（CAE），以神经网络来估计贝塔，替代 IPCA 中资产特征到载荷的线性映射：
 #
 # $$r_{i,t}=g_\theta(z_{i,t-1})^{\top}f_t+\varepsilon_{i,t}.$$
 #
-# A factor network extracts $f_t$ from characteristic-managed portfolio
-# returns. Stage 1 is trained as a contemporaneous reconstruction model. A
-# separate walk-forward adapter then uses information observed at $t$ to
-# forecast $f_{t+1}$ and maps that forecast through $g_\theta(z_{i,t})$ to
-# predict $r_{i,t+1}$.
+# 因子网络从按资产特征构建的管理组合收益中提取 $f_t$。第一阶段训练的是同期收益重构模型。随后，独立的逐期预测模块仅用 $t$ 时已观测的信息预测 $f_{t+1}$，再通过 $g_\theta(z_{i,t})$ 将其映射为对 $r_{i,t+1}$ 的预测。
 #
-# **Learning objectives**
+# **学习目标**
 #
-# - construct managed portfolios with the joint cross-sectional least-squares
-#   solve from GKX Equation 16;
-# - train a validation-selected CAE ensemble without test-window state;
-# - align current characteristics and factors with next-day stock returns; and
-# - distinguish reconstruction quality from forward rank IC and squared error.
+# - 按 GKX 论文式 16 的横截面联合最小二乘解构造特征管理组合；
+# - 使用验证集选择条件自编码器的集成成员，不使用测试窗口的状态；
+# - 将当前特征和因子与下一交易日股票收益正确对齐；
+# - 区分重构质量与向前预测的秩 IC 和平方误差。
 #
-# **Evaluation contract**: liquidity selection, return clipping thresholds,
-# network parameters, and early stopping use training/validation data only.
-# The test window is used once for a one-trading-day walk-forward demonstration.
-# It does not select the ensemble, factor count, or Stage 2 forecaster.
+# **评估约定**：流动性筛选、收益截断阈值、
+# 网络参数及提前停止都只使用训练或验证数据。测试窗口只使用一次，演示逐交易日预测下一日收益，不用于选择集成模型、因子个数或第二阶段预测器。
 #
-# **Universe limitation**: the source includes delisted firms, but it does not
-# encode historical index membership or every stock's investability state. The
-# notebook demonstrates model mechanics, not an investable historical strategy.
+# **资产池局限**：数据包括退市公司，但没有
+# 逐时记录历史指数成分或每只股票的可投资状态。本篇展示模型机制，不能作为可实际投资的历史策略证据。
 #
-# **GPU note**: the production configuration trains five members for at most
-# 200 epochs. On an RTX 3090, early stopping usually completes in a few minutes.
+# **GPU 说明**：生产配置训练五个成员，每个成员最多
+# 200 轮。在 RTX 3090 上，借助提前停止通常只需几分钟。
 #
-# **Prerequisites**: [`04_ipca`](04_ipca.ipynb) and
+# **先修内容**：[`04_ipca`](04_ipca.ipynb) 与
 # [`05_rp_pca`](05_rp_pca.ipynb)
 #
-# **Book section**: Section 14.6 (The conditional autoencoder)
+# **书中对应内容**：第 14.6 节“条件自编码器”
 #
-# **Next**: [`07_stochastic_discount_factor`](07_stochastic_discount_factor.ipynb)
-# learns the pricing object directly instead of using the three-stage adapter.
+# **下一篇**：[`07_stochastic_discount_factor`](07_stochastic_discount_factor.ipynb)
+# 直接学习定价对象，不再使用三阶段预测模块。
 
 # %% [markdown]
-# ## 1. Setup
+# <a id="1-setup"></a>
+#
+# ## 1. 准备工作
 
 # %%
+# 中文说明
+# 训练条件自编码器，并评估下一交易日的因子预测。
 """Train a conditional autoencoder and evaluate next-day factor forecasts."""
 
 from copy import deepcopy
@@ -115,17 +112,18 @@ if torch.cuda.is_available():
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
 
+# 显示文字：设备=`{device}`，股票数=`{TOP_N_STOCKS}`，因子数=`{N_FACTORS}`，训练轮数=`{N_EPOCHS}`，集成成员数=`{ENSEMBLE_SIZE}`
 print(
     f"Device={device}, stocks={TOP_N_STOCKS}, factors={N_FACTORS}, "
     f"epochs={N_EPOCHS}, ensemble={ENSEMBLE_SIZE}"
 )
 
 # %% [markdown]
-# ## 2. Point-in-time panel construction
+# <a id="2-point-in-time-panel-construction"></a>
 #
-# Calendar boundaries are fixed before model fitting. The last 180 calendar
-# days form the test window, the preceding 185 days form validation, and all
-# earlier observations form training.
+# ## 2. 用当时可得信息构建面板
+#
+# 在拟合模型前先固定日历边界。最后 180 个自然日构成测试窗口，此前的 185 天用于验证，更早的观测用于训练。
 
 # %%
 equities_raw = load_us_equities(start_date="2005-01-01", end_date="2018-03-27")
@@ -134,9 +132,7 @@ train_end = sample_end - timedelta(days=365)
 valid_end = sample_end - timedelta(days=180)
 
 # %% [markdown]
-# Liquidity is estimated only before the validation boundary. This avoids the
-# full-sample top-500 selection that would let future volume and price
-# information determine the historical universe.
+# 仅使用验证期开始前的数据估计流动性，以免按全样本选前 500 只股票，让未来的成交量和价格决定历史上的资产池。
 
 # %%
 liquidity = (
@@ -151,12 +147,11 @@ liquidity = (
 )
 selected_symbols = liquidity.head(TOP_N_STOCKS)["symbol"].to_list()
 equities = equities_raw.filter(pl.col("symbol").is_in(selected_symbols))
+# 显示文字：根据训练期确定的资产池：`{len(selected_symbols)}` 只股票
 print(f"Training-defined universe: {len(selected_symbols)} stocks")
 
 # %% [markdown]
-# Five price-derived characteristics are available at the close of each day.
-# Stage 1 aligns them with the following trading day's return, matching the
-# information set used by the forward adapter.
+# 每个交易日收盘时，可取得五项由价格推导的特征。第一阶段把它们与下一交易日的收益配对，这与后续预测模块使用的信息集一致。
 
 # %%
 characteristic_names = ["LME", "Variance", "ST_REV", "r12_2", "AvgRet21"]
@@ -188,10 +183,7 @@ feature_panel = (
 )
 
 # %% [markdown]
-# Cross-sectional ranks are timestamp-local. A global trading-date map then
-# joins $z_{i,t-1}$ to $r_{i,t}$ for the same symbol, excluding gaps rather
-# than carrying stale characteristics forward. Return clipping limits isolated
-# corporate-action artifacts; both thresholds come from training returns.
+# 各特征在同一时间戳的横截面内排名。随后通过统一的交易日映射，将同一标的的 $z_{i,t-1}$ 与 $r_{i,t}$ 连接。如果中间缺失，则排除该项，不将陈旧特征前推。截断收益用于限制个别公司行动造成的异常，截断上下界均来自训练期收益。
 
 # %%
 rank_expressions = [
@@ -226,29 +218,33 @@ splits = {
     "test": model_panel.filter(pl.col("timestamp") >= valid_end),
 }
 for name, frame in splits.items():
+    # 显示文字：`{name}`：观测数=`{frame.height:,}`，日期数=`{frame['timestamp'].n_unique()}`，标的数=`{frame['symbol'].n_unique()}`，收益标准差=`{frame['return'].std():.5f}`
     print(
         f"{name}: observations={frame.height:,}, dates={frame['timestamp'].n_unique()}, "
         f"symbols={frame['symbol'].n_unique()}, "
         f"return standard deviation={frame['return'].std():.5f}"
     )
+# 显示文字：训练期收益截断边界：[`{clip_lower:.4f}`, `{clip_upper:.4f}`]
 print(f"Training return clip: [{clip_lower:.4f}, {clip_upper:.4f}]")
 
 # %% [markdown]
-# ## 3. Joint managed portfolios
+# <a id="3-joint-managed-portfolios"></a>
 #
-# For each date, append a market column to the lagged characteristic matrix and
-# solve the joint cross-sectional system
+# ## 3. 联合计算特征管理组合
+#
+# 对每个日期，在滞后的资产特征矩阵中加上一列市场项，联合求解下列横截面方程组：
 #
 # $$x_t=(Z_t^{\top}Z_t)^{-1}Z_t^{\top}r_t.$$
 #
-# A joint least-squares solve is essential: dividing each numerator by its own
-# squared-characteristic sum ignores correlation among characteristics.
+# 联合最小二乘求解很重要：若仅将每个分子除以该特征自身的平方和，就会忽略特征间的相关性。
 
 # %%
 portfolio_names = [f"mp_{name}" for name in characteristic_names] + ["mp_market"]
 
 
 def managed_portfolios(frame: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 对每个时间戳联合计算按特征管理的组合收益向量。
     """Compute the joint characteristic-managed return vector at each timestamp."""
     timestamps = []
     portfolio_rows = []
@@ -275,18 +271,21 @@ model_frames = {
     for name, frame in splits.items()
 }
 for name in splits:
+    # 显示文字：`{name}` 个管理组合：`{portfolios[name].shape}`
     print(f"{name} managed portfolios: {portfolios[name].shape}")
 
 # %% [markdown]
-# ## 4. CAE architecture
+# <a id="4-cae-architecture"></a>
 #
-# The beta network maps characteristics to conditional loadings. The factor
-# network maps managed portfolios to contemporaneous factor realizations. Their
-# row-wise dot product reconstructs the observed return.
+# ## 4. CAE 架构
+#
+# 贝塔网络将资产特征映射为条件载荷；因子网络将管理组合收益映射为同期因子实现值。两组输出按行计算内积，即可重构观测收益。
 
 
 # %%
 class BetaNetwork(nn.Module):
+    # 中文说明
+    # 将资产特征映射为非线性因子载荷。
     """Map characteristics to nonlinear factor loadings."""
 
     def __init__(self, n_characteristics: int, n_factors: int):
@@ -303,12 +302,13 @@ class BetaNetwork(nn.Module):
 
 
 # %% [markdown]
-# The factor network uses the six jointly estimated portfolio returns as
-# instruments for the latent realization on each date.
+# 因子网络把联合估计的六个组合收益作为工具变量，提取每个日期的潜在因子实现值。
 
 
 # %%
 class FactorNetwork(nn.Module):
+    # 中文说明
+    # 将管理组合收益映射为潜在因子实现值。
     """Map managed portfolios to latent factor realizations."""
 
     def __init__(self, n_instruments: int, n_factors: int):
@@ -320,12 +320,13 @@ class FactorNetwork(nn.Module):
 
 
 # %% [markdown]
-# The complete model combines both subnetworks through the pricing equation's
-# row-wise inner product.
+# 完整模型通过定价方程中的逐行内积连接两个子网络。
 
 
 # %%
 class ConditionalAutoencoder(nn.Module):
+    # 中文说明
+    # 对条件贝塔与因子实现值计算内积。
     """Join conditional betas and factor realizations through a dot product."""
 
     def __init__(self, n_characteristics: int, n_instruments: int, n_factors: int):
@@ -340,15 +341,17 @@ class ConditionalAutoencoder(nn.Module):
 
 
 # %% [markdown]
-# ## 5. Train a validation-selected ensemble
+# <a id="5-train-a-validation-selected-ensemble"></a>
 #
-# L1 regularization is normalized by the number of beta-network weights so its
-# magnitude does not grow mechanically with architecture size. Early stopping
-# stores a deep copy of the lowest-validation-error parameters.
+# ## 5. 训练通过验证集选择的集成模型
+#
+# 按贝塔网络权重总数对 L1 正则项归一化，使其大小不会随网络规模机械上升。提前停止会深拷贝验证误差最低时的参数。
 
 
 # %%
 def prepare_tensors(frame: pl.DataFrame) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    # 中文说明
+    # 将一份长表面板及与其对齐的组合数据传至选定设备。
     """Move one long panel and its aligned portfolios to the selected device."""
     characteristics = torch.tensor(
         frame.select(characteristic_names).to_numpy(), dtype=torch.float32, device=device
@@ -361,12 +364,13 @@ def prepare_tensors(frame: pl.DataFrame) -> tuple[torch.Tensor, torch.Tensor, to
 
 
 # %% [markdown]
-# Normalizing the sparsity penalty makes its scale independent of the number of
-# trainable loading parameters.
+# 归一化稀疏惩罚，让它的尺度不依赖可训练的载荷参数个数。
 
 
 # %%
 def normalized_l1_penalty(model: ConditionalAutoencoder) -> torch.Tensor:
+    # 中文说明
+    # 返回贝塔网络权重绝对值的均值乘以 lambda。
     """Return the mean absolute beta-network weight multiplied by lambda."""
     weights = [
         parameter.reshape(-1)
@@ -377,8 +381,7 @@ def normalized_l1_penalty(model: ConditionalAutoencoder) -> torch.Tensor:
 
 
 # %% [markdown]
-# Mini-batch updates shuffle observations but preserve the timestamp-aligned
-# managed-portfolio vector attached to every row.
+# 小批量更新打乱观测顺序，但保留每行随附的、按时间戳对齐的管理组合向量。
 
 
 # %%
@@ -387,6 +390,8 @@ def train_epoch(
     optimizer: optim.Optimizer,
     tensors: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
 ) -> float:
+    # 中文说明
+    # 打乱顺序并执行一轮收益重构训练。
     """Run one shuffled reconstruction epoch."""
     characteristics, portfolio_values, returns = tensors
     model.train()
@@ -405,8 +410,7 @@ def train_epoch(
 
 
 # %% [markdown]
-# Validation evaluates the unpenalized reconstruction error used for checkpoint
-# selection.
+# 验证阶段只计算不带惩罚项的重构误差，据此选取保存的模型状态。
 
 
 # %%
@@ -414,6 +418,8 @@ def reconstruction_mse(
     model: ConditionalAutoencoder,
     tensors: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
 ) -> float:
+    # 中文说明
+    # 在不改变网络状态的前提下计算重构 MSE。
     """Evaluate reconstruction MSE without changing network state."""
     characteristics, portfolio_values, returns = tensors
     model.eval()
@@ -423,8 +429,7 @@ def reconstruction_mse(
 
 
 # %% [markdown]
-# Each ensemble member starts from a distinct deterministic seed and restores
-# the deep-copied state with the lowest validation error.
+# 各集成成员使用不同且可复现的初始随机种子，训练完成后恢复验证误差最低时深拷贝保存的状态。
 
 
 # %%
@@ -433,6 +438,8 @@ def train_single_model(
     train_tensors: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
     valid_tensors: tuple[torch.Tensor, torch.Tensor, torch.Tensor],
 ) -> tuple[ConditionalAutoencoder, dict[str, list[float] | int]]:
+    # 中文说明
+    # 训练一个成员，然后恢复其验证 MSE 最小时的状态。
     """Train one member and restore its minimum-validation-MSE state."""
     torch.manual_seed(SEED + member)
     model = ConditionalAutoencoder(len(characteristic_names), len(portfolio_names), N_FACTORS).to(
@@ -455,6 +462,7 @@ def train_single_model(
         else:
             patience += 1
         if epoch % 20 == 0:
+            # 显示文字：成员=`{member}`，轮次=`{epoch:3d}`，训练=`{train_loss:.6f}`，验证=`{valid_mse:.6f}`，耗时=`{perf_counter() - started:.1f}` 秒
             print(
                 f"member={member} epoch={epoch:3d} train={train_loss:.6f} "
                 f"valid={valid_mse:.6f} elapsed={perf_counter() - started:.1f}s"
@@ -477,17 +485,21 @@ for member in range(1, ENSEMBLE_SIZE + 1):
     histories.append(history)
 
 # %% [markdown]
-# The first member's optimization path. The checkpoint comes from validation
-# reconstruction error, never from test IC.
+# 第一位成员的优化轨迹。根据验证集的重构误差选择检查点，测试 IC 从不参与。
 
 # %%
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
+# 显示文字：训练目标
 ax.plot(histories[0]["train_loss"], color=COLORS["blue"], label="Training objective")
+# 显示文字：验证 MSE
 ax.plot(histories[0]["valid_mse"], color=COLORS["amber"], label="Validation MSE")
 ax.set_xlabel("Epoch")
+# 显示文字：收益平方误差
 ax.set_ylabel("Return squared error")
 ax.legend()
+# 显示文字：第一位成员的训练目标与验证 MSE 随轮次的变化
 add_message_title(ax, "First member's training objective and validation MSE by epoch")
+# 显示文字：折线图以训练轮次为横轴，收益平方误差为共用纵轴。两条曲线在前几轮陡降，之后趋于平坦。验证 MSE 在每一轮都低于训练目标，两者没有交叉。
 show_with_alt(
     fig,
     "Line chart of two curves against epoch on a shared return squared error axis. "
@@ -497,16 +509,14 @@ show_with_alt(
 )
 
 # %% [markdown]
-# Validation error below training error is not evidence of better
-# generalization here. The two windows are different samples with different
-# return dispersion, printed per split in Section 2, and the training objective
-# carries the L1 penalty that the validation MSE omits.
+# 本例中，验证误差小于训练误差不能说明泛化能力更好。这两个窗口来自不同样本，收益的离散程度也不同（第 2 部分按切分打印）；而且训练目标包含 L1 惩罚，验证 MSE 却没有。
 
 # %% [markdown]
-# ## 6. Construct the next-day evaluation panel
+# <a id="6-construct-the-next-day-evaluation-panel"></a>
 #
-# Current close characteristics are joined to the same symbol's return on the
-# next test trading date. The last date has no forward label and is excluded.
+# ## 6. 构建次日预测的评估面板
+#
+# 将当前收盘时的特征与同一标的在下一个测试交易日的收益连接。最后一个日期没有前瞻标签，因此剔除。
 
 # %%
 test_dates = splits["test"]["timestamp"].unique().sort().to_list()
@@ -527,32 +537,36 @@ date_to_period = {timestamp: period for period, timestamp in enumerate(decision_
 observation_periods = np.array(
     [date_to_period[timestamp] for timestamp in forecast_frame["timestamp"].to_list()]
 )
+# 显示文字：前瞻面板：观测数=`{forecast_frame.height:,}`，decision_dates=`{len(decision_dates)}`，预测期限=1 个交易日
 print(
     f"Forward panel: observations={forecast_frame.height:,}, "
     f"decision_dates={len(decision_dates)}, horizon=1 trading day"
 )
 
 # %% [markdown]
-# ## 7. Walk-forward factor-premium forecasts
+# <a id="7-walk-forward-factor-premium-forecasts"></a>
 #
-# All training and validation factors are observable before the test window.
-# At each test decision, the current managed-portfolio vector produces $f_t$;
-# Stage 2 appends it and forecasts $f_{t+1}$.
+# ## 7. 逐期预测因子溢价
+#
+# 所有训练期和验证期的因子在测试期开始前都已可观测。在每个测试决策点，用当前的管理组合向量生成 $f_t$；第二阶段将其追加至历史，再预测 $f_{t+1}$。
 
 
 # %%
 def expanding_mean_forecast(history: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 用因子的扩展历史均值预测下一期因子向量。
     """Forecast the next factor vector with its expanding mean."""
     return history.mean(axis=0)
 
 
 # %% [markdown]
-# An AR(1) adapter allows each latent premium to depend on its latest observed
-# realization.
+# AR(1) 模块允许各潜在因子溢价取决于其最近的观测实现值。
 
 
 # %%
 def ar1_forecast(history: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 分别为各因子重新拟合带截距的 AR(1)。
     """Refit one AR(1) with intercept per factor."""
     forecasts = np.empty(history.shape[1])
     for factor in range(history.shape[1]):
@@ -563,12 +577,13 @@ def ar1_forecast(history: np.ndarray) -> np.ndarray:
 
 
 # %% [markdown]
-# An exponentially weighted mean offers a smoother recency-sensitive adapter
-# without fitting coefficients.
+# 指数加权均值对近期数据更敏感，较为平滑，同时无须拟合回归系数。
 
 
 # %%
 def ewma_forecast(history: np.ndarray, half_life: int = EWMA_HALF_LIFE) -> np.ndarray:
+    # 中文说明
+    # 以已有因子的指数加权均值预测下一期。
     """Forecast with an exponentially weighted mean of available factors."""
     ages = np.arange(len(history) - 1, -1, -1)
     weights = np.exp(-np.log(2) * ages / half_life)
@@ -577,8 +592,7 @@ def ewma_forecast(history: np.ndarray, half_life: int = EWMA_HALF_LIFE) -> np.nd
 
 
 # %% [markdown]
-# Walk-forward evaluation refits or updates each adapter using only the factor
-# history available at that decision time.
+# 逐期评估在每个决策点只使用那时已有的因子历史，重新拟合或更新各预测模块。
 
 
 # %%
@@ -586,6 +600,8 @@ def walk_forward_forecasts(
     initial_history: np.ndarray,
     current_factors: np.ndarray,
 ) -> dict[str, np.ndarray]:
+    # 中文说明
+    # 先将当前因子追加到历史，再预测下一期。
     """Append each current factor before forecasting the following one."""
     forecasters = {
         "Expanding mean": expanding_mean_forecast,
@@ -602,12 +618,13 @@ def walk_forward_forecasts(
 
 
 # %% [markdown]
-# Each member retains its own latent coordinate system. We therefore combine
-# asset predictions, not raw factors or betas, across the ensemble.
+# 各成员具有各自的潜在坐标系。因此集成时组合各成员给出的资产收益预测，不直接平均原始因子或贝塔。
 
 
 # %%
 def portfolio_tensor(frame: pl.DataFrame) -> torch.Tensor:
+    # 中文说明
+    # 将按时间去重的管理组合序列转换成计算设备上的张量。
     """Convert a unique managed-portfolio sequence to a device tensor."""
     return torch.tensor(
         frame.select(portfolio_names).to_numpy(), dtype=torch.float32, device=device
@@ -640,15 +657,14 @@ ensemble_predictions = {
 }
 
 # %% [markdown]
-# ## 8. Forward metrics with time-series uncertainty
+# <a id="8-forward-metrics-with-time-series-uncertainty"></a>
 #
-# Rank IC is computed within each decision-date cross-section. MSE uses the
-# zero-return forecast as its benchmark. HAC intervals reflect serial
-# dependence in the daily IC sequence.
+# ## 8. 考虑时间序列不确定性的前瞻指标
+#
+# 在每个决策日的横截面内计算秩 IC。MSE 以零收益预测为基准。HAC 区间考虑了日度 IC 序列的时间依赖。
 
 # %% [markdown]
-# The evaluator derives a daily cross-sectional IC series before computing HAC
-# uncertainty, rather than treating all stock-day rows as independent.
+# 评估器先得到逐日横截面 IC 的时间序列，再计算 HAC 不确定性，以免将所有“股票 × 交易日”的数据行视为独立观测。
 
 
 # %%
@@ -657,6 +673,8 @@ def evaluate_forward_prediction(
     prediction: np.ndarray,
     seed: int,
 ) -> dict[str, float | str]:
+    # 中文说明
+    # 在已对齐的次日面板上评估一套集成预测。
     """Evaluate one ensemble forecast on the aligned next-day panel."""
     metric_frame = pl.DataFrame(
         {
@@ -693,6 +711,7 @@ forecast_results = []
 for index, (name, prediction) in enumerate(ensemble_predictions.items()):
     result = evaluate_forward_prediction(name, prediction, SEED + index)
     forecast_results.append(result)
+    # 显示文字：`{name}`：MSE 比率=`{result['mse_ratio']:.5f}`，IC=`{result['mean_ic']:.4f}` [`{result['ci_low']:.4f}`, `{result['ci_high']:.4f}`]，HAC p 值=`{result['p_hac']:.3f}`
     print(
         f"{name}: MSE ratio={result['mse_ratio']:.5f}, "
         f"IC={result['mean_ic']:.4f} "
@@ -709,15 +728,17 @@ ci_high = np.array([result["ci_high"] for result in forecast_results])
 colors = ml4t_palette(len(names), categorical=True)
 
 maximum_mse_deviation = 100 * np.max(np.abs(mse_ratios - 1))
+# 显示文字：MSE 比率与零收益预测基准之间的最大偏离：`{maximum_mse_deviation:.2f}`%
 print(f"Largest MSE-ratio deviation from the zero-return forecast: {maximum_mse_deviation:.2f}%")
 
 fig, axes = plt.subplots(2, 1, figsize=FIGSIZE["dual_v"], sharex=True, constrained_layout=True)
 axes[0].scatter(names, mse_ratios, color=colors, s=55)
 zero_line(axes[0], at=1.0)
-# scatter takes its data limits from the marker centres, so a point at the maximum is
-# clipped by half its radius against the top of the axes.
+# 散点图按标记中心计算数据范围，因此位于最大值的点会被坐标轴顶端裁掉半个半径。
 axes[0].margins(y=0.2)
+# 显示文字：MSE 与零收益预测的比率
 axes[0].set_ylabel("MSE ratio vs zero forecast")
+# 显示文字：前瞻 MSE 相对于零收益预测的比率
 add_message_title(axes[0], "Forward MSE ratio against the zero-return forecast")
 axes[1].errorbar(
     names,
@@ -728,9 +749,13 @@ axes[1].errorbar(
     capsize=4,
 )
 zero_line(axes[1])
+# 显示文字：次日平均秩 IC
 axes[1].set_ylabel("Mean next-day rank IC")
+# 显示文字：第二阶段的逐期向前预测器
 axes[1].set_xlabel("Walk-forward Stage 2 forecaster")
+# 显示文字：次日平均秩 IC 及其 95% HAC 区间
 add_message_title(axes[1], "Mean next-day rank IC with 95% HAC intervals")
+# 显示文字：上下两幅图共用横轴，分别比较三个第二阶段预测器：扩展均值、AR(1) 和指数加权移动平均（EWMA）。上图用点标出各预测器的前瞻 MSE 与零收益预测的比率，虚线在 1.0。三个点距参照线均只有千分之几，纵轴自动缩放后放大了这一差距。下图以点标出次日平均秩 IC 并附 95% HAC 误差线，零线为虚线，各区间均覆盖零。
 show_with_alt(
     fig,
     "Two stacked panels sharing an x-axis of three Stage 2 forecasters: expanding mean, "
@@ -742,23 +767,20 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The forward test does not support a predictive claim. Read the MSE ratios
-# and HAC intervals printed above: each error ratio sits a fraction of a
-# percent from the zero-return forecast, and every rank-IC interval spans zero.
-# The CAE reconstructs the panel while its simple factor-premium adapters do
-# not resolve a next-day cross-sectional signal.
+# 前瞻检验不足以支持预测能力的主张。上面的 MSE 比率与 HAC 区间表明，各误差比率与零收益预测仅差不到一个百分点，而所有秩 IC 区间均跨过零。CAE 能重构面板，但这些简单的因子溢价预测模块未能识别可靠的次日横截面信号。
 
 # %% [markdown]
-# ## 9. Ensemble and loading diagnostics
+# <a id="9-ensemble-and-loading-diagnostics"></a>
 #
-# Ensemble averaging is valid at the asset-prediction surface. Averaging raw
-# beta columns across members is not: each latent model has its own rotation
-# and scale. We therefore compare member prediction ICs and inspect the first
-# member's loading map as a representative coordinate system.
+# ## 9. 集成模型与载荷诊断
+#
+# 在资产预测结果上取集成平均是有效的，但直接平均不同成员的原始贝塔列并不成立，因为各潜在模型有各自的旋转和尺度。因此，这里比较各成员资产预测的 IC，只选第一位成员的载荷映射，作为代表性坐标系来检查。
 
 
 # %%
 def mean_rank_ic(prediction: np.ndarray) -> float:
+    # 中文说明
+    # 返回一套资产预测结果按决策日计算的平均 Spearman IC。
     """Return the mean decision-date Spearman IC for one prediction surface."""
     values = []
     realized = forecast_frame["forward_return"].to_numpy()
@@ -773,6 +795,7 @@ def mean_rank_ic(prediction: np.ndarray) -> float:
 # %%
 member_ics = [mean_rank_ic(prediction) for prediction in member_predictions["Expanding mean"]]
 ensemble_ic = mean_rank_ic(ensemble_predictions["Expanding mean"])
+# 显示文字：扩展均值法各成员的 IC 范围=[`{min(member_ics):.4f}`, `{max(member_ics):.4f}`]，集成 IC=`{ensemble_ic:.4f}`
 print(
     f"Expanding-mean member IC range=[{min(member_ics):.4f}, {max(member_ics):.4f}], "
     f"ensemble IC={ensemble_ic:.4f}"
@@ -794,6 +817,7 @@ for characteristic in range(len(characteristic_names)):
 
 loading_min = loading_correlations.min()
 loading_max = loading_correlations.max()
+# 显示文字：代表性成员的载荷相关系数范围从 `{loading_min:.2f}` 至 `{loading_max:.2f}`
 print(f"Representative member's loading correlations span {loading_min:.2f} to {loading_max:.2f}")
 
 # %%
@@ -802,7 +826,9 @@ fig, ax = plt.subplots(figsize=FIGSIZE["single_tall"])
 image = ax.imshow(loading_correlations, cmap=correlation_cmap, vmin=-1, vmax=1, aspect="auto")
 ax.set_xticks(range(N_FACTORS), [f"F{factor + 1}" for factor in range(N_FACTORS)])
 ax.set_yticks(range(len(characteristic_names)), characteristic_names)
+# 显示文字：代表性成员的潜在因子
 ax.set_xlabel("Representative latent factor")
+# 显示文字：当前资产特征的排名
 ax.set_ylabel("Current characteristic rank")
 for row in range(loading_correlations.shape[0]):
     for column in range(loading_correlations.shape[1]):
@@ -815,8 +841,11 @@ for row in range(loading_correlations.shape[0]):
             va="center",
             color="white" if abs(value) > 0.6 else COLORS["neutral"],
         )
+# 显示文字：Spearman 相关系数
 fig.colorbar(image, ax=ax, label="Spearman correlation")
+# 显示文字：资产特征排名与一个成员因子载荷的关系
 add_message_title(ax, "Characteristic ranks against one member's factor loadings")
+# 显示文字：热图逐格标出五项特征排名（各行依次为 LME、Variance、ST_REV、r12_2、AvgRet21）与某一集成成员五个因子载荷（各列为 F1 至 F5）的 Spearman 相关系数，使用从 -1 到 1 的红绿双色标。ST_REV 与 AvgRet21 两行在各列的数值几乎相同，因为两者衡量同一 21 日收益窗口。
 show_with_alt(
     fig,
     "Heatmap of Spearman correlations between five characteristic ranks in rows (LME, "
@@ -827,21 +856,14 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## 10. Takeaways
+# <a id="10-takeaways"></a>
 #
-# 1. **Managed portfolios require a joint solve.** The factor network receives
-#    the full cross-sectional least-squares coefficients, not marginal ratios.
-# 2. **Structural learned state is pre-test.** Liquidity selection and clipping
-#    are training-only; network checkpoints use validation reconstruction only.
-# 3. **Reconstruction and forecasting are different tasks.** The CAE learns
-#    contemporaneous conditional factors, then a separate adapter forecasts
-#    their next realization.
-# 4. **Walk-forward timing is explicit.** Current managed returns update the
-#    factor history before the next trading day's return is predicted.
-# 5. **Ensemble predictions are identified.** Raw latent columns may rotate and
-#    rescale across members, so the notebook averages asset predictions and
-#    keeps loading diagnostics inside one representative coordinate system.
+# ## 10. 要点回顾
 #
-# See Section 14.6 for the model derivation. The next notebook,
-# [`07_stochastic_discount_factor`](07_stochastic_discount_factor.ipynb),
-# learns a pricing kernel instead of forecasting latent factor premia.
+# 1. **管理组合必须联合求解。** 因子网络接收完整横截面最小二乘的系数，而非单变量边际比率。
+# 2. **结构模型的状态均在测试期前确定。** 流动性筛选与收益截断仅用训练集；网络检查点只据验证集重构误差选择。
+# 3. **重构与预测是两个任务。** CAE 学习同期条件因子，另一个独立模块预测其下一期实现值。
+# 4. **向前预测有明确时序。** 当前管理组合的收益先更新因子历史，随后才预测下个交易日的收益。
+# 5. **可直接比较的是集成成员的资产预测。** 不同成员的原始潜在列可能旋转或改变尺度，因此这里平均资产预测，并只在一个代表性成员的坐标系内诊断载荷。
+#
+# 第 14.6 节给出模型推导。下一篇 [`07_stochastic_discount_factor`](07_stochastic_discount_factor.ipynb) 直接学习定价核，不再预测潜在因子溢价。

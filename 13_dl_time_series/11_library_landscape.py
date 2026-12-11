@@ -14,43 +14,32 @@
 # ---
 
 # %% [markdown]
-# # The same forecast, written six ways
+# <a id="the-same-forecast-written-six-ways"></a>
 #
-# **Docker image**: `ml4t-gpu`
+# # 同一个预测任务的六种写法
 #
-# Every notebook in this chapter has been written directly against PyTorch: a model
-# class, a training loop, an evaluation block. That is the right way to learn an
-# architecture and a poor way to try five of them. This notebook writes the same
-# univariate forecast through several libraries and compares the *experience* -
-# how many lines, what has to be installed, what the interface constrains.
+# **Docker 镜像**：`ml4t-gpu`
 #
-# **sktime** is the one to understand, because it is not a model library. It is an
-# interface - `fit`, `predict`, `update` - that delegates to NeuralForecast,
-# PyTorch Forecasting, HuggingFace and classical methods, so swapping an LSTM for
-# Chronos or for ARIMA is a constructor change rather than a rewrite. **Darts**
-# takes the other approach: its own `TimeSeries` container and its own model
-# implementations.
+# 本章之前的笔记本都直接基于 PyTorch 编写，包含模型类、训练循环和评估代码。这样适合学习一种架构，却不便于快速试验五种架构。本篇通过几个库编写同一个单变量预测任务，比较的是*使用体验*：需要多少行代码、安装哪些依赖、接口施加哪些限制。
 #
-# **What the table measures is effort, not accuracy.** The rows do not share a target
-# scale or a test set, so the error column cannot be read across them - which is
-# stated where the table appears and marked in the table's own columns. A last-value
-# baseline is included precisely so that the one comparison that *is* like-for-like
-# is on the page.
+# 其中尤其值得理解的是 **sktime**。它提供统一接口 `fit`、`predict` 和 `update`，再把计算委托给 NeuralForecast、PyTorch Forecasting、HuggingFace 或传统方法。因此，从 LSTM 换到 Chronos 或 ARIMA 时，只需更换构造函数，无需重写代码。**Darts** 则采用另一做法，提供自己的 `TimeSeries` 容器和模型实现。
 #
-# **Learning objectives**:
-# - Write the same forecast against a raw framework and against a wrapper, and count
-#   what the wrapper actually saved.
-# - Read a comparison table and identify which columns can be compared across rows
-#   and which cannot.
-# - Say what a rank correlation means when the target is a price level rather than a
-#   return.
-# - Decide when the interface constraint is worth the boilerplate it removes.
+# **表格衡量的是实现成本，而非准确度。** 各行采用的目标尺度和测试集并不相同，因此不能跨行解读误差列。表格所在处会说明这一点，表内也用专列标明。之所以加入重复末值的基准，正是为了提供一项口径真正一致的比较。
 #
-# **Book Reference**: Chapter 13, Section 13.7 (A practical framework)
+# **学习目标**：
 #
-# **Prerequisites**: ETF price data via the canonical `load_etfs()` loader
+# - 分别使用原始框架和封装接口撰写同一预测任务，统计封装实际节省了哪些代码。
+# - 阅读比较表，识别哪些列能够跨行比较，哪些列不能。
+# - 解释当目标是价格水平而非收益率时，秩相关意味着什么。
+# - 判断何时接口的限制值得用减少重复性代码来交换。
+#
+# **书中对应内容**：第 13 章第 13.7 节，实务框架。
+#
+# **前置条件**：通过标准加载器 `load_etfs()` 读取的 ETF 价格数据。
 
 # %%
+# 中文说明
+# 预测库概览：比较直接使用 PyTorch 与使用 sktime 封装接口的预测实现。
 """Library Landscape - compare raw PyTorch vs sktime-wrapped forecasting implementations."""
 
 import logging
@@ -59,8 +48,7 @@ import time
 import warnings
 from datetime import datetime
 
-# pytorch_lightning emits this at import time, which `from darts...` below triggers, so
-# the filter has to be installed before the import rather than alongside the others.
+# pytorch_lightning 会在导入时发出这条提示，下方的 `from darts...` 会触发这一行为。因此需要在导入前安装过滤器，不能等到设置其他过滤器时才处理。
 warnings.filterwarnings(
     "ignore",
     message=r".*LeafSpec.*is deprecated",
@@ -81,18 +69,13 @@ from sktime.forecasting.patch_tst import PatchTSTForecaster
 
 from data import load_etfs
 from utils.reproducibility import set_global_seeds
-from utils.style import (  # COLORS activates the ml4t Plotly template on import
+from utils.style import (  # 导入 COLORS 会启用 ml4t 的 Plotly 模板
     COLORS,
     show_plotly_with_alt,
 )
 
 # %% [markdown]
-# Three of the libraries below write progress banners to standard error - the accelerator
-# they picked, a suggestion to install a logging integration, a deprecation inside
-# `transformers` reached through sktime's Chronos wrapper. None of it reports a problem
-# and none of it is this notebook's output, so each is quieted by name at its own logger
-# rather than by a blanket filter. Anything these libraries raise as a warning still
-# reaches the render.
+# 下面有三个库会向标准错误输出进度提示：选用了哪种加速器、建议安装日志集成，以及通过 sktime 的 Chronos 封装进入 `transformers` 时出现的一项弃用提示。它们均不表示实际故障，也不是本篇的结果，因此分别在各自命名的日志器中调低输出，而没有设置全局过滤器。这些库实际发出的 warning 仍会出现在渲染结果中。
 
 # %%
 logging.getLogger("pytorch_lightning").setLevel(logging.ERROR)
@@ -117,11 +100,11 @@ print(f"Device: {DEVICE}")
 set_global_seeds(SEED)
 
 # %% [markdown]
-# ## Data: SPY Close Prices
+# <a id="data-spy-close-prices"></a>
 #
-# We use a single univariate series (SPY daily closes) so every library sees
-# identical input. We prepare two representations: NumPy sequences for raw
-# PyTorch, and a pandas Series with business-day index for sktime/Darts.
+# ## 数据：SPY 收盘价
+#
+# 只用一个单变量序列，即 SPY 每日收盘价，让每个库看到相同的原始输入。为直接使用 PyTorch 准备 NumPy 序列，同时为 sktime/Darts 准备按工作日索引的 pandas Series。
 
 # %%
 etf_df = load_etfs()
@@ -141,22 +124,22 @@ price_mean = prices[:train_price_end].mean()
 price_std = prices[:train_price_end].std()
 prices_norm = (prices - price_mean) / price_std
 
+# 显示文字：SPY：`{len(prices):,}` 个日度观测
 print(f"SPY: {len(prices):,} daily observations")
 
 # %% [markdown]
-# The order of the two steps above matters. The train/test boundary is fixed in
-# sequence space *first*, and the normalisation statistics are then computed from
-# prices up to `train_price_end` only - the last price index any training sequence can
-# reach, its input window plus the forecast horizon. Normalising with the full
-# series' mean and standard deviation would fold test-period price levels into the
-# training inputs, which is a leak that leaves no trace in any split.
+# 上述两步的顺序很重要。*先*在序列样本中固定训练与测试边界，随后仅用截至 `train_price_end` 的价格计算归一化统计量。该索引是任一训练序列的输入窗口加预测期所能到达的最后一个价格位置。如果使用整条序列的均值和标准差进行归一化，测试期的价格水平就会进入训练输入，而任何后续的切分都不会留下这次泄漏的痕迹。
 
 # %% [markdown]
-# ### PyTorch Sequences (Normalized)
+# <a id="pytorch-sequences-normalized"></a>
+#
+# ### PyTorch 序列（已归一化）
 
 
 # %%
 def create_sequences(data, lookback, horizon):
+    # 中文说明
+    # 为单变量预测构造（输入，目标）样本对。
     """Create (input, target) pairs for univariate forecasting."""
     X, y = [], []
     for i in range(len(data) - lookback - horizon + 1):
@@ -166,7 +149,7 @@ def create_sequences(data, lookback, horizon):
 
 
 X, y = create_sequences(prices_norm, LOOKBACK, HORIZON)
-# split_idx was fixed above (in price space) so the normalization stays train-only
+# 上方已在价格序列中固定 split_idx，使归一化只使用训练数据
 X_train, X_test = X[:split_idx], X[split_idx:]
 y_train, y_test = y[:split_idx], y[split_idx:]
 
@@ -174,10 +157,13 @@ X_train_t = torch.FloatTensor(X_train).unsqueeze(-1).to(DEVICE)
 y_train_t = torch.FloatTensor(y_train).unsqueeze(-1).to(DEVICE)
 X_test_t = torch.FloatTensor(X_test).unsqueeze(-1).to(DEVICE)
 
+# 显示文字：序列数：训练集=`{len(X_train):,}`，测试集=`{len(X_test):,}`
 print(f"Sequences: train={len(X_train):,}, test={len(X_test):,}")
 
 # %% [markdown]
-# ### sktime / Darts Series (Prices with DatetimeIndex)
+# <a id="sktime--darts-series-prices-with-datetimeindex"></a>
+#
+# ### sktime / Darts 序列（带 DatetimeIndex 的价格）
 
 # %%
 spy_pd = spy.to_pandas()
@@ -185,8 +171,7 @@ spy_series = spy_pd.set_index("timestamp")["close"]
 spy_series = spy_series.sort_index()
 spy_series.index = pd.DatetimeIndex(spy_series.index)
 
-# Reindex to business-day frequency, forward-filling gaps (holidays etc.)
-# Libraries like sktime/NeuralForecast and Darts require a regular frequency.
+# 按工作日频率重建索引，用上一有效值填补节假日等造成的缺口。sktime/NeuralForecast 与 Darts 等库要求固定的采样频率。
 bday_idx = pd.bdate_range(start=spy_series.index.min(), end=spy_series.index.max(), freq="B")
 spy_series = spy_series.reindex(bday_idx).ffill().dropna()
 spy_series.index.freq = "B"
@@ -197,41 +182,35 @@ y_test_sk = spy_series.iloc[sk_split : sk_split + HORIZON]
 fh_sk = list(range(1, HORIZON + 1))
 
 # %% [markdown]
-# ### Evaluation Helper
+# <a id="evaluation-helper"></a>
 #
-# **The IC here is not the IC in the rest of the chapter.** Notebooks 04 through 10
-# compute a *cross-sectional* rank correlation: on each date, do the predicted ranks
-# of the funds match the realised ranks? There is one series here, so there is no
-# cross-section, and what this helper computes is the rank correlation between
-# predicted and actual values across time.
+# ### 评估辅助函数
 #
-# On a price level that number is close to one for anything that tracks the level,
-# including a forecast that just repeats the last observation - the baseline below
-# demonstrates it. Read the `ic` column as a check that a model is not producing
-# nonsense, and read MSE for anything else.
+# **这里的 IC 与本章其他篇的含义不同。** 笔记本 04 至 10 计算的是*横截面*秩相关，在每个日期比较基金的预测排名与实际排名。此处只有一条序列，没有横截面，函数计算的是预测值与实际值跨时间的秩相关。
+#
+# 对于价格水平，任何能跟随价格水平变化的预测都能获得接近一的数值，包括直接重复最近观测的预测，下方基准会演示这一点。把 `ic` 列作为排查预测是否荒谬的检查项，判断其他表现则看 MSE。
 
 
 # %%
 def evaluate(y_true, y_pred):
+    # 中文说明
+    # 计算均方误差（MSE）与 Spearman 秩 IC。
     """Compute MSE and Spearman IC."""
     mse = float(np.mean((y_true - y_pred) ** 2))
     ic = pooled_ic(y_pred, y_true) if len(y_true) > 5 else float("nan")
     return {"mse": round(mse, 6), "ic": round(ic, 4) if np.isfinite(ic) else None}
 
 
-results = []  # Collector for final comparison
+results = []  # 收集各方法的结果，用于最终比较
 
 # %% [markdown]
-# ### The forecast to beat
+# <a id="the-forecast-to-beat"></a>
 #
-# Before any library: forecast the next `HORIZON`-day mean as the last observed
-# price. It costs one line, it is what every model below has to improve on, and on a
-# price level it is hard to beat - which is exactly why it belongs in the table.
+# ### 应当超越的基准预测
 #
-# The IC column needs the same warning. On a trending price level, any forecast that
-# tracks the level correlates with the outcome almost perfectly, so a rank correlation
-# near one is a statement about the series, not about the model. The baseline row is
-# what makes that visible.
+# 使用任何预测库之前，先用最后一个已观测价格预测未来 `HORIZON` 天的均价。一行代码就能实现，也正是下文每个模型需要超越的基准。在价格水平上它很难超越，因此值得列入表中。
+#
+# 解读 IC 列同样需要小心。对于具有趋势的价格水平，任何跟随水平波动的预测，与结果的相关性都近乎完美。因此秩相关接近一，更多反映序列性质。基准这一行可以让人直观看到这一点。
 
 # %%
 preds_naive = X_test[:, -1]
@@ -248,17 +227,21 @@ results.append(
         "Evaluation Points": len(y_test),
     }
 )
+# 显示文字：末值基准：MSE=`{m_naive['mse']}`，IC=`{m_naive['ic']}`
 print(f"Last-value baseline: MSE={m_naive['mse']}, IC={m_naive['ic']}")
 
 # %% [markdown]
-# ## Part 1: Raw PyTorch LSTM
+# <a id="part-1-raw-pytorch-lstm"></a>
 #
-# The "full control" baseline: model definition, training loop, and evaluation
-# require roughly 50 lines of boilerplate.
+# ## 第 1 部分：直接使用 PyTorch 构建 LSTM
+#
+# 这是可完全控制实现细节的基准。模型定义、训练循环和评估大约需要 50 行基础代码。
 
 
 # %%
 class LSTMForecaster(nn.Module):
+    # 中文说明
+    # 用于单变量预测的最简 LSTM。
     """Minimal LSTM for univariate forecasting."""
 
     def __init__(self, hidden_size, num_layers=2):
@@ -290,6 +273,7 @@ for epoch in range(EPOCHS):
         epoch_loss += loss.item()
         n_batches += 1
     if (epoch + 1) % 10 == 0:
+        # 显示文字：第 `{epoch + 1}`/`{EPOCHS}` 轮：损失=`{epoch_loss / n_batches:.6f}`
         print(f"  Epoch {epoch + 1}/{EPOCHS}: loss={epoch_loss / n_batches:.6f}")
 model.eval()
 with torch.no_grad():
@@ -309,72 +293,54 @@ results.append(
         "Evaluation Points": len(y_test),
     }
 )
+# 显示文字：原生 PyTorch LSTM：用时 `{pytorch_time:.1f}` 秒，MSE=`{m['mse']}`，IC=`{m['ic']}`
 print(f"Raw PyTorch LSTM: {pytorch_time:.1f}s, MSE={m['mse']}, IC={m['ic']}")
+# 显示文字：对照末值基准：相同的 `{len(y_test)}` 个测试点上，MSE=`{m_naive['mse']}`，IC=`{m_naive['ic']}`
 print(
     f"  against the last-value baseline: MSE={m_naive['mse']}, IC={m_naive['ic']} "
     f"on the same {len(y_test)} points"
 )
 
 # %% [markdown]
-# The raw PyTorch LSTM requires defining the model class, training loop, and
-# evaluation - approximately 50 lines. Full control over architecture and training
-# dynamics, at the cost of that boilerplate.
+# 直接使用 PyTorch 需要定义 LSTM 模型类、训练循环和评估，总共约 50 行。付出编写这些重复性代码的成本，就能完全控制架构和训练过程。
 #
-# Compare the two lines printed above before reading anything else in this notebook as
-# a result. Both are on the same scale and the same test points, which is the only
-# such comparison here, and the baseline needed no training at all.
+# 在把本篇的任何其他数字当作结果之前，请先比较上方打印的两行。它们采用相同尺度和相同测试点，是这里唯一完全同口径的比较，并且基准不需要任何训练。
 
 # %% [markdown]
-# ## Part 2: sktime + NeuralForecast LSTM
+# <a id="part-2-sktime--neuralforecast-lstm"></a>
 #
-# sktime wraps NeuralForecast's LSTM: three lines replace the 50-line training
-# loop. The underlying recurrent architecture is equivalent.
+# ## 第 2 部分：sktime + NeuralForecast LSTM
 #
-# **Dependency note**: sktime's neural forecasters require `neuralforecast`, which
-# depends on `ray`, and Python 3.14 wheels for ray are still pending
-# ([ray-project/ray#56434](https://github.com/ray-project/ray/issues/56434)). This
-# section describes the call rather than running it. Note also that recent sktime
-# releases renamed the wrapper's `hidden_size` argument to `encoder_hidden_size`.
+# sktime 封装了 NeuralForecast 的 LSTM。三行调用即可取代 50 行训练循环，底层的循环架构等价。
+#
+# **依赖说明**：sktime 的神经网络预测器需要 `neuralforecast`，后者依赖 `ray`，此处环境中的 ray 尚无 Python 3.14 wheel 包（[ray-project/ray#56434](https://github.com/ray-project/ray/issues/56434)）。本节因此说明调用方式而不实际运行。另外，较新的 sktime 版本已将封装的 `hidden_size` 参数更名为 `encoder_hidden_size`。
 
 # %% [markdown]
-# The shape of the call, when it can be made, is
-# `NeuralForecastLSTM(freq=..., input_size=..., max_steps=..., encoder_hidden_size=...)`
-# followed by `fit` and `predict` - the whole of Part 1's model class and training
-# loop replaced by a constructor. That is the argument for the wrapper, and this
-# environment is also the argument against depending on one: the code above cannot
-# run here at all.
+# 在依赖齐全的情况下，调用形式为 `NeuralForecastLSTM(freq=..., input_size=..., max_steps=..., encoder_hidden_size=...)`，然后执行 `fit` 和 `predict`。第 1 部分完整的模型类与训练循环，被一个构造函数取代了。这是使用封装的理由；本环境也揭示了依赖封装的代价：上面的代码在这里完全无法运行。
 
 # %% [markdown]
-# ## Part 3: sktime + PyTorch Forecasting N-BEATS
+# <a id="part-3-sktime--pytorch-forecasting-n-beats"></a>
 #
-# N-BEATS (Section 13.2) via sktime's PyTorch Forecasting wrapper. Same
-# `fit()`/`predict()` API, different architecture underneath.
+# ## 第 3 部分：sktime + PyTorch Forecasting N-BEATS
 #
-# **Dependency note**: sktime's PyTorch Forecasting wrapper requires
-# `pytorch-forecasting`, and the last attempt also hit a wrapper API mismatch around
-# `max_prediction_length` and `max_encoder_length`. This section describes the call
-# rather than running it.
+# 通过 sktime 对 PyTorch Forecasting 的封装使用 N-BEATS（第 13.2 节）。外部仍是相同的 `fit()`/`predict()` API，底层架构改变。
+#
+# **依赖说明**：sktime 的 PyTorch Forecasting 封装需要 `pytorch-forecasting`，作者上一次尝试时还遇到了与 `max_prediction_length` 和 `max_encoder_length` 有关的封装 API 不匹配问题。因此本节只说明调用方法。
 
 # %% [markdown]
-# The call would be `PytorchForecastingNBeats(max_prediction_length=...,
-# max_encoder_length=..., max_epochs=..., trainer_kwargs=...)`, then the same `fit`
-# and `predict` as every other forecaster here - which is the point of the interface:
-# swapping an LSTM for the N-BEATS of `02_nbeats_interpretable` changes an import and
-# a constructor and nothing about the data pipeline.
+# 调用形式为 `PytorchForecastingNBeats(max_prediction_length=...,
+# max_encoder_length=..., max_epochs=..., trainer_kwargs=...)`，然后与其他预测器一样执行 `fit` 和 `predict`。这体现了统一接口的作用：把 LSTM 换成 `02_nbeats_interpretable` 中的 N-BEATS，只需更改导入对象和构造函数，数据流程无需改动。
 #
-# It is also the second wrapper in a row that this notebook cannot execute, which is
-# information about wrappers rather than an aside.
+# 这也是本篇连续第二个未能实际运行的封装。这个现象本身就有助于了解选择封装的代价。
 
 # %% [markdown]
-# ## Part 4: sktime PatchTST
+# <a id="part-4-sktime-patchtst"></a>
 #
-# PatchTST (Section 13.5) via sktime's HuggingFace integration. Supports
-# full training, fine-tuning, and zero-shot modes.
+# ## 第 4 部分：sktime PatchTST
 #
-# **Dependency note**: PatchTST uses sktime's HuggingFace backend, not
-# `neuralforecast`, so it runs in the current Python 3.14 environment. The
-# first run downloads model artifacts and trains into a temporary output
-# directory.
+# 通过 sktime 对 HuggingFace 的集成使用 PatchTST（第 13.5 节），支持完整训练、微调和零样本三种模式。
+#
+# **依赖说明**：PatchTST 使用 sktime 的 HuggingFace 后端，无需 `neuralforecast`，因此可在这里的 Python 3.14 环境中运行。首次运行会下载模型文件，并将训练输出写入临时目录。
 
 # %%
 forecaster = PatchTSTForecaster(
@@ -411,22 +377,20 @@ results.append(
         "Evaluation Points": HORIZON,
     }
 )
+# 显示文字：sktime PatchTST：用时 `{t:.1f}` 秒，MSE=`{m['mse']}`，IC=`{m['ic']}`
 print(f"sktime PatchTST: {t:.1f}s, MSE={m['mse']}, IC={m['ic']}")
 
 # %% [markdown]
-# PatchTST via HuggingFace requires slightly more configuration (patch size,
-# training arguments) but still follows the `fit`/`predict` pattern.
+# 经 HuggingFace 使用 PatchTST 需多做少量配置，例如块大小和训练参数，但仍然沿用 `fit`/`predict` 调用模式。
 
 # %% [markdown]
-# ## Part 5: sktime Chronos (Zero-Shot Foundation Model)
+# <a id="part-5-sktime-chronos-zero-shot-foundation-model"></a>
 #
-# Chronos (Section 13.6) requires **no training**. The `fit()` call registers
-# history; all computation happens in `predict()`. This is the ultimate
-# rapid-prototyping workflow: instant baseline with zero boilerplate.
+# ## 第 5 部分：sktime Chronos（零样本基础模型）
 #
-# **Dependency note**: Chronos also uses sktime's HuggingFace backend and runs
-# in the current Python 3.14 environment. The first run downloads the Chronos
-# checkpoint before generating zero-shot forecasts.
+# Chronos（第 13.6 节）**不需要训练**。调用 `fit()` 是为了登记历史数据，所有计算都在 `predict()` 时完成。因此几乎不用编写基础代码，就能快速拿到一个基准，是一种格外简洁的原型开发流程。
+#
+# **依赖说明**：Chronos 也使用 sktime 的 HuggingFace 后端，可以在当前 Python 3.14 环境运行。首次运行先下载 Chronos 检查点，再生成零样本预测。
 
 # %%
 forecaster = ChronosForecaster("amazon/chronos-t5-tiny")
@@ -448,24 +412,21 @@ results.append(
         "Evaluation Points": HORIZON,
     }
 )
+# 显示文字：sktime Chronos：用时 `{t:.1f}` 秒（零样本），MSE=`{m['mse']}`，IC=`{m['ic']}`
 print(f"sktime Chronos: {t:.1f}s (zero-shot), MSE={m['mse']}, IC={m['ic']}")
 
 # %% [markdown]
-# Zero-shot inference eliminates training entirely. Accuracy depends on domain
-# match with the pretraining corpus (see Section 13.6 for foundation model details).
+# 零样本推理完全省去了训练。准确度取决于目标领域与预训练语料的匹配程度，基础模型的细节见第 13.6 节。
 
 # %% [markdown]
-# ## Part 6: Darts LSTM (Comparison Point)
+# <a id="part-6-darts-lstm-comparison-point"></a>
 #
-# Darts is a popular alternative with its own `TimeSeries` container and API.
-# This provides one comparison point outside the sktime ecosystem.
+# ## 第 6 部分：Darts LSTM（另一种参照）
+#
+# Darts 是一种常用的替代方案，提供自己的 `TimeSeries` 容器与 API，可作为 sktime 生态以外的比较对象。
 
 # %% [markdown]
-# Two details of the Darts container are worth stating rather than leaving in the
-# code. It needs the reindexed business-day series so its declared frequency is
-# consistent, and its `TimeSeries` defaults to float64 - which the Lightning trainer's
-# `accelerator="auto"` cannot use when it selects MPS on Apple Silicon, since MPS
-# rejects float64 tensors. Casting to float32 runs identically on CPU, CUDA and MPS.
+# Darts 容器有两项细节值得明确说明。第一，需要使用按工作日重新索引的序列，使数据与声明的频率一致。第二，其 `TimeSeries` 默认为 float64。Lightning 训练器的 `accelerator="auto"` 在 Apple Silicon 上选择 MPS 时无法使用该精度，因为 MPS 不支持 float64 张量。转为 float32 后，即可在 CPU、CUDA 和 MPS 上以相同方式运行。
 
 # %%
 spy_bday_df = spy_series.reset_index()
@@ -476,17 +437,14 @@ ts = TimeSeries.from_dataframe(
 ts_train = ts[:sk_split]
 ts_test = ts[sk_split : sk_split + HORIZON]
 
-# Re-asserted here rather than only at import: something between the import cell and this
-# one puts the LeafSpec deprecation back, and a filter has to be in force where the
-# warning is raised, not merely where it was first installed.
+# 在这里重新设置过滤器，因为从导入单元到本单元之间的某个步骤使 LeafSpec 弃用提示再次出现。过滤器必须在触发警告时仍然生效，仅在初次导入时设置并不足够。
 warnings.filterwarnings(
     "ignore",
     message=r".*LeafSpec.*is deprecated",
     module=r".*pytorch_lightning.*",
 )
 
-# No output_chunk_length: Darts' RNNModel forecasts one step and rolls it forward, so it
-# overrides any value passed here. `predict(HORIZON)` still returns HORIZON steps.
+# 省略 output_chunk_length：Darts 的 RNNModel 逐步预测再向前滚动，会覆盖这里传入的任何值。`predict(HORIZON)` 仍会返回 HORIZON 步的结果。
 darts_model = RNNModel(
     model="LSTM",
     input_chunk_length=LOOKBACK,
@@ -520,51 +478,39 @@ results.append(
         "Evaluation Points": HORIZON,
     }
 )
+# 显示文字：Darts LSTM：用时 `{t:.1f}` 秒，MSE=`{m['mse']}`，IC=`{m['ic']}`
 print(f"Darts LSTM: {t:.1f}s, MSE={m['mse']}, IC={m['ic']}")
 
 # %% [markdown]
-# Darts provides a self-contained ecosystem with its own `TimeSeries` container.
-# The `random_state` parameter ensures reproducibility - a feature not all
-# wrapper APIs expose.
+# Darts 提供自成体系的生态及自己的 `TimeSeries` 容器，`random_state` 参数保证可复现性，并非所有封装 API 都暴露了这一功能。
 
 # %% [markdown]
-# ## Comparison Table
+# <a id="comparison-table"></a>
 #
-# Every row starts from the same data, SPY close prices, and the table collects
-# whichever approaches ran. Of the six library demos attempted, the ones that
-# complete in this environment are raw PyTorch, sktime's PatchTST and Chronos, and
-# Darts; sktime's NeuralForecast wrapper is blocked by `ray` on Python 3.14 and its
-# PyTorch Forecasting wrapper by an upstream API mismatch. The last-value baseline
-# needs no library at all.
+# ## 比较表
 #
-# **Read `Lines` and `Fit + Predict (s)` across rows. Do not read `mse` across rows.**
-# The `Target Scale` and `Evaluation Points` columns say why: raw PyTorch and the
-# baseline fit a *normalized* target and are scored over hundreds of rolling windows,
-# while sktime and Darts work on raw price levels and are scored on a single
-# `HORIZON`-step forecast. The scale gap alone moves the number by orders of
-# magnitude, and five evaluation points would not support a comparison even if the
-# scales matched.
+# 各行都从 SPY 收盘价出发，表格汇总实际运行成功的方法。在尝试的六个库用法中，本环境可完成原生 PyTorch、sktime 的 PatchTST 和 Chronos，以及 Darts。sktime 的 NeuralForecast 封装在 Python 3.14 中受 `ray` 阻碍，PyTorch Forecasting 封装则遇到上游 API 不匹配。末值基准无需任何库。
 #
-# The one pair that *is* comparable is the baseline against raw PyTorch: same scale,
-# same test points. That comparison is the only accuracy statement this notebook
-# supports, and it is worth reading before the rest of the table.
+# **可以跨行比较 `Lines` 和 `Fit + Predict (s)`，不能跨行比较 `mse`。** 原因见 `Target Scale` 和 `Evaluation Points` 两列。原生 PyTorch 与基准针对*归一化后*的目标，在数百个滚动窗口上评分；sktime 和 Darts 则直接预测原始价格水平，只在一次 `HORIZON` 步预测上评分。仅尺度差异就可使数值相差多个数量级。即便尺度匹配，五个评估点也不足以作这种比较。
+#
+# 真正可比较的一对是末值基准与原生 PyTorch，它们具有相同尺度、相同测试点。这是本篇唯一有证据支持的准确度比较，值得在看其余各行之前先读。
 
 # %%
 if results:
     comparison = pl.DataFrame(results)
 else:
     comparison = None
+    # 显示文字：未收集到结果，请检查各库的安装情况。
     print("No results collected -- check library installations.")
 
 comparison
 
 # %% [markdown]
-# ### Boilerplate: lines of code per approach
+# <a id="boilerplate-lines-of-code-per-approach"></a>
 #
-# Implementation effort is what this table measures cleanly. The raw-PyTorch path
-# needs a model class and a training loop; each wrapper is a constructor plus `fit`
-# and `predict`. Line counts are approximate, but they are counted the same way for
-# every row, which is more than the error column can say.
+# ### 各方法需要编写多少基础代码
+#
+# 这张表最能清楚衡量实现成本。原生 PyTorch 需要定义模型类、编写训练循环；每个封装只需构造函数再加上 `fit` 和 `predict`。行数是近似值，但各行计数口径完全一致，误差列却做不到这一点。
 
 # %%
 if results:
@@ -581,11 +527,14 @@ if results:
     fig = go.Figure(
         go.Bar(x=_labels, y=_lines, marker_color=_colors, text=_lines, textposition="outside")
     )
+    # 显示文字：各方法所需的大致代码行数
+    # 显示文字：大致代码行数
     fig.update_layout(
         title="Approximate lines of code per approach",
         yaxis_title="Approximate lines of code",
         showlegend=False,
     )
+    # 显示文字：柱形图展示各方法大致需要的代码行数，每根柱标有模型与库名称。原生 PyTorch 为琥珀色，使用库封装的方法为藏青色，无需库的基准为石板灰色。
     show_plotly_with_alt(
         fig,
         "A bar chart of approximate lines of code, one bar per approach, labelled with "
@@ -594,75 +543,49 @@ if results:
     )
 
 # %% [markdown]
-# ## When to Use Each Approach
+# <a id="when-to-use-each-approach"></a>
 #
-# The section text (Section 13.7) compares library *capabilities* (panel support,
-# foundation models). This table focuses on *implementation experience*:
+# ## 何时选用哪种方法
 #
-# | Approach | Implementation Effort | Flexibility | Best For |
+# 书中第 13.7 节比较各库的*能力*，如面板支持和基础模型。本表着重于*实现体验*：
+#
+# | 方法 | 实现成本 | 灵活程度 | 适用情形 |
 # |----------|----------------------|-------------|----------|
-# | **Raw PyTorch** | ~50 lines, full boilerplate | Full control over everything | Custom architectures, cross-sectional ranking, research |
-# | **sktime** | ~3-8 lines | Constrained to `fit`/`predict` API | Rapid prototyping, backend swapping, standardized benchmarks |
-# | **Darts** | ~10 lines | Moderate (own `TimeSeries` container) | Probabilistic forecasting, self-contained ecosystem |
-# | **Chronos / TSFMs** | ~3 lines, zero training | None (zero-shot only) | Instant baselines, cold-start scenarios |
+# | **原生 PyTorch** | 约 50 行，需要完整的基础代码 | 可控制全部细节 | 自定义架构、横截面排序、研究 |
+# | **sktime** | 约 3–8 行 | 受 `fit`/`predict` API 限制 | 快速制作原型、切换后端、标准化基准测试 |
+# | **Darts** | 约 10 行 | 中等，有自己的 `TimeSeries` 容器 | 概率预测、自包含的生态 |
+# | **Chronos / 时间序列基础模型** | 约 3 行，无需训练 | 无（仅零样本） | 快速建立基准、冷启动场景 |
 #
-# sktime is not a model library. It is a single interface - `fit`, `predict`,
-# `update` - delegating to NeuralForecast (LSTMs, TCN), PyTorch Forecasting (N-BEATS,
-# TFT), HuggingFace (PatchTST, Chronos) and classical methods (ETS, ARIMA), so an
-# LSTM, a foundation model and an ARIMA can be benchmarked without touching the data
-# pipeline. What this notebook also shows is the cost of that indirection: two of the
-# backends could not be installed or called here, and the interface does not help
-# with a backend that is not there.
+# sktime 提供单一接口 `fit`、`predict`、`update`，将计算委托给 NeuralForecast（LSTM、TCN）、PyTorch Forecasting（N-BEATS、TFT）、HuggingFace（PatchTST、Chronos）以及传统方法（ETS、ARIMA）。因此可以在不改数据流程的情况下比较 LSTM、基础模型和 ARIMA。本篇也展示了这层间接调用的代价：有两个后端在本环境中无法安装或调用，后端不可用时，统一接口也帮不上忙。
 
 # %%
 if results:
     _libraries = [r for r in results if r["Library"] != "None"]
+    # 显示文字：成功运行的库用法：尝试 6 种，完成 `{len(_libraries)}` 种
     print(f"Library approaches that ran: {len(_libraries)} of 6 attempted")
     trainable = [r for r in _libraries if r["Trainable"]]
     zero_shot = [r for r in _libraries if not r["Trainable"]]
     if trainable:
         fastest = min(trainable, key=lambda r: r["Fit + Predict (s)"])
+        # 显示文字：拟合加预测用时最短：`{fastest['Model']}`（`{fastest['Library']}`），`{fastest['Fit + Predict (s)']}` 秒
         print(
             f"Fastest to fit and predict: {fastest['Model']} ({fastest['Library']}) "
             f"at {fastest['Fit + Predict (s)']}s"
         )
     if zero_shot:
+        # 显示文字：零样本模型：`{len(zero_shot)}`（无需训练）
         print(f"Zero-shot models: {len(zero_shot)} (no training required)")
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Two of the table's columns can be compared across rows, and the error column
-#    cannot.** Lines of code is one; the other is wall-clock time, which is measured
-#    over the same span for every row - the fit and the prediction together - because
-#    that is the only boundary all of them share. Chronos does no fitting at all, so
-#    separating the two would leave its cell empty and the column unreadable. Error is
-#    the one that cannot be compared: the raw-PyTorch row is a normalized target scored
-#    over a long rolling test set, the sktime and Darts rows are raw price levels
-#    scored on a single `HORIZON`-step forecast. The scale gap moves the number by
-#    orders of magnitude and the sample gap moves its variance. `Target Scale` and
-#    `Evaluation Points` are in the table so the mismatch cannot be missed.
-# 2. **The last-value baseline is the row to read first.** It shares its scale and its
-#    test points with the raw-PyTorch row, so those two are genuinely comparable - and
-#    it needed no training. On a price level, that is a demanding thing to beat.
-# 3. **A rank correlation on a price level is not a measure of forecasting skill.**
-#    Any forecast that tracks the level scores near one, including the baseline. That
-#    is why this notebook's `ic` column is a diagnostic and the multi-asset notebooks
-#    compute a *cross-sectional* IC instead, which asks a question the level cannot
-#    answer for you.
-# 4. **sktime is an interface, not a model library.** One `fit`/`predict` surface
-#    delegating to NeuralForecast, PyTorch Forecasting, HuggingFace and classical
-#    methods is what lets an LSTM, Chronos and ARIMA be benchmarked without touching
-#    the data pipeline. Darts makes the opposite trade: its own container and its own
-#    models, self-contained rather than delegating.
-# 5. **What a wrapper costs is the thing it does not expose.** A custom loss, a
-#    non-standard training schedule or a cross-sectional target is where the
-#    `fit`/`predict` surface stops helping, which is the case the rest of this chapter
-#    is written in raw PyTorch for.
-# 6. **Installability is part of the comparison.** Not every wrapper ran: the
-#    printed count says how many of the attempted demos completed in this environment,
-#    and the sections above say what blocked each one.
+# ## 要点回顾
 #
-# **Next**: `12_case_study_insights` leaves single-series demonstrations behind and
-# aggregates what these architectures did across the book's case studies under
-# walk-forward validation.
+# 1. **表中能跨行比较的是代码行数和实际用时，误差不能。** 各行记录的是拟合与预测合计用时，因为这是所有方法共有的计时范围。Chronos 完全不做拟合，如果把二者拆开，它的拟合项就为空，这一列难以统一解读。误差不能跨行比较：原生 PyTorch 在较长的滚动测试集上评估归一化目标；sktime 与 Darts 则在单次 `HORIZON` 步预测上评估原始价格。尺度差异可使数值差几个数量级，样本数的差距也会改变方差。表中特地列出 `Target Scale` 与 `Evaluation Points`，提醒读者这些口径并不匹配。
+# 2. **先读末值基准这一行。** 它与原生 PyTorch 的尺度、测试点均相同，两者可以直接比较。而基准不需训练，当目标是价格水平时，它是难以超越的对手。
+# 3. **价格水平的秩相关不是预测能力的直接量度。** 任何能追随价格水平的预测都可得接近一的相关系数，基准也包括在内。因此本篇的 `ic` 列用于诊断。多资产笔记本计算的是*横截面* IC，回答的是无法仅靠追随价格水平就答对的问题。
+# 4. **sktime 的强项是统一接口。** 同一 `fit`/`predict` 接口将工作委托给 NeuralForecast、PyTorch Forecasting、HuggingFace 和传统方法，无需更改数据流程便可比较 LSTM、Chronos 和 ARIMA。Darts 作了相反的取舍，使用自己的容器与模型，自成体系。
+# 5. **封装的代价在于它未暴露的细节。** 如果需要自定义损失、非标准训练计划或横截面目标，`fit`/`predict` 接口就难以满足要求；这正是本章其他部分直接使用 PyTorch 的原因。
+# 6. **安装能否成功也是比较的一部分。** 并非所有封装都能运行。打印的数量表示本环境下成功完成了多少演示，上方各节列出了每种未运行方法的具体障碍。
+#
+# **下一篇**：`12_case_study_insights` 将从单序列演示转向全书案例，汇总这些架构在前推验证中的表现。

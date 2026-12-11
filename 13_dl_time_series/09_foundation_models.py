@@ -14,50 +14,37 @@
 # ---
 
 # %% [markdown]
-# # Time series foundation models, applied to a panel they never saw
+# <a id="time-series-foundation-models-applied-to-a-panel-they-never-saw"></a>
 #
-# **Docker image**: `ml4t-gpu`
+# # 将时间序列基础模型用于从未见过的面板
 #
-# Every model so far in this section was fitted on this ETF panel. A **time series
-# foundation model** is pretrained on a large, mostly non-financial corpus and asked
-# to forecast a new series with no fitting at all - the transfer story that reshaped
-# language and vision, applied to sequences of numbers.
+# **Docker 镜像**：`ml4t-gpu`
 #
-# Two are run here in that zero-shot mode: **Chronos** (Amazon), which quantises a
-# series into tokens and runs a T5 encoder-decoder over them, and **TinyTimeMixer**
-# (IBM Granite), a small mixing architecture in the family `06_tsmixer` builds. They
-# are scored against two models fitted on this panel: an LSTM and a penalised linear
-# map. All four read the same thing - one feature column, `CONTEXT_LENGTH` days of it
-# - so the input is held fixed and what differs is whether the model was fitted here
-# and what it was asked to produce.
+# 本节此前的所有模型都在这个 ETF 面板上拟合。**时间序列基础模型**的做法不同：先在大型、以非金融数据为主的语料库上预训练，再对新的序列直接预测，无需重新拟合。这是把重塑语言与视觉建模的迁移学习思路用于数字序列。
 #
-# **What the comparison actually asks.** The zero-shot models forecast the context
-# series itself for `PREDICTION_LENGTH` steps, and the mean of that path is used as a
-# score for ranking funds. The label is a `LABEL_HORIZON`-session forward return, and
-# the two horizons are not tied together. So this is a probe of whether a zero-shot
-# forecast ranks assets usefully, not a calibrated forecast of the label - which is
-# why the results table below leaves MSE blank for those rows and reports only rank
-# IC.
+# 这里以零样本模式运行两种模型。亚马逊的 **Chronos** 将序列量化为词元，再用 T5 编码器—解码器处理；IBM Granite 的 **TinyTimeMixer** 是一种小型混合架构，与 `06_tsmixer` 实现的模型同属一族。它们与直接在本面板拟合的 LSTM 和带惩罚线性映射作比较。四者读取同样的数据，即一个特征列中 `CONTEXT_LENGTH` 天的历史；固定输入后，差异在于模型是否在此拟合，以及它原本被要求输出什么。
 #
-# **Learning objectives**:
-# - Run a pretrained forecaster with no fitting step and say exactly what it was given
-#   and what it returned.
-# - State what a rank-IC comparison between a forecast of one quantity and a label of
-#   another can and cannot establish.
-# - Name the design choices that bound this result - one feature, first-generation
-#   models, a fixed horizon, zero-shot only - and separate them from the published
-#   findings the notebook cites.
+# **这项比较实际问什么？** 零样本模型预测上下文序列本身随后 `PREDICTION_LENGTH` 步的路径，取路径均值作为基金的排名分数。标签则是 `LABEL_HORIZON` 个交易日的远期收益，两种期限未绑定。因此，我们检验的是零样本预测能否帮助给资产排序，而不是能否准确预测标签的收益水平。下方表格中零样本模型对应的 MSE 留空，只报告秩 IC，原因就在这里。
 #
-# **Key references**:
-# - Rahimikia et al. (2025): zero-shot TSFMs on financial series
-# - DELPHYNE (Ding et al., 2025): negative transfer from financial pretraining data
-# - Rasul et al. (2024), Lag-Llama: probabilistic forecasting
+# **学习目标**：
 #
-# **Book Reference**: Chapter 13, Section 13.6 (Alternative architectures and foundation models)
+# - 在不拟合的情况下运行预训练预测器，并准确说明其输入和输出。
+# - 说明当预测的是一个量、标签却是另一个量时，二者的秩 IC 比较能证明什么，又有哪些结论超出其能力。
+# - 指出限定结果适用范围的设计选择：单一特征、第一代模型、固定预测期限和仅采用零样本推理；把本实验的观察与文献中的发现区分开。
 #
-# **Prerequisites**: ETF features (`case_studies/etfs/`)
+# **主要参考研究**：
+#
+# - Rahimikia 等（2025）：在金融序列上以零样本方式使用时间序列基础模型。
+# - DELPHYNE（Ding 等，2025）：来自金融预训练数据的负迁移。
+# - Rasul 等（2024），Lag-Llama：概率预测。
+#
+# **书中对应内容**：第 13 章第 13.6 节，其他架构与基础模型。
+#
+# **前置条件**：ETF 特征（`case_studies/etfs/`）。
 
 # %%
+# 中文说明
+# 时间序列基础模型：以针对任务训练的基准评估零样本 Chronos 和 TTM。
 """Time Series Foundation Models - evaluate zero-shot Chronos and TTM against task-specific baselines."""
 
 import matplotlib.pyplot as plt
@@ -77,22 +64,13 @@ from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, add_message_title, show_with_alt
 
 # %% [markdown]
-# Three of the settings below decide what the comparison is, rather than tuning it.
+# 下方三个设置直接决定了实验所比较的对象。
 #
-# `PREDICTION_LENGTH` is the horizon the zero-shot models forecast over. It is held
-# fixed and deliberately not tied to the label's horizon, because these models are
-# being used as a ranking signal rather than as a forecast of the label; the design
-# note further down says what that costs.
+# `PREDICTION_LENGTH` 是零样本模型的预测期限。它保持固定，且有意不与标签的期限绑定，因为这里把模型当作排名信号而非标签预测器。下方的设计说明会讨论这样做的代价。
 #
-# `LABEL_HORIZON` is how many trading sessions pass between a decision date and the
-# day its label resolves. The ETF case study's primary label is a close-to-close
-# return over that many sessions, and the split drops every example within one horizon
-# of a boundary.
+# `LABEL_HORIZON` 是从决策日期到标签结果确定所经过的交易日数。ETF 案例的主要标签是这段交易日内的收盘到收盘收益。切分时剔除每个边界之前不足一个预测期限的全部样本。
 #
-# `REQUIRE_FOUNDATION_MODELS` decides what happens when Chronos or TTM fails at
-# *runtime*: True raises, False leaves a null row in the results table. It does not
-# govern missing installs - both libraries are imported at module load, so they have
-# to be present either way.
+# `REQUIRE_FOUNDATION_MODELS` 决定 Chronos 或 TTM 在*运行时*失败的处理方式：True 抛出异常，False 在结果表中保留空值行。它不处理缺少安装包的情况；两个库均在模块加载时导入，因此无论设置为何都必须已经安装。
 
 # %% tags=["parameters"]
 SEED = 42
@@ -111,21 +89,23 @@ REQUIRE_FOUNDATION_MODELS = True
 
 # %%
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+# 显示文字：使用的设备：`{DEVICE}`
 print(f"Using device: {DEVICE}")
 
 set_global_seeds(SEED)
 
+# 显示文字：上下文长度：`{CONTEXT_LENGTH}`
 print(f"Context length: {CONTEXT_LENGTH}")
+# 显示文字：预测长度：`{PREDICTION_LENGTH}`
 print(f"Prediction length: {PREDICTION_LENGTH}")
 print(f"Epochs: {EPOCHS}")
 
 # %% [markdown]
-# ## Data Loading
+# <a id="data-loading"></a>
 #
-# ETF features and labels from the case study pipeline. Every model in this notebook
-# reads the same univariate context - one feature column, `CONTEXT_LENGTH` days long.
-# The eight columns selected here are used to decide which rows are complete, not as
-# model inputs.
+# ## 载入数据
+#
+# ETF 特征和标签来自案例研究流程。本篇的每个模型读取相同的单变量上下文，即一个特征列中连续 `CONTEXT_LENGTH` 天的数据。这里选出的八列只用于判断各行是否完整，并不会全部作为模型输入。
 
 # %%
 mds = load_dl_dataset("etfs")
@@ -134,43 +114,33 @@ FEATURE_COLS = mds.feature_names[:8]
 TARGET_COL = mds.label_col
 
 df = mds.dataset.drop_nulls(subset=FEATURE_COLS + [TARGET_COL])
+# 显示文字：特征（`{len(FEATURE_COLS)}` 个）：`{FEATURE_COLS}`
 print(f"Features ({len(FEATURE_COLS)}): {FEATURE_COLS}")
+# 显示文字：目标：`{TARGET_COL}`
 print(f"Target: {TARGET_COL}")
+# 显示文字：dropna 后的行数：`{len(df):,}`
 print(f"Rows after dropna: {len(df):,}")
 per_date = df.group_by(mds.date_col).len().sort(mds.date_col)
+# 显示文字：`{df[mds.date_col].min()}` 至 `{df[mds.date_col].max()}`，共 `{df[mds.entity_cols[0]].n_unique()}` 只基金；每日基金数为 `{per_date['len'].min()}` 至 `{per_date['len'].max()}` 只，中位数 `{per_date['len'].median():.0f}`
 print(
     f"{df[mds.date_col].min()} to {df[mds.date_col].max()}, "
     f"{df[mds.entity_cols[0]].n_unique()} funds; funds per date "
     f"{per_date['len'].min()} to {per_date['len'].max()}, median {per_date['len'].median():.0f}"
 )
+# 显示文字：标签 `{TARGET_COL}`：均值 `{df[TARGET_COL].mean():+.5f}`，标准差 `{df[TARGET_COL].std():.5f}`
 print(
     f"Label {TARGET_COL}: mean {df[TARGET_COL].mean():+.5f}, "
     f"standard deviation {df[TARGET_COL].std():.5f}"
 )
 
 # %% [markdown]
-# ## Prepare Univariate Contexts
+# <a id="prepare-univariate-contexts"></a>
 #
-# Foundation models expect univariate time series contexts. We extract
-# the first feature column (typically close returns) per symbol and build
-# sliding windows of length `CONTEXT_LENGTH`. Each window is paired with
-# the forward return label at the next timestep.
+# ## 准备单变量上下文
 #
-# **Design note on horizon and target alignment.** The zero-shot baseline
-# below forecasts the *first feature column* for `PREDICTION_LENGTH` steps
-# and uses the mean of that forecast path as a directional score, which is
-# then compared cross-sectionally to the label `TARGET_COL`. The forecast
-# horizon (`PREDICTION_LENGTH = 10`) is held fixed across models and does
-# not necessarily match the label horizon - for the ETF case study used
-# here, the label is a multi-day forward return. The experiment is therefore
-# a *directional-signal probe*, not a calibrated forecast of the label
-# itself: it tests whether a zero-shot foundation model's mean forecast on
-# raw historical values produces a useful ranking of assets at the next
-# rebalance, against the same ranking from a task-specific baseline. Tying
-# `PREDICTION_LENGTH` to the label horizon and explicitly aggregating the
-# forecasted path into the same target definition would let foundation
-# models be evaluated on the label directly; that variation is left as an
-# exercise and would change the numerical comparisons that follow.
+# 基础模型需要单变量时间序列作为上下文。对每个标的，取第一列特征（通常为收盘收益），构建长度为 `CONTEXT_LENGTH` 的滑动窗口。每个窗口与下一时间步的远期收益标签配对。
+#
+# **预测期限与目标对齐的设计说明。** 下文的零样本基准预测*第一列特征*未来 `PREDICTION_LENGTH` 步的路径，用其均值作为方向分数，再在横截面上与标签 `TARGET_COL` 比较。所有模型采用相同的预测期限（`PREDICTION_LENGTH = 10`），但它不必与标签期限相同。本例 ETF 案例的标签是多日远期收益。因此这个实验是在*探测方向性信号*：检验零样本基础模型对原始历史数值的预测均值，能否在下次再平衡时给资产排出有用的次序，并与针对任务训练的基准给出的排名比较。若将 `PREDICTION_LENGTH` 与标签期限绑定，再按与真实标签相同的定义聚合预测路径，就可以直接评估基础模型对标签的预测。这个变体留作练习，而且会改变下方的各项数值比较。
 
 
 # %%
@@ -182,11 +152,11 @@ def prepare_univariate_contexts(
     date_col: str = "timestamp",
     symbol_col: str = "symbol",
 ) -> tuple[list[np.ndarray], np.ndarray, np.ndarray, np.ndarray]:
+    # 中文说明
+    # 逐个标的生成 `feature_col` 的滑动上下文窗口，并与 `target_col` 配对。
     """Sliding-window contexts of `feature_col` paired with `target_col` per symbol."""
     contexts, targets_list, dates_list, symbols_list = [], [], [], []
-    # sorted(), not unique() alone: polars does not order the result of unique(), so
-    # the pooled row order - and with it every mini-batch the LSTM sees - would differ
-    # between runs with the seeds unchanged.
+    # 要用 sorted() 进一步排序，因为 Polars 的 unique() 不保证顺序。否则即使随机种子不变，不同运行中合并后的行顺序，以及 LSTM 看到的每个小批次都会改变。
     for symbol in sorted(df.select(symbol_col).unique().to_series().to_list()):
         sym_df = df.filter(pl.col(symbol_col) == symbol).sort(date_col)
         if len(sym_df) < context_length + 1:
@@ -211,8 +181,9 @@ def prepare_univariate_contexts(
 
 
 # %%
-# Use the first feature as the univariate context series
+# 取第一项特征作为单变量上下文序列
 CONTEXT_FEATURE = FEATURE_COLS[0]
+# 显示文字：单变量上下文特征：`{CONTEXT_FEATURE}`
 print(f"Univariate context feature: {CONTEXT_FEATURE}")
 
 contexts, targets, dates_arr, symbols_arr = prepare_univariate_contexts(
@@ -223,24 +194,19 @@ contexts, targets, dates_arr, symbols_arr = prepare_univariate_contexts(
     date_col=mds.date_col,
     symbol_col=mds.entity_cols[0],
 )
+# 显示文字：样本总数：`{len(contexts):,}`
 print(f"Total samples: {len(contexts):,}")
 
 # %% [markdown]
-# ## Temporal Train/Test Split
+# <a id="temporal-traintest-split"></a>
 #
-# A 60/20/20 split by date, the same shape the rest of this section uses, rather than
-# walk-forward validation: foundation model inference is expensive and the comparison
-# here is zero-shot against trained, not a claim about stability over time.
+# ## 按时间划分训练集与测试集
 #
-# The split has to be indexed by date and not by row. These samples are pooled across
-# assets, so a positional slice would cut through a cross-section and put the same day
-# on both sides of a boundary.
+# 按日期做 60/20/20 的划分，比例与本节其他笔记本相同，而不做前推验证。基础模型推理成本较高，本篇目的是把零样本模型与专门训练的模型比较，不是要检验表现随时间是否稳定。
 #
-# It also needs a gap. The label is a close-to-close return over `LABEL_HORIZON`
-# trading sessions, so an example dated within that many sessions of a boundary has an
-# outcome resolved by days on the far side. Without the gap the LSTM would be fitted
-# on targets that resolve inside the validation stretch, and selected on targets that
-# resolve inside the test stretch. Those examples are dropped.
+# 必须按日期而非按行号划分。样本由多个资产合并而成，按位置切片可能切开某日横截面，让同一天同时出现在边界两侧。
+#
+# 边界前也要留出间隔。标签是 `LABEL_HORIZON` 个交易日的收盘到收盘收益，因此距离边界不足这么多交易日的样本，结果会延伸到另一侧才确定。如果不留间隔，LSTM 就会用验证期才实现的目标进行拟合，并由测试期才实现的目标来挑选模型。因此删除这些样本。
 
 # %%
 unique_dates = np.sort(np.unique(dates_arr))
@@ -256,12 +222,7 @@ val_idx = np.where((dates_arr >= train_end_date) & (dates_arr < val_label_cutoff
 test_idx = np.where(dates_arr >= val_end_date)[0].tolist()
 
 # %% [markdown]
-# The three sample caps below are for local iteration only and the shipped run leaves
-# them at `None`. They are worth understanding before using: they keep the *last* rows
-# of an index that is ordered by symbol and pooled across assets, so a non-`None` cap
-# returns an arbitrary subset of symbols and a possibly partial cross-section, which
-# makes the per-date IC depend on symbol ordering. `07_mamba_ssm` and
-# `08_cnn_image_encoding` show the alternative: trim to the most recent complete dates.
+# 下面三个样本上限只供本地反复试验，项目提供的运行设置将其保留为 `None`。使用前应了解其作用：它们保留按标的排序、跨资产合并的索引中的*最后*若干行。如果上限不为 `None`，就会得到任意一部分标的，横截面也可能不完整，进而让每日 IC 受到标的排序影响。`07_mamba_ssm` 和 `08_cnn_image_encoding` 演示了另一种做法：从最近的完整日期截取。
 
 # %%
 if MAX_TRAIN_SAMPLES and len(train_idx) > MAX_TRAIN_SAMPLES:
@@ -274,7 +235,9 @@ if MAX_TEST_SAMPLES and len(test_idx) > MAX_TEST_SAMPLES:
 test_dates = dates_arr[test_idx]
 test_symbols = symbols_arr[test_idx]
 
+# 显示文字：训练集：`{len(train_idx):,}`，验证集：`{len(val_idx):,}`，测试集：`{len(test_idx):,}`
 print(f"Train: {len(train_idx):,}, Val: {len(val_idx):,}, Test: {len(test_idx):,}")
+# 显示文字：在每道边界前剔除 `{LABEL_HORIZON}` 个目标日期：验证集始于 `{train_end_date}`，测试集始于 `{val_end_date}`
 print(
     f"Purged {LABEL_HORIZON} target dates before each boundary: "
     f"validation starts {train_end_date}, test starts {val_end_date}"
@@ -282,22 +245,21 @@ print(
 
 
 # %% [markdown]
-# ### Cross-sectional IC helper
+# <a id="cross-sectional-ic-helper"></a>
 #
-# The same per-date Spearman rank correlation used across this section, so the
-# zero-shot models are scored the same way as the LSTM and ridge baselines.
+# ### 计算横截面 IC 的辅助函数
 #
-# A date's IC is undefined when a model predicts the same value for every fund on it:
-# the predicted ranks are all tied and there is nothing to correlate. The library
-# returns `NaN` for such a date, and polars treats `NaN` and null as different values,
-# so `drop_nulls` alone leaves it in place and one of them makes the whole mean `NaN`.
-# Both are filtered here, and the count of dates the mean was taken over is reported
-# with each score - a zero-shot model that produces a near-constant forecast is
-# exactly the case where ties are plausible.
+# 使用本节统一的逐日 Spearman 秩相关，让零样本模型与 LSTM、岭回归基准采用同一评分标准。
+#
+# 当某天模型对所有基金都预测相同数值时，全部名次并列，无相关性可算，该日 IC 就没有定义。库此时返回 `NaN`，Polars 又将 `NaN` 和 null 当作不同值，仅用 `drop_nulls` 会留下前者，而一个这样的值就会使整个均值变为 `NaN`。这里两者都过滤掉，并在报告各项得分时注明实际用于计算均值的日期数。产生近乎恒定预测的零样本模型，恰恰很可能出现并列。
 
 
 # %%
 def cross_sectional_ic_mean(y_true, y_pred, dates, syms):
+    # 中文说明
+    # 仅在 IC 有定义的日期计算横截面 Spearman IC，并逐日取平均。
+    #
+    # 返回均值，以及有定义的日期数和全部日期数。同时过滤 null 和 NaN；Polars 的 `drop_nulls` 会保留 NaN。
     """Mean cross-sectional Spearman IC over the dates where it is defined.
 
     Returns the mean and the defined/total date counts. Filters both null and NaN,
@@ -319,11 +281,11 @@ def cross_sectional_ic_mean(y_true, y_pred, dates, syms):
 
 
 # %% [markdown]
-# ## Chronos Zero-Shot Forecasting
+# <a id="chronos-zero-shot-forecasting"></a>
 #
-# Chronos (Amazon) treats time series as discrete tokens via quantization,
-# using a T5-based encoder-decoder architecture pre-trained on diverse datasets.
-# We test whether these pre-trained representations transfer to ETF returns.
+# ## Chronos 零样本预测
+#
+# 亚马逊 Chronos 用量化将时间序列表示为离散词元，在多样化的数据集上预训练基于 T5 的编码器—解码器。我们检验这些预训练表示能否迁移到 ETF 收益上。
 
 # %%
 CHRONOS_SUCCESS = False
@@ -332,6 +294,7 @@ chronos_params = None
 
 try:
     model_size = "small"
+    # 显示文字：正在载入 Chronos-`{model_size}`……
     print(f"Loading Chronos-{model_size}...")
     chronos = ChronosPipeline.from_pretrained(
         f"amazon/chronos-t5-{model_size}",
@@ -339,6 +302,7 @@ try:
         dtype=torch.float32,
     )
     chronos_params = sum(p.numel() for p in chronos.model.parameters())
+    # 显示文字：Chronos-`{model_size}` 的参数量：`{chronos_params:,}`
     print(f"Chronos-{model_size} parameters: {chronos_params:,}")
     contexts_test = [contexts[i] for i in test_idx]
     y_test_chronos = targets[test_idx]
@@ -356,21 +320,23 @@ try:
     chronos_result = cross_sectional_ic_mean(y_test_chronos, scores, test_dates, test_symbols)
     chronos_ic = chronos_result["ic"]
     CHRONOS_SUCCESS = True
+    # 显示文字：Chronos 的 IC：`{chronos_ic:.4f}`（`{chronos_result['n_total']}` 个测试日期中有 `{chronos_result['n_defined']}` 个可计算）
     print(
         f"Chronos IC: {chronos_ic:.4f} "
         f"(defined on {chronos_result['n_defined']} of {chronos_result['n_total']} test dates)"
     )
 except Exception as e:
+    # 显示文字：Chronos 失败：`{e}`
     print(f"Chronos failed: {e}")
     if REQUIRE_FOUNDATION_MODELS:
         raise
 
 # %% [markdown]
-# ## TTM (TinyTimeMixer) Zero-Shot Forecasting
+# <a id="ttm-tinytimemixer-zero-shot-forecasting"></a>
 #
-# TTM from IBM Granite is a lightweight MLP-Mixer architecture (1-5M params)
-# designed for efficient zero-shot inference. It uses the TSMixer architecture
-# discussed in the previous notebook, pre-trained on a large corpus.
+# ## TTM（TinyTimeMixer）零样本预测
+#
+# IBM Granite 的 TTM 是一种轻量的 MLP-Mixer 架构（1–5M 个参数），专为高效的零样本推理设计。它采用前文笔记本讨论过的 TSMixer 架构，在大规模语料上预训练。
 
 # %%
 TTM_SUCCESS = False
@@ -379,6 +345,7 @@ ttm_params = None
 _ttm_loaded = False
 
 try:
+    # 显示文字：正在载入 TTM 模型……
     print("Loading TTM model...")
     ttm = TinyTimeMixerForPrediction.from_pretrained(
         "ibm-granite/granite-timeseries-ttm-v1",
@@ -388,6 +355,7 @@ try:
     ttm_context_len = getattr(ttm.config, "context_length", None)
     ttm_pred_len = getattr(ttm.config, "prediction_length", None)
     if ttm_context_len is None or ttm_pred_len is None:
+        # 显示文字：警告：未找到 TTM 配置属性（API 可能已变化），改用 512/96。可用的配置键：`{sorted(ttm.config.to_dict().keys())}`
         print(
             "WARNING: TTM config attributes not found (API may have changed); "
             f"falling back to 512/96. Available config keys: "
@@ -396,16 +364,18 @@ try:
     ttm_context_len = ttm_context_len or 512
     ttm_pred_len = ttm_pred_len or 96
     ttm_params = sum(p.numel() for p in ttm.parameters())
+    # 显示文字：TTM 参数量：`{ttm_params:,}`
     print(f"TTM parameters: {ttm_params:,}")
     print(f"TTM context_length: {ttm_context_len}, prediction_length: {ttm_pred_len}")
     _ttm_loaded = True
 except Exception as e:
+    # 显示文字：TTM 失败：`{e}`
     print(f"TTM failed: {e}")
     if REQUIRE_FOUNDATION_MODELS:
         raise
 
 # %%
-# Run TTM inference on test set
+# 在测试集上运行 TTM 推理
 if _ttm_loaded:
     try:
         contexts_test = [contexts[i] for i in test_idx]
@@ -415,7 +385,7 @@ if _ttm_loaded:
         for i in range(0, len(contexts_test), BATCH_SIZE):
             batch = contexts_test[i : i + BATCH_SIZE]
 
-            # Pad or truncate to TTM's expected context length
+            # 通过填充或截断，将上下文调整为 TTM 要求的长度
             processed = []
             for ctx in batch:
                 if len(ctx) < ttm_context_len:
@@ -440,26 +410,29 @@ if _ttm_loaded:
         ttm_result = cross_sectional_ic_mean(y_test_ttm, scores, test_dates, test_symbols)
         ttm_ic = ttm_result["ic"]
         TTM_SUCCESS = True
+        # 显示文字：TTM 的 IC：`{ttm_ic:.4f}`（`{ttm_result['n_total']}` 个测试日期中有 `{ttm_result['n_defined']}` 个可计算）
         print(
             f"TTM IC: {ttm_ic:.4f} "
             f"(defined on {ttm_result['n_defined']} of {ttm_result['n_total']} test dates)"
         )
     except Exception as e:
+        # 显示文字：TTM 推理失败：`{e}`
         print(f"TTM inference failed: {e}")
         if REQUIRE_FOUNDATION_MODELS:
             raise
 
 # %% [markdown]
-# ## LSTM Baseline (Task-Specific Training)
+# <a id="lstm-baseline-task-specific-training"></a>
 #
-# A small LSTM trained from scratch on this panel, reading the same univariate context
-# the zero-shot models were given. It is what gives those scores a scale: a few tens of
-# thousands of weights fitted on the data at hand, against tens of millions fitted on a
-# corpus that does not include it. Unlike them, it is trained on the label directly.
+# ## LSTM 基准：针对本任务训练
+#
+# 在此面板上从零训练一个小型 LSTM，使它读取与零样本模型完全相同的单变量上下文。它为上面的分数提供参照：一边是利用手边数据拟合的数万个权重，另一边是在未包含这组数据的大型语料上拟合的数千万个权重。另外，这个 LSTM 直接以标签作为训练目标。
 
 
 # %%
 class LSTMRegressor(nn.Module):
+    # 中文说明
+    # 对单变量上下文窗口执行回归的简单 LSTM。
     """Simple LSTM for regression on univariate context windows."""
 
     def __init__(self, input_size: int = 1, hidden_size: int = 32, n_layers: int = 2):
@@ -473,7 +446,7 @@ class LSTMRegressor(nn.Module):
 
 
 # %%
-# Prepare 3D arrays: (samples, context_length, 1) for LSTM
+# 为 LSTM 准备三维数组：（样本数，上下文长度 context_length，1）
 X_train_lstm = np.array([contexts[i] for i in train_idx])[:, :, np.newaxis]
 y_train_lstm = targets[train_idx]
 X_val_lstm = np.array([contexts[i] for i in val_idx])[:, :, np.newaxis]
@@ -483,6 +456,7 @@ y_test_lstm = targets[test_idx]
 
 lstm = LSTMRegressor(input_size=1, hidden_size=64, n_layers=2).to(DEVICE)
 lstm_params = sum(p.numel() for p in lstm.parameters())
+# 显示文字：LSTM 参数量：`{lstm_params:,}`
 print(f"LSTM parameters: {lstm_params:,}")
 
 history = train_model(
@@ -501,16 +475,20 @@ with torch.no_grad():
 lstm_result = cross_sectional_ic_mean(y_test_lstm, y_pred_lstm, test_dates, test_symbols)
 lstm_ic = lstm_result["ic"]
 lstm_mse = np.mean((y_pred_lstm - y_test_lstm) ** 2)
+# 显示文字：LSTM 测试结果：
 print("\nLSTM Test Results:")
 print(f"  MSE: {lstm_mse:.6f}")
+# 显示文字：Spearman 秩 IC：`{lstm_ic:.4f}`
 print(f"  Spearman IC: {lstm_ic:.4f}", end="")
+# 显示文字：（`{lstm_result['n_total']}` 个测试日期中有 `{lstm_result['n_defined']}` 个可计算 IC）
 print(f"  (defined on {lstm_result['n_defined']} of {lstm_result['n_total']} test dates)")
 
 # %% [markdown]
-# ## Ridge Baseline
+# <a id="ridge-baseline"></a>
 #
-# Flattening the context window into a feature vector and fitting Ridge
-# regression provides the simplest possible baseline.
+# ## 岭回归基准
+#
+# 将上下文窗口展平为特征向量并拟合岭回归，得到最简单的基准模型。
 
 # %%
 X_train_flat = np.array([contexts[i] for i in train_idx])
@@ -530,27 +508,26 @@ ridge_mse = np.mean((y_pred_ridge - y_test_ridge) ** 2)
 ridge_result = cross_sectional_ic_mean(y_test_ridge, y_pred_ridge, test_dates, test_symbols)
 ridge_ic = ridge_result["ic"]
 
+# 显示文字：岭回归测试结果：
 print("Ridge Test Results:")
 print(f"  MSE: {ridge_mse:.6f}")
+# 显示文字：Spearman 秩 IC：`{ridge_ic:.4f}`
 print(f"  Spearman IC: {ridge_ic:.4f}", end="")
+# 显示文字：（`{ridge_result['n_total']}` 个测试日期中有 `{ridge_result['n_defined']}` 个可计算 IC）
 print(f"  (defined on {ridge_result['n_defined']} of {ridge_result['n_total']} test dates)")
 
 # %% [markdown]
-# ## Results Comparison
+# <a id="results-comparison"></a>
 #
-# Comparing zero-shot foundation models against task-specific baselines
-# trained on domain data.
+# ## 结果比较
+#
+# 将零样本基础模型与利用本领域数据、针对该任务训练的基准模型比较。
 
 
 # %% [markdown]
-# The parameter counts below are counted on the objects in memory rather than quoted
-# from a model card, so they are the sizes actually used. A zero-shot row whose model
-# failed to load has no count to report.
+# 以下参数量是从内存中的模型对象直接统计的，因此代表实际使用的模型规模。若某个零样本模型载入失败，对应行就没有可报告的参数量。
 #
-# MSE is left blank for the zero-shot rows on purpose. Those models forecast the
-# context series over `PREDICTION_LENGTH` steps, and the mean of that path is used as
-# a ranking score; a squared error between that path's mean and a
-# `LABEL_HORIZON`-session forward return would be comparing two different quantities.
+# 零样本模型的 MSE 有意留空。它们预测的是上下文序列未来 `PREDICTION_LENGTH` 步，再以路径均值作为排名分数。如果计算该均值与 `LABEL_HORIZON` 个交易日远期收益之间的平方误差，就等于在比较两个不同的量。
 
 
 # %%
@@ -592,38 +569,22 @@ results_df = pl.DataFrame(rows)
 results_df
 
 # %% [markdown]
-# **What was measured, and what it is a measurement of.** The table reports one
-# number per model - the mean cross-sectional rank IC on one test split - and the
-# sentence below it is computed from those numbers rather than typed in. MSE is blank
-# for the zero-shot rows on purpose: those models forecast the context series over a
-# fixed horizon that is not the label's, so a squared error against the label would be
-# comparing two different quantities.
+# **测量了什么，这个数字又代表什么？** 表格为每个模型报告一个数，即一次测试切分上的平均横截面秩 IC。表下的句子由这些数字计算生成，而非人工填入。零样本模型的 MSE 有意留空，因为它们预测的是上下文序列且期限固定，与标签期限不同；若对标签计算平方误差，比较的会是两个不同的量。
 #
-# **Four design choices bound what this can say**, and each of them is a place where
-# published work does something else:
+# **以下四项设计选择限定了结果的解释范围**，而已有文献对每一项都有其他做法：
 #
-# - **One feature, for everybody.** All four models read a single column, because
-#   first-generation Chronos and TTM are univariate and the baselines are held to the
-#   same input. That makes the comparison fair on inputs and narrow on evidence: a
-#   panel of eight momentum horizons is what the rest of this section uses, and none
-#   of it is available to any model here.
-# - **First-generation models.** Chronos-2 and Moirai-MoE accept multivariate inputs
-#   and exogenous covariates; neither is run here.
-# - **Zero-shot only.** In-context learning, parameter-efficient fine-tuning and
-#   test-time ensembling are the other deployment modes, and the cited literature
-#   reports them narrowing the gap.
-# - **Return prediction.** The published negative results concentrate on returns.
-#   Volatility and value-at-risk targets carry more transferable structure - trend,
-#   clustering, mean reversion - and fine-tuned models do better on them.
+# - **所有模型都只用一个特征。** 第一代 Chronos 和 TTM 是单变量模型，为保持输入一致，四种模型都只读取一列。这样对输入的比较公平，但证据范围也较窄。本节其他篇使用八个动量期限构成的面板，这里没有任何模型能读到整组特征。
+# - **使用第一代模型。** Chronos-2 和 Moirai-MoE 可接收多变量输入和外生协变量，本篇两者都没有运行。
+# - **只做零样本推理。** 其他部署方式包括上下文学习、参数高效微调和测试时集成。所引文献报告，这些方式可缩小差距。
+# - **预测收益。** 已发表的负面结果主要集中在收益预测。波动率和风险价值等目标具有更多可迁移的结构，如趋势、波动聚集和均值回归；经过微调的模型在这些目标上表现更好。
 #
-# So the honest reading is that this configuration of these models does not rank ETFs
-# usefully here, which is consistent with Rahimikia et al. (2025), and that a general
-# claim about foundation models on financial data is not something one split of one
-# panel with one feature can support.
+# 因此稳妥的解读是：在此处采用的具体配置下，这几种零样本模型没能为 ETF 提供有用的排序，与 Rahimikia 等（2025）的结果一致。但仅凭一个面板、一次切分和一个特征，不足以对基础模型在金融数据上的普遍表现下结论。
 
 
 # %%
 def _scored(candidates):
+    # 中文说明
+    # 保留运行成功且得分有限的（模型名称，IC）对。
     """Keep the (name, IC) pairs that ran and produced a finite score."""
     return [(name, ic) for name, ic, ok in candidates if ok and np.isfinite(ic)]
 
@@ -633,6 +594,8 @@ _fitted = _scored([("LSTM", lstm_ic, True), ("Ridge", ridge_ic, True)])
 
 
 def _verdict(zero_shot, fitted):
+    # 中文说明
+    # 说明两组得分的相对高低。
     """Say how the two groups of scores sit relative to each other."""
     if not zero_shot or not fitted:
         missing = "no zero-shot model" if not zero_shot else "neither fitted model"
@@ -645,6 +608,10 @@ def _verdict(zero_shot, fitted):
 
 
 _incomplete = len(_zero_shot) < 2 or len(_fitted) < 2
+# 显示文字：本次运行中零样本模型的得分为
+# 显示文字：，而在该面板上拟合的模型得分为
+# 显示文字：此项比较中至少有一个模型缺失。
+# 显示文字：岭回归的拟合是确定性的。LSTM 在 GPU 上采用固定种子训练，不同运行的 IC 仍有轻微波动，因此应关注组间差距，而非小数末位。
 display(
     Markdown(
         "On this run the zero-shot models score "
@@ -661,12 +628,11 @@ display(
 )
 
 # %% [markdown]
-# ## Two figures
+# <a id="two-figures"></a>
 #
-# The first puts every model's rank IC on one axis. The second looks at what the
-# best-scoring fitted model is actually producing: a scatter of its predictions
-# against the outcomes, with the printed ratio of the two standard deviations, which
-# is the number that says how much of the label's spread the predictions span.
+# ## 两幅图
+#
+# 第一幅图在同一坐标轴上列出所有模型的秩 IC。第二幅图观察得分最高的已拟合模型究竟输出了什么：以实际结果为横轴绘制预测值的散点，并打印两者标准差之比，以量化预测覆盖了标签离散程度的多少。
 
 # %%
 available_rows = [r for r in rows if r["Spearman IC"] is not None]
@@ -678,13 +644,17 @@ bar_colors = [
 
 fig, ax = plt.subplots(figsize=(8, 4), constrained_layout=True)
 ax.barh(model_names, ics, color=bar_colors)
+# 显示文字：Spearman 秩 IC（测试集）
 ax.set_xlabel("Spearman IC (test)")
 ax.axvline(0, color=COLORS["neutral"], linestyle="--", alpha=0.7)
+# 显示文字：各模型的平均横截面 Spearman 秩 IC
+# 显示文字：ETF 远期收益，单次测试切分（琥珀色表示在本面板拟合，藏青色表示零样本）
 add_message_title(
     ax,
     "Mean cross-sectional Spearman IC by model",
     subtitle="ETF forward returns, one test split (amber = fitted on this panel, navy = zero-shot)",
 )
+# 显示文字：横向柱形图展示各模型的平均横截面 Spearman IC，每根柱代表一个模型，竖直虚线标出零值。在本面板上拟合的模型为琥珀色，零样本模型为藏青色。
 show_with_alt(
     fig,
     "A horizontal bar chart of mean cross-sectional Spearman IC, one bar per model, "
@@ -695,6 +665,7 @@ show_with_alt(
 # %%
 sample_n = min(500, len(y_test_lstm))
 spread_ratio = float(np.std(y_pred_lstm) / np.std(y_test_lstm))
+# 显示文字：LSTM 预测离散程度 / 真实结果离散程度：`{spread_ratio:.3f}`（标准差分别为 `{np.std(y_pred_lstm):.5f}` 和 `{np.std(y_test_lstm):.5f}`）
 print(
     f"LSTM prediction spread / outcome spread: {spread_ratio:.3f} "
     f"(standard deviations {np.std(y_pred_lstm):.5f} and {np.std(y_test_lstm):.5f})"
@@ -702,10 +673,11 @@ print(
 
 fig, ax = plt.subplots(figsize=(5.5, 5.5), constrained_layout=True)
 ax.scatter(y_test_lstm[:sample_n], y_pred_lstm[:sample_n], alpha=0.3, s=10, color=COLORS["amber"])
+# 显示文字：实际远期收益
 ax.set_xlabel("Actual forward return")
+# 显示文字：预测收益
 ax.set_ylabel("Predicted return")
-# Both axes on one scale. On separate scales the slope-1 line renders as a near-vertical
-# stripe and the compression the figure exists to show is invisible.
+# 两轴使用相同尺度。否则斜率为 1 的线会被画成几乎垂直的带状，图中要展示的预测幅度压缩就看不出来了。
 axis_limit = (
     float(max(np.abs(y_test_lstm[:sample_n]).max(), np.abs(y_pred_lstm[:sample_n]).max())) * 1.05
 )
@@ -713,11 +685,14 @@ ax.set_xlim(-axis_limit, axis_limit)
 ax.set_ylim(-axis_limit, axis_limit)
 ax.set_aspect("equal")
 ax.axline((0, 0), slope=1, color=COLORS["neutral"], linestyle="--", alpha=0.5)
+# 显示文字：LSTM 预测与相应实际结果的对照
+# 显示文字：抽取的 `{sample_n}` 个测试点，两轴使用相同尺度
 add_message_title(
     ax,
     "LSTM predictions against the outcomes they were predicting",
     subtitle=f"{sample_n} sampled test points, both axes on one scale",
 )
+# 显示文字：正方形散点图展示抽样测试点的预测收益与实际远期收益，两轴采用相同尺度，对角虚线是完全校准的预测所在的位置。点云呈细窄的水平带状：实际结果铺满横轴，预测却挤在零附近的一条窄带中，这正是上方所示标准差之比衡量的现象。
 show_with_alt(
     fig,
     "A square scatter of predicted return against actual forward return for a sample "
@@ -728,78 +703,42 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## Why Zero-Shot Fails on Finance
+# <a id="why-zero-shot-fails-on-finance"></a>
 #
-# The results above are consistent with recent literature. Key findings:
+# ## 为什么零样本预测在金融领域失效？
 #
-# - **Negative $R^2$**: Rahimikia et al. (2025) report that
-#   Chronos and TimesFM achieve $R^2$ of $-1.37\%$ and $-2.80\%$ on S&P 500
-#   data -- worse than predicting the mean
-# - **Negative transfer**: DELPHYNE shows that adding financial
-#   data to pre-training *hurts* general benchmarks while still failing on finance
-# - **Root causes**: Near-zero autocorrelation, heavy tails, non-stationarity,
-#   and adversarial dynamics (exploited patterns disappear) create a fundamental
-#   distributional mismatch with pre-training corpora
-# - **Pretraining corpus leakage**: Beyond standard temporal splits, the
-#   pretraining corpus itself is a leakage channel -- if TSFMs were trained on
-#   data overlapping the evaluation period, zero-shot claims are compromised
-# - **Risk forecasting differs**: Volatility and VaR prediction show more
-#   favorable TSFM results in the cited literature because the target exhibits
-#   stronger transferable structure (trend, clustering, mean reversion)
+# 上述结果与近期文献相符。主要发现包括：
 #
-# See Section 13.6 for the full evidence review, including second-generation
-# models (Chronos-2, Moirai-MoE) and the efficiency frontier.
+# - **$R^2$ 为负**：Rahimikia 等（2025）报告，在标普 500 数据上，Chronos 和 TimesFM 的 $R^2$ 分别为 $-1.37\%$ 和 $-2.80\%$，表现比预测均值还差。
+# - **负迁移**：DELPHYNE 发现，在预训练中加入金融数据，可能*损害*通用基准上的表现，同时仍未改善金融任务。
+# - **根本原因**：接近零的自相关、厚尾、非平稳性，以及模式一旦被利用就可能消失的对抗性市场动态，使金融数据与预训练语料之间存在根本性的分布差异。
+# - **预训练语料泄漏**：除通常的时间切分外，预训练语料本身也是信息泄漏渠道。如果时间序列基础模型曾用与评估期重叠的数据训练，零样本论断就会受到影响。
+# - **风险预测有所不同**：所引文献中，基础模型在波动率和 VaR 预测上取得了更有利的结果，因为目标具有更强的可迁移结构，如趋势、波动聚集和均值回归。
+#
+# 完整的证据综述见第 13.6 节，其中还包括第二代模型（Chronos-2、Moirai-MoE）和效率前沿。
 
 # %% [markdown]
-# ## The same model through sktime
+# <a id="the-same-model-through-sktime"></a>
 #
-# Chronos is called directly above. sktime also wraps it as a `ChronosForecaster`,
-# which puts it behind the same `fit`/`predict` interface as every other forecaster in
-# that library - the practical value being that a Chronos run and a classical run
-# become interchangeable in a pipeline rather than two separate scripts.
-# `11_library_landscape` is where that interface is used.
+# ## 通过 sktime 使用同一模型
 #
-# It is not demonstrated here because it answers a different question. This notebook
-# scores a cross-section of funds on one date at a time, and `ChronosForecaster` fits
-# and forecasts a single series - which is what `11_library_landscape` uses it for,
-# alongside the same model called directly, so the two paths can be compared on effort
-# rather than on results.
+# 上文直接调用 Chronos。sktime 也把它封装为 `ChronosForecaster`，与库内其他预测器共用相同的 `fit`/`predict` 接口。实际价值在于，在同一条流程中可以互换 Chronos 与传统预测器，无需另写两套脚本。`11_library_landscape` 会实际使用这一接口。
 #
-# Note that the sktime wrapper backed by HuggingFace, which is the one Chronos uses,
-# is available here. Its wrappers backed by `neuralforecast` are not: that package
-# requires `ray`, which has no Python 3.14 wheels
-# ([ray-project/ray#56434](https://github.com/ray-project/ray/issues/56434)).
+# 这里没有演示该接口，因为它回答的是不同的问题。本篇一次在某天的基金横截面上评分，`ChronosForecaster` 则针对单条序列进行拟合与预测。`11_library_landscape` 正是按后一种方式使用它，并与直接调用相同模型的实现并列，以便比较的是实现成本，而非预测结果。
+#
+# Chronos 使用的 sktime 封装以 HuggingFace 为后端，在这里可以使用。以 `neuralforecast` 为后端的封装则不可用，因为它依赖 `ray`，而后者没有适用于 Python 3.14 的 wheel 包（[ray-project/ray#56434](https://github.com/ray-project/ray/issues/56434)）。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Check what the pretrained model is being asked to forecast.** These models
-#    forecast the context series, and the label is a forward return over a different
-#    horizon. Turning a forecast path into a ranking score is a modelling decision
-#    made here, not something the model provides, and it is the first thing to state
-#    when reporting a zero-shot result.
-# 2. **The parameter counts are read off the loaded objects.** Model cards round, and
-#    the count that matters is the one in memory. Chronos-t5-small carries far more
-#    weight than either fitted baseline, which is worth seeing next to the scores.
-# 3. **The input is held fixed; the objective is not.** All four models read the same
-#    univariate context, so the gap is not about what they saw. It is about what they
-#    were asked for: the fitted models predict the label, and the zero-shot models
-#    forecast the context series over a horizon that is not the label's, with the mean
-#    of that path pressed into service as a ranking score. That is the difference to
-#    name before reaching for an architectural one.
-# 4. **Pretraining is its own leakage channel.** A standard temporal split governs
-#    what the model was *fitted* on here, and says nothing about what it was
-#    *pretrained* on. If a pretraining corpus overlaps the evaluation period, a
-#    zero-shot claim is compromised in a way no split can detect.
-# 5. **Negative transfer is a documented finding, not an inference from this run.**
-#    DELPHYNE reports that adding financial data to a pretraining mix can hurt
-#    general benchmark performance while still failing on finance. Nothing here
-#    tests that; it is context for why the zero-shot result is not surprising.
+# ## 要点回顾
 #
-# **Known limitations.** One chronological split of one ETF panel, one label horizon,
-# one seed, one univariate context feature, zero-shot only, and first-generation
-# models. The ridge fit is deterministic; the LSTM is GPU-trained and its IC moves
-# slightly between runs on the same software and GPU.
+# 1. **先弄清预训练模型被要求预测什么。** 这些模型预测上下文序列，而标签是另一个期限上的远期收益。把预测路径变成排名分数是本篇做出的建模选择，不是模型原生提供的输出。报告零样本结果时，应首先说明这一点。
+# 2. **参数量来自已载入的模型对象。** 模型卡上常会取整，实际要看的是内存中的参数数目。Chronos-t5-small 的权重远多于两个在此面板拟合的基准，应将这一点与评分并排阅读。
+# 3. **输入固定，目标不同。** 四个模型均读取相同的单变量上下文，因此不能将差距归因于能看到的数据不同。两种已拟合模型直接预测标签；零样本模型预测上下文序列，期限与标签不同，再把路径均值用作排名分数。在讨论架构差异之前，应当先把任务差异交代清楚。
+# 4. **预训练本身就是信息泄漏渠道。** 通常的时间切分只约束模型在当前实验中*拟合*时能看到什么，无法说明它*预训练*时见过什么。如果预训练语料包含评估期的数据，再严格的样本切分都无法检测这种对零样本论断的破坏。
+# 5. **负迁移是文献中报告的发现。** DELPHYNE 发现，向预训练语料加入金融数据，可能降低通用基准表现，却仍然未能解决金融任务。本篇没有检验这一点；它只是帮助理解为何不必对零样本结果感到意外的背景。
 #
-# **Next**: `10_uncertainty` stops asking which point forecast is best and asks what a
-# model can say about how sure it is.
+# **已知局限。** 一个 ETF 面板、一次时间切分、一种标签期限、一个随机种子、一个单变量上下文特征，只做零样本推理，且采用第一代模型。岭回归拟合是确定性的；LSTM 在 GPU 上训练，即使采用相同的软件和 GPU，重复运行的 IC 也会略有变化。
+#
+# **下一篇**：`10_uncertainty` 将从比较谁的点预测最好，转向评估模型能否说明自己对预测有多大把握。

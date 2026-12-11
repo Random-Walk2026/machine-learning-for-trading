@@ -14,59 +14,50 @@
 # ---
 
 # %% [markdown]
-# # Almgren-Chriss Optimal Execution
+# <a id="almgren-chriss-optimal-execution"></a>
 #
-# **Docker image**: `ml4t`
+# # Almgren–Chriss 最优执行
 #
-# The previous notebook's schedules were fixed in advance and scored on how closely they tracked
-# the day's average price. This one asks a different question: given that trading faster costs more
-# in impact and trading slower leaves the position exposed to the market longer, what schedule
-# balances the two best - and how does a trader express which of the two worries them more?
+# **Docker 镜像**：`ml4t`
 #
-# **Implementation shortfall** is the benchmark that makes the question well posed. It measures the
-# execution against the **arrival price**, the price at the moment the decision to trade was made.
-# Under that benchmark a position still unsold when the price falls has cost real money, so
-# trading slowly is a risk rather than a virtue.
+# 上一本笔记本预先固定执行计划，按成交均价接近当日市场均价的程度评分。这里问另一个问题：交易越快，市场冲击越大；交易越慢，仓位暴露在市场中的时间越长。怎样安排执行才能权衡两者？交易者又怎样表达自己更担心哪种代价？
 #
-# Almgren and Chriss (2001) solve the resulting problem in closed form. This notebook implements
-# the solution, traces out the set of schedules that are not dominated by any other, and simulates
-# what each would have paid across many price paths.
+# **实施差额**让这个问题有了明确定义。它以**到达价格**，即作出交易决定时的价格，衡量执行结果。按这个基准，若价格下跌时仍有未卖出的仓位，就会造成切实的损失，所以慢速交易本身带有风险。
 #
-# **Learning Objectives**
-# - State the two costs an execution schedule trades off, and say which one grows with speed
-# - Compute the Almgren-Chriss trajectory for a given aversion to timing risk, and read the
-#   resulting schedule as a liquidation half-life rather than as an abstract parameter
-# - Trace the efficient frontier and say what a move along it buys and costs
-# - Separate the part of execution cost a schedule controls from the part it cannot
-# - Compare schedules on paired simulated price paths, so the comparison is not sampling noise
-# - Read a transaction-cost report and say which of its lines are measurements and which are
-#   assumptions
+# Almgren 与 Chriss（2001）给出了这个问题的闭式解。本笔记本实现该解，找出不会被其他计划支配的一组计划，并在众多价格路径下模拟每种计划会付出多少成本。
 #
-# **Book Reference:** Chapter 18, Section 18.6
+# **学习目标**
+# - 说明执行计划所权衡的两项代价，以及哪一项会随执行提速而上升。
+# - 根据对时机风险的厌恶程度计算 Almgren–Chriss 轨迹，用直观的清仓半衰期解释计划。
+# - 绘制有效前沿，说明沿前沿移动获得了什么、付出了什么。
+# - 区分执行成本中可由计划控制和无法由计划控制的部分。
+# - 在配对的模拟价格路径上比较计划，使差异不受独立抽样的噪声干扰。
+# - 阅读交易成本报告，指出哪些行来自测量、哪些行是假设。
 #
-# **Prerequisites:** Read [`04_vwap_twap_execution`](04_vwap_twap_execution.ipynb)
-# for benchmark schedules and
-# [`03_market_impact_calibration`](03_market_impact_calibration.ipynb) for the
-# empirical interpretation of the impact inputs.
+# **对应章节：** 第 18 章第 18.6 节。
+#
+# **前置知识：** 基准执行计划见 [`04_vwap_twap_execution`](04_vwap_twap_execution.ipynb)；对于冲击输入的实证解释，见 [`03_market_impact_calibration`](03_market_impact_calibration.ipynb)。
 
 # %% [markdown]
-# ## The Optimal Execution Problem
+# <a id="the-optimal-execution-problem"></a>
 #
-# Selling a position faces two costs that pull in opposite directions:
+# ## 最优执行问题
 #
-# 1. **Market impact.** Every share sold pushes the price down a little, and pushing harder in less
-#    time pushes further. Selling the whole position at once pays the most impact possible.
-# 2. **Timing risk.** A position not yet sold is still exposed to whatever the market does next.
-#    Spreading the sale over a week means a week of price uncertainty on a shrinking position.
+# 出售仓位时存在两个方向相反的代价：
 #
-# Trading faster reduces the second and increases the first. There is no schedule that minimizes
-# both, so there is no single right answer - only a set of schedules where reducing one cost
-# requires accepting more of the other, and a choice about where on that set to sit.
+# 1. **市场冲击。** 每卖出一股都会把价格稍微压低，在更短时间施加更强抛压会把价格压得更低。一次卖出全部仓位的冲击最大。
+# 2. **时机风险。** 尚未卖出的仓位仍承受下一刻的市场波动。如果分一周卖完，就要让逐渐缩小的剩余仓位承受一周的价格不确定性。
+#
+# 加速交易会降低第二项、提高第一项。没有一个计划可以将两者同时降至最低，所以也没有唯一正确答案。可行的是找出这样一组计划：要降低其中一项代价，就必须多付出另一项，然后再决定自己取其中哪一个位置。
 
 # %% [markdown]
-# ## Imports & Settings
+# <a id="imports--settings"></a>
+#
+# ## 导入与设置
 
 # %%
+# 中文说明
+# Almgren–Chriss 最优执行：有效前沿、最优轨迹与交易成本分析（TCA）。
 """Almgren-Chriss Optimal Execution - Efficient frontier, optimal trajectories, and TCA."""
 
 from dataclasses import dataclass
@@ -94,72 +85,67 @@ REPORT_INTERVAL_MINUTES = 15
 set_global_seeds(SEED)
 
 # %% [markdown]
-# What each setting decides:
+# 各设置的作用如下：
 #
-# - `TRAJECTORY_RISK_AVERSIONS` are the values of $\lambda$ whose schedules are drawn together, and
-#   `FRONTIER_LOG10_RANGE` bounds the sweep behind the frontier. $\lambda$ has no natural scale: it
-#   converts a variance in dollars-squared into dollars, so its magnitude depends on the position
-#   size and the price. The range here is the one over which the schedule visibly changes for this
-#   position; the charts label each schedule by its liquidation half-life, which does not depend on
-#   those units.
-# - `N_RISK_AVERSIONS` is how finely the frontier is sampled, and affects only how smooth it looks.
-# - `N_SIMULATIONS` is the number of simulated price paths per schedule. It must be even, because
-#   the paths are drawn in mirror-image pairs so that the average price shock is exactly zero and
-#   each schedule's simulated mean lands on its analytical expected cost rather than near it.
-# - `SIMULATION_RISK_AVERSIONS` selects the three schedules taken through the simulation.
+# - `TRAJECTORY_RISK_AVERSIONS` 指定要把哪些 $\lambda$ 值对应的计划画在一起；`FRONTIER_LOG10_RANGE` 为生成前沿的参数扫描指定边界。$\lambda$ 没有天然的统一尺度：它把单位为“美元平方”的方差换成美元，大小因此取决于仓位和价格。这里选择的范围能让本仓位的计划出现可见变化；每条曲线再用清仓半衰期标注，这个时长不依赖上述单位。
+# - `N_RISK_AVERSIONS` 决定对前沿采样有多细，仅影响图形的平滑程度。
+# - `N_SIMULATIONS` 是每种计划模拟的价格路径数，必须为偶数，因为路径成对镜像抽样，使价格冲击项的平均值恰为零，模拟均值便能精确落在解析期望成本上，而非仅大致接近。
+# - `SIMULATION_RISK_AVERSIONS` 指定进入模拟的三个执行计划。
 
 # %% [markdown]
-# ## Part 1: Model Setup
+# <a id="part-1-model-setup"></a>
 #
-# ### Price Dynamics
+# ## 第一部分：模型设定
 #
-# For a sell program, the unaffected price evolves as:
+# <a id="price-dynamics"></a>
+#
+# ### 价格动态
+#
+# 对卖出计划，扣除瞬时成交让价前的价格演化为：
 # $$S_k = S_{k-1} - \gamma n_k + \sigma_P \tau^{1/2} \xi_k$$
 #
-# where:
-# - $S_k$ = price after period $k$
-# - $\sigma_P = S_0\sigma/\sqrt{252}$ = daily price volatility in USD
-# - $\tau$ = time step
-# - $\xi_k \sim N(0,1)$ = random shock
-# - $\gamma n_k$ = permanent price impact of selling $n_k$ shares
+# 其中：
+# - $S_k$ = 第 $k$ 期之后的价格。
+# - $\sigma_P = S_0\sigma/\sqrt{252}$ = 用美元表示的日价格波动率。
+# - $\tau$ = 时间步长。
+# - $\xi_k \sim N(0,1)$ = 随机冲击。
+# - $\gamma n_k$ = 卖出 $n_k$ 股造成的永久价格冲击。
 #
-# ### Impact Functions
+# <a id="impact-functions"></a>
 #
-# **Permanent Impact** (information):
+# ### 冲击函数
+#
+# **永久冲击**（信息）：
 # $$g(n) = \gamma n$$
 #
-# **Temporary Impact** (liquidity):
+# **暂时冲击**（流动性）：
 # $$h(n) = \epsilon \, \text{sign}(n) + \eta \frac{n}{\tau}$$
 #
-# The two impacts differ in what happens after the order stops. **Permanent impact** stays: it is
-# the market's revision of what the asset is worth given that someone was selling, and every
-# subsequent trade prints at the lower price. **Temporary impact** is the extra concession paid for
-# demanding liquidity right now, and it decays once the pressure is off, so it is charged to the
-# slice that caused it and to nobody else.
+# 两者的区别在于订单停止后会发生什么。**永久冲击**持续存在：市场获知有人卖出后，重新判断资产价值，后续成交均在较低的价格水平进行。**暂时冲击**是为了立即获得流动性额外付出的让价，压力解除后会衰减，因此只向造成它的那笔子单计费。
 #
-# The simulated sell price subtracts the half-spread and the temporary impact in full, and half of
-# the slice's own permanent impact. The half is the standard convention: a slice is filled while
-# the price is being walked down by its own trading, so on average it transacts at the midpoint of
-# the move it causes. It is also what makes a run with no random shocks reconcile exactly with the
-# expected-cost formula in Part 2.
+# 模拟卖价扣除完整的半价差与暂时冲击，再扣除子单自身永久冲击的一半。取一半是标准惯例：子单成交的同时也在逐步将价格压低，因此平均按自己引起的价格变动的中点成交。采用这个约定后，没有随机冲击的运行也能与第二部分的期望成本公式精确对账。
 
 
 # %%
 @dataclass
 class AlmgrenChrissParams:
+    # 中文说明
+    # Almgren–Chriss 模型参数。
     """Parameters for Almgren-Chriss model."""
 
-    X: int = 100_000  # Shares to liquidate
-    T: float = 1.0  # Trading horizon in days
-    N: int = 10  # Trading periods
-    S0: float = 100.0  # Arrival price in USD
-    sigma: float = 0.30  # Annual return volatility
-    gamma: float = 25.0  # Permanent-impact bps at 100% ADV
-    eta: float = 160.0  # Temporary-impact bps at 100% interval participation
-    epsilon: float = 1.0  # Half-spread in bps
-    ADV: float = 1_000_000  # Average daily shares
+    X: int = 100_000  # 待卖出的股数
+    T: float = 1.0  # 执行期限，按天计
+    N: int = 10  # 交易区间数
+    S0: float = 100.0  # 到达价格（美元）
+    sigma: float = 0.30  # 年化收益波动率
+    gamma: float = 25.0  # 订单占 ADV 的 100% 时的永久冲击（基点）
+    eta: float = 160.0  # 订单占区间成交量的 100% 时的暂时冲击（基点）
+    epsilon: float = 1.0  # 半价差（基点）
+    ADV: float = 1_000_000  # 平均日成交股数
 
     def __post_init__(self) -> None:
+        # 中文说明
+        # 校验输入，将冲击系数换算到价格单位。
         """Validate inputs and convert impact coefficients to price units."""
         positive = {"X": self.X, "T": self.T, "N": self.N, "S0": self.S0, "ADV": self.ADV}
         if any(value <= 0 for value in positive.values()):
@@ -174,16 +160,22 @@ class AlmgrenChrissParams:
 
     @property
     def tau(self) -> float:
+        # 中文说明
+        # 时间步长。
         """Time step."""
         return self.T / self.N
 
     @property
     def sigma_daily(self) -> float:
+        # 中文说明
+        # 日收益波动率。
         """Daily return volatility."""
         return self.sigma / np.sqrt(252)
 
     @property
     def sigma_price_daily(self) -> float:
+        # 中文说明
+        # 每股日价格波动率（美元）。
         """Daily price volatility in USD per share."""
         return self.S0 * self.sigma_daily
 
@@ -203,6 +195,11 @@ params = AlmgrenChrissParams(
 
 interval_volume = params.ADV * params.tau
 twap_slice = params.X / params.N
+# 显示文字：在 `{params.T:g}` 天内分 `{params.N}` 笔卖出 `{params.X:,}` 股，总值 `{params.X * params.S0 / 1000000.0:.1f}` 百万美元
+# 这占整个执行期成交量的 `{params.X / (params.ADV * params.T):.1%}`；若等量执行，每笔 `{twap_slice:,.0f}` 股，占每个区间 `{interval_volume:,.0f}` 股成交量的 `{twap_slice / interval_volume:.1%}`
+# 价格每日波动 `{params.sigma_daily:.2%}`，合每股 `{params.sigma_price_daily:.2f}` 美元，未售仓位承受的正是这一波动
+# 卖出相当于一整天成交量的股份，会永久改变价格 `{params.gamma:g}` 个基点；等于整个区间成交量的一笔子单，暂时冲击成本为 `{params.eta:g}` 个基点
+# 无论采用哪种计划，跨越价差的成本均为 `{params.epsilon:g}` 个基点
 print(
     f"Selling {params.X:,} shares worth ${params.X * params.S0 / 1e6:.1f}M over {params.T:g} days "
     f"in {params.N} slices\n"
@@ -217,33 +214,34 @@ print(
 )
 
 # %% [markdown]
-# **Where these coefficients come from.** The volatility and the spread are the scale this book's
-# own measurements put them on: `02_spread_estimation` found a median quoted spread near two basis
-# points on NASDAQ-100 names, half of which is what a crossing order gives up. The temporary-impact
-# coefficient is set so that this model charges what the square-root model of
-# `03_market_impact_calibration` charges at the participation rate traded here, and the permanent
-# coefficient makes lasting impact about a quarter of the total. They are stated figures on a
-# defensible scale, not estimates from execution records - which is what calibrating them properly
-# would require.
+# **这些系数从何而来？** 波动率与价差的量级参考本书自身的测量：`02_spread_estimation` 在纳斯达克 100 证券上观察到的报价价差中位数接近两个基点，主动跨价成交要付出其中的一半。暂时冲击系数的设定方式，是使本模型在此处交易的参与率上与 `03_market_impact_calibration` 的平方根模型计入相同的冲击；永久系数则使持续冲击约占总量四分之一。它们是在合理量级上给定的数值，并非以执行记录估得；真正的校准需要那些记录。
 
 # %% [markdown]
-# ## Part 2: Execution Cost and Risk
+# <a id="part-2-execution-cost-and-risk"></a>
 #
-# ### Expected Cost (Implementation Shortfall)
+# ## 第二部分：执行成本与风险
+#
+# <a id="expected-cost-implementation-shortfall"></a>
+#
+# ### 期望成本（实施差额）
 #
 # $$E[C] = \frac{1}{2} \gamma X^2 + \epsilon X + \eta \sum_{k=1}^{N} \frac{n_k^2}{\tau}$$
 #
-# where $n_k$ is shares traded in period $k$.
+# 其中 $n_k$ 是第 $k$ 期交易的股数。
 #
-# ### Execution Risk (Variance)
+# <a id="execution-risk-variance"></a>
+#
+# ### 执行风险（方差）
 #
 # $$V[C] = \sigma_P^2 \sum_{k=1}^{N} \tau \, x_k^2$$
 #
-# where $x_k$ is the post-trade position exposed to the next price shock.
+# 其中 $x_k$ 是本期交易完成后仍承受下一次价格冲击的仓位。
 
 
 # %%
 def compute_trajectory_from_list(trade_list: np.ndarray, X: int) -> np.ndarray:
+    # 中文说明
+    # 将交易数量列表转换为持仓轨迹。
     """Convert trade list to position trajectory."""
     trade_list = np.asarray(trade_list, dtype=float)
     if trade_list.ndim != 1 or not np.isfinite(trade_list).all():
@@ -258,7 +256,9 @@ def compute_trajectory_from_list(trade_list: np.ndarray, X: int) -> np.ndarray:
 
 
 # %% [markdown]
-# #### Expected Cost Functional
+# <a id="expected-cost-functional"></a>
+#
+# #### 期望成本泛函
 
 
 # %%
@@ -266,6 +266,8 @@ def expected_cost(
     trade_list: np.ndarray,
     params: AlmgrenChrissParams,
 ) -> float:
+    # 中文说明
+    # 计算期望成本（实施差额）。
     """Compute expected cost (implementation shortfall)."""
     trade_list = np.asarray(trade_list, dtype=float)
     compute_trajectory_from_list(trade_list, params.X)
@@ -283,7 +285,9 @@ def expected_cost(
 
 
 # %% [markdown]
-# #### Execution Variance Functional
+# <a id="execution-variance-functional"></a>
+#
+# #### 执行方差泛函
 
 
 # %%
@@ -291,21 +295,27 @@ def execution_variance(
     trade_list: np.ndarray,
     params: AlmgrenChrissParams,
 ) -> float:
+    # 中文说明
+    # 计算执行方差（时机风险）。
     """Compute execution variance (timing risk)."""
     trajectory = compute_trajectory_from_list(trade_list, params.X)
     sigma = params.sigma_price_daily
     tau = params.tau
 
-    # Each shock occurs after that period's trade, so it reaches post-trade inventory.
+    # 每期先交易、后发生冲击，因此冲击作用于交易后剩余的持仓。
     return sigma**2 * tau * np.sum(trajectory[1:] ** 2)
 
 
 # %% [markdown]
-# #### Execution Standard Deviation Helper
+# <a id="execution-standard-deviation-helper"></a>
+#
+# #### 执行标准差辅助函数
 
 
 # %%
 def execution_std(trade_list: np.ndarray, params: AlmgrenChrissParams) -> float:
+    # 中文说明
+    # 计算执行标准差。
     """Compute execution standard deviation."""
     return np.sqrt(execution_variance(trade_list, params))
 
@@ -314,10 +324,10 @@ def execution_std(trade_list: np.ndarray, params: AlmgrenChrissParams) -> float:
 twap_trades = np.full(params.N, params.X / params.N)
 
 aggressive_trades = np.zeros(params.N)
-aggressive_trades[0] = params.X  # All in first period
+aggressive_trades[0] = params.X  # 第一期一次卖完
 
 gradual_trades = np.zeros(params.N)
-gradual_trades[:5] = params.X / 5  # First 5 periods
+gradual_trades[:5] = params.X / 5  # 在前 5 期卖完
 
 strategies = {
     "TWAP": twap_trades,
@@ -342,42 +352,37 @@ strategy_comparison = pl.DataFrame(
 strategy_comparison
 
 # %% [markdown]
-# **Reading the table**: Only one of the three cost columns responds to the schedule. The spread is
-# paid on every share however they are sold, and the permanent impact of liquidating the whole
-# position is the same whether it takes an hour or a week - which is why both columns are constant
-# down the table. Temporary impact is the schedule's own doing, and it is what the optimization has
-# to work with. The risk column is what the schedule buys with it.
+# **读表**：三列成本中，只有一列响应执行计划。无论如何卖出，每股都要付价差；清空整个仓位造成的永久冲击相同，无论花一小时还是一周。因此这两列从表头到表尾都不变。暂时冲击由计划自身造成，正是优化的对象；风险列则表明付出这项成本换来了什么。
 #
-# Selling everything at once carries no timing risk at all, because nothing is left to be exposed.
-# It pays for that with the largest temporary impact available. Selling evenly does the reverse.
-# Neither is optimal; they are two corners of a space the next section maps.
+# 一次卖完没有任何时机风险，因为不再留下暴露的仓位，但代价是最高的暂时冲击。等速卖出在两个方面恰好相反。这两种都不能作为普遍最优解；它们是下一节将描绘的空间的两个端点。
 
 # %% [markdown]
-# ## Part 3: Optimal Trajectory
+# <a id="part-3-optimal-trajectory"></a>
 #
-# ### Mean-Variance Optimization
+# ## 第三部分：最优轨迹
 #
-# The trader minimizes:
+# <a id="mean-variance-optimization"></a>
+#
+# ### 均值－方差优化
+#
+# 交易者最小化：
 # $$\min_{n_1, ..., n_N} E[C] + \lambda V[C]$$
 #
-# where $\lambda$ is the risk aversion parameter.
+# 其中 $\lambda$ 是风险厌恶参数。
 #
-# ### Exact Finite-Period Solution
+# <a id="exact-finite-period-solution"></a>
 #
-# For the discrete objective used here, define:
+# ### 有限期数的精确解
+#
+# 对于本例使用的离散目标，定义：
 # $$\theta = \frac{\lambda \sigma_P^2 \tau^2}{\eta}, \qquad
 # \alpha = \operatorname{arccosh}\left(1 + \frac{\theta}{2}\right)
 # = 2\operatorname{asinh}\left(\frac{\sqrt{\theta}}{2}\right).$$
 #
-# The exact inventory path over $N$ periods is:
+# 跨越 $N$ 期的精确库存路径为：
 # $$x_k = X \frac{\sinh\left(\alpha(N-k)\right)}{\sinh(\alpha N)}.$$
 #
-# The familiar continuous-time parameter is the small-step approximation
-# $\kappa = \alpha/\tau \approx \sqrt{\lambda\sigma_P^2/\eta}$. Using that
-# approximation directly can misstate the optimum when $\theta$ is not small.
-# The numerical scale of $\lambda$ still depends on the dollar units of
-# $\sigma_P$ and $\eta$, so the sweep is reported rather than treated as a
-# universal calibration.
+# 常见的连续时间参数是小步长近似 $\kappa = \alpha/\tau \approx \sqrt{\lambda\sigma_P^2/\eta}$。若 $\theta$ 并不小，直接使用近似量可能给出不正确的最优解。$\lambda$ 的数值尺度仍取决于 $\sigma_P$ 和 $\eta$ 的美元单位，因此这里报告参数扫描，而不把某个数值当成普适校准。
 
 
 # %%
@@ -385,6 +390,21 @@ def optimal_trajectory(
     params: AlmgrenChrissParams,
     risk_aversion: float,
 ) -> tuple[np.ndarray, np.ndarray]:
+    # 中文说明
+    # 计算有限期数的精确 Almgren–Chriss 轨迹。
+    #
+    # 参数
+    # ----------
+    # params：AlmgrenChrissParams
+    # risk_aversion：float
+    #     风险厌恶参数 λ（数值越高，卖出越急）。
+    #
+    # 返回
+    # -------
+    # times：数组
+    #     各时间点。
+    # trajectory：数组
+    #     每个时点的最优剩余仓位。
     """
     Compute the exact finite-period Almgren-Chriss trajectory.
 
@@ -428,26 +448,31 @@ def optimal_trajectory(
 
 
 # %% [markdown]
-# #### Convert Trajectory to Trade List
+# <a id="convert-trajectory-to-trade-list"></a>
+#
+# #### 将持仓轨迹转换为交易列表
 
 
 # %%
 def trajectory_to_trades(trajectory: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 将持仓轨迹转换为各期交易量。
     """Convert position trajectory to trade list."""
     return -np.diff(trajectory)
 
 
 # %% [markdown]
-# ### Reading a Schedule as a Half-Life
+# <a id="reading-a-schedule-as-a-half-life"></a>
 #
-# $\lambda$ is hard to interpret directly, so each schedule below is also labelled by its
-# **liquidation half-life**: the elapsed time at which half the position has been sold. An even
-# schedule has a half-life of exactly half the horizon, and an urgent one reaches half sold much
-# sooner. That number is comparable across positions and prices in a way $\lambda$ is not.
+# ### 用清仓半衰期解读执行计划
+#
+# $\lambda$ 很难直接解释，因此下文还以**清仓半衰期**标注各个计划，即卖出一半仓位所需的时间。等量计划的半衰期精确等于总期限的一半，而急迫计划会较早卖出一半。在不同价格和持仓规模之间，这个时长比 $\lambda$ 更可比。
 
 
 # %%
 def liquidation_half_life(times: np.ndarray, trajectory: np.ndarray) -> float:
+    # 中文说明
+    # 剩余仓位首次降至初始规模一半所经过的时间。
     """Elapsed time at which the remaining position first falls to half its starting size."""
     remaining = trajectory / trajectory[0]
     return float(np.interp(0.5, remaining[::-1], times[::-1]))
@@ -475,6 +500,9 @@ for line_style, lambda_ in zip(trajectory_styles, TRAJECTORY_RISK_AVERSIONS):
         line=line_style,
     )
 
+# 显示文字：不同风险厌恶程度下，剩余仓位随执行时间的变化
+# 显示文字：已用执行时间（天）
+# 显示文字：剩余仓位
 fig.update_layout(
     title="Remaining position over the execution horizon, by risk aversion",
     xaxis_title="Elapsed execution time (days)",
@@ -484,6 +512,7 @@ fig.update_layout(
     height=500,
     legend=dict(yanchor="top", y=0.99, xanchor="right", x=0.99),
 )
+# 显示文字：五条曲线都从满仓开始，到期末降至零。风险厌恶为零时是一条对角直线；厌恶程度越高，曲线越往直线下方弯，起点后迅速下降，随后贴近图底部延伸，表示前段时间已经卖出大部分仓位。图例列出每条曲线的半衰期。
 show_plotly_with_alt(
     fig,
     "Five curves of remaining position against elapsed time, all starting fully invested and "
@@ -494,24 +523,16 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# **Reading the chart**: The straight diagonal is the even schedule, which sells the same number of
-# shares every period and has no opinion about risk. Each curve below it sells faster early and
-# holds a smaller position through the rest of the horizon, which is exactly what reduces the
-# exposure the variance term charges for. The half-lives in the legend say how much faster, in
-# days, without reference to the units $\lambda$ happens to be measured in.
+# **读图**：直的对角线是各期卖出同样股数的等量计划，不对风险赋予额外权重。其下各条曲线早期卖得更快，因此在余下期限维持较小仓位，这正是降低方差项所计敞口的方式。图例以天为单位给出半衰期，直观展示提速多少，无须关注 $\lambda$ 采取什么单位。
 
 # %% [markdown]
-# ## Part 4: Efficient Frontier of Execution
+# <a id="part-4-efficient-frontier-of-execution"></a>
 #
-# Sweeping $\lambda$ across its range traces out every schedule the model considers worth
-# considering. Plotting each one's expected cost against its risk gives the **efficient frontier**:
-# the set of schedules for which no other schedule is both cheaper and less risky. Anything below
-# and to the left of the curve is unattainable; anything above and to the right is dominated by a
-# point on it.
+# ## 第四部分：执行的有效前沿
 #
-# The curve is what makes the choice concrete. Moving along it is not a matter of finding the
-# optimum - every point on it is optimal for someone - but of deciding how many basis points of
-# expected cost a basis point of reduced uncertainty is worth.
+# 在一段范围内扫描 $\lambda$，可找出模型中值得考虑的每一种计划。把各计划的期望成本对风险作图，得到**有效前沿**：其中任意计划都找不到另一个同时更便宜且风险更低的计划。曲线左下方的点无法达到，右上方的点则会被前沿上的某个点支配。
+#
+# 这条曲线将选择具体化。沿曲线移动，并不是寻找唯一最优点，因为每个点对某种偏好的交易者都是最优的。要决定的是，为减少一个基点的不确定性，值得额外付出多少个基点的期望成本。
 
 
 # %%
@@ -519,6 +540,8 @@ def compute_efficient_frontier(
     params: AlmgrenChrissParams,
     n_points: int = 50,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 计算执行策略的有效前沿。
     """Compute the efficient frontier of execution strategies."""
     lambdas = np.logspace(*FRONTIER_LOG10_RANGE, n_points)
 
@@ -575,12 +598,16 @@ for color, (lambda_, name) in zip(ml4t_palette(3, categorical=True), strategies_
         marker=dict(size=11, symbol="star", color=color),
         name=name,
     )
+# 显示文字：实施差额的期望值与标准差
+# 显示文字：实施差额标准差（基点）
+# 显示文字：期望实施差额（基点）
 fig.update_layout(
     title="Expected implementation shortfall against its standard deviation",
     xaxis_title="Implementation-shortfall standard deviation (bps)",
     yaxis_title="Expected implementation shortfall (bps)",
     height=500,
 )
+# 显示文字：有效前沿是一条从左向右下降的凸曲线：左上为期望成本高、风险低，右下为成本低、风险高。沿线三颗星标出耐心、平衡和急迫计划。靠近急迫端时曲线较陡，靠近耐心端时几乎水平。
 show_plotly_with_alt(
     fig,
     "The efficient frontier as a convex curve falling from left to right: high expected cost with "
@@ -592,6 +619,9 @@ show_plotly_with_alt(
 # %%
 cheapest = frontier.sort("cost_bps").row(0, named=True)
 safest = frontier.sort("risk_bps").row(0, named=True)
+# 显示文字：前沿上最便宜的计划：期望成本 `{cheapest['cost_bps']:.2f}` 个基点，风险 `{cheapest['risk_bps']:.1f}` 个基点
+# 风险最低的计划：期望成本 `{safest['cost_bps']:.2f}` 个基点，风险 `{safest['risk_bps']:.1f}` 个基点
+# 将风险降到该水平需增加 `{safest['cost_bps'] - cheapest['cost_bps']:.2f}` 个基点的期望成本；沿整条前沿平均，每减少一个基点的风险，成本增加 `{(safest['cost_bps'] - cheapest['cost_bps']) / (cheapest['risk_bps'] - safest['risk_bps']):.3f}` 个基点
 print(
     f"Cheapest schedule on the frontier: {cheapest['cost_bps']:.2f} bps expected cost, "
     f"{cheapest['risk_bps']:.1f} bps risk\n"
@@ -604,25 +634,16 @@ print(
 )
 
 # %% [markdown]
-# **Reading the frontier**: The curve is far from straight, and that is the part worth carrying
-# away. At the patient end it is nearly flat: a large reduction in risk costs almost nothing,
-# because the schedule is barely trading faster than an even one. At the urgent end it is steep,
-# and each further reduction costs several times what the last one did. A trader with no strong
-# view about urgency is giving away the cheap part of the curve by staying at the flat end.
+# **读前沿**：曲线明显不是直线。靠近耐心端时几乎平坦，略微快于等量计划就能以很小的代价换来相当大的风险下降。靠近急迫端时曲线陡峭，再降低一点风险所花的成本可能是前一次的好几倍。若交易者对紧迫度没有强烈偏好，却始终留在最平的端点，就放弃了前沿上成本低廉的那一段风险改善。
 
 # %% [markdown]
-# ## Part 5: What Each Schedule Would Actually Have Paid
+# <a id="part-5-what-each-schedule-would-actually-have-paid"></a>
 #
-# The frontier reports an expected cost and a standard deviation. Neither says what the
-# distribution of outcomes looks like, and a trader cares about the bad tail rather than the
-# second moment.
+# ## 第五部分：各种计划实际可能付出多少成本？
 #
-# Each schedule is therefore run against a thousand simulated price paths. The paths are shared:
-# schedule A and schedule B see the identical sequence of shocks on simulation 37, so any
-# difference between them is the schedule and not the draw. The paths also come in mirror-image
-# pairs - every path is run again with the sign of every shock flipped - so the shocks average to
-# exactly zero and each schedule's simulated mean lands on its analytical expected cost instead of
-# somewhere near it.
+# 前沿给出期望成本和标准差，两者都无法完整描述结果分布的形状，而交易者通常关心的是不利尾部，不只是二阶矩。
+#
+# 因此每种计划都在一千条模拟价格路径上运行。各计划共用路径：第 37 次模拟时，计划 A 与计划 B 面对完全相同的一串冲击，两者的差异只能来自计划，而非随机抽样。路径还成对镜像生成，即每条路径都再运行一次，将其中每项冲击的符号反转。因此平均冲击精确为零，各计划的模拟均值就精确等于解析期望成本，而不是仅落在附近。
 
 
 # %%
@@ -631,6 +652,10 @@ def simulate_single_execution(
     trade_list: np.ndarray,
     shocks: np.ndarray,
 ) -> dict:
+    # 中文说明
+    # 在 Almgren–Chriss 价格动态下模拟一条执行路径。
+    #
+    # `shocks` 是预先生成的标准正态抽样数组，每期一个。这样不同策略在相同模拟编号下可用*同一条*价格路径评估。此配对蒙特卡洛设计排除了因使用不同随机路径给策略比较带来的噪声。
     """Simulate one execution path under Almgren-Chriss price dynamics.
 
     `shocks` is a pre-generated array of standard-normal draws (one per period)
@@ -672,7 +697,9 @@ def simulate_single_execution(
 
 
 # %% [markdown]
-# ### Monte Carlo Wrapper for Execution Paths
+# <a id="monte-carlo-wrapper-for-execution-paths"></a>
+#
+# ### 执行路径的蒙特卡洛封装
 
 
 # %%
@@ -682,6 +709,14 @@ def simulate_execution(
     n_simulations: int = 1000,
     seed: int = SEED,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 在价格动态下模拟执行。
+    #
+    # 不同策略在相同模拟编号下共用路径。连续的编号从 np.random.default_rng(seed + sim // 2) 生成符号相反的对偶冲击。运行次数为偶数时，各策略均以自己的解析期望成本为中心。
+    #
+    # 返回
+    # -------
+    # 包含模拟结果的 DataFrame。
     """
     Simulate execution with price dynamics.
 
@@ -725,7 +760,9 @@ for name, risk_aversion in zip(simulation_labels, SIMULATION_RISK_AVERSIONS):
     simulation_results[name] = sim_df
 
 # %% [markdown]
-# #### TCA Summary Statistics
+# <a id="tca-summary-statistics"></a>
+#
+# #### 交易成本分析（TCA）汇总统计
 
 # %%
 tca_summary = pl.DataFrame(
@@ -743,11 +780,7 @@ tca_summary = pl.DataFrame(
 tca_summary
 
 # %% [markdown]
-# **Reading the table**: The mean is the analytical expected cost, recovered by the simulation. The
-# two percentiles are what the mean hides: the range within which nine of ten simulated executions
-# landed. A negative shortfall means the execution beat the arrival price, which happens whenever
-# the market moved favourably while the position was still being sold - so a wide distribution
-# contains both the good outcomes and the bad ones, and it is the same width that produces both.
+# **读表**：模拟所得均值就是解析期望成本。两个分位数揭示均值隐藏的部分，即十次模拟执行中约有九次落入的范围。实施差额为负代表成交优于到达价格，这可能发生在出售过程中剩余仓位受益于有利的市场变动时。因此分布越宽，既可能有越好的结果，也可能有越差的结果，两者都来自同一分散度。
 
 # %%
 fig = go.Figure()
@@ -767,6 +800,9 @@ risk_averse_row = tca_summary.row(-1, named=True)
 dispersion_reduction = risk_neutral_row["is_std_bps"] - risk_averse_row["is_std_bps"]
 mean_cost_increase = risk_averse_row["is_mean_bps"] - risk_neutral_row["is_mean_bps"]
 fig.add_vline(x=0, line_dash="dash", line_color=COLORS["neutral"], line_width=1)
+# 显示文字：不同执行计划的实施差额累积分布
+# 显示文字：实施差额（基点；正值表示较差）
+# 显示文字：累积概率
 fig.update_layout(
     title="Cumulative distribution of implementation shortfall, by schedule",
     xaxis_title="Implementation shortfall (bps; positive is worse)",
@@ -775,6 +811,7 @@ fig.update_layout(
     yaxis_range=[0, 1],
     height=500,
 )
+# 显示文字：三条实施差额的累积分布曲线。等量计划的曲线最平缓，横跨范围最宽；急迫计划的曲线更陡、更窄，中心位置比其余两条稍靠右。
 show_plotly_with_alt(
     fig,
     "Three cumulative distribution curves of implementation shortfall. The even schedule's curve "
@@ -783,6 +820,7 @@ show_plotly_with_alt(
 )
 
 # %% tags=["results"]
+# 显示文字：**读曲线：** 将等量计划改为急迫计划，实施差额的标准差从 **`{risk_neutral_row['is_std_bps']:.0f}`** 降至 **`{risk_averse_row['is_std_bps']:.0f}`**，减少 **`{dispersion_reduction:.0f}` 个基点**，同时平均成本增加 **`{mean_cost_increase:.2f}` 个基点**。更陡的曲线对应更窄的分布，几乎全部概率集中在一个较小区间；等量计划在两侧延伸的范围均宽出数倍。
 display(
     Markdown(
         f"**Reading the curves:** Moving from the even schedule to the urgent one cuts the "
@@ -795,31 +833,28 @@ display(
 )
 
 # %% [markdown]
-# ## Part 6: What the Linear Impact Assumption Costs
+# <a id="part-6-what-the-linear-impact-assumption-costs"></a>
 #
-# The closed form in Part 3 exists because temporary impact is linear in the trade rate. That is a
-# modelling convenience, and `03_market_impact_calibration` argues the shape is closer to a square
-# root. This section prices the same schedule under both to see how much the assumption is worth.
+# ## 第六部分：假设线性冲击的代价
 #
-# The comparison only means something if the two models are put on the same scale first. An
-# exponent and a coefficient are not independent: reusing a coefficient fitted for one exponent
-# under another changes the level as well as the shape, and the resulting difference says nothing
-# about which shape is right. Both models are therefore matched to charge the same amount at a
-# stated reference participation, so what remains between them is the shape alone.
+# 第三部分能得到闭式解，是因为假设暂时冲击与交易速率呈线性关系。这使建模方便，而 `03_market_impact_calibration` 指出了平方根形状可能更接近实际。本节用两种模型为同一计划计价，衡量这项假设会造成多少差异。
 #
-# Three further extensions are worth knowing about and are not built here: liquidity that varies
-# through the day, so an even schedule is not even in participation terms; volatility that changes
-# with the market regime; and a decaying signal, which gives a reason to hurry that has nothing to
-# do with risk aversion.
+# 比较之前，必须先把两个模型放在同一尺度上。幂指数与系数不能彼此独立地解释：将为一个指数拟合的系数直接换用到另一个指数，会同时改变成本水平与曲线形状，所得差异无法判断哪种形状更准确。因此让两者在明确的参考参与率下给出相同成本，剩下的差别才只与形状有关。
+#
+# 还有三种值得了解、但本例未实现的扩展：日内流动性变化，因此等量计划并不意味着等参与率；波动率随市场状态变化；交易信号随时间衰减，因此即使不考虑风险厌恶也可能有理由加快交易。
 
 
 # %% [markdown]
-# #### Non-Linear Impact Extension
+# <a id="non-linear-impact-extension"></a>
+#
+# #### 非线性冲击扩展
 
 
 # %%
 @dataclass
 class ExtendedParams(AlmgrenChrissParams):
+    # 中文说明
+    # 扩展参数以支持非线性冲击。
     """Extended parameters with non-linear impact."""
 
     impact_exponent: float = 0.5
@@ -831,7 +866,9 @@ class ExtendedParams(AlmgrenChrissParams):
 
 
 # %% [markdown]
-# #### Non-Linear Cost Functional
+# <a id="non-linear-cost-functional"></a>
+#
+# #### 非线性成本泛函
 
 
 # %%
@@ -840,6 +877,10 @@ def expected_cost_nonlinear(
     params: ExtendedParams,
     reference_participation: float,
 ) -> float:
+    # 中文说明
+    # 计算幂律暂时冲击与线性模型对齐后的期望成本。
+    #
+    # 重新缩放系数，使两种模型在 `reference_participation` 处承担同样的每股让价，从而仅留下幂指数的差异。
     """Expected cost with a power-law temporary impact matched to the linear model.
 
     The coefficient is rescaled so both models charge the same per-share concession at
@@ -859,7 +900,7 @@ def expected_cost_nonlinear(
     fixed_cost = epsilon * abs(X)
     interval_market_volume = params.ADV * tau
     participation = trade_list / interval_market_volume
-    # Linear charges eta * p at p = reference; the power law charges eta_matched * p**alpha.
+    # 令 p 等于参考参与率时，线性模型收取 eta * p，幂律模型收取 eta_matched * p**alpha。
     eta_matched = params.eta * reference_participation ** (1 - alpha)
     temp_cost = params.S0 / 10_000 * eta_matched * np.sum(trade_list * participation**alpha)
 
@@ -883,6 +924,7 @@ extended_params = ExtendedParams(
 twap_trades = np.full(extended_params.N, extended_params.X / extended_params.N)
 reference_participation = twap_slice / interval_volume
 
+# 显示文字：两种模型在 `{reference_participation:.1%}` 的参与率对齐，这正是等量计划的交易参与率
 print(
     f"Both models matched at {reference_participation:.1%} participation, the rate an even "
     f"schedule trades at\n"
@@ -898,34 +940,22 @@ for name, trades in strategies.items():
     )
 
 # %% [markdown]
-# **Reading the comparison**: Matched at the even schedule's own participation rate, the two models
-# agree on it almost exactly - the small residual is the fixed spread and permanent impact, which
-# neither exponent touches. Away from that point they diverge in the direction the square root
-# implies: a schedule that concentrates the order into fewer, larger slices runs at a much higher
-# participation, and the square-root model charges it less than the linear one does, because the
-# concession per share grows more slowly than proportionally.
+# **解读比较**：两个模型在等量计划自身的参与率处对齐，对该计划的估价因而几乎完全相同。余下的固定部分来自价差与永久冲击，均不受幂指数影响。离开参考点后，两者按照平方根关系所预示的方向分离：若将订单集中到数量较少、规模较大的子单上，参与率大幅提高，平方根模型的成本低于线性模型，因为每股让价的增速低于参与率的增速。
 #
-# The practical consequence runs the other way from what the arithmetic first suggests. A linear
-# model overstates the cost of trading fast, so a trader optimizing against it front-loads less
-# than they should. The exponent is not a detail of the cost estimate; it changes the schedule.
+# 实际含义与初看数字时的直觉相反。线性模型会高估快速交易的成本，因此按它优化的交易者，在前段安排的交易会少于恰当水平。幂指数并非成本估计中的小细节，它会改变执行计划本身。
 
 # %% [markdown]
-# ## Part 7: Reading a Transaction Cost Report
+# <a id="part-7-reading-a-transaction-cost-report"></a>
 #
-# **Transaction cost analysis** is what a desk produces after the fact: the fills that happened,
-# scored against benchmarks. Three benchmarks answer three different questions.
+# ## 第七部分：阅读交易成本报告
 #
-# - Against the **arrival price**, the question is what the decision cost from the moment it was
-#   made. This is implementation shortfall, and it charges the schedule for the market moving while
-#   it worked.
-# - Against the day's **volume-weighted average price**, the question is whether the execution was
-#   better or worse than average participation that day. It says nothing about whether that day was
-#   a good day to trade.
-# - Against the **closing price**, the question is what the position would have cost someone who
-#   waited until the end.
+# **交易成本分析**是交易台事后对已成交订单与各项基准进行比较。三种基准回答三个不同问题：
 #
-# The report below is built from the balanced schedule run through one simulated price path, so
-# every fill in it came out of the model above rather than being typed in.
+# - **到达价格**：从作出决策的时刻起，为执行这项决定承担了多少成本？这是实施差额，执行期间市场变动的代价也计入计划。
+# - **全天成交量加权均价**：成交相对于当天按市场成交量平均参与而言是好是坏？它没有回答当日是否适宜交易。
+# - **收盘价**：如果等到最后才交易，这笔仓位会以什么价格成交？
+#
+# 下方报告来自一条模拟价格路径上的平衡计划，所有成交记录均由上述模型生成，并非手动输入。
 
 
 # %%
@@ -934,6 +964,8 @@ def generate_tca_report(
     benchmark_prices: dict,
     params: AlmgrenChrissParams,
 ) -> dict:
+    # 中文说明
+    # 将一组成交分别与到达价、VWAP 和收盘价基准比较。
     """Score a set of fills against arrival, VWAP and closing benchmarks."""
     required = {"timestamp", "shares", "exec_price"}
     if not required.issubset(executed_trades.columns):
@@ -962,11 +994,11 @@ def generate_tca_report(
 
 
 # %% [markdown]
-# ### Produce One Execution to Report On
+# <a id="produce-one-execution-to-report-on"></a>
 #
-# The balanced schedule is run against a single simulated price path, and every fill it produced is
-# recorded with the price it printed at. The market's own volume-weighted average price over the
-# same path is the natural VWAP benchmark, and its last price is the close.
+# ### 生成一次可供报告的模拟执行
+#
+# 将平衡计划放到一条模拟价格路径上执行，记录每笔实际模拟成交的价格。同一路径上市场自身的成交量加权均价是自然的 VWAP 基准，最后一个价格则是收盘价。
 
 
 # %%
@@ -975,6 +1007,8 @@ def executed_fills(
     trade_list: np.ndarray,
     shocks: np.ndarray,
 ) -> tuple[pl.DataFrame, dict]:
+    # 中文说明
+    # 返回一次模拟执行产生的各笔成交及其对应的评估基准。
     """Return the fills one simulated execution produced, and the benchmarks to score them on."""
     tau, sigma = params.tau, params.sigma_price_daily
     gamma, eta, epsilon = params.gamma_price, params.eta_price, params.epsilon_price
@@ -994,8 +1028,7 @@ def executed_fills(
     prices = np.asarray(unaffected)
     return pl.DataFrame(fills), {
         "arrival": params.S0,
-        # Every interval trades the same market volume in this model, so the volume-weighted
-        # average price over the horizon is the plain mean of the interval prices.
+        # 本模型设定每个区间的市场成交量相同，因此整个期限的成交量加权均价就是各区间价格的简单平均。
         "vwap": float(prices.mean()),
         "close": float(price),
     }
@@ -1043,71 +1076,39 @@ tca_report = pl.DataFrame(
 tca_report
 
 # %% [markdown]
-# **Reading the report**: The `kind` column is the point of the table. The first six rows are
-# arithmetic on fills that happened and prices that were observed. The last is an input that was
-# chosen, and it appears in the report because it was subtracted from every fill.
+# **读报告**：要留意 `kind` 列。前六行是根据模拟中发生的成交与观察到的价格进行的运算，最后一行则是人为选择的输入；它之所以出现在报告中，是因为每笔成交都扣除了这一项。
 #
-# The closing-price line is the one to be most careful with. Over this horizon the price wanders
-# by hundreds of basis points on its own, so on any single path that line reports where the random
-# walk happened to end rather than anything about the execution. It is informative averaged over
-# many executions and close to meaningless on one, which is why Part 5 ran a thousand.
+# 与收盘价比较的一行最需谨慎。价格在这一期限内自身就可随机波动数百个基点，任何单一路径上的该行结果主要反映随机游走碰巧在哪里结束，几乎不能说明执行优劣。大量执行取平均后才有信息，单次结果近乎没有意义；这正是第五部分模拟一千次的原因。
 #
-# What the report cannot do is split the shortfall into impact and timing. Doing that requires
-# knowing what the price would have done had the order not been sent, and that price does not
-# exist anywhere - it is a counterfactual. A report that presents an impact number and a timing
-# number is reporting a model's opinion, and the honest version says which model.
+# 报告无法直接把实施差额拆成冲击和时机两项。要完成这种分解，必须知道订单从未发送时价格会怎么走，而这个价格无处可查，是反事实。若一份报告分别列出冲击和时机成本，那其实是某种模型的判断，应注明所用模型。
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Separate the part of execution cost the schedule controls from the part it does not.** The
-#    spread is paid on every share and the permanent impact of liquidating a position is the same
-#    however long it takes. Only temporary impact responds to the schedule, and only it is worth
-#    optimizing. Reporting a total that is mostly fixed cost hides how much room there was.
+# ## 要点回顾
 #
-# 2. **Express urgency as a schedule, not as an adjective.** The model turns an aversion to timing
-#    risk into a specific trajectory, and the trajectory is comparable across positions once it is
-#    read as a half-life. "Trade this one aggressively" is not an instruction anyone can audit.
+# 1. **将可由执行计划控制的成本与固定部分分开。** 每股都付价差，平仓的永久冲击也与执行用时无关。在此模型中仅有暂时冲击响应执行计划，是可优化的成本。如果只报告主要由固定成本构成的总额，就会掩盖真正的改善空间。
 #
-# 3. **The frontier is curved, and where you sit on it matters more than that you are on it.** At
-#    the patient end, a large reduction in risk costs almost nothing; at the urgent end each
-#    further reduction costs several times the last. Both ends are optimal for someone, and the
-#    cheap reductions are at one end only.
+# 2. **把紧迫度写成计划。** 模型将时机风险厌恶转换为具体轨迹，用半衰期表述后，即使仓位不同也可比较。“这单要积极一点”并不是可审计的指令。
 #
-# 4. **Compare schedules on shared price paths.** Running each schedule on its own random draws
-#    means the difference between them contains sampling noise. Using the same shocks for all of
-#    them, in mirror-image pairs, removes it and lets the simulated mean reproduce the analytical
-#    one exactly.
+# 3. **前沿是弯曲的，所在位置比单纯处于前沿更重要。** 耐心端可以用很小的代价大幅降风险；急迫端每一份额外的风险改善可能要比上一份多花好几倍。两端各自适合不同偏好，低成本的改善空间只在其中一端。
 #
-# 5. **Keep impact coefficients in units you can check against a measurement.** Quoting temporary
-#    impact as basis points at full interval participation makes it comparable with the square-root
-#    coefficient fitted in `03_market_impact_calibration`; quoting it as a raw price coefficient
-#    does not, and a value that is wrong by three orders of magnitude looks the same as a right one.
+# 4. **使用共同价格路径比较计划。** 让各计划分别使用自己的随机抽样，会使差异混入抽样噪声。各计划共用相同冲击，并使用镜像配对，可去除这种干扰，使模拟均值精确复现解析期望。
 #
-# 6. **A cost report can measure benchmark slippage and cannot measure attribution.** Splitting a
-#    shortfall into impact and timing needs the price that would have prevailed had the order never
-#    been sent. That price is a counterfactual, so any split is a model's output and should be
-#    labelled as one.
+# 5. **用可以同测量值核对的单位报告冲击系数。** 将暂时冲击表示为占用区间成交量全部份额时的基点数，可同 `03_market_impact_calibration` 中讨论的平方根系数比较。只写未经换算的价格系数，则连差了三个数量级的数值也可能看起来合理。
 #
-# ### Known limitations
+# 6. **成本报告可衡量相对基准的滑点，归因需要模型。** 把实施差额拆成冲击与时机成本，需要知道假如从未发单时本应出现的价格。这是反事实，因此任何分解都是模型输出，都应如实标注。
 #
-# - The impact coefficients are stated rather than fitted to execution records. They are set on the
-#   scale this chapter's own measurements imply, which fixes the shape of every result here and
-#   leaves the levels resting on that choice.
-# - Temporary impact is linear in the trade rate, which is what makes the closed form possible and
-#   is not what `03_market_impact_calibration` argues the shape is. Part 6 prices the same schedule
-#   under a square-root exponent to show the size of the difference; it does not re-optimize under
-#   it, and the optimal schedule under square-root impact is not the one shown here.
-# - Volatility, liquidity and the impact coefficients are constant over the horizon. Real intraday
-#   liquidity follows the profile in `03_market_impact_calibration`, so an even schedule is not
-#   even in participation terms.
-# - The price process has no drift and no serial correlation, so the model has no view worth
-#   trading on. A decaying signal is precisely what would justify urgency on grounds other than
-#   risk aversion, and it is absent here.
-# - The simulation fills every slice at the modelled price. Nothing goes unfilled and nothing is
-#   crossed by another participant.
+# <a id="known-limitations"></a>
 #
-# **Next**: `08_ml_dynamic_execution` lets the schedule respond to conditions as they arrive
-# instead of committing to a trajectory in advance.
+# ### 已知局限
 #
-# **Book**: Chapter 18, Section 18.6.
+# - 冲击系数是给定值，并未使用执行记录拟合。所选量级参考本章自身的测量，决定了这里各项结果的形状，而水平值仍取决于这个选择。
+# - 假设暂时冲击与交易速率呈线性，才有这里的闭式解，但 `03_market_impact_calibration` 认为实际曲线未必如此。第六部分用平方根指数给同一计划重新计价，展示差异有多大，并未按新形状再次优化。平方根冲击下的最优计划并不是这里展示的计划。
+# - 整个期限内波动率、流动性和冲击系数均固定。真实日内流动性遵循 `03_market_impact_calibration` 所示的量形，因此等股数计划并不意味着等参与率。
+# - 价格过程无漂移、无序列相关，因此模型没有值得据以交易的方向观点。衰减信号原本可以提供风险厌恶以外的紧迫理由，但本例没有这种信号。
+# - 模拟按模型价格成交每一笔子单，没有未成交，也没有其他参与者过来与该单交叉成交的情形。
+#
+# **下一步**：`08_ml_dynamic_execution` 允许计划随市场条件到来作出响应，不必预先锁定整条轨迹。
+#
+# **教材**：第 18 章第 18.6 节。

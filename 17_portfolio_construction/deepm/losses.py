@@ -1,3 +1,5 @@
+# 中文说明
+# DeePM 式端到端组合学习的损失函数。
 """Loss functions for DeePM-style end-to-end portfolio learning."""
 
 from __future__ import annotations
@@ -9,6 +11,8 @@ import torch
 
 @dataclass(frozen=True, slots=True)
 class LossOutput:
+    # 中文说明
+    # 稳健夏普比率损失返回的输出。
     """Outputs returned by the robust Sharpe loss."""
 
     loss: torch.Tensor
@@ -27,6 +31,14 @@ def compute_net_portfolio_returns(
     costs: torch.Tensor | None,
     gamma_cost: float,
 ) -> torch.Tensor:
+    # 中文说明
+    # 计算组合净收益（式 13）。
+    #
+    # 参数
+    # ---------- p：风险权重，取值在 (-1, 1)，形状为 (B, T, N)。y_fwd1：按波动率缩放的前瞻收益，形状 (B, T, N)。vol_scale：波动率缩放系数，形状 (B, T, N)。mask：可用性掩码，形状 (B, T, N)。costs：各资产成本系数，形状 (N,) 或 (N, 1)，传入 None 可跳过。gamma_cost：全局成本缩放因子。
+    #
+    # 返回值
+    # ------- 组合净收益序列，形状为 (B, T)。
     """Compute net portfolio returns (Eq. 13).
 
     Parameters
@@ -75,6 +87,8 @@ def sharpe_ratio(
     eps: float,
     dim: int | None = None,
 ) -> torch.Tensor:
+    # 中文说明
+    # 计算可微分的夏普比率。
     """Compute a differentiable Sharpe ratio."""
     if dim is None:
         mu = returns.mean()
@@ -91,6 +105,8 @@ def softmin_sharpe(
     *,
     tau: float,
 ) -> torch.Tensor:
+    # 中文说明
+    # 各窗口夏普比率的软最小值（式 33）。
     """Soft minimum of window-wise Sharpe ratios (Eq. 33)."""
     return -tau * torch.log(torch.mean(torch.exp(-window_sharpes / tau)))
 
@@ -109,6 +125,10 @@ def robust_sharpe_loss(
     tau: float,
     lambda_soft: float,
 ) -> LossOutput:
+    # 中文说明
+    # 计算 DeePM 的稳健目标损失（式 31）。
+    #
+    # L(theta) = - SR_pool(R) - lambda * SoftMin_tau({SR_b})。
     """Compute DeePM robust objective loss (Eq. 31).
 
     L(theta) = - SR_pool(R) - lambda * SoftMin_tau({SR_b}).

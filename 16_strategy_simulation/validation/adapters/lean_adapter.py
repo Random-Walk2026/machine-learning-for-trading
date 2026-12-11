@@ -1,3 +1,5 @@
+# 中文说明
+# 用于案例一致性检查的 LEAN 适配器。
 """LEAN adapter for case-study parity checks."""
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ def run_lean(
     commission_rate: float = 0.001,
     project_slug: str = "case_study_lean",
 ) -> BacktestResult:
+    # 中文说明
+    # 在案例的目标权重上运行 LEAN。
     """Run LEAN on case-study target weights."""
     _check_daily_frequency(prices)
 

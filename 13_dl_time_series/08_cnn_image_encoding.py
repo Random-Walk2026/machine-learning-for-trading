@@ -14,44 +14,32 @@
 # ---
 
 # %% [markdown]
-# # Turning a window into a picture: GAF and MTF encodings
+# <a id="turning-a-window-into-a-picture-gaf-and-mtf-encodings"></a>
 #
-# **Docker image**: `ml4t-gpu`
+# # 将一个时间窗口转换为图像：GAF 与 MTF 编码
 #
-# Every architecture in this section so far has kept the window as a sequence and
-# argued about how to relate its positions - attention, dilated convolution, mixing,
-# a recurrent state. This notebook takes a different route: it turns each window into
-# a two-channel image and hands it to an ordinary image CNN, so that the whole
-# apparatus built for pictures applies unchanged.
+# **Docker 镜像**：`ml4t-gpu`
 #
-# The encodings are the point. A **Gramian angular field** rescales the window to
-# $[-1, 1]$, reads each value as an angle, and fills cell $(i, j)$ with a function of
-# the two angles - so the image is a table of every pair of positions, and a
-# convolution over it reads relations between pairs rather than between values. A
-# **Markov transition field** bins the window into quantiles and fills cell $(i, j)$
-# with how often the series moved between the bins those two positions fall in.
+# 本节此前的架构都将窗口保留为序列，讨论如何用注意力、膨胀卷积、混合或循环状态关联窗口内的各位置。本篇换一条路径：把每个窗口转换成双通道图像，交给普通的图像卷积神经网络（CNN），直接沿用现成的图像处理方法。
 #
-# What the transformation discards is as important as what it builds, and both
-# encodings below discard the same thing: they normalise inside each window, so the
-# level and the range of the returns are gone before the CNN sees anything. Two
-# windows of the same shape and different volatility become the same picture.
+# 重点在于编码。**格拉姆角场**先将窗口重新缩放到 $[-1, 1]$，把每个值转换为角度，再在单元格 $(i, j)$ 中填入两个角度的某个函数值。这样得到的图像列出了所有位置对，在图上做卷积，读取的是位置对之间的关系。**马尔可夫转移场**则把窗口内的值按分位数分箱，在单元格 $(i, j)$ 中填入序列在这两个位置所属箱子之间转移的频率。
 #
-# **Learning objectives**:
-# - Build both encodings from the definition and say what each cell of the resulting
-#   matrix means.
-# - Say what the per-window normalisation throws away, and why that matters for a
-#   label whose scale is a return.
-# - Read the resampling step: a `LOOKBACK`-day window becomes an
-#   `IMAGE_SIZE`-by-`IMAGE_SIZE` image, so check whether that interpolates up or
-#   summarises down before treating pixels as data.
-# - Score the CNN against a penalised linear map on the same flattened pixels, so the
-#   comparison isolates the CNN and not the encoding.
+# 变换丢掉什么与它构造了什么同样重要。下面两种编码丢掉的是同样的东西：都在每个窗口内归一化，因此在 CNN 看到数据之前，收益的水平与幅度就已消失。形状相同但波动率不同的两个窗口，会变成相同的图像。
 #
-# **Book Reference**: Chapter 13, Section 13.6 (Alternative architectures and foundation models)
+# **学习目标**：
 #
-# **Prerequisites**: ETF features (`case_studies/etfs/`)
+# - 按定义构造两种编码，说明所得矩阵的每个单元格代表什么。
+# - 说明逐窗口归一化丢弃了哪些信息，以及为什么这对以收益为尺度的标签很重要。
+# - 读懂重采样步骤：一个 `LOOKBACK` 天的窗口变成 `IMAGE_SIZE` × `IMAGE_SIZE` 的图像。在将像素视为观测数据之前，先检查它们来自向上插值还是向下压缩汇总。
+# - 将 CNN 与使用相同展平像素的带惩罚线性映射比较，在固定编码的前提下研究 CNN 的作用。
+#
+# **书中对应内容**：第 13 章第 13.6 节，其他架构与基础模型。
+#
+# **前置条件**：ETF 特征（`case_studies/etfs/`）。
 
 # %%
+# 中文说明
+# 时间序列图像编码与 CNN：将时间序列转换为 GAF/MTF 图像，再回归预测远期收益。
 """CNN with Time Series Image Encoding - convert time series to GAF/MTF images for forward-return regression."""
 
 import os
@@ -99,10 +87,11 @@ torch.backends.cudnn.benchmark = False
 torch.backends.cudnn.deterministic = True
 
 # %% [markdown]
-# ## Data Loading
+# <a id="data-loading"></a>
 #
-# We use the five-day ETF return from the case-study pipeline. Both models see
-# exactly the same one-feature windows.
+# ## 载入数据
+#
+# 使用案例流程生成的 ETF 五日收益特征。两个模型接收完全相同的单特征窗口。
 
 # %%
 mds = load_dl_dataset("etfs")
@@ -114,21 +103,28 @@ missing_features = sorted(set(FEATURE_COLS) - set(mds.feature_names))
 if missing_features:
     raise ValueError(f"Missing required ETF return features: {missing_features}")
 
+# 显示文字：特征（`{len(FEATURE_COLS)}` 个）：`{FEATURE_COLS}`
 print(f"Features ({len(FEATURE_COLS)}): {FEATURE_COLS}")
+# 显示文字：目标：`{TARGET_COL}`
 print(f"Target: {TARGET_COL}")
 
 # %% [markdown]
-# ## Sequence Creation and Temporal Split
+# <a id="sequence-creation-and-temporal-split"></a>
+#
+# ## 创建序列并按时间划分数据
 
 # %%
 df = mds.dataset.drop_nulls(subset=FEATURE_COLS + [TARGET_COL])
+# 显示文字：删除空值后的行数：`{len(df):,}`
 print(f"Rows after dropping nulls: {len(df):,}")
 per_date = df.group_by(mds.date_col).len().sort(mds.date_col)
+# 显示文字：`{df[mds.date_col].min()}` 至 `{df[mds.date_col].max()}`，共 `{df[mds.entity_cols[0]].n_unique()}` 只基金；每日基金数为 `{per_date['len'].min()}` 至 `{per_date['len'].max()}` 只，中位数 `{per_date['len'].median():.0f}`
 print(
     f"{df[mds.date_col].min()} to {df[mds.date_col].max()}, "
     f"{df[mds.entity_cols[0]].n_unique()} funds; funds per date "
     f"{per_date['len'].min()} to {per_date['len'].max()}, median {per_date['len'].median():.0f}"
 )
+# 显示文字：标签 `{TARGET_COL}`：均值 `{df[TARGET_COL].mean():+.5f}`，标准差 `{df[TARGET_COL].std():.5f}`
 print(
     f"Label {TARGET_COL}: mean {df[TARGET_COL].mean():+.5f}, "
     f"standard deviation {df[TARGET_COL].std():.5f}"
@@ -142,6 +138,7 @@ X, y, timestamps, symbols = create_sequences_multi_asset(
     timestamp_col=mds.date_col,
     symbol_col=mds.entity_cols[0],
 )
+# 显示文字：序列数：`{X.shape[0]:,}`，形状：`{X.shape}`
 print(f"Sequences: {X.shape[0]:,}, shape: {X.shape}")
 
 sequence_order = np.lexsort((symbols.astype(str), timestamps))
@@ -151,14 +148,11 @@ timestamps = timestamps[sequence_order]
 symbols = symbols[sequence_order]
 
 # %% [markdown]
-# ### Splitting by date, with a gap for the label horizon
+# <a id="splitting-by-date-with-a-gap-for-the-label-horizon"></a>
 #
-# The split is by date, at fixed fractions of the trading days, and an example belongs
-# to the partition the date it carries falls in. The label is a `LABEL_HORIZON`-day
-# forward return, so an example dated within that many days of a boundary has an
-# outcome resolved by days on the far side; those examples are dropped. Input windows
-# may still reach back over a boundary, which is right - at decision time the model has
-# every past observation available.
+# ### 按日期切分，为标签的预测期预留间隔
+#
+# 以交易日总数的固定比例设定分区边界，根据每个样本所对应的日期确定其分区。标签是 `LABEL_HORIZON` 天远期收益，离边界不足这么多天的样本，其结果由边界另一侧的日期决定，因此予以剔除。输入窗口仍可越过边界回溯，这符合实际，因为模型在决策时可以使用全部历史观测。
 
 # %%
 unique_dates = np.sort(np.unique(timestamps))
@@ -178,7 +172,9 @@ X_val, y_val = X[val_mask], y[val_mask]
 X_test, y_test = X[test_mask], y[test_mask]
 test_dates, test_symbols = timestamps[test_mask], symbols[test_mask]
 
+# 显示文字：训练集：`{len(X_train):,}`，验证集：`{len(X_val):,}`，测试集：`{len(X_test):,}`
 print(f"Train: {len(X_train):,}, Val: {len(X_val):,}, Test: {len(X_test):,}")
+# 显示文字：在按完整日期抽样前，已于各边界之前剔除 `{LABEL_HORIZON}` 个目标日期：验证集始于 `{train_end_date}`，测试集始于 `{val_end_date}`
 print(
     f"Purged {LABEL_HORIZON} target dates before each boundary before complete-date subsampling: "
     f"validation starts {train_end_date}, test starts {val_end_date}"
@@ -186,19 +182,17 @@ print(
 
 
 # %% [markdown]
-# ### Pedagogical subsampling
+# <a id="pedagogical-subsampling"></a>
 #
-# The GAF/MTF encoding loop produces one (image_size x image_size x 2) tensor
-# per sample, so the full ETF panel takes considerable wall-clock to encode.
-# We cap each split at a few tens of thousands of sequences for tractable
-# runtime. Critically we subsample by **complete dates**, not row count: the
-# sequence array can begin or end partway through a date, so a raw row slice
-# would leave a partial cross-section. Keeping the most recent complete dates
-# instead gives a stable, full cross-section that reproduces across runs.
+# ### 为方便教学进行子采样
+#
+# GAF/MTF 编码循环为每个样本生成一个（image_size × image_size × 2）张量，因此编码整个 ETF 面板相当耗时。为控制运行时间，将每个分区的序列数限制在几万条以内。特别需要按**完整日期**抽样：序列数组的起点或终点可能位于某个日期中段，按行切片会留下残缺的横截面。保留最近若干完整日期，可以得到稳定、完整并且重复运行可复现的横截面。
 
 
 # %%
 def _trim_by_complete_dates(X_arr, y_arr, ts_arr, sym_arr, max_samples):
+    # 中文说明
+    # 自最近的日期向前选取，保留总行数不超过 `max_samples` 的完整日期。
     """Keep the most recent whole dates whose total rows fit under `max_samples`."""
     if len(X_arr) <= max_samples:
         return X_arr, y_arr, ts_arr, sym_arr
@@ -225,26 +219,26 @@ X_test, y_test, test_dates, test_symbols = _trim_by_complete_dates(
     X_test, y_test, test_dates, test_symbols, MAX_TEST_SAMPLES
 )
 
+# 显示文字：限制样本数后：训练集=`{len(X_train):,}`，验证集=`{len(X_val):,}`，测试集=`{len(X_test):,}`
 print(f"Capped split: Train={len(X_train):,}, Val={len(X_val):,}, Test={len(X_test):,}")
 
 
 # %% [markdown]
-# ### Cross-sectional IC helper
+# <a id="cross-sectional-ic-helper"></a>
 #
-# Mean cross-sectional Spearman IC by date - the same metric used across this section,
-# so the image CNN is scored the way the sequence models were.
+# ### 计算横截面 IC 的辅助函数
 #
-# A date's IC is undefined when a model predicts the same value for every fund on it:
-# the predicted ranks are all tied and there is nothing to correlate. The library
-# returns `NaN` for such a date, and polars treats `NaN` and null as different values,
-# so `drop_nulls` alone leaves it in place and one of them makes the whole mean `NaN`.
-# Both are filtered here, and the count of dates the mean was taken over is printed
-# beside it - which matters here, because the subsampling above leaves far fewer dates
-# than the notebooks that score on the full panel.
+# 逐日计算横截面 Spearman IC，再取平均。本节各篇使用同一指标，因此图像 CNN 与序列模型按同一标准评估。
+#
+# 若某天对所有基金预测相同数值，排名全部并列，没有相关性可以计算，该日 IC 就没有定义。此时库返回 `NaN`，而 Polars 将 `NaN` 和 null 视为不同值，单用 `drop_nulls` 会留下前者，一个这样的值就会令整个均值变为 `NaN`。这里两种情况都过滤掉，并在均值旁打印实际覆盖的日期数。上文的抽样使参与计算的日期远少于在完整面板上评分的笔记本，因此这里尤其需要注意这一点。
 
 
 # %%
 def cross_sectional_ic_mean(y_true, y_pred, dates, syms):
+    # 中文说明
+    # 仅在 IC 有定义的日期计算横截面 Spearman IC，并逐日取平均。
+    #
+    # 返回均值，以及有定义的日期数和全部日期数。同时过滤 null 和 NaN；Polars 的 `drop_nulls` 会保留 NaN。
     """Mean cross-sectional Spearman IC over the dates where it is defined.
 
     Returns the mean and the defined/total date counts. Filters both null and NaN,
@@ -266,22 +260,28 @@ def cross_sectional_ic_mean(y_true, y_pred, dates, syms):
 
 
 # %% [markdown]
-# ## Gramian Angular Summation Field (GASF)
+# <a id="gramian-angular-summation-field-gasf"></a>
 #
-# The GASF encodes a time series as a matrix of trigonometric sums. Given a
-# normalized series $\tilde{x}_i \in [-1, 1]$, we compute angles
-# $\phi_i = \arccos(\tilde{x}_i)$ and form:
+# ## 格拉姆角和场（GASF）
+#
+# GASF 将时间序列编码为一张由角度和的三角函数值组成的矩阵。给定归一化后的序列 $\tilde{x}_i \in [-1, 1]$，首先计算角度 $\phi_i = \arccos(\tilde{x}_i)$，再构造：
 #
 # $$\text{GASF}_{i,j} = \cos(\phi_i + \phi_j)$$
 #
-# This preserves temporal ordering. The diagonal evaluates to
-# $\cos(2\phi_i) = 2\tilde{x}_i^2 - 1$ - a deterministic function of the
-# normalized value, not the value itself - while off-diagonal entries capture
-# pairwise angular relationships between time steps $i$ and $j$.
+# 这样保留了时间顺序。对角线元素等于 $\cos(2\phi_i) = 2\tilde{x}_i^2 - 1$，它是归一化值的确定性函数，而非归一化值本身。非对角元素刻画时间步 $i$ 与 $j$ 的两两角度关系。
 
 
 # %%
 def gramian_angular_field(series: np.ndarray, image_size: int) -> np.ndarray:
+    # 中文说明
+    # 计算格拉姆角和场（GASF）。
+    #
+    # 参数：
+    #     series：形状为 (T,) 的一维数组，包含一个窗口的原始特征值。
+    #     image_size：输出图像的尺寸（image_size × image_size）。
+    #
+    # 返回值：
+    #     形状为 (image_size, image_size) 的 GASF 矩阵，取值范围为 [-1, 1]。
     """Compute the Gramian Angular Summation Field (GASF).
 
     Args:
@@ -291,41 +291,50 @@ def gramian_angular_field(series: np.ndarray, image_size: int) -> np.ndarray:
     Returns:
         GASF matrix of shape (image_size, image_size) with values in [-1, 1]
     """
-    # Resample to image_size via linear interpolation
+    # 通过线性插值重采样至 image_size
     target_positions = np.linspace(0, len(series) - 1, image_size)
     source_positions = np.arange(len(series))
     resampled = np.interp(target_positions, source_positions, series)
 
-    # Min-max scale to [-1, 1]
+    # 用最小—最大归一化缩放至 [-1, 1]
     s_min, s_max = resampled.min(), resampled.max()
     if s_max - s_min < 1e-8:
         return np.zeros((image_size, image_size), dtype=np.float32)
     scaled = 2.0 * (resampled - s_min) / (s_max - s_min) - 1.0
     scaled = np.clip(scaled, -1.0, 1.0)
 
-    # Compute angular representation
+    # 计算角度表示
     phi = np.arccos(scaled)
 
-    # GASF: cos(phi_i + phi_j)
+    # GASF 的元素：cos(phi_i + phi_j)
     gasf = np.cos(phi[:, None] + phi[None, :])
     return gasf.astype(np.float32)
 
 
 # %% [markdown]
-# ## Markov Transition Field (MTF)
+# <a id="markov-transition-field-mtf"></a>
 #
-# The MTF discretizes a time series into $Q$ quantile bins and builds a
-# transition matrix $W$ where $W_{q_i, q_j}$ is the probability of
-# transitioning from bin $q_i$ to bin $q_j$. The full MTF matrix is:
+# ## 马尔可夫转移场（MTF）
+#
+# MTF 将时间序列离散化为 $Q$ 个分位箱，并构造转移矩阵 $W$。其中 $W_{q_i, q_j}$ 表示由分位箱 $q_i$ 转移到分位箱 $q_j$ 的概率。完整的 MTF 矩阵为：
 #
 # $$\text{MTF}_{i,j} = W_{q_i, q_j}$$
 #
-# where $q_i$ is the quantile bin of the $i$-th timestep. This captures the
-# dynamic transition structure of the series.
+# 其中 $q_i$ 表示第 $i$ 个时间步所属的分位箱。这样可以刻画序列的动态转移结构。
 
 
 # %%
 def markov_transition_field(series: np.ndarray, image_size: int, n_bins: int = 8) -> np.ndarray:
+    # 中文说明
+    # 计算马尔可夫转移场（MTF）。
+    #
+    # 参数：
+    #     series：形状为 (T,) 的一维数组，包含一个窗口的原始特征值。
+    #     image_size：输出图像的尺寸（image_size × image_size）。
+    #     n_bins：离散化所用的分位箱数量。
+    #
+    # 返回值：
+    #     形状为 (image_size, image_size) 的 MTF 矩阵，取值范围为 [0, 1]。
     """Compute the Markov Transition Field (MTF).
 
     Args:
@@ -336,48 +345,55 @@ def markov_transition_field(series: np.ndarray, image_size: int, n_bins: int = 8
     Returns:
         MTF matrix of shape (image_size, image_size) with values in [0, 1]
     """
-    # Resample to image_size via linear interpolation
+    # 通过线性插值重采样至 image_size
     target_positions = np.linspace(0, len(series) - 1, image_size)
     source_positions = np.arange(len(series))
     resampled = np.interp(target_positions, source_positions, series)
 
-    # Discretize into quantile bins
+    # 按分位数离散分箱
     bin_edges = np.percentile(resampled, np.linspace(0, 100, n_bins + 1))
-    bin_edges[-1] += 1e-8  # ensure max value is included
+    bin_edges[-1] += 1e-8  # 确保最大值也被纳入
     bin_ids = np.digitize(resampled, bin_edges[1:-1])
 
-    # Build transition matrix (n_bins x n_bins)
+    # 构造转移矩阵（n_bins × n_bins）
     transition = np.zeros((n_bins, n_bins), dtype=np.float32)
     for t in range(len(bin_ids) - 1):
         transition[bin_ids[t], bin_ids[t + 1]] += 1
 
-    # Normalize rows to get probabilities
+    # 逐行归一化，得到概率
     row_sums = transition.sum(axis=1, keepdims=True)
     row_sums[row_sums == 0] = 1.0
     transition /= row_sums
 
-    # Build MTF: entry (i, j) = transition probability from bin at time i to bin at time j
-    # Vectorized via advanced indexing (equivalent to the nested loop but ~100x faster)
+    # 构造 MTF：元素 (i, j) 表示从时间 i 所在的箱转移到时间 j 所在箱的概率。用高级索引进行向量化，与嵌套循环等价，但约快 100 倍。
     mtf = transition[np.ix_(bin_ids, bin_ids)]
 
     return mtf.astype(np.float32)
 
 
 # %% [markdown]
-# ## Create Multi-Channel Image Dataset
+# <a id="create-multi-channel-image-dataset"></a>
 #
-# For each one-feature sequence, we encode the return history as a GASF and an MTF,
-# then stack them as a 2-channel image. This gives the CNN both angular
-# structure (GASF) and transition dynamics (MTF) as complementary views.
+# ## 构建多通道图像数据集
 #
-# > **Simplification**: This demo encodes only the five-day return history. A production
-# > system would encode all features, stacking GASF+MTF per feature to produce a
-# > $(2 \times F)$-channel image. We use one
-# > feature here to keep encoding time manageable and focus on the method itself.
+# 对每个单特征序列，用 GASF 和 MTF 分别编码收益历史，再堆叠成一幅 2 通道图像。CNN 因此可以从角度结构（GASF）与转移动力学（MTF）两个互补视角观察数据。
+#
+# > **简化设置**：演示仅编码五日收益特征的历史。生产系统可为每个特征分别构造 GASF 和 MTF，再堆叠成 $(2 \times F)$ 通道图像。此处使用一个特征，以控制编码时间、专注于方法本身。
 
 
 # %%
 def create_image_dataset(X_sequences: np.ndarray, image_size: int) -> np.ndarray:
+    # 中文说明
+    # 将特征序列转换为堆叠 GAF 和 MTF 的图像张量。
+    #
+    # 对每个样本，取收益特征，分别计算 GASF 和 MTF，返回 (N, 2, H, W) 张量。
+    #
+    # 参数：
+    #     X_sequences：形状为 (N, lookback, n_features) 的数组。
+    #     image_size：目标图像尺寸（H = W = image_size）。
+    #
+    # 返回值：
+    #     形状为 (N, 2, image_size, image_size) 的图像张量。
     """Convert feature sequences into stacked GAF + MTF image tensors.
 
     For each sample, takes the return feature and computes both GASF
@@ -399,57 +415,71 @@ def create_image_dataset(X_sequences: np.ndarray, image_size: int) -> np.ndarray
         images[i, 1] = markov_transition_field(series, image_size)
 
         if (i + 1) % 10000 == 0 or i == n_samples - 1:
+            # 显示文字：已编码 `{i + 1:,}`/`{n_samples:,}` 个样本
             print(f"  Encoded {i + 1:,}/{n_samples:,} samples")
 
     return images
 
 
 # %% [markdown]
-# ## Encode Training, Validation, and Test Sets
+# <a id="encode-training-validation-and-test-sets"></a>
+#
+# ## 对训练集、验证集和测试集进行编码
 
 # %%
+# 显示文字：正在编码训练图像……
 print("Encoding training images...")
 X_train_img = create_image_dataset(X_train, IMAGE_SIZE)
+# 显示文字：训练图像：`{X_train_img.shape}`
 print(f"Train images: {X_train_img.shape}")
 
+# 显示文字：正在编码验证图像……
 print("Encoding validation images...")
 X_val_img = create_image_dataset(X_val, IMAGE_SIZE)
+# 显示文字：验证图像：`{X_val_img.shape}`
 print(f"Val images: {X_val_img.shape}")
 
+# 显示文字：正在编码测试图像……
 print("Encoding test images...")
 X_test_img = create_image_dataset(X_test, IMAGE_SIZE)
+# 显示文字：测试图像：`{X_test_img.shape}`
 print(f"Test images: {X_test_img.shape}")
 
 # %% [markdown]
-# ## Visualize Sample Encodings
+# <a id="visualize-sample-encodings"></a>
 #
-# Inspecting the GASF and MTF channels for a few training samples to verify
-# the encoding produces visually distinct patterns.
+# ## 查看样本编码图像
+#
+# 检查几个训练样本的 GASF 和 MTF 通道，确认编码确实产生视觉上可区分的图案。
 
 # %%
 fig, axes = plt.subplots(3, 3, figsize=(10, 9), constrained_layout=True)
 
 for row in range(3):
-    idx = row * 1000  # spread samples across the dataset
+    idx = row * 1000  # 从整个数据集分散选取样本
     if idx >= len(X_train_img):
         idx = row
 
-    # Raw feature series
+    # 原始特征序列
     axes[row, 0].plot(X_train[idx, :, 0], linewidth=0.8)
+    # 显示文字：样本 `{idx}`：原始序列
+    # 显示文字：样本 `{idx}`
     axes[row, 0].set_title(f"Sample {idx}: Raw Series" if row == 0 else f"Sample {idx}")
     axes[row, 0].set_xlabel("Timestep")
 
-    # GASF channel
+    # GASF 通道
     im1 = axes[row, 1].imshow(X_train_img[idx, 0], cmap="RdBu_r", aspect="auto")
     axes[row, 1].set_title("GASF" if row == 0 else "")
     plt.colorbar(im1, ax=axes[row, 1], fraction=0.046)
 
-    # MTF channel
+    # MTF 通道
     im2 = axes[row, 2].imshow(X_train_img[idx, 1], cmap="YlOrRd", aspect="auto")
     axes[row, 2].set_title("MTF" if row == 0 else "")
     plt.colorbar(im2, ax=axes[row, 2], fraction=0.046)
 
+# 显示文字：三个训练窗口：分别绘为序列、GASF 和 MTF
 fig.suptitle("Three training windows, each as a series, a GASF and an MTF")
+# 显示文字：三行三列的网格，每行对应一个训练窗口。左图按时间步画出窗口内的折线；中图显示 GASF 矩阵，使用从负一到正一的蓝红发散色阶；右图显示 MTF 矩阵，从零开始使用黄红色阶。两张矩阵均为方阵，重采样后的每个位置各占一行、一列，每张矩阵各有自己的色条。
 show_with_alt(
     fig,
     "A three-by-three grid, one row per training window. The left panel of each row "
@@ -460,16 +490,17 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## CNN Architecture
+# <a id="cnn-architecture"></a>
 #
-# Three convolutional blocks (Conv2d $\to$ BatchNorm $\to$ ReLU $\to$ MaxPool)
-# followed by adaptive average pooling and a linear regression head.
-# The architecture is intentionally simple to isolate the contribution of
-# the image encoding from the model complexity.
+# ## CNN 架构
+#
+# 依次经过三个卷积块（Conv2d $\to$ BatchNorm $\to$ ReLU $\to$ MaxPool），再做自适应平均池化并连接线性回归头。架构刻意保持简单，以便区分图像编码的贡献与模型复杂度的影响。
 
 
 # %%
 class CNNBlock(nn.Module):
+    # 中文说明
+    # CNN 的基本模块：Conv2d → BatchNorm → ReLU → MaxPool。
     """Single CNN building block: Conv2d -> BatchNorm -> ReLU -> MaxPool."""
 
     def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 3):
@@ -490,16 +521,25 @@ class CNNBlock(nn.Module):
 
 
 # %% [markdown]
-# ### Full Image CNN
+# <a id="full-image-cnn"></a>
 #
-# Three CNN blocks downsample the spatial dimensions by $2\times$ each,
-# followed by adaptive average pooling to a fixed-size vector regardless
-# of the input image size. Dropout before the final linear layer provides
-# regularization.
+# ### 完整的图像 CNN
+#
+# 三个 CNN 块各将空间维度下采样 $2\times$，随后做自适应平均池化。不论输入图像尺寸如何，输出始终是定长向量。最终线性层之前采用 Dropout 进行正则化。
 
 
 # %%
 class ImageCNN(nn.Module):
+    # 中文说明
+    # 对经过 GAF+MTF 编码的时间序列图像做回归预测的 CNN。
+    #
+    # 架构：
+    #     输入 (N, 2, H, W)
+    #     → CNNBlock(2, 32)   → (N, 32, H/2, W/2)
+    #     → CNNBlock(32, 64)  → (N, 64, H/4, W/4)
+    #     → CNNBlock(64, 128) → (N, 128, H/8, W/8)
+    #     → AdaptiveAvgPool2d(1, 1) → (N, 128)
+    #     → Dropout → Linear → (N, 1)
     """CNN for regression on GAF+MTF encoded time series images.
 
     Architecture:
@@ -525,20 +565,24 @@ class ImageCNN(nn.Module):
         x = self.block2(x)
         x = self.block3(x)
         x = self.pool(x)
-        x = x.view(x.size(0), -1)  # flatten to (N, 128)
+        x = x.view(x.size(0), -1)  # 展平为 (N, 128)
         x = self.dropout(x)
-        return self.fc(x).squeeze(-1)  # (N,)
+        return self.fc(x).squeeze(-1)  # 形状为 (N,)
 
 
 # %% [markdown]
-# ## Train the Image CNN
+# <a id="train-the-image-cnn"></a>
+#
+# ## 训练图像 CNN
 
 # %%
 set_global_seeds(SEED)
 model = ImageCNN(n_channels=2, dropout=DROPOUT).to(DEVICE)
 
 n_params = sum(p.numel() for p in model.parameters())
+# 显示文字：ImageCNN 的参数数量：`{n_params:,}`
 print(f"ImageCNN parameters: {n_params:,}")
+# 显示文字：图像尺寸：`{IMAGE_SIZE}` × `{IMAGE_SIZE}`，通道数：2（GASF + MTF），来自 `{LOOKBACK}` 天窗口：`{('interpolated up' if IMAGE_SIZE > LOOKBACK else 'summarised down')}`
 print(
     f"Image size: {IMAGE_SIZE}x{IMAGE_SIZE}, channels: 2 (GASF + MTF), "
     f"from a {LOOKBACK}-day window: {'interpolated up' if IMAGE_SIZE > LOOKBACK else 'summarised down'}"
@@ -547,26 +591,31 @@ print(
 history = train_model(model, X_train_img, y_train, X_val_img, y_val, EPOCHS, LR, BATCH_SIZE, DEVICE)
 
 # %% [markdown]
-# ### Training convergence
+# <a id="training-convergence"></a>
 #
-# The two curves are what separates learning from memorising: a training curve alone
-# cannot tell them apart, because both look like progress. A validation curve that
-# stays flat or turns up while the training curve keeps falling says the CNN is fitting
-# something in these images that does not carry to the next stretch of dates.
+# ### 训练收敛情况
+#
+# 两条曲线有助于区分学习和记忆。只看训练曲线无法区分，因为两者都像是在进步。如果训练误差继续下降，验证曲线却持平或转而上升，说明 CNN 拟合了图像中无法延续到下一时段的模式。
 
 # %%
 fig, ax = plt.subplots(figsize=(7, 4), constrained_layout=True)
 epochs_axis = range(1, len(history["train_loss"]) + 1)
+# 显示文字：训练集
 ax.plot(epochs_axis, history["train_loss"], marker="o", color=COLORS["blue"], label="Train")
+# 显示文字：验证集
 ax.plot(epochs_axis, history["val_loss"], marker="o", color=COLORS["amber"], label="Validation")
 ax.set_xlabel("Epoch")
+# 显示文字：均方误差（MSE）损失
 ax.set_ylabel("MSE loss")
 ax.legend()
+# 显示文字：各轮次的训练与验证误差
+# 显示文字：GASF 与 MTF 通道，目标为 21 天远期收益
 add_message_title(
     ax,
     "Training and validation error per epoch",
     subtitle="GASF and MTF channels, forward 21-day return target",
 )
+# 显示文字：折线图展示均方误差随训练轮次的变化，一条曲线对应训练集，另一条对应验证集，每个轮次均有标记。
 show_with_alt(
     fig,
     "A line chart of mean squared error against epoch, with one line for the training "
@@ -574,7 +623,9 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## Evaluate on Test Set
+# <a id="evaluate-on-test-set"></a>
+#
+# ## 在测试集上评估
 
 # %%
 model.eval()
@@ -589,18 +640,20 @@ test_mse = np.mean((y_pred - y_test) ** 2)
 cnn_ic = cross_sectional_ic_mean(y_test, y_pred, test_dates, test_symbols)
 test_ic = cnn_ic["ic"]
 
+# 显示文字：图像 CNN 测试结果：
 print("\nImage CNN Test Results:")
 print(f"  MSE: {test_mse:.6f}")
+# 显示文字：Spearman 秩 IC：`{test_ic:.4f}`
 print(f"  Spearman IC: {test_ic:.4f}", end="")
+# 显示文字：（`{cnn_ic['n_total']}` 个测试日期中有 `{cnn_ic['n_defined']}` 个可计算 IC）
 print(f"  (defined on {cnn_ic['n_defined']} of {cnn_ic['n_total']} test dates)")
 
 # %% [markdown]
-# ## Ridge + PCA Baseline
+# <a id="ridge--pca-baseline"></a>
 #
-# Flatten the 2-channel images into vectors, reduce dimensionality with PCA
-# (100 components), then fit a Ridge regression. This tests whether the CNN
-# learns spatial structure beyond what a linear model can extract from the
-# same pixel representation.
+# ## 岭回归 + PCA 基准
+#
+# 将 2 通道图像展平为向量，用主成分分析（PCA）降维（100 个成分），再拟合岭回归。该比较用于检验，在相同的像素表示上，CNN 学到的空间结构是否超出线性模型能够提取的内容。
 
 # %%
 X_train_flat = X_train_img.reshape(len(X_train_img), -1)
@@ -624,30 +677,24 @@ ridge_ic_result = cross_sectional_ic_mean(y_test, y_ridge_pred, test_dates, test
 ridge_ic = ridge_ic_result["ic"]
 zero_mse = float(np.mean(y_test**2))
 
+# 显示文字：岭回归 + PCA（`{n_components}` 个主成分）基准：
 print(f"\nRidge + PCA ({n_components} components) Baseline:")
 print(f"  MSE: {ridge_mse:.6f}")
+# 显示文字：Spearman 秩 IC：`{ridge_ic:.4f}`
 print(f"  Spearman IC: {ridge_ic:.4f}", end="")
+# 显示文字：（`{ridge_ic_result['n_total']}` 个测试日期中有 `{ridge_ic_result['n_defined']}` 个可计算 IC）
 print(f"  (defined on {ridge_ic_result['n_defined']} of {ridge_ic_result['n_total']} test dates)")
 
 # %% [markdown]
-# ## The image CNN against the linear baseline
+# <a id="the-image-cnn-against-the-linear-baseline"></a>
 #
-# Two questions, two panels. The left asks whether the model ordered the funds usefully
-# on each date; the right asks whether its predicted return levels were closer than
-# predicting zero. A model can do better on one and worse on the other, and both are
-# reported because acting on a forecast uses the ordering while fitting one minimises
-# the squared error.
+# ## 图像 CNN 与线性基准的比较
 #
-# The baseline starts from the *same pixels*, reduces them to `n_components` principal
-# components and maps those linearly to the label. Holding the encoding fixed on both
-# sides is what makes the two comparable at all, but it does not isolate convolution:
-# the two pipelines also differ in how many inputs they see, in whether the map is
-# linear, and in how each is fitted and penalised. Read the bars as two pipelines
-# built on one encoding, not as a measurement of what convolution contributed.
+# 两幅图回答两个不同的问题。左图考察每个日期的基金排序是否有用；右图考察模型预测的收益水平是否比预测零更接近实际。模型可能一项更好、另一项更差。两者都要报告，因为据预测行动时用的是排序，而拟合预测时最小化的是平方误差。
 #
-# Neither bar says anything about whether the encoding itself was worth doing. That
-# would need a model fitted on the raw window, which the earlier notebooks in this
-# section supply.
+# 基准从*完全相同的像素*出发，先压缩到 `n_components` 个主成分，再线性映射到标签。保持编码一致使两者有可比性，但并未单独隔离卷积的影响。两条流程还在查看的输入数量、映射是否线性，以及拟合与施加惩罚的方式上有所不同。因此，图中比较的是基于同一编码的两条流程，无法单独测量卷积贡献了多少。
+#
+# 两种方法的柱高都无法说明编码本身是否值得。回答这个问题，还需要在原始窗口上拟合模型，本节较早的几篇笔记本提供了这样的参照。
 
 # %%
 model_names = ["Image CNN", "Ridge + PCA"]
@@ -681,8 +728,7 @@ for model_name, ic_value, mse_ratio in zip(model_names, ic_values, mse_ratios, s
             name=model_name,
             marker_color=bar_palette[model_name],
             text=[f"{mse_ratio:.2f}x"],
-            # Inside the bar, because the dotted reference line sits at 1 and an
-            # outside label on a bar near that level renders struck through by it.
+            # 标签放在柱内，因为点状参照线位于 1，将标签放在接近该水平的柱外时，参照线会从文字中间穿过。
             textposition="inside",
             insidetextanchor="end",
             textfont=dict(color=COLORS["bg_light"]),
@@ -694,12 +740,16 @@ for model_name, ic_value, mse_ratio in zip(model_names, ic_values, mse_ratios, s
 
 fig.add_hline(y=0, line_color=COLORS["neutral"], row=1, col=1)
 fig.add_hline(y=1, line_dash="dot", line_color=COLORS["neutral"], row=1, col=2)
+# 显示文字：在相同像素上比较图像 CNN 与岭回归的排序和收益水平预测
 fig.update_layout(
     title="The image CNN and ridge on the same pixels, ranked and levelled",
     height=480,
 )
+# 显示文字：Spearman 秩 IC
 fig.update_yaxes(title_text="Spearman IC", row=1, col=1)
+# 显示文字：MSE / 预测零收益时的 MSE
 fig.update_yaxes(title_text="MSE / zero-return MSE", row=1, col=2)
+# 显示文字：两幅柱形图，每个模型各占一根柱。左图显示模型的平均横截面 Spearman IC，以零线为参照。右图显示测试 MSE 为预测零时 MSE 的多少倍，点线标记一倍。
 show_plotly_with_alt(
     fig,
     "Two bar panels, one bar per model. The left panel gives each model's mean "
@@ -708,57 +758,25 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## What this setup can and cannot be asked
+# <a id="what-this-setup-can-and-cannot-be-asked"></a>
 #
-# The input here is one feature - `FEATURE_COLS` holds a single column - where every
-# other architecture in this section reads eight. That is not an oversight to correct
-# later; it is what keeps the encoding legible, since a GASF of one series is a
-# picture you can look at and a GASF of eight is a stack you cannot. It also means the
-# bars above compare two models on a deliberately thin representation.
+# ## 这套实验能回答什么问题？
 #
-# The sample is capped the same way `07_mamba_ssm` caps it, so both scores are averaged
-# over the printed number of dates rather than the whole test stretch. Between the
-# single feature and the capped dates, this notebook is a demonstration of the
-# encoding, and the published comparisons that encode every feature and score against
-# sequence-native models are the tests that would say something about GAF and MTF as a
-# representation.
+# 这里的输入只有一个特征，`FEATURE_COLS` 中只有一列，而本节其他架构都读取八个特征。这并非留待修复的疏漏。只编码一个序列，才能直接观察它的 GASF 图像；八个序列则变成一摞图像，无法像单张图那样查看。这也意味着上图比较的是两种模型在刻意精简的表示上的表现。
+#
+# 样本上限采用与 `07_mamba_ssm` 相同的方法，因此两项评分都只覆盖打印出来的日期数，而非整个测试期。特征单一、日期受限，决定了本篇是编码方法的演示。若要评判 GAF 与 MTF 是否是有价值的表示，应看对所有特征进行编码并与直接建模序列的方法作比较的已发表实验。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Both encodings normalise inside the window, so scale is gone.** The GASF
-#    min-max scales to $[-1, 1]$ before taking angles, and the MTF assigns quantile
-#    bins computed from that window alone. Two windows with the same shape and
-#    different volatility produce the same picture, and the label is a return, whose
-#    scale is exactly what was removed. Any cross-sectional ranking has to come from
-#    shape.
-# 2. **Every cell is a pair of positions, not a position.** A GASF cell holds a
-#    function of the angles at $i$ and $j$; an MTF cell holds how often the series
-#    moved between the bins those two positions occupy. A convolution over the image
-#    therefore reads neighbourhoods of *pairs*, which is a different object from the
-#    neighbourhoods of timesteps a 1D convolution reads.
-# 3. **The resampling can add pixels that are not data.** The window is interpolated
-#    onto an `IMAGE_SIZE` grid before encoding; when `IMAGE_SIZE` exceeds `LOOKBACK`,
-#    the extra rows and columns are interpolation, and the image is larger than the
-#    information in it. Check the two constants against each other before treating
-#    image size as a capacity knob.
-# 4. **Encoding is per-sample work done before training.** The images are built in a
-#    loop over windows and materialised in full, which is a preprocessing cost and a
-#    memory cost that feeding the raw sequence to a recurrent or attention model does
-#    not incur.
-# 5. **One encoding, two pipelines - and that is all the comparison is.** Both models
-#    start from the same images, which is what makes them comparable, but they differ
-#    in more than convolution: the ridge sees `n_components` principal components
-#    rather than every pixel, fits a linear map, and is penalised and solved
-#    differently. Attributing the gap to any single one of those differences would be
-#    reading past the experiment. Whether the encoding itself was worth doing is a
-#    further question again, and needs a model fitted on the raw window.
+# ## 要点回顾
 #
-# **Known limitations.** One feature, one chronological split, one label horizon, one
-# seed, and a sample capped by the encoding cost. Deterministic PyTorch algorithms, a
-# fixed cuBLAS workspace and an explicit PCA random state make repeated execution
-# reproduce on the same software and GPU; another environment will differ in the final
-# decimals.
+# 1. **两种编码均在窗口内部归一化，因此丢失了尺度。** GASF 在取角度前按最小值与最大值将窗口缩放至 $[-1, 1]$；MTF 则仅依当前窗口计算分位箱。形状相同、波动率不同的两个窗口会产生相同图像，而标签是收益，被去掉的恰好就是收益的尺度。因此横截面排名只能来自形状差异。
+# 2. **每个格子代表一对位置。** GASF 格子存放位置 $i$ 与 $j$ 所对应角度的函数值；MTF 格子存放序列在这两处所属分位箱之间的转移频率。图像卷积读取的是*位置对*的邻域，而一维卷积读取的是时间步的邻域，两者是不同的对象。
+# 3. **重采样可能添加并非新观测的像素。** 先将窗口插值到 `IMAGE_SIZE` 网格，再编码。若 `IMAGE_SIZE` 大于 `LOOKBACK`，多出的行和列来自插值，图像大小超过其所含的信息量。把图像尺寸当作控制模型容量的手段之前，先比较这两个常量。
+# 4. **编码是训练前必须逐样本支付的成本。** 程序逐窗口循环生成图像，并把它们全部实例化，消耗预处理时间和内存。直接将原始序列送入循环或注意力模型没有这部分开销。
+# 5. **这项比较仅涉及同一编码上的两条流程。** 两个模型从相同图像出发，因此可比较，但差别不只在卷积。岭回归看到的是 `n_components` 个主成分而非全部像素，拟合的是线性映射，惩罚与求解方式也不同。把差距归因于其中任何单项，都超出了实验能说明的范围。编码本身是否值得是另一个问题，需要与在原始窗口上拟合的模型比较。
 #
-# **Next**: `09_foundation_models` stops training on this panel altogether and asks
-# what a model pretrained on other series brings to it.
+# **已知局限。** 仅一个特征、一次按时间切分、一个标签期限、一个随机种子，而且样本规模受编码成本限制。确定性 PyTorch 算法、固定的 cuBLAS 工作区和显式设置的 PCA 随机状态，使同一软件与 GPU 上重复运行可复现结果；换用其他环境时，末尾小数位可能有所不同。
+#
+# **下一篇**：`09_foundation_models` 不再在这个面板上训练，而是检验在其他时间序列上预训练的模型能为它带来什么。

@@ -14,41 +14,30 @@
 # ---
 
 # %% [markdown]
-# # TSMixer: mixing one axis at a time
+# <a id="tsmixer-mixing-one-axis-at-a-time"></a>
 #
-# **Docker image**: `ml4t-gpu`
+# # TSMixer：每次沿一个轴混合信息
 #
-# `04_transformers` let one position in the window depend on another through
-# attention, and `05_tcn` did the same through dilated convolution. Both are devices
-# for relating positions. A fully connected layer already relates every input to every
-# other, so the question TSMixer (Chen et al., 2023) asks is not whether to use one but
-# along which axis to apply it.
+# **Docker 镜像**：`ml4t-gpu`
 #
-# Its answer is to alternate, and never to mix both axes in a single layer. A
-# **time-mixing** layer applies one shared linear map across the `LOOKBACK` days, the
-# same map for every feature. A **feature-mixing** layer applies a small MLP across the
-# features, separately at each day. Stacking the two lets a representation depend on
-# both axes at a cost of $T^2$ mixing weights along time and $2FH$ across features,
-# where a single dense layer over the flattened window would cost $(TF)^2$. The model
-# prints its parameter count below, so the arithmetic is checkable.
+# `04_transformers` 通过注意力让窗口中的一个位置依赖另一个位置，`05_tcn` 则通过膨胀卷积实现这一点。两者都是建立位置之间联系的机制。全连接层本来就可以联系所有输入，因此 TSMixer（Chen 等，2023）提出的问题是：应当沿哪一个轴应用全连接层？
 #
-# **Learning objectives**:
-# - Read a tensor's axes well enough to say what a permutation before a `Linear` layer
-#   changes about which numbers get combined.
-# - Build the two mixing layers and say what each one can and cannot represent: the
-#   time-mixing map is the same for every feature, and the feature-mixing MLP is the
-#   same at every day.
-# - Say what the residual connection and the pre-normalisation are for in a stack that
-#   has no recurrence and no convolution to stabilise.
-# - Score the result against a penalised linear map on the same flattened window,
-#   which is the comparison that decides whether the mixing structure earned
-#   anything.
+# 它的回答是沿两条轴交替处理，从不在同一层内同时混合两轴。**时间混合**层在 `LOOKBACK` 天上应用一个共享线性映射，每个特征都使用同一个映射。**特征混合**层则在每个日期上单独应用一个小型多层感知机（MLP），沿特征轴混合。将两者堆叠，表示就可以依赖两个轴。所需的混合权重数为时间轴上的 $T^2$ 加特征轴上的 $2FH$，如果对展平的窗口使用单个稠密层，则需要 $(TF)^2$。下面会打印模型参数数目，可以核对此项计算。
 #
-# **Book Reference**: Chapter 13, Section 13.6 (Alternative architectures and foundation models)
+# **学习目标**：
 #
-# **Prerequisites**: ETF features (`case_studies/etfs/`)
+# - 理解张量的各轴，解释在 `Linear` 层之前调换维度，会如何改变参与组合的数值。
+# - 构建两种混合层，说明各自能表示哪些关系、有哪些限制：时间映射在所有特征间共享，特征 MLP 在所有日期间共享。
+# - 解释在没有循环和卷积的层堆叠中，残差连接与前置归一化如何发挥稳定作用。
+# - 与同一展平窗口上的带惩罚线性映射比较，以判断这种混合结构是否带来额外收益。
+#
+# **书中对应内容**：第 13 章第 13.6 节，其他架构与基础模型。
+#
+# **前置条件**：ETF 特征（`case_studies/etfs/`）。
 
 # %%
+# 中文说明
+# 构建交替进行时间混合与特征混合的 TSMixer，以预测收益。
 """Build TSMixer with alternating time and feature mixing for return prediction."""
 
 import os
@@ -91,9 +80,11 @@ torch.backends.cudnn.benchmark = False
 torch.backends.cudnn.deterministic = True
 
 # %% [markdown]
-# ## Data Loading
+# <a id="data-loading"></a>
 #
-# We use eight fixed momentum horizons from the ETF case-study pipeline.
+# ## 载入数据
+#
+# 使用 ETF 案例流程中八个固定期限的动量特征。
 
 # %%
 mds = load_dl_dataset("etfs")
@@ -114,21 +105,28 @@ missing_features = sorted(set(FEATURE_COLS) - set(mds.feature_names))
 if missing_features:
     raise ValueError(f"Missing required ETF momentum features: {missing_features}")
 
+# 显示文字：特征（`{len(FEATURE_COLS)}` 个）：`{FEATURE_COLS}`
 print(f"Features ({len(FEATURE_COLS)}): {FEATURE_COLS}")
+# 显示文字：目标：`{TARGET_COL}`
 print(f"Target: {TARGET_COL}")
 
 # %% [markdown]
-# ## Sequence Creation and Temporal Split
+# <a id="sequence-creation-and-temporal-split"></a>
+#
+# ## 创建序列并按时间划分数据
 
 # %%
 df = mds.dataset.drop_nulls(subset=FEATURE_COLS + [TARGET_COL])
+# 显示文字：删除空值后的行数：`{len(df):,}`
 print(f"Rows after dropping nulls: {len(df):,}")
 per_date = df.group_by(mds.date_col).len().sort(mds.date_col)
+# 显示文字：`{df[mds.date_col].min()}` 至 `{df[mds.date_col].max()}`，共 `{df[mds.entity_cols[0]].n_unique()}` 只基金；每日基金数为 `{per_date['len'].min()}` 至 `{per_date['len'].max()}` 只，中位数 `{per_date['len'].median():.0f}`
 print(
     f"{df[mds.date_col].min()} to {df[mds.date_col].max()}, "
     f"{df[mds.entity_cols[0]].n_unique()} funds; funds per date "
     f"{per_date['len'].min()} to {per_date['len'].max()}, median {per_date['len'].median():.0f}"
 )
+# 显示文字：标签 `{TARGET_COL}`：均值 `{df[TARGET_COL].mean():+.5f}`，标准差 `{df[TARGET_COL].std():.5f}`
 print(
     f"Label {TARGET_COL}: mean {df[TARGET_COL].mean():+.5f}, "
     f"standard deviation {df[TARGET_COL].std():.5f}"
@@ -142,6 +140,7 @@ X, y, timestamps, symbols = create_sequences_multi_asset(
     timestamp_col=mds.date_col,
     symbol_col=mds.entity_cols[0],
 )
+# 显示文字：序列数：`{X.shape[0]:,}`，形状：`{X.shape}`
 print(f"Sequences: {X.shape[0]:,}, shape: {X.shape}")
 
 sequence_order = np.lexsort((symbols.astype(str), timestamps))
@@ -151,14 +150,11 @@ timestamps = timestamps[sequence_order]
 symbols = symbols[sequence_order]
 
 # %% [markdown]
-# ### Splitting by date, with a gap for the label horizon
+# <a id="splitting-by-date-with-a-gap-for-the-label-horizon"></a>
 #
-# The split is by date, at fixed fractions of the trading days, and an example belongs
-# to the partition the date it carries falls in. The label is a `LABEL_HORIZON`-day
-# forward return, so an example dated within that many days of a boundary has an
-# outcome resolved by days on the far side; those examples are dropped. Input windows
-# may still reach back over a boundary, which is right - at decision time the model has
-# every past observation available.
+# ### 按日期切分，为标签的预测期预留间隔
+#
+# 以交易日总数的固定比例设定分区边界，根据每个样本所对应的日期确定其分区。标签是 `LABEL_HORIZON` 天远期收益，离边界不足这么多天的样本，其结果由边界另一侧的日期决定，因此予以剔除。输入窗口仍可越过边界回溯，这符合实际，因为模型在决策时可以使用全部历史观测。
 
 # %%
 unique_dates = np.sort(np.unique(timestamps))
@@ -178,7 +174,9 @@ X_val, y_val = X[val_mask], y[val_mask]
 X_test, y_test = X[test_mask], y[test_mask]
 test_dates, test_symbols = timestamps[test_mask], symbols[test_mask]
 
+# 显示文字：训练集：`{len(X_train):,}`，验证集：`{len(X_val):,}`，测试集：`{len(X_test):,}`
 print(f"Train: {len(X_train):,}, Val: {len(X_val):,}, Test: {len(X_test):,}")
+# 显示文字：在每道边界前剔除 `{LABEL_HORIZON}` 个目标日期：验证集始于 `{train_end_date}`，测试集始于 `{val_end_date}`
 print(
     f"Purged {LABEL_HORIZON} target dates before each boundary: "
     f"validation starts {train_end_date}, test starts {val_end_date}"
@@ -186,23 +184,21 @@ print(
 
 
 # %% [markdown]
-# ### Cross-sectional IC helper
+# <a id="cross-sectional-ic-helper"></a>
 #
-# Mean cross-sectional Spearman IC by date - the same metric used in
-# `01_core_architectures`, `04_transformers` and `05_tcn`, so the comparison anchors
-# on one per-date rank correlation across the section's architectures.
+# ### 计算横截面 IC 的辅助函数
 #
-# A date's IC is undefined when a model predicts the same number for every fund on it:
-# the predicted ranks are all tied and there is nothing to correlate. The library
-# returns `NaN` for such a date, and polars treats `NaN` and null as different values,
-# so `drop_nulls` alone leaves it in place and one of them makes the whole mean `NaN`.
-# Both are filtered here, and the count of dates the mean was taken over is printed
-# beside it, so a model that ties often is visible rather than averaged over whichever
-# dates happened to survive.
+# 按日期计算横截面 Spearman IC 并取平均，与 `01_core_architectures`、`04_transformers` 和 `05_tcn` 使用相同指标，所以本节的架构都以同一种逐日秩相关比较。
+#
+# 若某天模型对所有基金都给出相同预测，所有排名并列，没有相关性可以计算，因此该日 IC 无定义。此时库返回 `NaN`，Polars 将 `NaN` 和 null 视为不同值；仅用 `drop_nulls` 会保留前者，而单个这样的值就能使整个均值变成 `NaN`。这里两种情况都过滤掉，并在均值旁打印实际参与计算的日期数，使经常产生并列排名的模型清楚可见，避免掩藏在幸存日期的平均值中。
 
 
 # %%
 def cross_sectional_ic_mean(y_true, y_pred, dates, syms):
+    # 中文说明
+    # 仅在 IC 有定义的日期计算横截面 Spearman IC，并逐日取平均。
+    #
+    # 返回均值，以及有定义的日期数和全部日期数。同时过滤 null 和 NaN；Polars 的 `drop_nulls` 会保留 NaN。
     """Mean cross-sectional Spearman IC over the dates where it is defined.
 
     Returns the mean and the defined/total date counts. Filters both null and NaN,
@@ -224,29 +220,30 @@ def cross_sectional_ic_mean(y_true, y_pred, dates, syms):
 
 
 # %% [markdown]
-# ## TSMixer Architecture
+# <a id="tsmixer-architecture"></a>
 #
-# TSMixer alternates between two types of MLP blocks:
+# ## TSMixer 架构
 #
-# 1. **Time-mixing**: Transposes to `(batch, features, time)` and applies the
-#    same temporal projection to every feature channel
-# 2. **Feature-mixing**: Applies an MLP along the feature axis -- each timestep
-#    learns cross-variate interactions
+# TSMixer 交替使用两种 MLP 模块：
 #
-# Both use pre-normalization and residual connections. This is conceptually
-# similar to the MLP-Mixer vision architecture, adapted for time series. The
-# block below follows the authors' basic TSMixer implementation: one temporal
-# projection followed by a two-layer feature MLP.
+# 1. **时间混合**：将张量转置为 `(batch, features, time)`，对每个特征通道应用同一时间投影。
+# 2. **特征混合**：沿特征轴应用 MLP，在每个时间步学习变量间的交互关系。
 #
-# The mixing operations can be written as:
+# 两者都使用前置归一化和残差连接。这个思路类似于视觉架构 MLP-Mixer，但针对时间序列作了调整。以下模块遵循作者提出的基本 TSMixer 实现，先做一次时间投影，再通过两层特征 MLP。
+#
+# 时间混合可写作：
 #
 # $$\mathbf{X}' = \mathbf{X} + \sigma\bigl(W_t \cdot \operatorname{Norm}(\mathbf{X})^\top\bigr)^\top$$
 #
-# for time-mixing, and similarly without the transpose for feature-mixing.
+# 特征混合形式相似，但不需要转置。
 
 
 # %%
 class TimeMixingMLP(nn.Module):
+    # 中文说明
+    # 沿时间维度混合信息。
+    #
+    # 先将输入转置为（批大小，特征数，时间），应用共享时间投影，再转回原形状。
     """Mix information across the time dimension.
 
     Transposes input to (batch, features, time), applies one shared temporal
@@ -263,21 +260,26 @@ class TimeMixingMLP(nn.Module):
     def forward(self, x):
         residual = x
         x = self.norm(x)
-        x = x.permute(0, 2, 1)  # (batch, features, seq_len)
+        x = x.permute(0, 2, 1)  # （批大小，特征数，序列长度 seq_len）
         x = self.relu(self.temporal(x))
-        x = x.permute(0, 2, 1)  # (batch, seq_len, features)
+        x = x.permute(0, 2, 1)  # （批大小，序列长度 seq_len，特征数）
         return self.dropout(x) + residual
 
 
 # %% [markdown]
-# ### Feature-Mixing MLP
+# <a id="feature-mixing-mlp"></a>
 #
-# Operates directly on the feature dimension at each timestep, learning
-# cross-variate interactions without transposing.
+# ### 特征混合 MLP
+#
+# 在每个时间步直接沿特征维度运算，无需转置即可学习不同变量的交互作用。
 
 
 # %%
 class FeatureMixingMLP(nn.Module):
+    # 中文说明
+    # 沿特征维度混合信息。
+    #
+    # 在每个时间步沿特征轴应用 MLP，以学习变量之间的交互关系。
     """Mix information across the feature dimension.
 
     Applies MLP on the feature axis at each timestep, enabling
@@ -301,14 +303,17 @@ class FeatureMixingMLP(nn.Module):
 
 
 # %% [markdown]
-# ### Mixer Block
+# <a id="mixer-block"></a>
 #
-# Pairs one time-mixing step with one feature-mixing step, forming the
-# fundamental building block of TSMixer.
+# ### 混合模块
+#
+# 将一次时间混合与一次特征混合配成一组，构成 TSMixer 的基本单元。
 
 
 # %%
 class MixerBlock(nn.Module):
+    # 中文说明
+    # TSMixer 的一个模块：先进行时间混合，再进行特征混合。
     """One block of TSMixer: time-mixing followed by feature-mixing."""
 
     def __init__(self, seq_len: int, n_features: int, hidden_dim: int, dropout: float):
@@ -323,15 +328,17 @@ class MixerBlock(nn.Module):
 
 
 # %% [markdown]
-# ### TSMixer Regressor
+# <a id="tsmixer-regressor"></a>
 #
-# Stacks multiple mixer blocks and applies the paper's temporal forecast
-# projection with output length one. A small feature adapter then maps those
-# per-feature forecasts to the single cross-sectional return label.
+# ### TSMixer 回归模型
+#
+# 堆叠多个混合模块，随后应用原论文的时间预测投影，并把输出长度设为一。最后通过一个小型特征适配层，将各特征各自的预测映射为单个横截面收益标签。
 
 
 # %%
 class TSMixerRegressor(nn.Module):
+    # 中文说明
+    # TSMixer 混合块配上单步时间预测头和输出标量的特征适配层。
     """TSMixer blocks with a one-step temporal head and scalar feature adapter."""
 
     def __init__(
@@ -350,7 +357,7 @@ class TSMixerRegressor(nn.Module):
         self.feature_head = nn.Linear(n_features, 1)
 
     def forward(self, x):
-        # x: (batch, seq_len, n_features)
+        # x 的形状：（批大小，序列长度 seq_len，特征数 n_features）
         x = self.blocks(x)
         x = self.temporal_head(x.permute(0, 2, 1)).squeeze(-1)
         return self.feature_head(x).squeeze(-1)
@@ -367,14 +374,20 @@ model = TSMixerRegressor(
 ).to(DEVICE)
 
 n_params = sum(p.numel() for p in model.parameters())
+# 显示文字：TSMixer 参数量：`{n_params:,}`
 print(f"TSMixer parameters: {n_params:,}")
+# 显示文字：架构：`{N_LAYERS}` 个混合模块，隐藏维度 hidden_dim=`{D_MODEL}`
 print(f"Architecture: {N_LAYERS} mixer blocks, hidden_dim={D_MODEL}")
+# 显示文字：输入：（`{LOOKBACK}` 个时间步，`{len(FEATURE_COLS)}` 个特征）
 print(f"Input: ({LOOKBACK} timesteps, {len(FEATURE_COLS)} features)")
 
 # %% [markdown]
-# ## Train TSMixer
+# <a id="train-tsmixer"></a>
+#
+# ## 训练 TSMixer
 
 # %%
+# 显示文字：正在训练 TSMixer……
 print("Training TSMixer...")
 history = train_model(
     model,
@@ -410,12 +423,15 @@ fig.add_trace(
         line_color=COLORS["amber"],
     )
 )
+# 显示文字：各轮次的训练与验证误差
+# 显示文字：均方误差
 fig.update_layout(
     title="Training and validation error per epoch",
     xaxis_title="Epoch",
     yaxis_title="Mean squared error",
     height=470,
 )
+# 显示文字：折线图按训练轮次绘制均方误差，分别显示训练集和验证集曲线。当验证误差达到规定的轮数仍未出现更低值时，训练停止。
 show_plotly_with_alt(
     fig,
     "A line chart of mean squared error against epoch, with one line for the training "
@@ -424,7 +440,9 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## Evaluate on Test Set
+# <a id="evaluate-on-test-set"></a>
+#
+# ## 在测试集上评估
 
 # %%
 model.eval()
@@ -436,16 +454,20 @@ test_mse = np.mean((y_pred - y_test) ** 2)
 mixer_ic = cross_sectional_ic_mean(y_test, y_pred, test_dates, test_symbols)
 test_ic = mixer_ic["ic"]
 
+# 显示文字：TSMixer 测试结果：
 print("\nTSMixer Test Results:")
 print(f"  MSE: {test_mse:.6f}")
+# 显示文字：Spearman 秩 IC：`{test_ic:.4f}`
 print(f"  Spearman IC: {test_ic:.4f}", end="")
+# 显示文字：（`{mixer_ic['n_total']}` 个测试日期中有 `{mixer_ic['n_defined']}` 个可计算 IC）
 print(f"  (defined on {mixer_ic['n_defined']} of {mixer_ic['n_total']} test dates)")
 
 # %% [markdown]
-# ## Ridge Baseline Comparison
+# <a id="ridge-baseline-comparison"></a>
 #
-# Flattening the 3D input to 2D and fitting Ridge regression provides a
-# simple linear baseline to gauge whether TSMixer's learned mixing adds value.
+# ## 与岭回归基准比较
+#
+# 将三维输入展平为二维并拟合岭回归，就得到一个简单的线性基准，可以据此判断 TSMixer 学得的混合是否确实增添了价值。
 
 # %%
 X_train_flat = X_train.reshape(len(X_train), -1)
@@ -464,25 +486,22 @@ ridge_ic_result = cross_sectional_ic_mean(y_test, y_ridge_pred, test_dates, test
 ridge_ic = ridge_ic_result["ic"]
 zero_mse = float(np.mean(y_test**2))
 
+# 显示文字：岭回归基准的结果：
 print("\nRidge Baseline Results:")
 print(f"  MSE: {ridge_mse:.6f}")
+# 显示文字：Spearman 秩 IC：`{ridge_ic:.4f}`
 print(f"  Spearman IC: {ridge_ic:.4f}", end="")
+# 显示文字：（`{ridge_ic_result['n_total']}` 个测试日期中有 `{ridge_ic_result['n_defined']}` 个可计算 IC）
 print(f"  (defined on {ridge_ic_result['n_defined']} of {ridge_ic_result['n_total']} test dates)")
 
 # %% [markdown]
-# ## The mixer against the linear baseline
+# <a id="the-mixer-against-the-linear-baseline"></a>
 #
-# Two questions, two panels. The left asks whether the model ordered the funds usefully
-# on each date; the right asks whether its predicted return levels were closer than
-# predicting zero. A model can do better on one and worse on the other, and both are
-# reported because acting on a forecast uses the ordering while fitting one minimises
-# the squared error.
+# ## 混合模型与线性基准的比较
 #
-# The ridge regression is the comparison that decides anything. It sees the same window
-# flattened into one vector and fits a penalised linear map straight to the label: $TF$
-# coefficients, no hidden representation, and no notion that one axis is time and the
-# other is features. Whatever the alternating structure is worth has to appear as a
-# difference from that.
+# 两幅子图分别回答两个问题。左图判断模型能否在每个日期为基金给出有价值的排序，右图判断其收益水平预测是否比预测零更接近实际。两项指标的表现可能一好一差。之所以同时报告，是因为依据预测行动时用的是排序，而拟合预测时最小化的是平方误差。
+#
+# 真正决定结论的是与岭回归的比较。岭回归接收相同窗口并展平为一个向量，以带惩罚的线性映射直接预测标签：共 $TF$ 个系数，没有隐层表示，也无从知道哪条轴是时间、哪条轴是特征。交替混合结构若有价值，必须在与这个基准的差异中体现出来。
 
 # %%
 model_names = ["TSMixer", "Ridge"]
@@ -525,12 +544,16 @@ for model_name, ic_value, mse_ratio in zip(model_names, ic_values, mse_ratios, s
 
 fig.add_hline(y=0, line_color=COLORS["neutral"], row=1, col=1)
 fig.add_hline(y=1, line_dash="dot", line_color=COLORS["neutral"], row=1, col=2)
+# 显示文字：同一测试分区上 TSMixer 与岭回归的排序及收益水平预测表现
 fig.update_layout(
     title="TSMixer and ridge on the same test split, ranked and levelled",
     height=480,
 )
+# 显示文字：Spearman 秩 IC
 fig.update_yaxes(title_text="Spearman IC", row=1, col=1)
+# 显示文字：MSE / 预测零收益时的 MSE
 fig.update_yaxes(title_text="MSE / zero-return MSE", row=1, col=2)
+# 显示文字：两幅柱形图，每个模型各占一根柱。左图显示模型的平均横截面 Spearman IC，以零线为参照。右图显示测试 MSE 为预测零时 MSE 的多少倍，点线标记一倍。
 show_plotly_with_alt(
     fig,
     "Two bar panels, one bar per model. The left panel gives each model's mean "
@@ -539,44 +562,18 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# The left panel measures cross-sectional ranking, while the right panel asks
-# whether either fitted model improves squared error over predicting zero. These
-# are distinct questions. This purged single split demonstrates the architecture;
-# it does not establish a stable model ranking. Section 13.9 supplies the
-# walk-forward comparison across datasets.
+# 左图衡量横截面排序，右图检验两个拟合模型能否在预测零的基础上改善平方误差，两者回答不同问题。这个经过边界清除的单次划分用于演示架构，并不足以确立稳定的模型排名。跨数据集的前推比较见第 13.9 节。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **A permutation before a `Linear` decides which numbers get combined.** The two
-#    mixing layers hold the same kind of object - a dense matrix - and differ only in
-#    the axis it is applied along. Reading the permutation is how you know what a block
-#    can represent, and it is the one thing to check when adapting this architecture to
-#    a different tensor layout.
-# 2. **Each mixing layer is shared along the axis it does not mix.** One temporal map
-#    serves all features, and one feature MLP serves all days. That sharing is what
-#    keeps the mixing weights at $T^2 + 2FH$ rather than the $(TF)^2$ of a dense layer
-#    over the flattened window, and it is also the assumption to doubt first: it says
-#    the same temporal pattern matters in every feature.
-# 3. **The residual and the pre-normalisation are load-bearing.** With no recurrence
-#    and no convolution, a stack of dense layers over a 60-day axis has nothing else
-#    keeping its scale in range; every mixing layer here is wrapped in both.
-# 4. **The head is an adaptation, not part of the paper.** TSMixer's temporal forecast
-#    head produces one value per feature, because the paper forecasts every channel.
-#    This notebook's label is one cross-sectional return, so a small feature head maps
-#    those per-feature values to a scalar - a modelling choice this notebook makes and
-#    the reader should see.
+# ## 要点回顾
 #
-# **Known limitations.** One chronological split of one ETF panel, one label horizon,
-# one seed, and one block count. The comparison is against one baseline, and a single
-# split cannot rank architectures; `12_case_study_insights` is where these families are
-# compared across case studies under walk-forward validation. The TSMixer fitted there
-# is not this architecture: it is the Darts `TSMixerModel`, a forecaster that predicts
-# the next 21 daily returns and compounds them into the 21-day label, rather than
-# mapping one window to one cross-sectional return. Deterministic PyTorch
-# algorithms and a fixed cuBLAS workspace make repeated execution reproduce on the same
-# software and GPU; another environment will differ in the final decimals.
+# 1. **在 `Linear` 前如何调换维度，决定了哪些数值会被组合。** 两种混合层都使用稠密矩阵，区别仅在于矩阵沿哪条轴作用。由此可以读懂每个块能表示哪些关系。在改用另一种张量布局时，这正是首先要检查的地方。
+# 2. **每种混合层都沿不参与混合的轴共享参数。** 一个时间映射服务于所有特征，一个特征 MLP 服务于所有日期。这让混合权重只有 $T^2 + 2FH$，而非在展平窗口上使用稠密层需要的 $(TF)^2$。这也是首先值得质疑的假设，因为它等于认为同一种时间模式对每个特征都重要。
+# 3. **残差与前置归一化必不可少。** 没有循环和卷积时，在 60 天的轴上堆叠稠密层，并没有其他机制能够把数值尺度保持在合理范围。所以这里的每个混合层都配有残差和前置归一化。
+# 4. **这里的输出头是针对任务的改动。** 原论文预测每个通道，所以 TSMixer 的时间预测头为每个特征输出一个数。本篇的标签是单个横截面收益，因此添加小型特征头，将各特征的输出映射为标量。这是本篇自己做的建模选择，读者应明确这一点。
 #
-# **Next**: `07_mamba_ssm` recovers a recurrent state, which both mixing and attention
-# gave up, and scales linearly in the sequence length - where this mixer's
-# `Linear(T, T)` costs $T^2$ per feature and attention costs $T^2$ outright.
+# **已知局限。** 只在一个 ETF 面板上做了一次时间切分，使用单一标签期限、随机种子和模块数量。比较只针对一个基准，而一次数据切分不能对架构作普遍排名。`12_case_study_insights` 才是在多个案例中按前推验证比较这些模型族的地方。那里拟合的 TSMixer 与此处并非同一个架构：使用的是 Darts 的 `TSMixerModel`，先预测未来 21 个日收益并复合为 21 天标签，而不是将一个窗口直接映射为单个横截面收益。采用确定性 PyTorch 算法和固定的 cuBLAS 工作区，使同一软件和 GPU 上的重复执行可以复现结果；换用其他环境时，末尾小数位可能不同。
+#
+# **下一篇**：`07_mamba_ssm` 重新引入混合和注意力都舍弃了的循环状态，计算成本与序列长度呈线性关系。相比之下，本篇混合器的 `Linear(T, T)` 对每个特征需耗费 $T^2$，注意力本身则需要 $T^2$。

@@ -14,47 +14,51 @@
 # ---
 
 # %% [markdown]
-# # Turning prediction scores into trading signals
+# <a id="turning-prediction-scores-into-trading-signals"></a>
 #
-# **Docker image**: `ml4t`
+# # 将预测得分转换为交易信号
 #
-# ## Purpose
-# A model trained to predict returns emits a number. A portfolio needs a decision. The step in
-# between - the rule that turns a score into "hold this or do not" - is usually written in one line
-# and rarely examined, and it decides how often the strategy trades before any cost model is
-# involved.
+# **Docker 镜像**：`ml4t`
 #
-# Three rules are compared here on two real prediction sets, one from daily ETF predictions and one
-# from eight-hourly crypto perpetual predictions. They differ in what the score is compared to: a
-# constant, the symbol's own recent scores, or every symbol's score that day. Two things are
-# measured for each: how often the rule is active, and how often a symbol changes state.
+# <a id="purpose"></a>
 #
-# ## Learning objectives
+# ## 目的
 #
-# - Convert one set of model scores into positions three different ways, and measure how far apart
-#   the resulting signal streams are before any return is computed.
-# - Explain why a constant cutoff on an uncalibrated regression score is a rule about the model's
-#   arbitrary scale rather than about the market.
-# - Choose a lookback and a cutoff for a trailing percentile rule, and say what each one controls.
-# - Distinguish how often a position changes from how much is traded, and say why the first cannot
-#   stand in for the second.
+# 用来预测收益的模型输出一个数，投资组合需要的则是一个决定。中间那条将得分转换成“持有还是不持有”的规则，往往只用一行代码就写完，很少受到仔细审视；但在任何成本模型介入之前，它就决定了策略交易有多频繁。
 #
-# ## Book reference
-# Chapter 16, Section 16.2 (specifying a trading protocol).
+# 这里用两组真实预测比较三种规则：一组是 ETF 的日度预测，一组是加密资产永续合约每八小时的预测。三种规则的差别在于得分的比较对象，分别为固定常数、同一品种近期的得分，以及当日所有品种的得分。对每种规则衡量两件事：它有多经常发出持仓信号，一个品种又有多经常切换状态。
 #
-# ## Prerequisites
+# <a id="learning-objectives"></a>
 #
-# - A registered gradient-boosting validation prediction set for the ETF and crypto case studies.
-#   Nothing here fits a model; the scores are read from the registry.
+# ## 学习目标
 #
-# The scores are signed return predictions, not probabilities, so a cutoff of zero has a plain
-# reading: hold when the model predicts a positive return. That is what makes the fixed rule worth
-# including even though it does badly - its failure is legible.
+# - 用三种方法将同一组模型得分转换为持仓，在计算任何收益前，衡量所得信号流有多大差异。
+# - 解释为什么对未经校准的回归得分设置固定阈值，实际依赖的是模型任意的得分尺度。
+# - 为滚动百分位规则选择回看窗口和阈值，并说明各自控制什么。
+# - 区分持仓变动的频率与实际成交量，说明前者为什么不能替代后者。
+#
+# <a id="book-reference"></a>
+#
+# ## 对应书中内容
+#
+# 第 16 章第 16.2 节（制定交易约定）。
+#
+# <a id="prerequisites"></a>
+#
+# ## 预备知识
+#
+# - 两个案例研究分别提供一组已登记的梯度提升模型验证集预测，资产为 ETF 与加密资产。本例直接从登记表读取预测得分，无须拟合模型。
+#
+# 这些得分预测的是可正可负的收益，不是概率。因此零阈值有直接含义：在模型预测收益为正时持有。即便固定阈值表现不佳也值得纳入比较，因为它为何失效是可以解释的。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 环境设置
 
 # %%
+# 中文说明
+# 比较固定阈值、滚动百分位与横截面三种信号转换方法。
 """Compare fixed, rolling-percentile, and cross-sectional signal conversion."""
 
 import sqlite3
@@ -84,22 +88,17 @@ CASE_STUDY_COLORS = {
 }
 
 # %% [markdown]
-# ### What each setting decides
+# <a id="what-each-setting-decides"></a>
 #
-# **Lookbacks.** A trailing percentile rule needs a window of past scores to take a percentile of.
-# A short window tracks a drifting score distribution closely and changes its mind often; a long
-# one is stable and slow to notice that the distribution has moved. The grid spans roughly a month
-# to a quarter of trading observations so that both ends of that trade-off are visible.
+# ### 各项设置决定什么
 #
-# **Percentiles.** How selective the relative rules are. The 75th percentile admits the top quarter
-# of recent scores, the 95th only the top twentieth. This is the setting that most directly
-# controls how often the strategy is in the market.
+# **回看窗口。** 滚动百分位规则需要一个历史得分窗口，从中计算百分位数。短窗口能紧跟不断漂移的得分分布，信号却更容易反复；长窗口更稳定，对分布移动的反应也更慢。参数网格覆盖约一个月至一个季度的交易观测数，使两端的取舍都能显现。
 #
-# **Operating percentile.** One cutoff at which all three methods are compared side by side. It has
-# to be a member of the grid above, which the run asserts rather than trusts.
+# **百分位数。** 控制相对规则的筛选严格程度。第 75 百分位只让近期得分最高的四分之一通过，第 95 百分位则只让最高的二十分之一通过。这项设置最直接地控制策略有多经常持仓。
 #
-# The lookbacks are counted in observations, not in days. For the daily ETF predictions the two
-# coincide; for the eight-hourly crypto predictions three observations make a day.
+# **用于并列比较的百分位数。** 选择一个阈值来并列比较三种方法。它必须是上述网格中的值，程序会用断言验证这一点。
+#
+# 回看窗口按观测数而非天数计算。对于日度 ETF 预测，一个观测对应一天；对于每八小时一次的加密资产预测，一天包含三个观测。
 
 # %% tags=["parameters"]
 ROLLING_WINDOWS = [21, 42, 63]
@@ -110,21 +109,24 @@ OPERATING_PERCENTILE = 90
 OPERATING_WINDOW = max(ROLLING_WINDOWS)
 assert OPERATING_PERCENTILE in PERCENTILES, "the operating percentile must be one of the grid"
 
+# 显示文字：用于比较的滚动回看窗口：`{ROLLING_WINDOWS}` 个观测
 print(f"Trailing lookbacks compared: {ROLLING_WINDOWS} observations")
+# 显示文字：用于比较的百分位阈值：`{PERCENTILES}`
 print(f"Percentile cutoffs compared: {PERCENTILES}")
+# 显示文字：并列比较所用的设置：`{OPERATING_WINDOW}` 个观测，第 `{OPERATING_PERCENTILE}` 百分位
 print(f"Side-by-side operating point: {OPERATING_WINDOW} observations, p{OPERATING_PERCENTILE}")
+# 显示文字：在最短回看窗口下分析百分位敏感性：`{min(ROLLING_WINDOWS)}`
 print(f"Percentile sensitivity read at the shortest lookback: {min(ROLLING_WINDOWS)}")
 
 
 # %% [markdown]
-# Which label each case study predicts is the case study's decision, recorded in its own
-# `setup.yaml`, so this notebook reads it rather than repeating it. A label pinned here would go
-# stale the first time a case study renamed its target or dropped a variant, and the notebook would
-# then fail with a missing-predictions error that says nothing about the cause.
+# 每个案例研究自行决定预测哪个标签，并将决定记录在自己的 `setup.yaml` 中。因此这里直接读取，避免重复定义。如果在本笔记本中写死标签，案例一旦重命名预测目标或删除某个变体，这里的设置就会过时；届时只会收到“找不到预测”的错误，难以看出真正原因。
 
 
 # %%
 def primary_label(case_study: str) -> str:
+    # 中文说明
+    # 从案例研究自身的配置读取其声明的主标签。
     """Read the case study's declared primary label from its own configuration."""
     setup_path = get_case_study_dir(case_study, create=False) / "config" / "setup.yaml"
     return str(yaml.safe_load(setup_path.read_text())["labels"]["primary"])
@@ -134,18 +136,13 @@ LABELS = {case_study: primary_label(case_study) for case_study in CASE_STUDIES}
 
 
 # %% [markdown]
-# ### Pick one registered prediction set per case study
+# <a id="pick-one-registered-prediction-set-per-case-study"></a>
 #
-# Each case study contributes one gradient-boosting prediction set from its validation window. The
-# question is which one, and the answer has to be a rule rather than a judgement, because a
-# notebook that quietly picks a favourable configuration is measuring the favour, not the method.
+# ### 为每个案例研究选择一组已登记的预测
 #
-# The rule here is the widest date coverage, with the prediction hash breaking ties. That is
-# deliberately not a rule about how good the predictions are. Ranking candidates by information
-# coefficient would select on the same statistic the comparison is meant to be indifferent to, and
-# a signal-conversion rule should be judged on what it does to *a* prediction stream, not on
-# whether it was handed the strongest one. What the comparison needs from the artifact is length,
-# because a rolling percentile cannot be computed on a short one.
+# 每个案例研究提供其验证期内的一组梯度提升预测。选哪一组必须依据明确的规则：如果笔记本暗中挑选有利配置，测到的就会包含偏爱的影响，难以判断方法本身。
+#
+# 本例选择日期覆盖范围最广的一组，并以预测哈希决定同等覆盖范围下的先后。规则刻意不考虑预测表现。如果按信息系数为候选排序，就会用本应与这次比较无关的指标进行筛选。评价信号转换规则应当看它怎样处理*一条*给定的预测序列，而不是看交给它的是否恰好是最强的一条。本比较真正需要的是数据足够长，因为短序列无法计算长窗口的滚动百分位。
 
 # %%
 SELECTOR_SQL = """
@@ -162,6 +159,8 @@ SELECTOR_SQL = """
 
 # %%
 def select_registered_prediction(db_path: Path, family: str, label: str) -> dict[str, object]:
+    # 中文说明
+    # 选择覆盖期最广的验证预测集；覆盖期相同时按哈希决定。
     """Select the widest-coverage validation prediction set, ties broken by hash."""
     with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as connection:
         row = connection.execute(SELECTOR_SQL, (family, label)).fetchone()
@@ -173,23 +172,17 @@ def select_registered_prediction(db_path: Path, family: str, label: str) -> dict
 
 
 # %% [markdown]
-# Before any signal rule runs, the artifact has to carry what the rules need. Three of the checks
-# below are about integrity - the columns exist, no timestamp-symbol pair appears twice, nothing
-# required is null - and two are preconditions of the analysis itself. A trailing percentile over
-# the longest lookback needs at least that many observations of each symbol, and a cross-sectional
-# rank needs at least two symbols quoted on a date to have anything to rank. Both would otherwise
-# produce empty or constant signals and a comparison that measures nothing.
+# 运行信号规则之前，先检查预测文件是否具备所需条件。下面三项检查关乎完整性：列齐全、时间戳与品种的组合不重复、所需字段无空值。另两项是分析本身的前提。要使用最长回看窗口，每个品种都必须至少有相应数量的观测；要做横截面排名，同一日期至少要有两个报价品种。否则会得到空信号或恒定信号，比较也就失去意义。
 #
-# The artifact's own daily rank IC is computed here and reported next to the coverage the registry
-# recorded for it. Those two are written by the same production run and should agree; where they do
-# not, the artifact on disk is not the one the registry describes, and the printed pair is what
-# makes that visible.
+# 这里还会从预测文件本身计算每日秩信息系数（秩 IC），并与登记表记录的覆盖信息并列报告。两处记录来自同一轮生产运行，本应一致。如果不一致，说明磁盘上的文件并非登记表所描述的那份；并列输出能使这一问题显现。
 
 
 # %%
 def validate_prediction_set(
     pred_path: Path, metadata: dict[str, object], min_observations: int
 ) -> pl.DataFrame:
+    # 中文说明
+    # 检查完整性与分析前提，并计算预测文件的秩 IC。
     """Check integrity and the analysis's preconditions, and measure the artifact's rank IC."""
     raw_predictions = pl.read_parquet(pred_path)
     required = {"timestamp", "symbol", "fold", "prediction", "actual"}
@@ -231,14 +224,15 @@ def validate_prediction_set(
 
 
 # %% [markdown]
-# The registry is opened read-only, once per case study, to resolve one hash into one path. The
-# notebook never scans a case study for files, and never writes to a run log.
+# 每个案例仅以只读方式打开登记表一次，将一个哈希解析为一条文件路径。笔记本不会扫描案例目录寻找文件，也不会写入运行日志。
 
 
 # %%
 def load_registered_predictions(
     case_study: str, label: str, family: str = "gbm"
 ) -> tuple[pl.DataFrame, dict[str, object]]:
+    # 中文说明
+    # 加载每日秩 IC 最高的完整验证预测集。（原函数说明如此；上文与实际选择逻辑按日期覆盖范围选择，再以哈希打破平局。）
     """Load the complete validation prediction set with the highest daily rank IC."""
     run_log = get_case_study_dir(case_study, create=False) / "run_log"
     db_path = run_log / "registry.db"
@@ -249,15 +243,15 @@ def load_registered_predictions(
 
 
 # %% [markdown]
-# One row per case study records exactly which artifact the comparison ran on, so any number below
-# can be traced back to a hash. `registered_n_days` is what the registry recorded when the
-# predictions were produced and `artifact_n_days` is what the file on disk carries now.
+# 每个案例用一行准确记录本比较使用的是哪一份预测文件，因此下文所有数字都能追溯到对应哈希。`registered_n_days` 是生成预测时登记表记录的信息，`artifact_n_days` 是目前磁盘文件中的实际值。
 
 
 # %%
 def prediction_summary(
     case_study: str, predictions: pl.DataFrame, metadata: dict[str, object]
 ) -> dict[str, object]:
+    # 中文说明
+    # 汇总本次比较所用的确切已登记预测集。
     """Summarize the exact registered prediction set used by the comparison."""
     return {
         "case_study": case_study,
@@ -274,23 +268,24 @@ def prediction_summary(
 
 
 # %% [markdown]
-# ## 1. Three ways to turn a score into a position
+# <a id="1-three-ways-to-turn-a-score-into-a-position"></a>
 #
-# A model emits a number per symbol per date. A portfolio needs to know whether to hold that symbol.
-# The step between them is a choice, and the three below differ in what they compare the score to.
+# ## 1. 将得分转换为持仓的三种方法
 #
-# | | Compares the score to | Works when | Breaks when |
+# 模型为每个日期、每个品种输出一个数值。组合需要知道是否持有该品种。从前者到后者必须作出选择，下面三种方法分别采用不同的比较对象。
+#
+# | | 得分的比较对象 | 适用条件 | 容易失效的情形 |
 # |---|---|---|---|
-# | Fixed threshold | A constant | Scores are calibrated to a fixed scale, so the constant means something | The score distribution drifts, and the rule silently becomes always-on or never-on |
-# | Trailing percentile | The same symbol's recent scores | The scale drifts but the shape is stable | The symbol has little history, or its recent past is unlike its present |
-# | Cross-sectional | Every symbol's score that day | The universe is broad enough to rank | The universe is one symbol, or the whole cross-section moves together |
+# | 固定阈值 | 一个常数 | 得分已校准到固定尺度，常数有明确含义 | 得分分布漂移，规则悄然变成永远触发或从不触发 |
+# | 滚动百分位 | 同一品种近期的得分 | 得分尺度漂移，但分布形状稳定 | 品种历史太短，或近期历史不能代表当前情况 |
+# | 横截面 | 同一天所有品种的得分 | 资产池足够大，可以排名 | 只有一个品种，或整个横截面同步变化 |
 #
-# What is measured here is the signal stream itself: how often each rule is active, and how often a
-# symbol changes state. No returns are computed and no costs are charged, so nothing below says
-# which rule earns more.
+# 这里度量的是信号流本身：每条规则有多经常发出持仓信号，以及一个品种有多经常切换状态。下文没有计算收益，也没有计收成本，因此无法说明哪条规则赚得更多。
 
 # %% [markdown]
-# ## 2. Load one prediction set per case study
+# <a id="2-load-one-prediction-set-per-case-study"></a>
+#
+# ## 2. 为每个案例研究加载一组预测
 
 # %%
 predictions = {}
@@ -305,11 +300,15 @@ prediction_sets = pl.DataFrame(summary_rows).sort("case_study")
 prediction_sets
 
 # %% [markdown]
-# ## 3. The two diagnostics
+# <a id="3-the-two-diagnostics"></a>
+#
+# ## 3. 两个诊断指标
 
 
 # %%
 def signal_diagnostics(signals: pl.DataFrame) -> dict[str, float | int]:
+    # 中文说明
+    # 计算信号触发频率以及各品种的状态切换频率。
     """Compute signal frequency and per-symbol state-transition frequency."""
     ordered = signals.sort("symbol", "timestamp").with_columns(
         (pl.col("signal") != pl.col("signal").shift(1).over("symbol"))
@@ -325,12 +324,13 @@ def signal_diagnostics(signals: pl.DataFrame) -> dict[str, float | int]:
 
 
 # %% [markdown]
-# A zero cutoff is the economically neutral fixed rule for signed return
-# predictions: activate when the predicted return is positive.
+# 对带正负号的收益预测而言，固定阈值取零有经济上的中性含义：当预期收益为正时触发信号。
 
 
 # %%
 def fixed_threshold_rows(predictions: pl.DataFrame, case_study: str) -> list[dict]:
+    # 中文说明
+    # 对一组预测评估取零的固定阈值。
     """Evaluate the zero fixed threshold for one prediction set."""
     diagnostics = signal_diagnostics(fixed_threshold_signal(predictions, threshold=0.0))
     return [
@@ -346,14 +346,13 @@ def fixed_threshold_rows(predictions: pl.DataFrame, case_study: str) -> list[dic
 
 
 # %% [markdown]
-# A trailing rule reads each symbol's own recent scores and asks where today's sits among them.
-# That makes the cutoff move with the symbol's own score distribution, which is what a fixed
-# threshold cannot do. It also means the rule is blind to the cross-section: two symbols can both
-# be in their own top decile on the same day, or neither can.
+# 滚动规则读取品种自身近期的得分，判断今天的得分在其中排到哪里。这样阈值便会随该品种自己的得分分布移动，这是固定阈值做不到的。相应地，它也不看横截面：同一天可以有两个品种都处于各自历史的最高十分位，也可以一个都没有。
 
 
 # %%
 def rolling_percentile_rows(predictions: pl.DataFrame, case_study: str) -> list[dict]:
+    # 中文说明
+    # 对一组预测评估滚动百分位规则。
     """Evaluate trailing percentile rules for one prediction set."""
     rows = []
     for window in ROLLING_WINDOWS:
@@ -375,12 +374,13 @@ def rolling_percentile_rows(predictions: pl.DataFrame, case_study: str) -> list[
 
 
 # %% [markdown]
-# Cross-sectional rules rank the contemporaneous universe and therefore need
-# no fitted time-series threshold.
+# 横截面规则为同一时点的资产池排序，因此无须拟合时间序列阈值。
 
 
 # %%
 def cross_sectional_rows(predictions: pl.DataFrame, case_study: str) -> list[dict]:
+    # 中文说明
+    # 对一组预测评估横截面百分位规则。
     """Evaluate cross-sectional percentile rules for one prediction set."""
     rows = []
     for percentile in PERCENTILES:
@@ -399,12 +399,13 @@ def cross_sectional_rows(predictions: pl.DataFrame, case_study: str) -> list[dic
 
 
 # %% [markdown]
-# The three result blocks share a schema so they can be compared without
-# conflating signal transitions with portfolio turnover.
+# 三组结果采用相同的数据结构，便于比较，同时避免把信号状态切换与组合换手混为一谈。
 
 
 # %%
 def compare_signal_methods(predictions: pl.DataFrame, case_study: str) -> pl.DataFrame:
+    # 中文说明
+    # 合并固定阈值、滚动百分位与横截面方法的诊断结果。
     """Combine fixed, rolling, and cross-sectional diagnostics."""
     rows = [
         *fixed_threshold_rows(predictions, case_study),
@@ -415,7 +416,9 @@ def compare_signal_methods(predictions: pl.DataFrame, case_study: str) -> pl.Dat
 
 
 # %% [markdown]
-# ## 4. Evaluate the whole grid
+# <a id="4-evaluate-the-whole-grid"></a>
+#
+# ## 4. 评估整个参数网格
 
 # %%
 all_results = []
@@ -428,7 +431,9 @@ comparison_df = pl.concat(all_results)
 comparison_df.group_by("case_study", "method").len().sort("case_study", "method")
 
 # %% [markdown]
-# ## 5. The fixed threshold
+# <a id="5-the-fixed-threshold"></a>
+#
+# ## 5. 固定阈值
 
 # %%
 fixed_results = (
@@ -438,8 +443,7 @@ fixed_results = (
 )
 
 # %% [markdown]
-# The zero cutoff activates on a positive predicted return. The two rates differ
-# because prediction scales and horizons differ across the registered models.
+# 阈值为零意味着预测收益为正时发出持仓信号。两个预测集的触发比例不同，因为已登记模型的预测尺度与预测期限不同。
 
 # %%
 fig = go.Figure()
@@ -454,12 +458,16 @@ fig.add_trace(
     )
 )
 
+# 显示文字：各预测集在零阈值下的信号触发率
+# 显示文字：已登记预测集
+# 显示文字：信号触发率（%）
 fig.update_layout(
     title="Signal rate under a zero cutoff, by prediction set",
     xaxis_title="Registered prediction set",
     yaxis_title="Signal rate (%)",
     height=400,
 )
+# 显示文字：柱状图显示固定阈值为零时的信号触发率，每组已登记预测对应一根柱。触发率表示规则会对多少比例的观测采取行动。这是后文的参照，说明在应用任何百分位或回看规则之前，固定阈值会产生什么结果。
 show_plotly_with_alt(
     fig,
     (
@@ -471,16 +479,13 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## 6. Trailing rules across the grid
+# <a id="6-trailing-rules-across-the-grid"></a>
 #
-# Every lookback-and-percentile pair from the grid is one marker. The horizontal axis is how often
-# the rule is active, the vertical axis is how often a symbol flips between active and inactive.
-# Hovering a marker names the pair that produced it.
+# ## 6. 参数网格上的滚动规则
 #
-# What to look for is the shape rather than any one point. A rule that is active more often has
-# more opportunities to change its mind, so the two rates rise together; the question worth asking
-# of a candidate rule is whether it sits above or below that trend, because a rule that transitions
-# more than its activation rate implies is one whose cutoff the scores keep crossing.
+# 网格中每组“回看窗口、百分位数”对应一个点。横轴表示规则处于激活状态的频率，纵轴表示单个品种在激活与非激活之间转换的频率。将光标悬停在点上，可以看到对应的参数组合。
+#
+# 应关注整幅图的形状。规则处于激活状态的次数越多，通常也有越多机会改变状态，因此两个比率往往一同上升。对于具体的候选规则，要问的是它位于整体趋势之上还是之下：如果切换次数比按其触发率预期的更多，说明预测得分在阈值附近反复穿越。
 
 # %%
 fig = go.Figure()
@@ -505,12 +510,16 @@ for case_study in CASE_STUDIES:
     )
 
 
+# 显示文字：状态切换率与信号触发率的关系，每条规则对应一个点
+# 显示文字：触发持仓信号的观测比例（%）
+# 显示文字：发生状态切换的观测比例（%）
 fig.update_layout(
     title="State-transition rate against signal rate, one point per rule",
     xaxis_title="Share of observations with a signal (%)",
     yaxis_title="Share of observations that change state (%)",
     height=450,
 )
+# 显示文字：散点图以信号触发率为横轴，以发生状态切换的观测比例为纵轴。网格中每条规则对应一个点，不同预测集用不同颜色表示。两轴均以同一观测数为分母，可从点的位置同时看到规则触发和切换的频率。这里选用散点图是因为参数网格同时改变两项设置，坐标轴显示的则是结果指标。
 show_plotly_with_alt(
     fig,
     (
@@ -523,16 +532,13 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## 7. The three methods at one cutoff
+# <a id="7-the-three-methods-at-one-cutoff"></a>
 #
-# Comparing methods at whatever settings each happens to like is not a comparison. All three are
-# read here at the same operating percentile, which the settings block above printed: the trailing
-# rule takes it over each symbol's own history at the longest lookback in the grid, the
-# cross-sectional rule takes it over the universe quoted that day, and the fixed rule has no
-# percentile at all - it fires whenever the predicted return is positive.
+# ## 7. 在同一阈值设置下比较三种方法
 #
-# These are diagnostics computed on validation predictions. Nothing here is a selection, and no
-# holdout has been touched.
+# 若让每种方法各挑自己最有利的设置，结果便缺乏可比性。这里按上方配置中输出的同一个工作百分位数比较：滚动规则采用网格内最长窗口，在各品种自己的历史中取该百分位；横截面规则对当天有报价的资产池取该百分位；固定阈值法没有百分位参数，只要预期收益为正就触发。
+#
+# 这些诊断都在验证集预测上计算。这里没有筛选策略，也未触及留出测试集。
 
 
 # %%
@@ -547,9 +553,7 @@ operating_points = comparison_df.filter(
 ).select("case_study", "method", "signal_rate", "transition_rate", "n_dates")
 
 # %% [markdown]
-# The two panels share a method axis, so a method's activation rate and its transition rate can be
-# read off together. The pairing is the point: two rules can be active equally often and disagree
-# completely about how often to change position.
+# 两幅图共用方法轴，可同时读出同一方法的触发率与切换率。并列展示揭示了单独看一个比率会遗漏的差别：两条规则触发的频率可以完全相同，改变持仓的频率却可能截然不同。
 
 # %%
 method_order = ["fixed_threshold", "rolling_percentile", "cross_sectional"]
@@ -568,7 +572,7 @@ operating_plot_data = {
 }
 
 # %% [markdown]
-# The ordered plotting view keeps each method aligned across the two panels.
+# 绘图时统一排序，使每种方法在两幅图中的位置一致。
 
 # %%
 fig = make_subplots(rows=1, cols=2, subplot_titles=["Signal rate", "State-transition rate"])
@@ -596,6 +600,7 @@ for case_study in CASE_STUDIES:
         row=1,
         col=2,
     )
+# 显示文字：各种信号方法的触发率与状态切换率
 fig.update_layout(
     title="Signal rate and state-transition rate by signal method",
     barmode="group",
@@ -603,10 +608,14 @@ fig.update_layout(
     margin=dict(t=100, r=140),
     legend=dict(x=1.02, y=1.0, xanchor="left", yanchor="top"),
 )
+# 显示文字：信号方法
 fig.update_xaxes(title_text="Signal method", row=1, col=1)
 fig.update_xaxes(title_text="Signal method", row=1, col=2)
+# 显示文字：信号触发率（%）
 fig.update_yaxes(title_text="Signal rate (%)", row=1, col=1)
+# 显示文字：状态切换率（%）
 fig.update_yaxes(title_text="State-transition rate (%)", row=1, col=2)
+# 显示文字：两幅柱状图在预先配置的同一组比较设定下展示三种信号方法。不同预测集使用不同颜色，左图为触发率，右图为状态切换率。固定阈值法取零，另两种方法取第 `{OPERATING_PERCENTILE}` 百分位，其中滚动法使用 `{OPERATING_WINDOW}` 个观测的窗口。这些都是预先指定的设置，并非搜索到触发率相等为止。右图统计的是状态改变的频率，不代表组合的实际成交量。
 show_plotly_with_alt(
     fig,
     (
@@ -621,15 +630,13 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## 8. What the lookback length buys
+# <a id="8-what-the-lookback-length-buys"></a>
 #
-# Holding the percentile fixed and sweeping the lookback isolates one setting. The left panel is
-# activation frequency and the right is how often a symbol changes state.
+# ## 8. 改变回看窗口能得到什么？
 #
-# Neither is turnover. Turnover is traded notional, which needs position sizes, and this notebook
-# never assigns one: a state transition tells you a position changed, not how large the trade was.
-# Two rules with identical transition rates can have turnover an order of magnitude apart if one
-# sizes by conviction and the other equally.
+# 固定百分位数并改变回看窗口，就能单独观察这一项设置的影响。左图显示触发频率，右图显示单个品种改变状态的频率。
+#
+# 两个指标都不等于换手。换手取决于实际交易名义金额，必须先知道头寸大小，而这里从未分配具体头寸规模：状态切换只说明持仓发生变化。两条规则即使切换率完全相同，如果一条按信号确信程度定仓，另一条等额分配，换手也可能相差一个数量级。
 
 # %%
 lookback_plot_data = {
@@ -642,7 +649,7 @@ lookback_plot_data = {
 }
 
 # %% [markdown]
-# Both panels use the same ordered lookback grid for each prediction set.
+# 两幅图对每组预测都使用相同且排序一致的回看窗口网格。
 
 # %%
 fig = make_subplots(rows=1, cols=2, subplot_titles=["Signal rate", "State-transition rate"])
@@ -673,18 +680,21 @@ for case_study in CASE_STUDIES:
         row=1,
         col=2,
     )
+# 显示文字：信号触发率和状态切换率随回看窗口长度的变化
 fig.update_layout(
     title="Signal rate and state-transition rate by lookback length",
     height=400,
     margin=dict(t=100, r=140),
     legend=dict(x=1.02, y=1.0, xanchor="left", yanchor="top"),
 )
+# 显示文字：回看窗口（观测数）
 fig.update_xaxes(title_text="Lookback (observations)", row=1, col=1)
 fig.update_xaxes(title_text="Lookback (observations)", row=1, col=2)
+# 显示文字：信号触发率（%）
 fig.update_yaxes(title_text="Signal rate (%)", row=1, col=1)
+# 显示文字：状态切换率（%）
 fig.update_yaxes(title_text="State-transition rate (%)", row=1, col=2)
-# Read off the plotted frames rather than written from one run: ROLLING_WINDOWS is a papermill
-# parameter, so the x-axis a test run plots is not the one the production render shows.
+# 从实际绘图的数据表读取，而不写死某次运行的结果：ROLLING_WINDOWS 是 papermill 参数，因此测试运行与正式生成图表时的横轴可能不同。
 _ends = {
     CASE_STUDIES[cs]: (
         lookback_plot_data[cs]["signal_rate"].to_list(),
@@ -692,14 +702,14 @@ _ends = {
     )
     for cs in CASE_STUDIES
 }
-# `if sig` rather than assuming a row: the grid is a parameter and a prediction set short
-# enough to support none of its lookbacks contributes no line to plot and no sentence here.
+# 使用 `if sig`，不假定一定存在某行：网格是可配置参数；如果某个预测集过短，无法支持任何一个回看窗口，那么图中便没有相应的线，这里也无须生成说明语句。
 _sentences = " ".join(
     f"{name}: signal rate {sig[0] * 100:.1f} to {sig[-1] * 100:.1f} percent across the grid, "
     f"state-transition rate {tr[0] * 100:.1f} to {tr[-1] * 100:.1f} percent."
     for name, (sig, tr) in _ends.items()
     if sig and tr
 )
+# 显示文字：两幅折线图的横轴均为按观测数计的回看窗口长度，每组预测对应一条线。左图显示触发率，右图显示状态切换率。只画出滚动百分位法，并将百分位数固定在 `{OPERATING_PERCENTILE}`，因此只改变窗口。窗口是计算该百分位数所依据的历史范围，改变它就能看出规则以多长的历史作为相对基准会带来什么差异。
 show_plotly_with_alt(
     fig,
     (
@@ -713,11 +723,11 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## 9. What the cutoff buys
+# <a id="9-what-the-cutoff-buys"></a>
 #
-# The same sweep in the other direction: lookback held at the shortest in the grid, percentile
-# varying. The shortest lookback is the one where the cutoff moves most, so this is the setting
-# pair that produces the widest range of behaviour.
+# ## 9. 改变阈值能得到什么？
+#
+# 这次沿另一个方向考察：将回看期固定为网格中最短的窗口，改变百分位数。最短回看期的阈值变动最明显，因此这组设置会展现出最广泛的行为差异。
 
 # %%
 fig = make_subplots(rows=1, cols=2, subplot_titles=["Signal rate", "State-transition rate"])
@@ -755,6 +765,7 @@ for case_study in CASE_STUDIES:
         col=2,
     )
 
+# 显示文字：信号触发率和状态切换率随百分位阈值的变化
 fig.update_layout(
     title="Signal rate and state-transition rate by percentile cutoff",
     height=400,
@@ -763,7 +774,9 @@ fig.update_layout(
 )
 fig.update_xaxes(title_text="Percentile", row=1, col=1)
 fig.update_xaxes(title_text="Percentile", row=1, col=2)
+# 显示文字：信号触发率（%）
 fig.update_yaxes(title_text="Signal rate (%)", row=1, col=1)
+# 显示文字：状态切换率（%）
 fig.update_yaxes(title_text="State-transition rate (%)", row=1, col=2)
 _pct_ends = {}
 for case_study in CASE_STUDIES:
@@ -782,6 +795,7 @@ _pct_sentences = " ".join(
     for name, (sig, tr) in _pct_ends.items()
     if sig and tr
 )
+# 显示文字：两幅折线图以百分位阈值为横轴，从 `{min(PERCENTILES)}` 变到 `{max(PERCENTILES)}`，每个预测集对应一条线。左图显示触发率，右图显示切换率。只画滚动百分位法，并将窗口固定在网格中最短的 `{min(ROLLING_WINDOWS)}` 个观测，因此变化的只有阈值。得分须高于历史窗口的相应百分位数才会触发信号。与回看窗口的图并列展示，方便用同样方式解读规则的两项设置。
 show_plotly_with_alt(
     fig,
     (
@@ -796,11 +810,11 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## 10. The grid, summarized
+# <a id="10-the-grid-summarized"></a>
 #
-# Averaging across a grid describes the grid, not the method: the mean depends on which settings
-# were put in it. What the spread is good for is seeing which method's behaviour is most sensitive
-# to its own settings, which is a property of the method.
+# ## 10. 参数网格小结
+#
+# 在整个参数网格上取平均，描述的是网格本身：均值取决于网格包含哪些设置。相比之下，结果的离散程度可以用来判断哪一种方法的行为对自身参数最为敏感，这才是方法本身的特性。
 
 # %%
 method_summary = (
@@ -820,28 +834,30 @@ method_summary
 
 # %%
 rolling_at_operating_point = operating_points.filter(pl.col("method") == "rolling_percentile")
+# 显示文字：滚动规则使用 `{OPERATING_WINDOW}` 个观测、第 `{OPERATING_PERCENTILE}` 百分位时，在
 print(f"Trailing rule at {OPERATING_WINDOW} observations, p{OPERATING_PERCENTILE}, across the")
+# 显示文字：两个预测集上的结果范围如下：
 print("two prediction sets:")
+# 显示文字：信号触发率：`{rolling_at_operating_point['signal_rate'].min():.1%}` 至 `{rolling_at_operating_point['signal_rate'].max():.1%}`
 print(
     f"  signal rate      {rolling_at_operating_point['signal_rate'].min():.1%}"
     f" to {rolling_at_operating_point['signal_rate'].max():.1%}"
 )
+# 显示文字：状态切换率：`{rolling_at_operating_point['transition_rate'].min():.1%}` 至 `{rolling_at_operating_point['transition_rate'].max():.1%}`
 print(
     f"  transition rate  {rolling_at_operating_point['transition_rate'].min():.1%}"
     f" to {rolling_at_operating_point['transition_rate'].max():.1%}"
 )
 
 # %% [markdown]
-# One rule, one setting, two prediction sets, and the rates are not close. That range is the reason
-# a signal-conversion setting cannot be carried from one strategy to another: the percentile is a
-# statement about a score distribution, and two models trained on different assets at different
-# horizons do not share one.
+# 同一条规则、同一组参数，应用到两组预测时所得比率却相差很远。这正是不能把一个策略的信号转换参数直接搬到另一个策略上的原因。百分位数描述的是特定的得分分布，不同资产、不同预测期限上训练出的两个模型并不共享同一分布。
 
 # %% [markdown]
-# ## 11. Save the diagnostics for the backtest that follows
+# <a id="11-save-the-diagnostics-for-the-backtest-that-follows"></a>
 #
-# The comparison frame is written where the downstream notebooks read it, so a rule chosen later can
-# be traced back to the signal-stream measurements behind it.
+# ## 11. 保存诊断结果，供后续回测使用
+#
+# 将比较结果写入下游笔记本会读取的位置。这样将来选择某项规则时，仍能追溯到当初用于评估信号流的各项测量结果。
 
 # %%
 OUTPUT_DIR = get_output_dir(16, "signal_method_comparison")
@@ -849,40 +865,26 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 comparison_df.write_parquet(OUTPUT_DIR / "method_comparison.parquet")
 method_summary.write_parquet(OUTPUT_DIR / "method_summary.parquet")
+# 显示文字：已写入 `{comparison_df.height}` 行方法及参数组合结果和 `{method_summary.height}` 项汇总
 print(f"Wrote {comparison_df.height} method-setting rows and {method_summary.height} summaries")
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **The conversion rule is part of the strategy, not a formatting step.** One prediction set
-#    produced signal streams that differ in how often they are active and how often they flip. Any
-#    return a backtest reports is a return on the stream, not on the model.
-# 2. **A constant cutoff on an uncalibrated score is a bet on the score's scale.** Nothing trains a
-#    regression to put its zero anywhere in particular, so a fixed threshold can be always-on for
-#    one model and never-on for another trained on the same data. Relative rules sidestep this by
-#    construction: a percentile always admits its share.
-# 3. **Trailing and cross-sectional rules are relative to different things,** and the difference is
-#    not cosmetic. A trailing rule can hold every symbol at once, when all of them are strong
-#    against their own history. A cross-sectional rule cannot: it always holds a fixed share of the
-#    universe, whatever the universe is doing.
-# 4. **A state transition is not a trade.** It says a position changed, not how much was bought or
-#    sold. Cost estimates need notional, and notional needs position sizing, which happens after
-#    this notebook. Reading transition rates as turnover overstates a concentrated strategy and
-#    understates a diffuse one.
-# 5. **A setting does not travel between strategies.** The same lookback and cutoff produced very
-#    different activation rates on the two prediction sets. Re-measure on your own scores rather
-#    than inheriting a number from a notebook.
+# ## 要点回顾
 #
-# ### Known limitations
+# 1. **转换规则是策略的一部分。** 同一组预测可以产生激活频率和切换频率均不同的信号流。回测报告的收益属于实际使用的信号流，不能脱离转换规则直接归给预测模型。
+# 2. **在未经校准的得分上设置固定阈值，就是押注于得分尺度。** 回归训练本身并不保证某个特定位置一定对应得分零，因此即便使用相同的数据训练，某个模型可能永远发出信号，另一个却从不发出信号。相对规则通过构造方式回避这一点：百分位数按相对占比筛选。
+# 3. **滚动规则与横截面规则使用不同的参照系。** 这会实质影响持仓。如果所有品种的当前得分相对自身历史都很强，滚动规则可以同时持有全部品种；横截面规则则始终只持有资产池中固定的一部分，无论整个市场如何变化。
+# 4. **一次状态转换并不等于一定数量的成交。** 它只说明持仓发生了变化，无法告诉我们买卖了多少。估算成本需要名义成交金额，后者取决于本笔记本之后才确定的头寸规模。把切换率直接当作换手，会高估集中型策略的换手，低估分散型策略的换手。
+# 5. **同一设置不能在不同策略间直接照搬。** 相同的回看窗口和阈值在两个预测集上产生了截然不同的触发率。应在自己的得分上重新测量，而非沿用某个笔记本的现成数字。
 #
-# - No returns and no costs. Nothing here establishes that any rule earns more than another, and a
-#   rule with attractive diagnostics can still lose money once it is traded.
-# - Both prediction sets are validation-window output from one model family. The comparison holds
-#   the model fixed on purpose, so it says nothing about how these rules behave on a model with a
-#   different score distribution.
-# - Signals are binary. A rule that sizes by conviction is a different object and would change the
-#   transition-rate reading entirely.
+# <a id="known-limitations"></a>
 #
-# **Next:** `09_performance_reporting` evaluates realized returns once the signal, the position
-# sizing and the cost protocol are all fixed. Section 16.2 covers the trading-protocol
-# specification that turns signals into positions.
+# ### 已知局限
+#
+# - 本例没有收益与成本，因而不能证明哪条规则更赚钱。即使诊断指标好看，实际交易后仍可能亏损。
+# - 两个预测集均为同一模型家族在验证窗口的输出。这里有意固定模型，无法据此判断得分分布不同的模型采用这些规则后会有什么表现。
+# - 信号只有开、关两种状态。如果按预测确信程度决定头寸规模，研究对象就变了，切换率的含义也会随之改变。
+#
+# **下一步：** `09_performance_reporting` 在信号、头寸规模及成本约定都已固定后评估已实现收益。第 16.2 节介绍将信号转换为头寸所需的交易约定。

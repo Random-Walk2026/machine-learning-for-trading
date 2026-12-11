@@ -14,41 +14,43 @@
 # ---
 
 # %% [markdown]
-# # Regime-Sliced Performance for the Section 16.4 ETF Baseline
+# <a id="regime-sliced-performance-for-the-section-164-etf-baseline"></a>
 #
-# **Docker image**: `ml4t`
+# # 按市场状态分析第 16.4 节 ETF 基准策略的表现
 #
-# ## Purpose
+# **Docker 镜像**：`ml4t`
 #
-# Diagnose whether the fixed ETF momentum baseline behaves differently across pre-specified,
-# point-in-time volatility and trend states.
+# <a id="purpose"></a>
 #
-# ## Learning objectives
+# ## 目的
 #
-# - Label every day of a backtest with the market conditions that were observable *before* that
-#   day's return began, and say why a label built from the day's own return would be worthless.
-# - Split a single track record four ways and compute return, risk and drawdown inside each slice.
-# - Read a conditional statistic against the number of days it was computed from, and say which
-#   slices are too thin to carry an estimate.
-# - Attribute a peak-to-trough loss across conditions exactly, using the one transformation of
-#   returns that adds.
+# 按照预先定义、在当时即可观测的波动率及趋势状态，检查规则固定的 ETF 动量基准策略在不同状态下的表现是否有差异。
 #
-# **Book reference**: Chapter 16, Section 16.6 (diagnosing economic value).
+# <a id="learning-objectives"></a>
 #
-# **Prerequisites**: `01_backtest_first_principles`, which builds the strategy this notebook slices.
+# ## 学习目标
 #
-# Everything here is descriptive. No period is held out, nothing is selected, and a state that
-# looks good is a statement about when returns happened rather than about why.
+# - 按照每天收益产生*之前*就能观测到的市场条件，标记回测的每一天，并说明为什么用当天收益构造的标签没有解释价值。
+# - 将同一条业绩记录分成四类，分别计算各类的收益、风险与回撤。
+# - 结合计算统计量所用的天数，解读各状态的条件统计量，判断哪些状态的样本太少，无法得到可靠估计。
+# - 使用可以相加的收益变换，按市场状态精确分解从峰值到谷底的损失。
+#
+# **对应书中内容**：第 16 章第 16.6 节（诊断经济价值）。
+#
+# **预备知识**：`01_backtest_first_principles` 构建了本笔记本将分类分析的策略。
+#
+# 这里的分析都是描述性的。没有留出检验期，也没有按结果筛选任何策略。某一状态看上去表现好，只能说明收益发生在什么时候，无法解释成因。
 
 # %% [markdown]
-# ## 1. Setup and protocol
+# <a id="1-setup-and-protocol"></a>
 #
-# The baseline uses month-end ETF closes and the end-of-day Treasury spread to form targets. The
-# target is shifted to the next trading day and filled at that day's open. End-of-day equity is
-# marked at the close. The diagnostic state for a return on day $t$ is the state known at the close
-# of day $t-1$.
+# ## 1. 设置与回测约定
+#
+# 基准策略根据月末 ETF 收盘价与当日收盘时的美国国债利差确定目标持仓。目标顺延到下一个交易日，并以当日开盘价成交。日终账户权益按收盘价计值。诊断 $t$ 日收益时，用的是 $t-1$ 日收盘时就已知的市场状态。
 
 # %%
+# 中文说明
+# 以当时可得的信息，对第 16.4 节 ETF 基准策略进行市场状态诊断。
 """Point-in-time regime diagnostics for the Section 16.4 ETF baseline."""
 
 import hashlib
@@ -79,46 +81,42 @@ ETF_SYMBOLS = ["SPY", "QQQ", "IWM", "EFA", "EEM", "AGG", "TLT", "GLD", "VNQ", "D
 DEFENSIVE_MIX = {"AGG": 0.60, "TLT": 0.40}
 
 # %% [markdown]
-# ### What each setting decides
+# <a id="what-each-setting-decides"></a>
 #
-# The first block reproduces `01_backtest_first_principles` exactly and is explained there. The
-# three lookbacks worth naming here are the ones that build the market states.
+# ### 各项设置决定什么
 #
-# **Volatility lookback.** How much recent history the realized-volatility estimate averages. Short
-# enough that it reacts within a market episode, long enough that a single bad week does not define
-# the state. Roughly a quarter of trading days.
+# 第一个配置块完整复现 `01_backtest_first_principles`，相关说明见该笔记本。这里值得关注的是构建市场状态所涉及的三个回看设置。
 #
-# **Trend lookback.** The window over which the index's total return is measured. It is set to the
-# same length as the strategy's own momentum lookback, so that "trending up" means the same span of
-# history the strategy is ranking on.
+# **波动率回看期。** 决定估算已实现波动率时对多长时间的近期历史取平均。窗口约为一个季度的交易日：既要能在一段行情尚未结束时作出反应，又要足够长，避免让单个糟糕的星期决定整个状态。
 #
-# **Why medians rather than fixed levels.** Both states are defined against the median of that
-# statistic's own past, not against a number chosen in advance. A fixed volatility threshold would
-# put almost every day of 2017 in one state and almost every day of 2020 in the other, which
-# measures the decade rather than the condition. An expanding past median splits each statistic
-# against its own history and uses nothing from the future.
+# **趋势回看期。** 衡量指数总收益的时间窗口。它设为与策略自身的动量回看期相同，因此“呈上升趋势”与策略排序考察的是同一段历史。
+#
+# **为什么采用中位数而不是固定水平？** 两种状态均根据各自统计量历史值的中位数定义。如果采用预设的固定波动率阈值，2017 年几乎全部交易日可能归入同一状态，2020 年几乎全部交易日又归入另一状态。如此划分衡量的更像是所处年份，难以刻画市场条件。用扩展窗口的历史中位数，可以把统计量与自身过去的水平相比较，且无须使用未来信息。
 
 # %%
+# 显示文字：策略：按 `{MOMENTUM_LOOKBACK}` 个交易日的风险调整动量，在 `{len(ETF_SYMBOLS)}` 只 ETF 中选择排名前 `{TOP_N}` 的品种
 print(f"Strategy:     top {TOP_N} of {len(ETF_SYMBOLS)} ETFs on {MOMENTUM_LOOKBACK}-session")
+# 显示文字：每月调仓，于次一交易日开盘成交
 print("              risk-adjusted momentum, rebalanced monthly at the next open")
 print(f"Defensive:    {', '.join(f'{w:.0%} {s}' for s, w in DEFENSIVE_MIX.items())}")
+# 显示文字：增加风险敞口的条件：10Y-2Y 利差超过 `{YIELD_CURVE_THRESHOLD:.2%}`
 print(f"Risk-on when: the 10Y-2Y spread exceeds {YIELD_CURVE_THRESHOLD:.2%}")
+# 显示文字：成本：每交易一美元收取 `{FEE_RATE * 10000:.0f}` 个基点
 print(f"Costs:        {FEE_RATE * 10_000:.0f} bps per dollar traded")
+# 显示文字：状态指标：波动率回看 `{VOL_LOOKBACK}` 个交易日，趋势回看 `{TREND_LOOKBACK}` 个交易日
 print(f"States:       volatility over {VOL_LOOKBACK} sessions, trend over {TREND_LOOKBACK}")
+# 显示文字：样本：`{START_DATE}` 至 `{END_DATE}`
 print(f"Sample:       {START_DATE} to {END_DATE}")
 
 # %% [markdown]
-# These ten funds were picked because they exist today and are widely held, which is a reasonable
-# teaching universe and an unreasonable investment universe: a fund that closed during the sample
-# is not in it, and a fund that was not yet launched in 2010 would have been. Every figure below
-# describes these ten survivors.
+# 选这十只基金，是因为它们今天仍然存在且持有人广泛。这作为教学样本是合理的，用作模拟历史投资机会的资产池却不合理：样本期内清盘的基金被排除，而在 2010 年尚未发行的基金本来也可能被纳入。下面所有数字描述的都是这十只存续至今的基金。
 
 # %% [markdown]
-# ## 2. Load and validate the market panel
+# <a id="2-load-and-validate-the-market-panel"></a>
 #
-# The canonical loader returns Polars data keyed by `symbol` and `timestamp`. Opens determine fills;
-# closes determine signals and end-of-day value. Forward filling only carries the last observation
-# forward, and the complete-case filter removes any rows before all funds have valid prices.
+# ## 2. 加载并验证市场面板数据
+#
+# 标准加载器返回以 `symbol` 和 `timestamp` 为键的 Polars 数据。开盘价决定成交价格；收盘价决定信号和日终估值。前向填充仅将已知的最后一个观测值向后传递，完整观测筛选则剔除尚不是所有基金都有有效价格的早期数据行。
 
 # %%
 etf_long = load_etfs(symbols=ETF_SYMBOLS, start_date=START_DATE, end_date=END_DATE)
@@ -154,15 +152,17 @@ open_prices = price_panel.select(f"{symbol}_open" for symbol in ETF_SYMBOLS).to_
 close_prices = price_panel.select(f"{symbol}_close" for symbol in ETF_SYMBOLS).to_numpy()
 assert np.isfinite(open_prices).all() and np.isfinite(close_prices).all()
 assert (open_prices > 0).all() and (close_prices > 0).all()
+# 显示文字：已加载 `{len(ETF_SYMBOLS)}` 只 ETF 的 `{len(dates):,}` 条完整日线
 print(f"Loaded {len(dates):,} complete daily bars for {len(ETF_SYMBOLS)} ETFs")
+# 显示文字：日期范围：`{dates[0]}` 至 `{dates[-1]}`
 print(f"Date range: {dates[0]} to {dates[-1]}")
 
 # %% [markdown]
-# ## 3. Reproduce the fixed baseline
+# <a id="3-reproduce-the-fixed-baseline"></a>
 #
-# A backward as-of join carries only Treasury observations dated on or before each ETF date. The
-# local FRED file is a current snapshot, not an ALFRED vintage panel, so the calendar alignment is
-# point-in-time but the historical values may include later revisions.
+# ## 3. 复现固定规则的基准策略
+#
+# 向后按时点匹配的数据连接，只会为每个 ETF 日期匹配当日或更早的美国国债观测值。本地 FRED 文件是当前快照，并非记录历次发布版本的 ALFRED 面板。因此日历对齐只用当时及更早的日期，但历史数值可能含有后续修订。
 
 # %%
 macro_frame = load_macro(start_date=START_DATE, end_date=END_DATE)
@@ -170,7 +170,9 @@ fred_path = ML4T_DATA_PATH / "macro" / "fred_macro.parquet"
 fred_coverage_end = pl.read_parquet(fred_path, columns=["date"])["date"].max()
 fred_hash = hashlib.sha256(fred_path.read_bytes()).hexdigest()[:12]
 
+# 显示文字：FRED 快照包含截至 `{fred_coverage_end}` 的观测值
 print(f"FRED snapshot covers observations through {fred_coverage_end}")
+# 显示文字：FRED 快照内容哈希：sha256:`{fred_hash}`
 print(f"FRED snapshot content hash: sha256:{fred_hash}")
 
 yield_curve = macro_frame.select(
@@ -178,11 +180,7 @@ yield_curve = macro_frame.select(
 ).drop_nulls()
 
 # %% [markdown]
-# The row count below only establishes that the Treasury series had started by the first ETF
-# date. A backward as-of join matches every later date to something, so a stretch where the
-# Fed published nothing would be carried across rather than reported. The measurement that
-# does see such a gap is the age of the observation each date matched, against a tolerance
-# declared before the result is printed.
+# 下方行数只能说明在第一个 ETF 日期之前，国债序列已经开始。向后按时点连接总能给每个后续日期找到某个早期数据点；即便美联储有一段时间没有发布数据，连接也只会延用旧值，不会报告缺口。要发现这种缺口，应看每个日期匹配的观测值距当天有多久，并与输出结果前就已声明的容许期限比较。
 
 # %%
 MAX_SLOPE_AGE_DAYS = 4
@@ -203,6 +201,7 @@ assert regime_panel.height == price_panel.height, (
 slope_age_days = regime_panel.select(
     (pl.col("timestamp") - pl.col("slope_asof")).dt.total_days()
 ).to_series()
+# 显示文字：读取收益率曲线观测值时距其观测日期的天数：中位数 `{slope_age_days.median():.0f}` 天，最大值 `{slope_age_days.max()}` 天（容许 `{MAX_SLOPE_AGE_DAYS}` 天）
 print(
     f"Yield-curve observation age when read: median {slope_age_days.median():.0f}d, "
     f"max {slope_age_days.max()}d (tolerance {MAX_SLOPE_AGE_DAYS}d)"
@@ -219,8 +218,7 @@ close_frame = price_panel.select(
 )
 
 # %% [markdown]
-# Each score uses closes through the current date. Cross-sectional ranking happens independently
-# at each month-end, so no full-sample estimate enters the target selection.
+# 每个得分只使用截至当天的收盘价。每个月末独立进行横截面排序，因此选择目标资产时没有使用任何全样本估计值。
 
 # %%
 momentum_frame = close_frame.select(
@@ -269,8 +267,7 @@ rebalance_at_open = np.r_[True, month_end_signal[:-1]]
 assert np.allclose(execution_weights.sum(axis=1), 1.0)
 
 # %% [markdown]
-# The simulator sells first, deducts fees, and scales purchases to available cash. This event order
-# prevents fees from creating an unreported negative-cash loan.
+# 模拟器先卖出并扣除费用，再按可用现金缩放买入量。这一事件顺序可以避免因收费产生未报告的负现金借款。
 
 
 # %%
@@ -282,6 +279,8 @@ def simulate_portfolio(
     initial_cash: float,
     fee_rate: float,
 ) -> dict[str, np.ndarray]:
+    # 中文说明
+    # 模拟仅做多的策略，在下一开盘调仓并按交易金额收取费用。
     """Simulate long-only next-open rebalancing with proportional fees."""
     holdings = np.zeros(closes.shape[1])
     cash = initial_cash
@@ -330,27 +329,34 @@ baseline_max_drawdown = float(
     np.min(baseline_growth / np.maximum.accumulate(np.r_[1.0, baseline_growth])[1:] - 1)
 )
 
+# 显示文字：基准策略复合年增长率：`{baseline_cagr:.2%}`
 print(f"Baseline CAGR:         {baseline_cagr:.2%}")
+# 显示文字：基准策略夏普比率：`{baseline_sharpe:.2f}`
 print(f"Baseline Sharpe:       {baseline_sharpe:.2f}")
+# 显示文字：基准策略最大回撤：`{baseline_max_drawdown:.1%}`
 print(f"Baseline max drawdown: {baseline_max_drawdown:.1%}")
+# 显示文字：次一开盘执行的调仓次数：`{rebalance_at_open.sum()}`
 print(f"Next-open rebalances:  {rebalance_at_open.sum()}")
 
 # %% [markdown]
-# ## 4. Build point-in-time volatility and trend states
+# <a id="4-build-point-in-time-volatility-and-trend-states"></a>
 #
-# Let $\sigma_t$ be trailing realized volatility and $\rho_t$ be trailing total return. Each is
-# compared with the expanding median of its own observations strictly before $t$:
+# ## 4. 用当时可得的信息构建波动率及趋势状态
+#
+# 令 $\sigma_t$ 表示过去一段时间的已实现波动率，$\rho_t$ 表示同样按回看窗口计算的总收益。两个指标分别与各自严格早于 $t$ 的历史观测值在扩展窗口中的中位数比较：
 #
 # $$
 # v_t = \mathbf{1}\!\left[\sigma_t \geq \operatorname{median}(\sigma_s:s<t)\right],\qquad
 # u_t = \mathbf{1}\!\left[\rho_t > \operatorname{median}(\rho_s:s<t)\right].
 # $$
 #
-# The resulting state is shifted one bar before it is joined to strategy returns.
+# 在与策略收益连接前，再将所得状态顺延一根 K 线。
 
 
 # %%
 def expanding_past_median(values: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 返回严格早于每一行的所有有限观测值的中位数。
     """Return the median of finite observations strictly before each row."""
     result = np.full(len(values), np.nan)
     observed: list[float] = []
@@ -380,11 +386,13 @@ raw_vol_state = np.where(realized_vol < past_vol_median, "Low", "High")
 raw_trend_state = np.where(trend_return > past_trend_median, "Up", "Down")
 
 # %% [markdown]
-# The two binary states map to the chapter's pre-specified four-state taxonomy.
+# 两项二元状态的组合对应本章预先规定的四种市场状态。
 
 
 # %%
 def combine_state(volatility: str, trend: str) -> str:
+    # 中文说明
+    # 将两个二元诊断指标映射到预先规定的四种市场状态。
     """Map the two binary diagnostics to the pre-specified four-state taxonomy."""
     return {
         ("Low", "Up"): "Risk-on",
@@ -405,16 +413,17 @@ raw_regime[valid_state] = [
 return_regime = np.concatenate((np.array(["Warmup"], dtype=object), raw_regime[:-1]))
 
 # %% [markdown]
-# ## 5. Measure conditional performance
+# <a id="5-measure-conditional-performance"></a>
 #
-# Conditional CAGR annualizes the compounded subsequence of days assigned to a state. Conditional
-# maximum drawdown does the same, so it is a non-contiguous diagnostic path rather than a calendar
-# episode. Sharpe uses mean periodic return divided by periodic volatility, annualized by
-# $\sqrt{252}$.
+# ## 5. 衡量各状态下的表现
+#
+# 条件复合年增长率（CAGR）先将属于同一状态的交易日作为子序列复利累积，再作年化。条件最大回撤也沿这个子序列计算，因此它描述的是一条由不连续日期拼成的诊断路径。夏普比率用单期平均收益除以单期波动率，再按 $\sqrt{252}$ 年化。
 
 
 # %%
 def summarize_returns(values: np.ndarray) -> dict[str, float]:
+    # 中文说明
+    # 计算给定状态的增长率、波动率、夏普比率及路径回撤。
     """Compute conditional growth, volatility, Sharpe, and path drawdown."""
     total_return = float(np.prod(1 + values) - 1)
     cagr = float((1 + total_return) ** (PERIODS_PER_YEAR / len(values)) - 1)
@@ -454,11 +463,7 @@ regime_summary_with_total = pl.DataFrame([*rows, overall_row])
 regime_summary_with_total
 
 # %% [markdown]
-# The last row is every active day pooled, and it is the row the four above have to be read
-# against. A conditional Sharpe means nothing on its own: what carries information is whether a
-# state's figure is far from the pooled one, and whether it rests on enough days to be far from it
-# for a reason. The `days` and `share` columns are what decide the second question, and the
-# thinnest state is the one to distrust first.
+# 最后一行汇总所有活跃日，阅读上方四种状态时都应以该行为参照。单独一个条件夏普比率并不能说明问题。要看某一状态与整体相差多少，以及支持估计的交易日数是否足以让差异具有意义。`days` 和 `share` 两列用于判断后一点，应首先质疑观测最少的状态所得的结果。
 
 # %%
 fig, axes = plt.subplots(1, 2)
@@ -468,21 +473,27 @@ state_colors = [COLORS["blue"], COLORS["amber"], COLORS["negative"], COLORS["pos
 axes[0].barh(state_labels, regime_summary["sharpe"], color=state_colors)
 axes[0].axvline(overall["sharpe"], color=COLORS["neutral"], linestyle="--", linewidth=1)
 axes[0].axvline(0, color=COLORS["neutral"], linewidth=0.8)
+# 显示文字：年化夏普比率
 axes[0].set_xlabel("Annualized Sharpe ratio")
+# 显示文字：波动率与趋势状态
 axes[0].set_ylabel("Volatility and trend state")
 
 axes[1].barh(state_labels, regime_summary["maximum_drawdown"], color=state_colors)
 axes[1].axvline(overall["maximum_drawdown"], color=COLORS["neutral"], linestyle="--", linewidth=1)
 axes[1].axvline(0, color=COLORS["neutral"], linewidth=0.8)
+# 显示文字：在该状态自身路径上的回撤
 axes[1].set_xlabel("Drawdown along the state's own path")
 axes[1].tick_params(labelleft=False)
 format_pct_axis(axes[1], axis="x")
 
+# 显示文字：各波动率与趋势状态的夏普比率及回撤
+# 显示文字：虚线代表全部活跃日汇总后的数值
 add_message_title(
     axes[0],
     "Sharpe ratio and drawdown by volatility and trend state",
     subtitle="Dashed line is the pooled figure across all active days",
 )
+# 显示文字：两幅水平条形图共用状态轴，每一种波动率与趋势状态对应一根颜色各异的条形，虚线表示全部活跃日汇总后的结果。左图为各状态交易日的年化夏普比率。右图按先后顺序仅将同一状态的交易日复利累积，再计算所得路径的回撤。因此它表示只在这些日子持仓会经历的跌幅，没有包括夹在这些日期之间的行情。两幅图都画出整体参考线，便于将各状态与包含它的总体比较。
 show_with_alt(
     fig,
     (
@@ -497,29 +508,20 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The dashed line on each panel is the pooled figure, so the length of a bar past it is what the
-# condition is worth. Two cautions before reading anything into the spread.
+# 每幅图的虚线都是汇总值，条形超出它的长度表示该状态与整体的差距。解读差异前有两点需要注意。
 #
-# The drawdown panel measures a path that never existed. A state's days are scattered through the
-# sample rather than consecutive, so compounding only those days produces a synthetic equity curve
-# that no account followed. It is a fair way to compare states with each other and a bad way to
-# state what an investor would have lived through, which section 7 handles instead.
+# 回撤图衡量的是一条实际没有发生的路径。同一状态的交易日散布在样本中，彼此并不连续；仅将这些交易日的收益复利累积，会得到一条没有任何实际账户经历过的合成权益曲线。这样可以在一致的口径上比较各状态，却不能说明投资者沿着真实日历经历了什么。第 7 节会专门处理后者。
 #
-# And a state that covers a small share of the sample carries a wide error around every figure in
-# its row, whatever the bar looks like. Read the `days` column before the bar.
+# 如果某种状态只占样本很小一部分，无论条形看起来怎样，该行所有估计值都可能有很大误差。应先看 `days` 列，再看条形。
 
 # %% [markdown]
-# ## 6. Are the bad days worse in a crisis?
+# <a id="6-are-the-bad-days-worse-in-a-crisis"></a>
 #
-# Value at Risk is a threshold: the loss that the worst one day in twenty exceeds. Conditional
-# Value at Risk is the average of those days, which is the more useful number because it says how
-# bad the tail is rather than only where it starts.
+# ## 6. 危机中那些亏损最重的交易日，会亏得更多吗？
 #
-# The obvious expectation is that a strategy's tail is fatter on crisis days. Whether it is depends
-# on what the strategy is holding then, and this one rotates into bonds when the yield curve
-# flattens. The same estimator is applied to the pooled active sample and to the Crisis slice, and
-# the two histograms are drawn on shared bins so their shapes are comparable rather than each
-# rescaled to its own range.
+# 风险价值（VaR）是损失阈值：平均每二十个交易日中，表现最差的那一天会突破该阈值。条件风险价值（CVaR）则取这些尾部交易日的损失均值。它能描述尾部到底有多严重，而 VaR 只能指示尾部从哪里开始，因此前者在这里更有用。
+#
+# 直觉上，危机期间策略收益的尾部应当更厚。但实际结果取决于当时持有什么。本例策略在收益率曲线趋平时会转入债券。下面对全部活跃日和其中的危机日应用同一估计方法，并让两张直方图共用分箱，以便直接比较形状，而不是各自按取值范围缩放。
 
 # %%
 overall_returns = baseline_returns[active_mask]
@@ -537,6 +539,7 @@ shared_bins = np.linspace(
 
 # %%
 fig, ax = plt.subplots()
+# 显示文字：全部活跃日
 ax.hist(
     overall_returns,
     bins=shared_bins,
@@ -546,6 +549,7 @@ ax.hist(
     color=COLORS["neutral"],
     label="All active days",
 )
+# 显示文字：危机日
 ax.hist(
     crisis_returns,
     bins=shared_bins,
@@ -557,15 +561,20 @@ ax.hist(
 )
 ax.axvline(overall_cvar_95, color=COLORS["neutral"], linestyle="--", linewidth=1)
 ax.axvline(crisis_cvar_95, color=COLORS["negative"], linestyle="--", linewidth=1)
+# 显示文字：策略日收益率
 ax.set_xlabel("Daily strategy return")
+# 显示文字：概率密度
 ax.set_ylabel("Probability density")
 format_pct_axis(ax, axis="x")
 ax.legend(frameon=False)
+# 显示文字：日收益率分布：危机日与全部活跃日对比
+# 显示文字：虚线标示各样本的 95% 条件风险价值
 add_message_title(
     ax,
     "Daily return distribution, crisis days against all active days",
     subtitle="Dashed lines mark each sample's 95% conditional value at risk",
 )
+# 显示文字：两个阶梯直方图在同一坐标轴上表示策略日收益率，藏蓝色轮廓代表全部活跃日，红色代表危机日。各样本的 95% 条件风险价值用同色竖虚线标示。危机日是全部活跃日的子集，两组数据有重叠：红色分布中的观测值也包含在藏蓝色分布内。
 show_with_alt(
     fig,
     (
@@ -578,30 +587,26 @@ show_with_alt(
 )
 
 # %%
+# 显示文字：危机日数量：`{len(crisis_returns):,}`
 print(f"Crisis days:                 {len(crisis_returns):,}")
+# 显示文字：危机日的 95% CVaR：`{crisis_cvar_95:.2%}`
 print(f"95% CVaR, crisis days:       {crisis_cvar_95:.2%}")
+# 显示文字：全部活跃日的 95% CVaR：`{overall_cvar_95:.2%}`
 print(f"95% CVaR, all active days:   {overall_cvar_95:.2%}")
+# 显示文字：差值：`{(crisis_cvar_95 - overall_cvar_95) * 10000:.0f}` 个基点
 print(f"Difference:                  {(crisis_cvar_95 - overall_cvar_95) * 10_000:.0f} bps")
 
 # %% [markdown]
-# The two are effectively the same, and the sign is the opposite of what the section set out to
-# find: the crisis tail is marginally *shallower*. That is a result, not a failed measurement, and
-# the mechanism is in the strategy rather than in the market. The rule holds bonds whenever the
-# yield curve is flat, and a flat curve is common in exactly the conditions this diagnostic labels
-# Crisis. The strategy's worst days are therefore mostly not crisis days; they are days when it was
-# holding equities and the label had not caught up.
+# 两者实际上接近相同，差异的符号甚至与本节最初预想的相反：危机日的尾部亏损反而略*浅*。这是测量所得的结果，原因在策略自身的持仓机制。收益率曲线平坦时，策略持有债券，而本诊断标作危机的阶段又恰恰经常出现平坦的收益率曲线。因此，策略表现最差的日子大多不在危机状态，而是在仍然持有股票、状态标签尚未跟上变化的那些日子。
 #
-# The useful reading is about the diagnostic, not the strategy. A state definition built from the
-# market says nothing about what a strategy was holding at the time, and a strategy that changes
-# exposure across states will not show its risk where the state labels say it should. To find where
-# this strategy's losses actually accumulated, the slice has to follow the losses - which is what
-# the next section does.
+# 更值得关注的是这种诊断方法的含义。从市场数据定义的状态不能告诉我们策略当时持有什么。如果策略会根据状态改变敞口，实际风险就未必集中在标签似乎暗示的地方。要找出策略的损失究竟积累在哪里，就得围绕已经发生的损失来划分样本，这正是下一节的做法。
 
 # %% [markdown]
-# ## 7. Attribute the worst calendar drawdown
+# <a id="7-attribute-the-worst-calendar-drawdown"></a>
 #
-# Simple return sums are not additive through compounding. Log returns are, so summing
-# $\log(1+r_t)$ by state gives an exact additive attribution of the peak-to-trough growth ratio.
+# ## 7. 按状态分解真实日历中的最大回撤
+#
+# 简单收益率不能在复利计算中直接相加，但对数收益率可以。按状态分别累加 $\log(1+r_t)$，便能以可加的方式精确分解从峰值到谷底的增长比率。
 
 # %%
 running_peak = np.maximum.accumulate(np.r_[1.0, baseline_growth])[1:]
@@ -635,14 +640,19 @@ colors = [
 ]
 ax.barh(attribution["regime"], attribution["log_return_contribution"], color=colors)
 ax.axvline(0, color=COLORS["neutral"], linewidth=0.8)
+# 显示文字：可相加的对数收益贡献
 ax.set_xlabel("Additive log-return contribution")
+# 显示文字：波动率与趋势状态
 ax.set_ylabel("Volatility and trend state")
 format_pct_axis(ax, axis="x")
+# 显示文字：各状态对最大回撤的贡献
+# 显示文字：峰值 `{dates[peak_index]}` 至谷底 `{dates[trough_index]}`；各项贡献之和与总量严格相符
 add_message_title(
     ax,
     "Contribution to the worst drawdown, by state",
     subtitle=f"Peak {dates[peak_index]} to trough {dates[trough_index]}; contributions sum exactly",
 )
+# 显示文字：水平条形图按状态展示对最大回撤的可加贡献，单位为对数收益，每个状态对应一根条形。之所以能按状态分解这次回撤，是因为各交易日的对数收益可以相加；换用简单收益率，各项便无法加总为实际总损失。
 show_with_alt(
     fig,
     (
@@ -654,48 +664,32 @@ show_with_alt(
 )
 
 # %%
+# 显示文字：最大回撤：`{dates[peak_index]}` 至 `{dates[trough_index]}`，幅度 `{drawdown[trough_index]:.1%}`
 print(f"Worst drawdown: {dates[peak_index]} to {dates[trough_index]}, {drawdown[trough_index]:.1%}")
+# 显示文字：该回撤期间的交易日数：`{int(episode_mask.sum()):,}`
 print(f"Sessions in the episode: {int(episode_mask.sum()):,}")
 
 # %% [markdown]
-# Because log returns add, each bar is exactly the share of the peak-to-trough loss that
-# accumulated while the market was in that condition - the assertion above checks that they sum to
-# the episode's own log growth ratio, with nothing left over. A bar is not evidence that the
-# condition caused the loss. Two of these states are more common than the others, so a longer bar
-# can simply be more days.
+# 因为对数收益可以相加，每根条形都精确对应峰谷损失中在相应市场状态下累积的那部分。上方断言检查各项之和等于该期间自身的对数增长比率，没有未分配的余额。条形并不能证明相应状态导致了损失。这些状态中有两种比其他的更常见，因此条形更长也可能仅仅是因为经历的天数更多。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **A state label has to be readable before the return it labels.** The volatility and trend
-#    figures for day $t$ use closes through $t-1$, both are compared against the median of their
-#    own past rather than of the whole sample, and the resulting label is shifted one bar before it
-#    is joined. Any of those three omitted, and a state would be partly defined by the return it is
-#    supposed to explain, which guarantees a strong-looking result that means nothing.
-# 2. **Read a conditional statistic next to its sample size, always.** Splitting one track record
-#    four ways divides the evidence four ways too, and the spread between the highest and lowest
-#    slice grows as the slices get thinner whether or not anything is happening.
-# 3. **A drawdown computed inside a slice is a path nobody experienced.** Compounding a state's
-#    scattered days produces a curve no account followed. It compares states fairly and describes
-#    an investor's experience badly.
-# 4. **Market conditions do not describe a strategy's exposure.** A rule that moves into bonds when
-#    the curve flattens has few equity-crisis days left to lose money on, which is why the crisis
-#    tail here is no worse than an ordinary one. Slicing by market state answers "when did the
-#    market do this", not "when did this strategy lose money".
-# 5. **Attribute compounded losses with log returns.** Simple returns do not add, so summing them
-#    by state gives a decomposition that does not reconcile with the loss it decomposes. Log returns
-#    do add, exactly, which is what makes the assertion in section 7 possible.
+# ## 要点回顾
 #
-# ### Known limitations
+# 1. **必须在被标记的收益出现之前，就能读到状态标签。** $t$ 日所用的波动率与趋势数据只使用截至 $t-1$ 的收盘价；两个指标均与各自过去的中位数比较；与收益连接前，所得标签还要顺延一根 K 线。漏掉这三步中的任何一步，待解释的收益本身就会参与定义状态，从而制造出貌似很强、实际没有意义的结果。
+# 2. **解读条件统计量时，一定要同时看样本量。** 将一条业绩记录分成四组，也把证据分成了四份。无论是否存在真实效应，样本越少，最好和最差状态的差距通常就越大。
+# 3. **某个状态内部的回撤源自无人实际经历的路径。** 将同一状态散布在不同日期的收益复利累积，会产生没有实际账户走过的曲线。这样适合比较各状态，却不适合描述真正的持仓体验。
+# 4. **市场状态标签不能代表策略敞口。** 一旦收益率曲线趋平就转持债券的规则，在股票危机日几乎没有多少股票敞口可亏，这正是本例危机日尾部损失没有重于普通交易日的原因。按市场状态切分回答的是“市场何时出现这种情形”，而要回答“策略何时亏损”还需看持仓。
+# 5. **用对数收益分解复利累积的损失。** 简单收益不可加，按状态求和会得到与实际损失无法核对一致的结果。对数收益严格可加，因此才可以编写第 7 节的核对断言。
 #
-# - Four states over one sample, and every slice's statistics are point estimates with no interval
-#   around them. The notebook shows the day counts rather than a confidence band because the
-#   overlapping-window dependence in the state definitions makes a naive interval wrong.
-# - The universe is ten funds that exist today. Nothing here is free of survivorship bias.
-# - The states are built from one index, SPY. A different proxy for market conditions would relabel
-#   days and move every conditional figure.
-# - The macro series is a present-day snapshot rather than a record of what was published at the
-#   time, so a spread used on a historical date may since have been revised.
+# <a id="known-limitations"></a>
 #
-# **Next:** `11_sharpe_ratio_inference` puts an interval around the aggregate Sharpe this notebook
-# takes as a point, and `14_cost_sensitivity` re-runs the baseline across fee assumptions.
+# ### 已知局限
+#
+# - 一个样本划为四种状态，每种状态的统计量都是没有区间的点估计。这里列出天数而没有给出置信带，因为定义状态时使用的重叠窗口会引入依赖，使朴素的区间估计失效。
+# - 资产池由今天仍然存在的十只基金组成，因此所有分析都受到幸存者偏差影响。
+# - 状态仅基于 SPY 这一个指数代理来构建。换用其他市场代理指标，日期标签会改变，各项条件统计量也会随之变化。
+# - 宏观序列是当前快照，没有完整记录当时实际发布的版本。因此，某个历史日期所用的利差此后可能经过修订。
+#
+# **下一步：** `11_sharpe_ratio_inference` 将为本笔记本当作点估计的整体夏普比率构造区间，`14_cost_sensitivity` 则在不同费用假设下重新运行基准策略。

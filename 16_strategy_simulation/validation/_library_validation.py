@@ -1,3 +1,5 @@
+# 中文说明
+# 从同级 ml4t-backtest 仓库载入内部校验辅助函数。
 """Load internal validation helpers from the sibling ml4t-backtest repository."""
 
 from __future__ import annotations
@@ -11,6 +13,8 @@ from ml4t.backtest import __file__ as ml4t_backtest_init
 
 
 def resolve_backtest_repo() -> Path:
+    # 中文说明
+    # 确定同级 ml4t-backtest 仓库的根目录。
     """Resolve the sibling ml4t-backtest repository root."""
     package_path = Path(ml4t_backtest_init).resolve()
     for parent in package_path.parents:
@@ -24,6 +28,8 @@ def resolve_backtest_repo() -> Path:
 
 @cache
 def load_validation_helper(module_name: str):
+    # 中文说明
+    # 按模块名载入 ml4t-backtest 内部的校验辅助模块。
     """Load an internal ml4t-backtest validation helper by module name."""
     qualified_name = f"ml4t.backtest._validation.{module_name}"
     try:

@@ -1,3 +1,5 @@
+# 中文说明
+# DeePM 式策略的推断辅助函数。
 """Inference helpers for DeePM-style policies."""
 
 from __future__ import annotations
@@ -23,6 +25,10 @@ def infer_risk_weights_rolling(
     device: str = "cpu",
     start_t: int | None = None,
 ) -> pd.DataFrame:
+    # 中文说明
+    # 运行滚动窗口推断，返回日期 × 资产的 DataFrame。
+    #
+    # 从每个窗口取最后一步的 p_{t}，作为组合配置决策。
     """Run rolling-window inference and return a (dates x assets) DataFrame.
 
     Takes the last step's p_{t} from each window as the portfolio decision.

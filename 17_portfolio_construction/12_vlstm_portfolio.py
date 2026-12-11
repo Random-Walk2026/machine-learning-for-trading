@@ -14,33 +14,39 @@
 # ---
 
 # %% [markdown]
-# # VLSTM: Variable-Selection + LSTM for End-to-End Portfolio Learning
+# <a id="vlstm-variable-selection--lstm-for-end-to-end-portfolio-learning"></a>
 #
-# **Docker image**: `ml4t-gpu`
+# # VLSTM：用变量选择与 LSTM 端到端学习组合配置
 #
-# > **GPU recommended**: This notebook trains models with PyTorch/CUDA. It will run on CPU
-# > but training may be slow. For GPU acceleration:
+# **Docker 镜像**：`ml4t-gpu`
+#
+# > **建议使用 GPU**：本篇用 PyTorch/CUDA 训练，也能在 CPU 上运行，
+# > 但训练可能较慢。如需启用 GPU，可运行以下命令：
 # > ```bash
 # > docker compose run --rm ml4t-gpu python 17_portfolio_construction/12_vlstm_portfolio.py
 # > ```
 #
-# This notebook implements a TFT-style variable-selection block in front of an LSTM encoder.
+# 本篇在 LSTM 编码器之前加入时间融合 Transformer（TFT）风格的变量选择模块。
 #
-# **Learning objectives**:
-# - Build a TFT-style Gated Residual Network (GRN) and Variable Selection Network (VSN)
-# - Stack the VSN in front of an LSTM to form the VLSTM encoder
-# - Emit a scalar signal $p_{i,t} \in (-1,1)$ via tanh and convert it to a volatility-targeted long-short position
-# - Train with a cost-aware pooled Sharpe loss on realized portfolio returns
-# - Compare VLSTM to the plain LSTM baseline (`11_dl_portfolio_allocation`) and heuristic allocators
+# **学习目标**：
+# - 构建 TFT 风格的门控残差网络（GRN）和变量选择网络（VSN）
+# - 将 VSN 置于 LSTM 之前，组成 VLSTM 编码器
+# - 通过 tanh 输出标量信号 $p_{i,t} \in (-1,1)$，并转换为设有波动率目标的多空仓位
+# - 用已实现组合收益计算扣除成本的汇总夏普损失，并据以训练
+# - 将 VLSTM 与普通 LSTM 基准（`11_dl_portfolio_allocation`）及启发式配置方法比较
 #
-# **Book Reference**: Chapter 17, Section 17.8 (Deep learning for portfolio construction)
+# **书中对应内容**：第 17 章第 17.8 节“用深度学习构建投资组合”
 #
-# **Prerequisites**: `11_dl_portfolio_allocation`
+# **先修内容**：`11_dl_portfolio_allocation`
 
 # %% [markdown]
-# ## 1. Setup
+# <a id="1-setup"></a>
+#
+# ## 1. 准备工作
 
 # %%
+# 中文说明
+# VLSTM 配置器：结合 TFT 式变量选择和波动率目标。
 """VLSTM allocator with TFT-style variable selection and volatility targeting."""
 
 import os
@@ -62,28 +68,26 @@ from utils.style import COLORS, show_with_alt
 # 0 = full ETF universe.
 MAX_SYMBOLS = 0
 N_EPOCHS = 200
-SEQ_LEN = 63  # ~3 months lookback, matches notebook 11.
-D_MODEL = 32  # GRN / VSN hidden dimension.
+SEQ_LEN = 63  # 回看约 3 个月，与第 11 本笔记本一致。
+D_MODEL = 32  # GRN／VSN 的隐藏维数。
 SEED = 42
 LSTM_HIDDEN = 64
-DROPOUT = 0.0  # Exact pooled two-pass gradients require deterministic chunk recomputation.
+DROPOUT = 0.0  # 要用两次遍历计算准确的汇总梯度，各分块的重新计算必须具有确定性。
 LR = 1e-3
 WEIGHT_DECAY = 1e-5
 BATCH_SIZE = 32
-VOL_TARGET_ANN = 0.15  # Target annualized portfolio volatility.
-VOL_LOOKBACK = 63  # Rolling window for per-asset volatility estimate.
-TURNOVER_COST_BPS = 5.0  # One-way cost in the loss (basis points).
-COST_WEIGHT = 1.0  # Scales the turnover penalty in the loss.
+VOL_TARGET_ANN = 0.15  # 目标年化组合波动率。
+VOL_LOOKBACK = 63  # 估计各资产波动率的滚动窗口。
+TURNOVER_COST_BPS = 5.0  # 损失函数内计收的单边成本（基点）。
+COST_WEIGHT = 1.0  # 缩放损失函数中的换手惩罚。
 
 
 # %% [markdown]
-# ### Determinism
+# <a id="determinism"></a>
 #
-# Two runs of the same code give the same weights only if every source of randomness is pinned.
-# `set_global_seeds` covers Python, NumPy and Torch; the cuDNN settings and the cuBLAS workspace
-# variable below cover the GPU kernels, which otherwise pick an algorithm by timing and so vary
-# between runs. Dropout is set to zero for the same reason: the pooled loss recomputes each chunk
-# in a second pass, and a stochastic layer would make the two passes disagree.
+# ### 确保确定性
+#
+# 相同代码两次运行，要得到相同权重就必须固定所有随机来源。`set_global_seeds` 覆盖 Python、NumPy 和 Torch；cuDNN 设置及下面的 cuBLAS 工作区变量则约束 GPU 内核，否则内核会参照运行速度选择算法，使不同次结果变化。出于同一原因，将 dropout 设为零：汇总损失在第二遍要重新计算每个分块，随机层会使两遍结果不一致。
 
 # %%
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
@@ -96,10 +100,11 @@ torch.backends.cudnn.benchmark = False
 os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
 
 # %% [markdown]
-# ## 2. Data: ETF Universe
+# <a id="2-data-etf-universe"></a>
 #
-# Same universe as `11_dl_portfolio_allocation` so the architectural comparison is
-# apples-to-apples on the same test period.
+# ## 2. 数据：ETF 资产池
+#
+# 资产池与 `11_dl_portfolio_allocation` 相同，便于在同一测试期公平比较两种架构。
 
 # %%
 US_EQUITY = ["SPY", "QQQ", "IWM", "VTV", "VUG", "MDY"]
@@ -130,15 +135,17 @@ prices = prices.dropna()
 UNIVERSE = list(prices.columns)
 N_ASSETS = len(UNIVERSE)
 
+# 显示文字：价格面板：`{prices.shape[0]}` 个日期 × `{N_ASSETS}` 只资产
 print(f"Price panel: {prices.shape[0]} dates × {N_ASSETS} assets")
+# 显示文字：日期范围：`{prices.index[0]:%Y-%m-%d}` → `{prices.index[-1]:%Y-%m-%d}`
 print(f"Date range:  {prices.index[0]:%Y-%m-%d} → {prices.index[-1]:%Y-%m-%d}")
 
 # %% [markdown]
-# ## 3. Feature Engineering and Volatility Estimate
+# <a id="3-feature-engineering-and-volatility-estimate"></a>
 #
-# Features match notebook 11 for a like-for-like comparison: multi-horizon returns and
-# 21-day realized volatility. The volatility-targeting layer uses a longer rolling
-# estimate that feeds into the position sizing rather than into the model input.
+# ## 3. 特征工程与波动率估计
+#
+# 为与第 11 本笔记本公平比较，输入特征仍为多期限收益和 21 日已实现波动率。波动率目标层另用较长的滚动窗口估计波动率；这个估计进入仓位计算，不作为模型输入特征。
 
 # %%
 returns = prices.pct_change(fill_method=None).fillna(0.0)
@@ -149,20 +156,24 @@ features_list.append(returns.rolling(21, min_periods=5).std().fillna(0.0).values
 features = np.stack(features_list, axis=-1).astype(np.float32)
 N_FEATURES = features.shape[-1]
 
-# Volatility estimate for the position layer (used for vol targeting).
+# 为仓位层估计波动率（用于波动率目标配置）。
 vol_estimate_frame = returns.rolling(VOL_LOOKBACK, min_periods=21).std().ffill()
 assert not vol_estimate_frame.iloc[SEQ_LEN - 1 : -1].isna().any().any()
 vol_estimate = vol_estimate_frame.fillna(0.0).clip(lower=1e-4).values.astype(np.float32)
 
 fwd_returns = returns.shift(-1).fillna(0.0).values.astype(np.float32)
 
+# 显示文字：特征张量：`{features.shape}`（T, N, F）
 print(f"Feature tensor: {features.shape} (T, N, F)")
+# 显示文字：波动率估计：`{vol_estimate.shape}`
 print(f"Vol estimate:   {vol_estimate.shape}")
 
 # %% [markdown]
-# ## 4. Train / Validation / Test Split
+# <a id="4-train--validation--test-split"></a>
 #
-# Walk-forward: 60/20/20. Same split rule as notebook 11.
+# ## 4. 训练、验证和测试切分
+#
+# 按时间向前以 60/20/20 切分，规则与第 11 本笔记本相同。
 
 # %%
 dates = prices.index
@@ -170,26 +181,32 @@ n_dates = len(dates)
 train_end = int(n_dates * 0.6)
 val_end = int(n_dates * 0.8)
 
+# 显示文字：训练：`{dates[0]:%Y-%m-%d}` → `{dates[train_end - 1]:%Y-%m-%d}`（`{train_end}` 天）
 print(f"Train: {dates[0]:%Y-%m-%d} → {dates[train_end - 1]:%Y-%m-%d} ({train_end} days)")
+# 显示文字：验证：`{dates[train_end]:%Y-%m-%d}` → `{dates[val_end - 1]:%Y-%m-%d}`（`{val_end - train_end}` 天）
 print(
     f"Val:   {dates[train_end]:%Y-%m-%d} → {dates[val_end - 1]:%Y-%m-%d} ({val_end - train_end} days)"
 )
+# 显示文字：测试决策日：`{dates[val_end]:%Y-%m-%d}` → `{dates[-2]:%Y-%m-%d}`（`{n_dates - val_end - 1}` 天）
 print(
     f"Test decisions: {dates[val_end]:%Y-%m-%d} → {dates[-2]:%Y-%m-%d} "
     f"({n_dates - val_end - 1} days)"
 )
+# 显示文字：最后一个收益兑现日：`{dates[-1]:%Y-%m-%d}`（不是决策起点）
 print(f"Last realized-return date: {dates[-1]:%Y-%m-%d} (not a decision origin)")
 
 # %% [markdown]
-# ## 5. Dataset
+# <a id="5-dataset"></a>
 #
-# Each example provides a feature-history window and exactly one forward-return endpoint.
-# Validation and test windows may use prior feature history, but their scored labels remain
-# strictly inside their own partition.
+# ## 5. 数据集
+#
+# 每个样本提供一段特征历史，且只包含一个需评估的前瞻收益终点。验证和测试窗口可以回看切分边界前已经可用的特征，但计分用的标签必须完全位于各自的区间内。
 
 
 # %%
 class VLSTMDataset(Dataset):
+    # 中文说明
+    # 每个窗口包含一段特征历史和一个决策终点。
     """Feature-history windows with one decision endpoint each."""
 
     def __init__(self, features, fwd_ret, vol_est, start_idx, end_idx, seq_len):
@@ -216,7 +233,7 @@ class VLSTMDataset(Dataset):
 
 
 # %% [markdown]
-# Instantiate disjoint endpoint datasets and chronological loaders.
+# 建立终点互不重叠的数据集及按时间排序的数据加载器。
 
 
 # %%
@@ -224,6 +241,7 @@ train_ds = VLSTMDataset(features, fwd_returns, vol_estimate, 0, train_end, SEQ_L
 val_ds = VLSTMDataset(features, fwd_returns, vol_estimate, train_end, val_end, SEQ_LEN)
 test_ds = VLSTMDataset(features, fwd_returns, vol_estimate, val_end, n_dates, SEQ_LEN)
 
+# 显示文字：训练窗口数：`{len(train_ds)}`，验证：`{len(val_ds)}`，测试：`{len(test_ds)}`
 print(f"Train windows: {len(train_ds)}, Val: {len(val_ds)}, Test: {len(test_ds)}")
 assert dates[train_end - 1] < dates[train_end] <= dates[val_end - 1] < dates[val_end]
 assert train_ds.indices[-1] == train_end - 1
@@ -237,19 +255,21 @@ val_loader = DataLoader(val_ds, batch_size=64, shuffle=False)
 test_loader = DataLoader(test_ds, batch_size=64, shuffle=False)
 
 # %% [markdown]
-# ## 6. Gated Residual Network (GRN)
+# <a id="6-gated-residual-network-grn"></a>
 #
-# The TFT building block (Lim et al. 2021). The GRN applies a non-linear transformation
-# gated by a GLU and wrapped in a residual connection with LayerNorm:
+# ## 6. 门控残差网络（GRN）
+#
+# 这是 TFT 的基础模块（Lim 等，2021）。GRN 执行非线性变换，用门控线性单元（GLU）控制其输出，并带有残差连接和 LayerNorm：
 #
 # $$\eta_2 = W_2 \cdot \text{ELU}(W_1 x + b_1) + b_2, \quad \text{GRN}(x) = \text{LayerNorm}(x + \text{GLU}(\eta_2)).$$
 #
-# GLU gating lets the network suppress features whose contribution is noise, which is
-# crucial in the financial setting where most inputs are weakly predictive.
+# GLU 门控让网络能抑制贡献主要是噪声的特征。多数输入的预测能力很弱，这一机制在金融场景尤其重要。
 
 
 # %%
 class GatedResidualNetwork(nn.Module):
+    # 中文说明
+    # TFT 风格的门控残差网络，跳跃连接可选用投影。
     """TFT-style gated residual network with optional skip projection."""
 
     def __init__(self, input_dim: int, hidden_dim: int, output_dim: int, dropout: float = 0.1):
@@ -272,21 +292,22 @@ class GatedResidualNetwork(nn.Module):
 
 
 # %% [markdown]
-# ## 7. Variable Selection Network (VSN)
+# <a id="7-variable-selection-network-vsn"></a>
 #
-# For each (asset, time) cell, the VSN projects every scalar feature through its own GRN
-# into a $d$-dimensional embedding, computes softmax selection weights from the flattened
-# feature vector, and returns the selection-weighted sum of embeddings.
+# ## 7. 变量选择网络（VSN）
+#
+# 对每个“资产 × 时点”，VSN 先将各标量特征分别送入自身的 GRN，映射为 $d$ 维嵌入；再用展平后的特征向量通过 softmax 计算选择权重，返回这些嵌入的加权和。
 #
 # $$v_{i,t} = \text{softmax}_f \big(\text{GRN}_{\text{sel}}(x_{i,t})\big), \qquad
 # h_{i,t} = \sum_f v_{i,t,f} \cdot \text{GRN}_f(x_{i,t,f}).$$
 #
-# This is the core ingredient that distinguishes VLSTM from a plain LSTM encoder: the
-# model learns which features are worth listening to at each point in the window.
+# 这是 VLSTM 有别于普通 LSTM 编码器的核心：模型学习在窗口的每一个时点，应该给哪些输入更多权重。
 
 
 # %%
 class VariableSelectionNetwork(nn.Module):
+    # 中文说明
+    # 用 TFT 式变量选择对各特征的 GRN 嵌入加权。
     """TFT-style variable selection over per-feature GRN embeddings."""
 
     def __init__(self, n_features: int, d_model: int, dropout: float = 0.1):
@@ -299,32 +320,32 @@ class VariableSelectionNetwork(nn.Module):
         self.selector = GatedResidualNetwork(n_features, d_model, n_features, dropout)
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        # x: (B, T, N, F) with per-feature scalar inputs.
-        sel_logits = self.selector(x)  # (B, T, N, F)
+        # x：(B, T, N, F)，每项特征的输入为标量。
+        sel_logits = self.selector(x)  # 形状 (B, T, N, F)
         sel_weights = torch.softmax(sel_logits, dim=-1)
 
         embeddings = []
         for f_idx, grn in enumerate(self.feature_grns):
-            e = grn(x[..., f_idx : f_idx + 1])  # (B, T, N, d_model)
+            e = grn(x[..., f_idx : f_idx + 1])  # 形状 (B, T, N, d_model)
             embeddings.append(e)
-        embeddings = torch.stack(embeddings, dim=-2)  # (B, T, N, F, d_model)
+        embeddings = torch.stack(embeddings, dim=-2)  # 形状 (B, T, N, F, d_model)
 
         gated = sel_weights.unsqueeze(-1) * embeddings
         return gated.sum(dim=-2), sel_weights
 
 
 # %% [markdown]
-# ## 8. VLSTM: Variable Selection + Shared-Weight LSTM + Scalar Head
+# <a id="8-vlstm-variable-selection--shared-weight-lstm--scalar-head"></a>
 #
-# Every asset is processed by the same LSTM (shared weights, per-asset state), which is
-# standard for this class of models: the architecture is the inductive bias and the asset
-# identity is expressed only through its feature sequence. The LSTM output is projected
-# through a final GRN and a linear scalar head. A `tanh` activation bounds the raw signal
-# to $(-1, 1)$.
+# ## 8. VLSTM：变量选择、共享权重 LSTM 与标量输出头
+#
+# 所有资产都由同一个 LSTM 处理，共享参数，但各有独立状态。这是此类模型的标准做法：架构给出归纳偏置，资产身份只通过其特征序列表现。LSTM 输出最后经过一个 GRN 和线性标量输出头；`tanh` 激活将原始信号限制在 $(-1, 1)$ 内。
 
 
 # %%
 class VLSTM(nn.Module):
+    # 中文说明
+    # VSN + 各资产共用的 LSTM + 标量信号输出头。
     """VSN + per-asset shared LSTM + scalar signal head."""
 
     def __init__(
@@ -346,16 +367,16 @@ class VLSTM(nn.Module):
         self.head = nn.Linear(lstm_hidden, 1)
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        # x: (B, T, N, F) -> h_vsn: (B, T, N, d_model)
+        # 输入张量 x 的形状：(B, T, N, F) → h_vsn：(B, T, N, d_model)
         h_vsn, sel_weights = self.vsn(x)
 
         b, t, n, d = h_vsn.shape
-        # Run the shared LSTM per asset by batching (B*N) sequences of length T.
+        # 将 (B*N) 条长度为 T 的序列组成批次，使每只资产独立通过同一个 LSTM。
         seq = h_vsn.permute(0, 2, 1, 3).reshape(b * n, t, d)
         out, _ = self.lstm(seq)
         out = self.post_grn(out)
-        signal = torch.tanh(self.head(out)).squeeze(-1)  # (B*N, T)
-        signal = signal.reshape(b, n, t).permute(0, 2, 1).contiguous()  # (B, T, N)
+        signal = torch.tanh(self.head(out)).squeeze(-1)  # 形状 (B*N, T)
+        signal = signal.reshape(b, n, t).permute(0, 2, 1).contiguous()  # 形状 (B, T, N)
 
         return signal, sel_weights
 
@@ -368,26 +389,28 @@ model = VLSTM(
     dropout=DROPOUT,
 ).to(DEVICE)
 n_params = sum(p.numel() for p in model.parameters())
+# 显示文字：模型参数量：`{n_params:,}`
 print(f"Model parameters: {n_params:,}")
 
 
 # %% [markdown]
-# ## 9. Volatility-Targeted Long-Short Position Layer
+# <a id="9-volatility-targeted-long-short-position-layer"></a>
 #
-# The scalar signal $p_{i,t} \in (-1,1)$ is converted into a position size by
-# volatility targeting:
+# ## 9. 设定波动率目标的多空仓位层
+#
+# 通过波动率目标将标量信号 $p_{i,t} \in (-1,1)$ 转换为仓位：
 #
 # $$w_{i,t} = \frac{\sigma^{\*}}{\sqrt{252} \cdot \hat{\sigma}_{i,t}} \cdot p_{i,t}.$$
 #
-# The annualized target $\sigma^{\*}$ is divided by the annualized asset-level volatility
-# estimate $\sqrt{252} \hat{\sigma}_{i,t}$, so each asset's notional exposure is scaled to
-# contribute the same ex-ante risk before the signal tilts it long or short. Portfolio
-# returns are the average over the N-asset book, and turnover costs are subtracted inside
-# the computation graph so the model sees implementation friction during training.
+# 年化目标 $\sigma^{\*}$ 除以单项资产的年化波动率估计 $\sqrt{252} \hat{\sigma}_{i,t}$。这样在信号决定多空倾向之前，先按同样的事前风险标尺缩放各资产名义敞口。组合收益为 N 只资产贡献的平均值；换手成本在计算图内扣除，模型在训练阶段就会面对交易摩擦。
 
 
 # %%
 def vol_scaled_positions(signal: torch.Tensor, vol_est: torch.Tensor) -> torch.Tensor:
+    # 中文说明
+    # 将位于 (-1, 1) 的终点信号映射为按目标波动率缩放的仓位。
+    #
+    # 各资产敞口乘以 1/N，使在组合层面加总的各资产贡献对应设定的目标波动率，而非该水平的 sqrt(N) 倍。
     """Map endpoint signals in (-1, 1) to volatility-targeted positions.
 
     Per-asset exposure is scaled by 1/N so that the book-level sum of per-asset
@@ -400,7 +423,7 @@ def vol_scaled_positions(signal: torch.Tensor, vol_est: torch.Tensor) -> torch.T
 
 
 # %% [markdown]
-# Convert signals to net portfolio returns and explicit turnover costs.
+# 将信号转换为组合净收益，并显式计算换手成本。
 
 
 # %%
@@ -411,6 +434,8 @@ def portfolio_returns_and_cost(
     *,
     has_predecessor: bool,
 ) -> tuple[torch.Tensor, torch.Tensor]:
+    # 中文说明
+    # 每个决策窗口产生一个净收益终点，按时间连成连续序列。
     """Compute one continuous net-return endpoint per decision window."""
     w = vol_scaled_positions(signal, vol_est)
     if has_predecessor:
@@ -427,13 +452,15 @@ def portfolio_returns_and_cost(
 
 
 # %% [markdown]
-# Pool all return observations into the differentiable training Sharpe.
+# 汇总所有收益观测，计算训练用的可微夏普比率。
 
 
 # %%
 def pooled_sharpe(
     returns: torch.Tensor, ann_factor: float = 252.0, eps: float = 1e-6
 ) -> torch.Tensor:
+    # 中文说明
+    # 可微分的全样本汇总年化夏普比率。
     """Differentiable pooled annualized Sharpe ratio."""
     r = returns.reshape(-1)
     mu = r.mean()
@@ -442,7 +469,9 @@ def pooled_sharpe(
 
 
 # %% [markdown]
-# ## 10. Training Loop
+# <a id="10-training-loop"></a>
+#
+# ## 10. 训练循环
 
 # %%
 optimizer = torch.optim.Adam(model.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
@@ -450,12 +479,13 @@ scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=N_EPOCHS
 
 
 # %% [markdown]
-# Recompute one predecessor endpoint at each chunk boundary so costs and their gradients
-# remain continuous without retaining the full training graph in GPU memory.
+# 在每个分块边界重算前一个决策终点，使成本及其梯度在边界处连续，同时避免将整段训练计算图常驻 GPU 显存。
 
 
 # %%
 def prepend_predecessor(dataset, start, x_batch, r_batch, v_batch):
+    # 中文说明
+    # 在除第一块之外的所有按时间排列的分块前，放入前一终点。
     """Prepend the prior endpoint to every noninitial chronological chunk."""
     if start == 0:
         return x_batch, r_batch, v_batch, False
@@ -469,12 +499,14 @@ def prepend_predecessor(dataset, start, x_batch, r_batch, v_batch):
 
 
 # %% [markdown]
-# Collect a single continuous endpoint series while preserving chronological chunk boundaries.
+# 保留分块之间的时间边界，收集一条连续的终点序列。
 
 
 # %%
 @torch.no_grad()
 def collect_endpoint_returns(loader, dataset) -> torch.Tensor:
+    # 中文说明
+    # 每个决策只返回一次，仅在起始时计收一次初始建仓成本。
     """Return each decision once with one initial entry cost."""
     chunks = []
     start = 0
@@ -495,8 +527,7 @@ def collect_endpoint_returns(loader, dataset) -> torch.Tensor:
 
 
 # %% [markdown]
-# One exact pooled-Sharpe training epoch. The first no-grad pass derives the global
-# return gradient; the second chunked pass applies that exact gradient to model parameters.
+# 完成一次精确的汇总夏普训练。第一遍无需梯度记录，先得出全局收益梯度；第二遍按分块将同一精确梯度反向传播至模型参数。
 
 
 # %%
@@ -531,7 +562,7 @@ def train_one_epoch() -> float:
 
 
 # %% [markdown]
-# Evaluate the model on a held-out loader and return the pooled Sharpe under the no-grad context.
+# 在留出的数据加载器上，以禁用梯度的方式评估模型，并返回汇总夏普比率。
 
 
 # %%
@@ -548,6 +579,7 @@ val_sharpes: list[float] = []
 best_val = -float("inf")
 best_state: dict | None = None
 
+# 显示文字：计划训练 `{N_EPOCHS}` 轮……
 print(f"Training for {N_EPOCHS} epochs...")
 for epoch in range(1, N_EPOCHS + 1):
     tr = train_one_epoch()
@@ -561,39 +593,47 @@ for epoch in range(1, N_EPOCHS + 1):
         best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
 
     if epoch % 25 == 0 or epoch == 1:
+        # 显示文字：第 `{epoch:3d}` 轮 | 训练 SR：`{tr:+.3f}` | 验证 SR：`{va:+.3f}`
         print(f"Epoch {epoch:3d} | Train SR: {tr:+.3f} | Val SR: {va:+.3f}")
 
 if best_state is None:
     raise RuntimeError("Training produced no model state to evaluate.")
 
+# 显示文字：最佳验证夏普比率：`{best_val:.3f}`
 print(f"Best validation Sharpe: {best_val:.3f}")
 
 # %% [markdown]
-# ## 11. Training Diagnostics
+# <a id="11-training-diagnostics"></a>
 #
-# Validation Sharpe is the model-selection criterion because the loss is the economic
-# objective. A rising train curve with flat or falling validation Sharpe is a standard
-# overfitting signal in this setting.
+# ## 11. 训练诊断
+#
+# 损失直接对应经济目标，因此选择模型用验证夏普比率。训练曲线持续上升而验证夏普持平或下降，是此处典型的过拟合迹象。
 
 # %%
 fig, ax = plt.subplots(figsize=(10, 5))
+# 显示文字：训练
 ax.plot(train_sharpes, label="Train", color=COLORS["blue"], alpha=0.8)
+# 显示文字：验证
 ax.plot(val_sharpes, label="Validation", color=COLORS["amber"], alpha=0.8)
 ax.legend()
 ax.axhline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.5)
 ax.set_xlabel("Epoch")
+# 显示文字：汇总夏普比率
 ax.set_ylabel("Pooled Sharpe")
+# 显示文字：验证夏普不再提高后，训练曲线仍在上升
 ax.set_title("The training curve keeps rising after validation Sharpe stops")
+# 显示文字：训练与验证的汇总夏普比率随轮次变化，零处画参照线；验证曲线走平后，训练曲线继续上升。
 show_with_alt(
     fig,
     "Training and validation pooled Sharpe against epoch, the training curve continuing to rise after the validation curve flattens, with a reference line at zero.",
 )
 
 # %% [markdown]
-# ## 12. Out-of-Sample Evaluation
+# <a id="12-out-of-sample-evaluation"></a>
 #
-# The comparison holds data and test window constant so any Sharpe difference reflects
-# the allocator, not the universe or the time slice.
+# ## 12. 样本外评估
+#
+# 保持底层数据与测试窗口相同，使夏普比率的任何差别来自配置方法，而不是换了资产池或时段。
 
 # %%
 model.load_state_dict(best_state)
@@ -601,7 +641,7 @@ model.eval()
 
 
 # %% [markdown]
-# Collect held-out signals, returns, and volatility estimates without gradients.
+# 不计算梯度，收集留出期的信号、收益和波动率估计。
 
 
 # %%
@@ -627,7 +667,7 @@ test_signal, test_fwd, test_vol = collect_test_arrays()
 
 
 # %% [markdown]
-# Convert a learned scalar signal into volatility-targeted position weights (numpy mirror of `vol_scaled_positions`).
+# 将已学到的标量信号转为具有波动率目标的持仓权重（与 `vol_scaled_positions` 对应的 NumPy 实现）。
 
 
 # %%
@@ -638,7 +678,7 @@ def positions_from_signal(signal: np.ndarray, vol_est: np.ndarray) -> np.ndarray
 
 
 # %% [markdown]
-# Compute net-of-cost portfolio returns from a weight matrix and forward returns, charging `cost_bps` on turnover.
+# 根据权重矩阵与前瞻收益计算扣费后的组合收益，对换手收取 `cost_bps`。
 
 
 # %%
@@ -651,21 +691,23 @@ def strategy_returns(weights: np.ndarray, fwd: np.ndarray, cost_bps: float) -> n
 
 
 # %%
-# VLSTM weights.
+# VLSTM 权重。
 vlstm_weights = positions_from_signal(test_signal, test_vol)
 vlstm_ret = strategy_returns(vlstm_weights, test_fwd, TURNOVER_COST_BPS)
 
-# Equal-weight long-only benchmark (weights sum to 1).
+# 纯多头等权基准（权重合计为 1）。
 eq_weights = np.ones_like(test_fwd) / N_ASSETS
 eq_ret = strategy_returns(eq_weights, test_fwd, cost_bps=TURNOVER_COST_BPS)
 
-# Inverse-volatility long-only benchmark.
+# 纯多头波动率倒数加权基准。
 inv_vol = 1.0 / np.maximum(test_vol, 1e-4)
 iv_weights = inv_vol / inv_vol.sum(axis=1, keepdims=True)
 iv_ret = strategy_returns(iv_weights, test_fwd, cost_bps=TURNOVER_COST_BPS)
 
 # %% [markdown]
-# ### Performance Metrics
+# <a id="performance-metrics"></a>
+#
+# ### 绩效指标
 
 
 # %%
@@ -696,7 +738,7 @@ results
 
 
 # %% [markdown]
-# Compare the net held-out Sharpe ratios on a common annualized scale.
+# 用统一年化口径比较留出期的净夏普比率。
 
 
 # %%
@@ -707,13 +749,18 @@ def _sharpe(r):
 vlstm_sharpe = _sharpe(vlstm_ret)
 ew_sharpe = _sharpe(eq_ret)
 iv_sharpe = _sharpe(iv_ret)
+# 显示文字：按损失函数中的单边 `{TURNOVER_COST_BPS:.0f}` 个基点成本，计算留出期夏普比率：
 print(f"Held-out Sharpe at the {TURNOVER_COST_BPS:.0f} bp one-way cost charged in the loss:")
 print(f"  VLSTM              {vlstm_sharpe:+.2f}")
+# 显示文字：等权 `{ew_sharpe:+.2f}`
 print(f"  Equal weight       {ew_sharpe:+.2f}")
+# 显示文字：波动率倒数加权 `{iv_sharpe:+.2f}`
 print(f"  Inverse volatility {iv_sharpe:+.2f}")
 
 # %% [markdown]
-# ### Equity Curves
+# <a id="equity-curves"></a>
+#
+# ### 净值曲线
 
 # %%
 fig, ax = plt.subplots(figsize=(10, 5))
@@ -723,36 +770,40 @@ for arr, label, color in [
     (iv_ret, "Inverse Volatility", COLORS["positive"]),
 ]:
     ax.plot(np.cumprod(1 + arr), label=label, color=color)
+# 显示文字：测试窗口序号
 ax.set_xlabel("Test Window Index")
+# 显示文字：累计收益
 ax.set_ylabel("Cumulative Return")
+# 显示文字：留出期的增长路径，扣除损失函数中计收的交易成本
 ax.set_title("Held-out growth paths, net of the cost charged in the loss")
 ax.legend()
+# 显示文字：绘制 VLSTM、等权和波动率倒数加权在测试窗口中的三条累计收益曲线，均扣除损失函数中采用的成本。
 show_with_alt(
     fig,
     "Three cumulative return paths over the test windows for the VLSTM, equal weight and inverse volatility, net of the cost charged in the loss.",
 )
 
 # %% [markdown]
-# **Trading implication**: If the VLSTM curve does not clear both heuristics net of the
-# in-loss cost deduction, the added complexity is not yet earning its keep on this
-# universe and cost regime.
+# **交易含义**：如果按训练损失中的成本扣费后，VLSTM 未能同时胜过
+# 两种启发式基准，在这个资产池与成本环境中仍无法证明额外的模型复杂度值得。
 
 # %% [markdown]
-# ## 13. Signal and Position Diagnostics
+# <a id="13-signal-and-position-diagnostics"></a>
 #
-# The scalar signal sits in $(-1, 1)$ and is converted into a signed position by the
-# volatility-targeting layer. A well-behaved learned allocator should produce (a) a
-# signal distribution that uses the full tanh range rather than collapsing to zero, and
-# (b) turnover that reflects genuine regime change rather than a high-frequency random
-# walk around neutral.
+# ## 13. 信号与持仓诊断
+#
+# 标量信号位于 $(-1, 1)$ 内，经波动率目标层转为带符号的多空仓位。表现合理的学习型配置器应当具备两点：信号分布能利用 tanh 的取值范围，而非塌缩至零；换手来自真正的市场状态变化，而非在中性位置附近作高频随机游走。
 
 # %%
 fig, axes = plt.subplots(1, 2, figsize=(12, 4))
 
 signal_at_bounds = float(np.mean(np.abs(test_signal) > 0.9))
 axes[0].hist(test_signal.reshape(-1), bins=50, color=COLORS["blue"], alpha=0.8)
+# 显示文字：VLSTM 标量信号 $p_{i,t}$
 axes[0].set_xlabel("VLSTM scalar signal $p_{i,t}$")
+# 显示文字：频数
 axes[0].set_ylabel("Frequency")
+# 显示文字：模型信号在 tanh 取值范围内的分布
 axes[0].set_title("Where the learned signal sits inside the tanh range")
 
 mean_position_change = np.abs(np.diff(vlstm_weights, axis=0)).mean(axis=1)
@@ -761,46 +812,34 @@ axes[1].plot(
     color=COLORS["amber"],
     alpha=0.8,
 )
+# 显示文字：测试窗口序号
 axes[1].set_xlabel("Test Window Index")
+# 显示文字：仓位绝对变化均值
 axes[1].set_ylabel("Mean Abs Position Change")
+# 显示文字：仓位变化大多很小，偶尔因调仓出现尖峰
 axes[1].set_title("Position changes cluster low with occasional rebalancing spikes")
 axes[0].legend(["Signal"], loc="upper right")
 axes[1].legend(["Mean abs change"], loc="upper right")
 
+# 显示文字：左图为 VLSTM 标量信号在 tanh 区间内的直方图，右图为各测试窗口的仓位绝对变化均值，大多较低，间或出现尖峰。
 show_with_alt(
     fig,
     "Two panels: a histogram of the VLSTM's scalar signal across the tanh range on the left, and the mean absolute position change per test window on the right, low most of the time with occasional spikes.",
 )
 
 # %% [markdown]
-# Read the left panel first. `positions_from_signal` multiplies its inverse-volatility scaling by
-# the signal, so the signal decides how much of the book is used at all. A distribution piled up
-# at zero is a network declining to take a position, and what results is a portfolio close to
-# flat - not the inverse-volatility benchmark, which the layer would only reproduce if the
-# signals were equal and non-zero across the assets. Signals away from zero produce exposure in
-# proportion to their size, so the histogram is read for how much of its range the network uses
-# rather than for whether it saturates: a book built from signals around a half is half the size
-# of one built from signals at the bound, and both are allocations.
+# 先看左图。`positions_from_signal` 用信号乘以波动率倒数缩放系数，因此信号决定组合实际用了多少敞口。如果分布挤在零附近，意味着网络几乎不愿建仓，结果接近空仓。只有各资产信号相同且非零时，仓位层才可能复现波动率倒数基准。信号离零越远，敞口越大，因此应看网络利用了多大比例的取值范围，不必要求信号触及饱和值。信号约为二分之一时，仓位约为信号达到边界时的一半，两种都属于有效配置。
 #
-# The relative sizes within the book come from both terms at once: two assets with the same
-# signal are held in inverse proportion to their volatilities, and two with the same volatility
-# in proportion to their signals.
+# 组合内各标的的相对大小由这两项共同决定。若信号相同，仓位与各自的波动率成反比；若波动率相同，仓位与信号成正比。
 #
-# The right panel is where the cost lives, and it is worth being precise about whose change it
-# plots. A position is the inverse-volatility scaling multiplied by the signal, so it moves when
-# either term moves. The volatility estimate is a rolling standard deviation over `VOL_LOOKBACK`
-# sessions, so it usually drifts - but a rolling window is not smooth: a large return entering
-# or leaving it moves the estimate at once, and the position moves with it. So a spike in this
-# panel is the network changing its mind or the volatility estimate jumping, and the panel alone
-# cannot say which. Separating them would take the two series plotted apart. A level that stays
-# high says the positions are being churned every day whichever term is doing it, and section 15
-# prices what that would cost.
+# 成本发生在右图所示的仓位变动上，但应注意变动究竟来自什么。仓位等于波动率倒数缩放乘以信号，两项中任何一项变动都会触发调仓。波动率是过去 `VOL_LOOKBACK` 个交易日的滚动标准差，平时可能缓慢漂移，但滚动窗口并非总是平滑：若一个大幅收益进入或离开窗口，估计值会立刻跳变，仓位随之调整。图中的尖峰可能来自网络改变判断，也可能来自波动率突变，单凭此图分不清；需要将两条序列拆开绘制。如果变动长期处在高位，无论哪一项驱动，都说明每天大量换仓，第 15 节将估算成本。
 
 # %% [markdown]
-# ## 14. Variable Selection Weights
+# <a id="14-variable-selection-weights"></a>
 #
-# One reason to pay for VSN is interpretability. Averaging the selection weights over
-# the test period shows which inputs the model relies on.
+# ## 14. 变量选择权重
+#
+# VSN 的额外成本可以换来可解释性。对测试期的选择权重取平均，可看出模型主要依赖哪些输入。
 
 # %%
 model.eval()
@@ -816,31 +855,33 @@ feature_names = [f"ret_{h}d" for h in HORIZONS] + ["vol_21d"]
 fig, ax = plt.subplots(figsize=(8, 4))
 ax.bar(feature_names, vsn_mean, color=COLORS["blue"])
 ax.legend(["Average VSN weight"], loc="upper right")
+# 显示文字：平均 VSN 权重
 ax.set_ylabel("Average VSN weight")
 top_feature = int(np.argmax(vsn_mean))
+# 显示文字：平均选择权重最大的是 `{feature_names[top_feature]}`，为 `{vsn_mean[top_feature]:.1%}`；均匀选择的参照为 `{1 / len(feature_names):.1%}`。
 print(
     f"Largest average selection weight: {feature_names[top_feature]} at "
     f"{vsn_mean[top_feature]:.1%}, against {1 / len(feature_names):.1%} under uniform selection."
 )
+# 显示文字：各输入特征的平均变量选择权重
 ax.set_title("Average variable-selection weight per input feature")
 ax.set_ylim(0, max(vsn_mean.max() * 1.2, 1.0 / len(feature_names) * 2))
+# 显示文字：五个输入特征各用一根柱表示平均选择权重，并与按特征数得到的均匀权重比较。
 show_with_alt(
     fig,
     "Bars of the average variable-selection weight for each of the five input features, against a uniform reference implied by the feature count.",
 )
 
 # %% [markdown]
-# **Finding**: A concentrated VSN distribution says the model reduced the effective
-# feature set; a near-uniform distribution says selection added little over a plain
-# encoder, which is itself a useful diagnostic for whether the variable-selection
-# machinery is paying for itself on this universe.
+# **观察结果**：若 VSN 权重集中，说明模型缩小了实际使用的
+# 特征集；若接近均匀，相对普通编码器，变量选择可能没起多大作用。这也可用来判断在当前资产池中引入该模块是否值得。
 
 # %% [markdown]
-# ## 15. Cost Sensitivity
+# <a id="15-cost-sensitivity"></a>
 #
-# The training loss already subtracts a 5 bps one-way turnover cost. This stress test
-# varies that assumption post-hoc on held-out weights to show how quickly the Sharpe of
-# each allocator erodes.
+# ## 15. 成本敏感性
+#
+# 训练损失已经扣除单边 5 个基点的换手成本。此处固定留出期已生成的权重，事后改变成本假设，检验各配置方法的夏普比率会以多快速度下降。
 
 # %%
 cost_grid = [0, 5, 10, 20, 50]
@@ -860,47 +901,31 @@ cost_df = pd.DataFrame(cost_rows).set_index("One-way cost (bps)")
 cost_df.round(2)
 
 # %% [markdown]
-# **Trading implication**: The cost grid reports only the assumptions computed in this notebook.
+# **交易含义**：此成本网格只支持本笔记本实际计算的那些成本假设。
 
 # %% [markdown] tags=["results"]
-# ### What this run produced
+# <a id="what-this-run-produced"></a>
 #
-# One table of held-out metrics, one cost grid, and two diagnostics of what the network learned.
+# ### 本次运行的结果
 #
-# The table compares the VLSTM against equal weight and inverse volatility on the same universe
-# and the same test window that `11_dl_portfolio_allocation` uses. Two things stop the Sharpe
-# columns of the two notebooks being read against each other directly. `11` reports gross
-# returns and deducts nothing, while everything here is net of the one-way charge the loss was
-# trained against; the zero-cost row of the grid below removes that difference. The
-# inverse-volatility baselines also differ, because each notebook builds it from its own
-# volatility estimate - 21 sessions there, `VOL_LOOKBACK` sessions here - so even at zero cost
-# the two are not the same portfolio.
+# 输出包括一张留出绩效表、一张成本网格，以及两项关于网络实际学到了什么的诊断。
 #
-# The cost grid is the number to read before the table. It recomputes each allocator's Sharpe at
-# five cost levels using the weights already produced, so it says how much of any advantage is a
-# property of the allocation and how much is a property of the cost assumed. A row that reorders
-# between 0 and 20 bps has not established an advantage; it has established one at a price.
+# 绩效表在与 `11_dl_portfolio_allocation` 相同的资产池和测试窗口内，将 VLSTM 与等权、波动率倒数配置比较。两个原因使两本笔记本的夏普列不能直接对照：`11` 报告不扣费的毛收益，本篇则均扣除训练损失所设的单边费用，使用下方成本网格的零成本行可以消除这一差别。其次，两个波动率倒数基准的估计窗口不同，前者为 21 个交易日，本篇为 `VOL_LOOKBACK` 个交易日。因此即使成本为零，两者持有的也不是相同组合。
 #
-# The signal histogram and the selection-weight bars say what the network is doing rather than
-# how it scored. A signal that never leaves the neighbourhood of zero and selection weights near
-# uniform would mean the two pieces of machinery this notebook adds are not being used, whatever
-# the Sharpe column says.
+# 先看成本网格，再看绩效表。网格以相同的既有权重在五个成本水平上重算各配置方法的夏普比率，让人看清优势有多少来自配置本身、有多少取决于成本假设。如果名次在 0 与 20 个基点之间变化，只能说明某一成本水平下存在优势。
+#
+# 信号直方图和选择权重条形图描述网络做了什么，而非得分多高。如果信号始终徘徊于零附近、选择权重又近乎均匀，说明本篇增加的两个机制都没有被充分利用，不管夏普列显示什么。
 
 # %% [markdown]
-# ## 16. Key Takeaways
+# <a id="16-key-takeaways"></a>
 #
-# 1. **Variable selection is the architectural innovation.** The VSN is a soft gate over
-#    TFT-style per-feature GRN embeddings; it lets the LSTM ingest a denoised
-#    representation rather than the raw feature stack.
-# 2. **The portfolio layer matters as much as the encoder.** Scalar signal → vol-targeted
-#    long-short weights is the layer evaluated here.
-# 3. **Turnover cost is in the training loss, not added after the fact.** The model
-#    optimizes net-of-cost return at training time rather than receiving a post-hoc
-#    cost adjustment at evaluation. Whether the in-loss formulation strictly improves
-#    realized net Sharpe versus a post-hoc charge is not tested in this notebook.
-# 4. **VLSTM is a variable-selection extension of the plain LSTM.** Comparisons with
-#    other architectures require their own matched implementation and evaluation.
+# ## 16. 要点回顾
 #
-# **Next**: `13_deepm_regime_robust` adds regime-aware structure on top of this base.
+# 1. **变量选择是架构上的主要改动。** VSN 对 TFT 风格的各特征 GRN 嵌入使用软门控，使 LSTM 接收经过抑噪的表示，而非直接读取堆叠的原始特征。
+# 2. **组合层与编码器同样重要。** 本篇实际评估的环节是“标量信号 → 波动率目标多空权重”。
+# 3. **换手成本直接进入训练损失。** 模型在训练时就优化扣费后的收益，并非只在评估时事后扣费。本篇并未检验，与训练后才扣费的做法相比，将成本放进损失是否一定能提高实际净夏普。
+# 4. **VLSTM 是普通 LSTM 加上变量选择的扩展。** 若要与其他架构比较，仍需在相同条件下实现并评估它们。
 #
-# **Book**: Section 17.8 places this implementation alongside related portfolio encoders.
+# **下一篇**：`13_deepm_regime_robust` 将在此基础上引入考虑市场状态的结构。
+#
+# **书中对应内容**：第 17.8 节将本实现与相关的组合编码器一并讨论。

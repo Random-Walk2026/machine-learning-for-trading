@@ -14,60 +14,39 @@
 # ---
 
 # %% [markdown]
-# # A selective state space model, written out step by step
+# <a id="a-selective-state-space-model-written-out-step-by-step"></a>
 #
-# **Docker image**: `ml4t-gpu`
+# # 逐步实现选择性状态空间模型
 #
-# `06_tsmixer` related the days in a window with one dense $T \times T$ map, and
-# `04_transformers` related every day to every other through attention. Both cost
-# $T^2$, and both gave up the idea that a sequence can be walked once while carrying a
-# state - the idea `01_core_architectures` measured the price of, because a state
-# updated one day at a time cannot be computed in parallel across days.
+# **Docker 镜像**：`ml4t-gpu`
 #
-# A **state space model** takes the recurrence back and changes what is carried. Its
-# state has a fixed size and each step does a bounded amount of work, so one sweep is
-# $O(T)$ - which an LSTM also manages. What the *linear* update adds is that the steps
-# compose: the recurrence is affine, and each step's coefficients can be computed
-# without knowing the previous state, so the sweep is an associative scan that runs in
-# parallel across the sequence instead of a loop that waits for its own output. **Mamba** (Gu and Dao, 2023) adds what makes that
-# competitive: the matrices reading the input into the state and the state into the
-# output, and the step size itself, are computed *from the input at that step*. The
-# model decides what to keep as it goes, which a fixed-parameter SSM cannot.
+# `06_tsmixer` 用一个稠密的 $T \times T$ 映射关联窗口里的各天，`04_transformers` 用注意力让每一天与其他每一天建立联系。两者的成本都是 $T^2$，也都放弃了携带一个状态、只遍历序列一次的思路。`01_core_architectures` 测量过后一种思路的代价：每天依赖前一天来更新状态，就无法在各天之间并行计算。
 #
-# **Learning objectives**:
-# - Read the discrete recurrence off the code and say which of its terms are constant
-#   across the sequence and which are functions of the current input.
-# - Say what "selective" buys over a fixed-parameter SSM, in terms of what the state
-#   can be made to forget.
-# - Name the simplifications this implementation makes against the paper, and find
-#   each one in the code rather than taking the list on trust.
-# - Score the result against a penalised linear map on the same window, and read the
-#   comparison for what a capped training budget allows it to say.
+# **状态空间模型**重新采用递推，但改变了所携带的状态。其状态大小固定，每步所需的工作量有界，因此一次扫描的总成本是 $O(T)$，LSTM 同样可以做到。*线性*更新进一步提供了可组合性：递推为仿射形式，每步的系数无需知道先前状态就能算出，因此整段递推可组成满足结合律的扫描，在序列上并行执行，而不必在循环中等上一步的输出。**Mamba**（Gu 和 Dao，2023）又加入使其具有竞争力的机制：将输入写入状态、从状态读出输出的矩阵，以及步长本身，均*根据当前步的输入*来计算。模型因而可以在处理过程中决定保留什么，而固定参数的状态空间模型（SSM）做不到这一点。
 #
-# **Book Reference**: Chapter 13, Section 13.6 (Alternative architectures and foundation models)
+# **学习目标**：
 #
-# **What this implementation is.** A pedagogical selective SSM in pure PyTorch,
-# written so the recurrence is readable rather than fast. It carries Mamba's defining
-# mechanism - $B_t$, $C_t$ and $\Delta_t$ computed from the input at step $t$ - and
-# departs from the reference `mamba_ssm` package in four ways you can find in the code
-# below:
+# - 从代码中读出离散递推公式，判断哪些项在整段序列上固定，哪些项取决于当前输入。
+# - 从“状态可以被要求遗忘什么”的角度，解释选择性相对于固定参数 SSM 增加的能力。
+# - 指出本实现相对原论文的简化，并在代码中逐项定位。
+# - 与同一窗口上的带惩罚线性映射比较，在受限的训练预算下恰当解读结果。
 #
-# - The scan is a Python `for` loop over timesteps, not a parallel associative scan in
-#   a CUDA kernel. The $O(T)$ work is the same; the constant is roughly a hundred times
-#   worse, which is why the sample is capped further down.
-# - $\Delta_t$ is one scalar per timestep, shared across all channels: `x_proj` emits
-#   `d_state * 2 + 1` values and the last one is the step size. Mamba gives each channel
-#   its own.
-# - The input discretization is approximated as $\bar B_t \approx \Delta_t B_t$ rather
-#   than the full zero-order-hold expression.
-# - There is no depthwise causal convolution before the SSM branch, which the paper's
-#   block includes.
+# **书中对应内容**：第 13 章第 13.6 节，其他架构与基础模型。
 #
-# Read it as a sketch of the selective-state-space idea, not as a drop-in replacement.
+# **本实现的定位。** 这是用纯 PyTorch 编写的教学版选择性 SSM，优先让递推过程易读。它保留了 Mamba 的标志性机制：在第 $t$ 步从输入计算 $B_t$、$C_t$ 和 $\Delta_t$。与参考软件包 `mamba_ssm` 的差异有四项，均可在下文代码中找到：
 #
-# **Prerequisites**: ETF features (`case_studies/etfs/`)
+# - 使用 Python 的 `for` 循环依次扫描时间步，而非 CUDA 内核中的并行结合扫描。$O(T)$ 的工作量级相同，但常数因子差约一百倍，这也是下文限制样本数量的原因。
+# - $\Delta_t$ 在每个时间步只有一个标量，所有通道共享。`x_proj` 输出 `d_state * 2 + 1` 个值，最后一个是步长；原版 Mamba 为每个通道分别提供步长。
+# - 输入的离散化近似为 $\bar B_t \approx \Delta_t B_t$，省略了完整的零阶保持表达式。
+# - 未使用论文中置于 SSM 分支之前的逐通道因果卷积。
+#
+# 应把它当作选择性状态空间思想的示意实现，不能直接视为参考包的等价替代。
+#
+# **前置条件**：ETF 特征（`case_studies/etfs/`）。
 
 # %%
+# 中文说明
+# 简化的选择性状态空间模型：用于收益预测的教学版 Mamba 实现。
 """Simplified Selective State Space Model - pedagogical Mamba implementation for return prediction."""
 
 import os
@@ -87,7 +66,7 @@ from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
 from utils.reproducibility import set_global_seeds
-from utils.style import (  # COLORS activates the ml4t Plotly template on import
+from utils.style import (  # 导入 COLORS 会启用 ml4t 的 Plotly 模板
     COLORS,
     show_plotly_with_alt,
 )
@@ -119,9 +98,11 @@ torch.backends.cudnn.benchmark = False
 torch.backends.cudnn.deterministic = True
 
 # %% [markdown]
-# ## Data Loading
+# <a id="data-loading"></a>
 #
-# We use eight fixed momentum horizons from the ETF case-study pipeline.
+# ## 载入数据
+#
+# 使用 ETF 案例流程中八个固定期限的动量特征。
 
 # %%
 mds = load_dl_dataset("etfs")
@@ -142,21 +123,28 @@ missing_features = sorted(set(FEATURE_COLS) - set(mds.feature_names))
 if missing_features:
     raise ValueError(f"Missing required ETF momentum features: {missing_features}")
 
+# 显示文字：特征（`{len(FEATURE_COLS)}` 个）：`{FEATURE_COLS}`
 print(f"Features ({len(FEATURE_COLS)}): {FEATURE_COLS}")
+# 显示文字：目标：`{TARGET_COL}`
 print(f"Target: {TARGET_COL}")
 
 # %% [markdown]
-# ## Sequence Creation and Temporal Split
+# <a id="sequence-creation-and-temporal-split"></a>
+#
+# ## 创建序列并按时间划分数据
 
 # %%
 df = mds.dataset.drop_nulls(subset=FEATURE_COLS + [TARGET_COL])
+# 显示文字：删除空值后的行数：`{len(df):,}`
 print(f"Rows after dropping nulls: {len(df):,}")
 per_date = df.group_by(mds.date_col).len().sort(mds.date_col)
+# 显示文字：`{df[mds.date_col].min()}` 至 `{df[mds.date_col].max()}`，共 `{df[mds.entity_cols[0]].n_unique()}` 只基金；每日基金数为 `{per_date['len'].min()}` 至 `{per_date['len'].max()}` 只，中位数 `{per_date['len'].median():.0f}`
 print(
     f"{df[mds.date_col].min()} to {df[mds.date_col].max()}, "
     f"{df[mds.entity_cols[0]].n_unique()} funds; funds per date "
     f"{per_date['len'].min()} to {per_date['len'].max()}, median {per_date['len'].median():.0f}"
 )
+# 显示文字：标签 `{TARGET_COL}`：均值 `{df[TARGET_COL].mean():+.5f}`，标准差 `{df[TARGET_COL].std():.5f}`
 print(
     f"Label {TARGET_COL}: mean {df[TARGET_COL].mean():+.5f}, "
     f"standard deviation {df[TARGET_COL].std():.5f}"
@@ -170,6 +158,7 @@ X, y, timestamps, symbols = create_sequences_multi_asset(
     timestamp_col=mds.date_col,
     symbol_col=mds.entity_cols[0],
 )
+# 显示文字：序列数：`{X.shape[0]:,}`，形状：`{X.shape}`
 print(f"Sequences: {X.shape[0]:,}, shape: {X.shape}")
 
 sequence_order = np.lexsort((symbols.astype(str), timestamps))
@@ -179,14 +168,11 @@ timestamps = timestamps[sequence_order]
 symbols = symbols[sequence_order]
 
 # %% [markdown]
-# ### Splitting by date, with a gap for the label horizon
+# <a id="splitting-by-date-with-a-gap-for-the-label-horizon"></a>
 #
-# The split is by date, at fixed fractions of the trading days, and an example belongs
-# to the partition the date it carries falls in. The label is a `LABEL_HORIZON`-day
-# forward return, so an example dated within that many days of a boundary has an
-# outcome resolved by days on the far side; those examples are dropped. Input windows
-# may still reach back over a boundary, which is right - at decision time the model has
-# every past observation available.
+# ### 按日期切分，为标签的预测期预留间隔
+#
+# 以交易日总数的固定比例设定分区边界，根据每个样本所对应的日期确定其分区。标签是 `LABEL_HORIZON` 天远期收益，离边界不足这么多天的样本，其结果由边界另一侧的日期决定，因此予以剔除。输入窗口仍可越过边界回溯，这符合实际，因为模型在决策时可以使用全部历史观测。
 
 # %%
 unique_dates = np.sort(np.unique(timestamps))
@@ -207,14 +193,11 @@ X_test, y_test = X[test_mask], y[test_mask]
 test_dates, test_symbols = timestamps[test_mask], symbols[test_mask]
 
 # %% [markdown]
-# ### Pedagogical subsampling
+# <a id="pedagogical-subsampling"></a>
 #
-# The pure-Python selective scan is roughly 100× slower than the production
-# CUDA kernel, so we cap each split at a few thousand sequences for tractable
-# wall-clock. Critically we subsample by **complete dates**, not row-count: a
-# raw `[-MAX_SAMPLES:]` slice would start mid-date and leave a partial
-# cross-section, which biases the per-date Spearman IC. We instead keep the
-# most recent dates whose total row count fits under the cap.
+# ### 为方便教学进行子采样
+#
+# 纯 Python 的选择性扫描比生产版 CUDA 内核慢约 100 倍，为使运行时间可接受，把每个分区的样本限制在数千条序列。关键是按**完整日期**取样，而不是直接按行数截断：用 `[-MAX_SAMPLES:]` 直接切片可能从某个日期的一半开始，留下不完整的横截面，进而使该日的 Spearman IC 产生偏差。我们从最近的日期开始，保留总行数不超过上限的那些完整日期。
 
 
 # %%
@@ -246,22 +229,21 @@ X_test, y_test, test_dates, test_symbols = _trim_by_complete_dates(
 
 
 # %% [markdown]
-# ### Cross-sectional IC helper
+# <a id="cross-sectional-ic-helper"></a>
 #
-# The same per-date rank correlation used across this section, so the architectures
-# are compared on one number.
+# ### 计算横截面 IC 的辅助函数
 #
-# A date's IC is undefined when a model predicts the same value for every fund on it:
-# the predicted ranks are all tied and there is nothing to correlate. The library
-# returns `NaN` for such a date, and polars treats `NaN` and null as different values,
-# so `drop_nulls` alone leaves it in place and one of them makes the whole mean `NaN`.
-# Both are filtered here, and the count of dates the mean was taken over is printed
-# beside it - which matters more here than elsewhere in the chapter, because the
-# subsampling below leaves far fewer dates to average over.
+# 采用本节统一的逐日秩相关指标，让各架构在同一尺度上比较。
+#
+# 某天模型若对所有基金预测相同数值，排名全部并列，便无相关性可算，该日 IC 无定义。此时库返回 `NaN`，而 Polars 将 `NaN` 和 null 视为不同值，仅用 `drop_nulls` 会留下前者，只需一个就能使整个均值变成 `NaN`。这里把两者都过滤掉，并在均值旁打印实际使用的日期数。这一点在此尤其重要，因为下面的抽样使参与平均的日期远少于本章其他示例。
 
 
 # %%
 def cross_sectional_ic_mean(y_true, y_pred, dates, syms):
+    # 中文说明
+    # 仅在 IC 有定义的日期计算横截面 Spearman IC，并逐日取平均。
+    #
+    # 返回均值，以及有定义的日期数和全部日期数。同时过滤 null 和 NaN；Polars 的 `drop_nulls` 会保留 NaN。
     """Mean cross-sectional Spearman IC over the dates where it is defined.
 
     Returns the mean and the defined/total date counts. Filters both null and NaN,
@@ -282,48 +264,42 @@ def cross_sectional_ic_mean(y_true, y_pred, dates, syms):
     return {"ic": mean_ic, "n_defined": defined.height, "n_total": ic_per_date.height}
 
 
+# 显示文字：训练集：`{len(X_train):,}`，验证集：`{len(X_val):,}`，测试集：`{len(X_test):,}`
 print(f"Train: {len(X_train):,}, Val: {len(X_val):,}, Test: {len(X_test):,}")
+# 显示文字：在按完整日期抽样前，已于各边界之前剔除 `{LABEL_HORIZON}` 个目标日期：验证集始于 `{train_end_date}`，测试集始于 `{val_end_date}`
 print(
     f"Purged {LABEL_HORIZON} target dates before each boundary before complete-date subsampling: "
     f"validation starts {train_end_date}, test starts {val_end_date}"
 )
 
 # %% [markdown]
-# ## Selective state space - what the code computes
+# <a id="selective-state-space---what-the-code-computes"></a>
 #
-# At each timestep $t$ we discretize a continuous-time SSM via zero-order
-# hold and run an input-dependent recurrence on a hidden state $h_t$. In
-# Mamba the matrices $B_t$, $C_t$ and step size $\Delta_t$ are functions of
-# the input $u_t$ (the **selective** ingredient), while $A$ is a learned
-# diagonal that stays time-invariant. The state update and output are:
+# ## 选择性状态空间模型：代码实际算什么
+#
+# 在每个时间步 $t$，通过零阶保持将连续时间 SSM 离散化，并在隐状态 $h_t$ 上执行取决于输入的递推。在 Mamba 中，矩阵 $B_t$、$C_t$ 及步长 $\Delta_t$ 都是输入 $u_t$ 的函数，这就是**选择性**的来源；$A$ 则是通过学习得到、随时间保持不变的对角矩阵。状态更新和输出如下：
 #
 # $$h_t = \exp(\Delta_t A)\, h_{t-1} + (\Delta_t B_t)\, u_t$$
 # $$y_t = C_t^\top h_t + D \cdot u_t$$
 #
-# The full continuous-time formulation and the derivation of ZOH live in
-# Section 13.6; this notebook focuses on the discrete recurrence as
-# implemented in `selective_scan`.
+# 完整的连续时间形式与零阶保持（ZOH）的推导见第 13.6 节。本笔记本着重讨论 `selective_scan` 实现的离散递推。
 
 # %% [markdown]
-# ## Selective SSM Block
+# <a id="selective-ssm-block"></a>
 #
-# The block is read in three pieces - the recurrence itself, the shapes its
-# constructor sets up, and the gated forward pass - so each stands on its own.
+# ## 选择性 SSM 模块
 #
-# > **Runtime warning**: `selective_scan` uses a Python `for` loop over
-# > `seq_len`, making it ~100× slower than the production Mamba CUDA kernels.
-# > Expect several minutes on the full ETF dataset. This is intentional: the
-# > loop exposes the recurrence mechanics that hardware-efficient kernels hide.
+# 分三个部分阅读这个模块：递推本身、构造函数定义的张量形状，以及带门控的前向传播。每一部分都可以单独理解。
+#
+# > **运行时间提示**：`selective_scan` 使用 Python 的 `for` 循环遍历 `seq_len`，比生产版 Mamba CUDA 内核慢约 100 倍。完整 ETF 数据集可能需要数分钟。这是有意的设计，因为循环能直接展示高效硬件内核所封装的递推机制。
 
 
 # %% [markdown]
-# ### Selective scan recurrence
+# <a id="selective-scan-recurrence"></a>
 #
-# Pure-Python implementation of the discrete selective scan: at each step we
-# discretize `A` via zero-order hold using the per-step size `dt_t`, then
-# update the hidden state and read the output through the input-dependent
-# `C_t`. Following the Mamba paper we approximate the input discretization
-# as $\bar B_t \approx \Delta_t \cdot B_t$ rather than the full ZOH form.
+# ### 选择性扫描的递推
+#
+# 用纯 Python 实现离散选择性扫描：在每一步，按当前步长 `dt_t` 对 `A` 做零阶保持离散化，再更新隐状态，并经取决于输入的 `C_t` 读出输出。按照 Mamba 论文的做法，输入离散化近似采用 $\bar B_t \approx \Delta_t \cdot B_t$，而非完整的 ZOH 形式。
 
 
 # %%
@@ -335,6 +311,8 @@ def selective_scan(
     C: torch.Tensor,
     dt: torch.Tensor,
 ) -> torch.Tensor:
+    # 中文说明
+    # 用纯 PyTorch 执行取决于输入的 SSM 递推。
     """Run the input-dependent SSM recurrence in pure PyTorch."""
     A = -torch.exp(log_A)
     batch, seq_len, _ = x_branch.shape
@@ -354,17 +332,17 @@ def selective_scan(
 
 
 # %% [markdown]
-# ### Block parameter geometry
+# <a id="block-parameter-geometry"></a>
 #
-# `in_proj` doubles the channel count to carry both the SSM branch and the
-# gate branch. `x_proj` produces the time-varying `B_t`, `C_t`, and
-# `Δ_t`-raw from the SSM branch itself. `log_A` is a learnable diagonal we
-# negate before exponentiating so the recurrence is contractive. `D` is the
-# direct skip from input to output.
+# ### 模块的参数形状
+#
+# `in_proj` 将通道数翻倍，同时承载 SSM 分支和门控分支。`x_proj` 从 SSM 分支本身生成随时间变化的 `B_t`、`C_t` 以及 `Δ_t` 的原始值。`log_A` 是可学习的对角参数，在计算指数前取负，以使递推收缩。`D` 则提供从输入到输出的直接跳跃连接。
 
 
 # %%
 class SelectiveSSMBlock(nn.Module):
+    # 中文说明
+    # Mamba 风格模块：由输入生成 B、C 和 Δ，供 `selective_scan` 使用。
     """Mamba-style block: input-dependent B/C/Δ feeding `selective_scan`."""
 
     def __init__(self, d_model: int, d_state: int = 16, expand: int = 2, dropout: float = 0.1):
@@ -391,15 +369,17 @@ class SelectiveSSMBlock(nn.Module):
 
 
 # %% [markdown]
-# ## Mamba Regressor
+# <a id="mamba-regressor"></a>
 #
-# Stacks multiple `SelectiveSSMBlock` layers with an input projection and
-# a linear head that reads from the last timestep. This mirrors how an
-# LSTM uses its final hidden state for prediction.
+# ## Mamba 回归模型
+#
+# 把多个 `SelectiveSSMBlock` 层堆叠起来，前接输入投影，后接读取最后一个时间步的线性预测头。这与 LSTM 以最终隐状态形成预测的方式相近。
 
 
 # %%
 class MambaRegressor(nn.Module):
+    # 中文说明
+    # 用于回归的 Mamba/SSM：输入投影、SSM 层、线性预测头。
     """Mamba/SSM for regression: input projection, SSM layers, linear head."""
 
     def __init__(
@@ -422,13 +402,13 @@ class MambaRegressor(nn.Module):
         self.fc = nn.Linear(d_model, 1)
 
     def forward(self, x):
-        # x: (batch, seq_len, features)
+        # x 的形状：（批大小，序列长度 seq_len，特征数）
         x = self.input_proj(x)
 
         for layer in self.layers:
             x = layer(x)
 
-        # Use last timestep
+        # 取最后一个时间步
         x = x[:, -1, :]
         return self.fc(x).squeeze(-1)
 
@@ -444,14 +424,20 @@ model = MambaRegressor(
 ).to(DEVICE)
 
 n_params = sum(p.numel() for p in model.parameters())
+# 显示文字：MambaRegressor 的参数数量：`{n_params:,}`
 print(f"MambaRegressor parameters: {n_params:,}")
+# 显示文字：架构：`{N_LAYERS}` 个 SSM 层，模型维度 d_model=`{D_MODEL}`，状态维度 d_state=`{D_STATE}`
 print(f"Architecture: {N_LAYERS} SSM layers, d_model={D_MODEL}, d_state={D_STATE}")
+# 显示文字：输入：（`{LOOKBACK}` 个时间步，`{len(FEATURE_COLS)}` 个特征）
 print(f"Input: ({LOOKBACK} timesteps, {len(FEATURE_COLS)} features)")
 
 # %% [markdown]
-# ## Train Mamba
+# <a id="train-mamba"></a>
+#
+# ## 训练 Mamba
 
 # %%
+# 显示文字：正在训练 MambaRegressor……
 print("Training MambaRegressor...")
 history = train_model(
     model,
@@ -467,13 +453,11 @@ history = train_model(
 )
 
 # %% [markdown]
-# ### Training convergence
+# <a id="training-convergence"></a>
 #
-# The two curves are what the patience rule reads. Training error alone cannot
-# separate a model that is learning from one that is memorising, because both look
-# like progress; the validation curve turning up while the training curve keeps falling
-# is the signal that stops the run. Whether it fires before the epoch cap is something
-# to read off the figure, not to assume.
+# ### 训练收敛情况
+#
+# 这两条曲线展示的是早停容忍轮数规则所关心的变化。仅凭训练误差无法区分模型是在学习还是在记忆，因为两者看起来都在进步。当训练曲线继续下降、验证曲线却向上时，就出现了应停止训练的信号。是否在达到轮次上限之前触发了早停，要从图中实际读取。
 
 # %%
 fig = go.Figure()
@@ -490,11 +474,14 @@ for label, key, color in [
             line={"color": color},
         )
     )
+# 显示文字：各轮次的训练与验证误差
+# 显示文字：均方误差
 fig.update_layout(
     title="Training and validation error per epoch",
     xaxis_title="Epoch",
     yaxis_title="Mean squared error",
 )
+# 显示文字：折线图按训练轮次绘制均方误差，分别显示训练集和验证集曲线。当验证误差达到规定的轮数仍未出现更低值时，训练停止。
 show_plotly_with_alt(
     fig,
     "A line chart of mean squared error against epoch, with one line for the training "
@@ -503,7 +490,9 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## Evaluate on Test Set
+# <a id="evaluate-on-test-set"></a>
+#
+# ## 在测试集上评估
 
 # %%
 model.eval()
@@ -518,28 +507,24 @@ test_mse = np.mean((y_pred - y_test) ** 2)
 mamba_ic = cross_sectional_ic_mean(y_test, y_pred, test_dates, test_symbols)
 test_ic = mamba_ic["ic"]
 
+# 显示文字：Mamba 测试结果：
 print("\nMamba Test Results:")
 print(f"  MSE: {test_mse:.6f}")
+# 显示文字：Spearman 秩 IC：`{test_ic:.4f}`
 print(f"  Spearman IC: {test_ic:.4f}", end="")
+# 显示文字：（`{mamba_ic['n_total']}` 个测试日期中有 `{mamba_ic['n_defined']}` 个可计算 IC）
 print(f"  (defined on {mamba_ic['n_defined']} of {mamba_ic['n_total']} test dates)")
 
 # %% [markdown]
-# ## Ridge Baseline Comparison
+# <a id="ridge-baseline-comparison"></a>
 #
-# Flattening the window into one vector and fitting a penalised linear map gives the
-# baseline the selective scan has to beat.
+# ## 与岭回归基准比较
 #
-# The flattened design is `LOOKBACK` x `len(FEATURE_COLS)` columns of overlapping
-# trailing returns, which are strongly collinear: on this capped sample the Gram
-# matrix has a condition number around $8 \times 10^6$. scikit-learn's default solver
-# forms and factorises that matrix and warns that it is ill-conditioned, so `svd` is
-# requested instead. It computes the same ridge estimator without forming the normal
-# equations - the two agree to four significant figures on test MSE - and the warning
-# has no cause rather than being filtered away.
+# 把窗口展平为一个向量再拟合带惩罚的线性映射，得到选择性扫描需要超越的基准。
 #
-# Note also that `alpha` is fixed at 1, not tuned. That keeps the baseline identical
-# across this section's notebooks, and it means the bars below compare an untuned
-# linear map with an under-trained network. Neither is at its best.
+# 展平后的设计矩阵有 `LOOKBACK` × `len(FEATURE_COLS)` 列，各列是窗口相互重叠的历史收益，具有强共线性。在这个受限样本上，格拉姆矩阵的条件数约为 $8 \times 10^6$。scikit-learn 的默认求解器会构造并分解该矩阵，从而发出矩阵病态的警告，因此改为显式选择 `svd`。它无需构造正规方程就能计算出相同的岭回归估计量，两种方法的测试 MSE 在四位有效数字上相同。这样就从计算方法上避免了触发警告的原因。
+#
+# 还应注意，`alpha` 固定为 1，没有调优。这样可使本节各笔记本采用相同的基准，也意味着下图比较的是未经调优的线性映射和训练不足的网络，两者都未发挥其最佳水平。
 
 # %%
 X_train_flat = X_train.reshape(len(X_train), -1)
@@ -558,24 +543,22 @@ ridge_ic_result = cross_sectional_ic_mean(y_test, y_ridge_pred, test_dates, test
 ridge_ic = ridge_ic_result["ic"]
 zero_mse = float(np.mean(y_test**2))
 
+# 显示文字：岭回归基准的结果：
 print("\nRidge Baseline Results:")
 print(f"  MSE: {ridge_mse:.6f}")
+# 显示文字：Spearman 秩 IC：`{ridge_ic:.4f}`
 print(f"  Spearman IC: {ridge_ic:.4f}", end="")
+# 显示文字：（`{ridge_ic_result['n_total']}` 个测试日期中有 `{ridge_ic_result['n_defined']}` 个可计算 IC）
 print(f"  (defined on {ridge_ic_result['n_defined']} of {ridge_ic_result['n_total']} test dates)")
 
 # %% [markdown]
-# ## The selective SSM against the linear baseline
+# <a id="the-selective-ssm-against-the-linear-baseline"></a>
 #
-# Two questions, two panels. The left asks whether the model ordered the funds usefully
-# on each date; the right asks whether its predicted return levels were closer than
-# predicting zero. A model can do better on one and worse on the other, and both are
-# reported because acting on a forecast uses the ordering while fitting one minimises
-# the squared error.
+# ## 选择性 SSM 与线性基准的比较
 #
-# The ridge regression sees the same window flattened into one vector and fits a
-# penalised linear map straight to the label - no state, no selection, no notion that
-# the columns are ordered in time. Whatever the recurrence is worth has to appear as a
-# difference from that, within the budget the next paragraph describes.
+# 两幅图回答两个问题。左图考察模型在每一天能否给基金提供有用的排序；右图考察其预测收益水平是否比预测零更接近实际。一个模型在一项上较优、另一项上较差完全可能。之所以同时报告，是因为实际据预测行动时用的是排序，而训练时最小化的是平方误差。
+#
+# 岭回归使用同一窗口的展平向量，以带惩罚的线性映射直接预测标签。它既没有状态或选择机制，也不知道各列是按时间顺序排列的。在下一段所述的预算内，递推的价值必须体现为相对于此基准的差异。
 
 # %%
 model_names = ["Mamba SSM", "Ridge"]
@@ -619,12 +602,16 @@ for model_name, ic_value, mse_ratio in zip(model_names, ic_values, mse_ratios, s
 
 fig.add_hline(y=0, line_color=COLORS["neutral"], row=1, col=1)
 fig.add_hline(y=1, line_dash="dot", line_color=COLORS["neutral"], row=1, col=2)
+# 显示文字：同一测试分区上选择性 SSM 与岭回归的排序及收益水平预测表现
 fig.update_layout(
     title="The selective SSM and ridge on the same test split, ranked and levelled",
     height=480,
 )
+# 显示文字：Spearman 秩 IC
 fig.update_yaxes(title_text="Spearman IC", row=1, col=1)
+# 显示文字：MSE / 预测零收益时的 MSE
 fig.update_yaxes(title_text="MSE / zero-return MSE", row=1, col=2)
+# 显示文字：两幅柱形图，每个模型各占一根柱。左图显示模型的平均横截面 Spearman IC，以零线为参照。右图显示测试 MSE 为预测零时 MSE 的多少倍，点线标记一倍。
 show_plotly_with_alt(
     fig,
     "Two bar panels, one bar per model. The left panel gives each model's mean "
@@ -633,58 +620,25 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## What the budget lets this comparison say
+# <a id="what-the-budget-lets-this-comparison-say"></a>
 #
-# Both models see the same data: the subsampling above happens before either is fitted,
-# so the ridge is trained on exactly the sequences the SSM is. What differs is the
-# fitting. The ridge solution is closed-form and fully converged at its penalty; the
-# SSM gets at most `EPOCHS` epochs of gradient descent with early stopping, and the
-# sample is capped at `MAX_TRAIN_SAMPLES` in the first place because the pure-Python
-# scan runs orders of magnitude slower than the production kernel. Neither model got a
-# hyperparameter search.
+# ## 在这一预算下可以得出什么结论
 #
-# So the figure is a record of what these two models did under this budget, and the
-# subsampling is the constraint that matters most: both scores are computed over the
-# most recent complete dates that fit the cap, not over the full test stretch. The
-# coverage counts printed beside each IC say how many dates each average was taken
-# over, and they are a small fraction of the dates the other notebooks in this section
-# score on. Read them before reading the bars.
+# 两个模型看到的数据相同：子采样在拟合任何一个模型之前完成，所以岭回归与 SSM 用的是完全相同的序列。差异在于拟合方式。岭回归在既定惩罚参数下有闭式解，能完全收敛。SSM 则采用梯度下降和早停，最多训练 `EPOCHS` 轮。样本数之所以一开始就被限制在 `MAX_TRAIN_SAMPLES`，是因为纯 Python 扫描比生产内核慢几个数量级。两者均未进行超参数搜索。
+#
+# 因此，图中记录的是这两个模型在此预算下的实际结果。最重要的约束是抽样：两者的得分仅基于样本上限容许的最近若干完整日期，未覆盖整个测试期。各 IC 旁打印的覆盖数说明均值用了多少个日期，它只是本节其他笔记本所评估日期的一小部分。解读柱高之前应先看这些计数。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Separate the two claims about cost.** A fixed-size state and bounded work per
-#    step give $O(T)$ total work; a recurrent network already has that, and attention
-#    gives it up by making each step look at every other. Linearity is a different
-#    property, and what it buys is parallelism: because the update is affine and each
-#    step's coefficients depend only on that step's input, the sweep composes into an
-#    associative scan instead of waiting for its own previous output.
-# 2. **"Selective" means three quantities move with the input.** $B_t$, $C_t$ and
-#    $\Delta_t$ all come out of `x_proj` applied to the current input, while $A$ is a
-#    learned diagonal fixed for the whole sequence. A fixed-parameter SSM such as S4
-#    has all four constant, so its state decays on a schedule set at training time
-#    rather than one the input can change.
-# 3. **$\Delta_t$ is the forget control.** It enters as $\exp(\Delta_t A)$ with $A$
-#    negative, so a large step shrinks the previous state hard and a small one
-#    preserves it. Reading that one line is how you see what the model can be trained
-#    to forget.
-# 4. **The gate is a second, multiplicative path.** `in_proj` splits into an SSM branch
-#    and a gate branch, and the SSM output is multiplied by `silu(z)` before the output
-#    projection - the same shape of interaction an LSTM's gates provide, without a
-#    recurrence in the gate itself.
-# 5. **The comparison here is bounded by the training budget, not just the
-#    architecture.** The loop-based scan forces a capped sample and a handful of
-#    epochs, so the figure says what this model does under this budget. Reading it as
-#    a general result about selective SSMs for return prediction would be reading past
-#    what was run.
+# ## 要点回顾
 #
-# **Known limitations.** One chronological split of one ETF panel, one label horizon,
-# one seed, and a sample capped by the pedagogical scan's speed. The comparison is
-# against one baseline, and a single split cannot rank architectures;
-# `12_case_study_insights` is where these families are compared across case studies
-# under walk-forward validation. Deterministic PyTorch algorithms and a fixed cuBLAS
-# workspace make repeated execution reproduce on the same software and GPU; another
-# environment will differ in the final decimals.
+# 1. **区分有关计算成本的两个结论。** 固定大小的状态和每步有界的计算量，给出 $O(T)$ 的总工作量。循环网络本来就具有这一点，而注意力需要在每一步查看所有其他位置，失去了这一特性。线性是另一项性质，它带来的是并行能力：更新为仿射形式，各步的系数只依赖当步输入，整个遍历因而可以组合成满足结合律的扫描，不用等待前一步输出。
+# 2. **“选择性”表示三个量随输入而变。** 对当前输入应用 `x_proj` 得到 $B_t$、$C_t$ 和 $\Delta_t$，而 $A$ 是为整条序列固定的可学习对角矩阵。S4 等固定参数 SSM 的四个量全部恒定，所以其状态按训练时确定的节奏衰减，输入无法改变这种节奏。
+# 3. **$\Delta_t$ 控制遗忘。** 它通过 $\exp(\Delta_t A)$ 进入递推，其中 $A$ 为负，大步长会强烈衰减上一状态，小步长则将其保留。读懂这一行，就能看出模型可以学会遗忘什么。
+# 4. **门控提供第二条乘法路径。** `in_proj` 被拆成 SSM 分支和门控分支，SSM 输出在进入输出投影前与 `silu(z)` 相乘。这和 LSTM 门的乘法交互形式类似，但门本身没有递推。
+# 5. **比较结果既受架构影响，也受训练预算约束。** 循环实现的扫描迫使我们限制样本数并只训练少量轮次。因此图中只能说明此模型在该预算下的表现，不能据此对选择性 SSM 预测收益的普遍能力下结论。
 #
-# **Next**: `08_cnn_image_encoding` gives up on the sequence entirely, turning each
-# window into a picture and handing it to an image classifier.
+# **已知局限。** 只用一个 ETF 面板、一次时间切分、一种标签期限和一个随机种子；样本量受教学版扫描速度限制。这里只有一种对照基准，而单次切分无法给架构普遍排名。`12_case_study_insights` 才是在多个案例中按前推验证比较这些模型族的地方。确定性 PyTorch 算法与固定的 cuBLAS 工作区，使同一软件和 GPU 上的重复运行可以复现；其他环境的小数末位可能不同。
+#
+# **下一篇**：`08_cnn_image_encoding` 不再直接使用序列，而是把每个窗口转成图像，再交给图像分类器。

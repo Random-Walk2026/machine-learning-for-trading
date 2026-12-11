@@ -14,38 +14,30 @@
 # ---
 
 # %% [markdown]
-# # Market Impact Scenarios and Capacity Analysis
+# <a id="market-impact-scenarios-and-capacity-analysis"></a>
 #
-# **Docker image**: `ml4t`
+# # 市场冲击情景与策略容量分析
 #
-# **Market impact** is the part of trading cost an order creates for itself: buying consumes the
-# offers resting in the book, so the last share pays a worse price than the first. Unlike
-# commission and spread it grows with size, which makes it the thing that decides how much money a
-# strategy can run before its own trading eats the edge - its **capacity**.
+# **Docker 镜像**：`ml4t`
 #
-# The standard model says impact grows with the square root of the **participation rate**, the
-# fraction of a day's volume an order represents. This notebook writes that model down, shows what
-# calibrating its coefficient would actually take, measures how far minute-by-minute market data
-# gets you towards one, shows when during the day the volume is there to trade against, and turns
-# the model into a capacity figure for the markets whose data supports one.
+# **市场冲击**是订单自身造成的交易成本。买单消耗订单簿上已有的卖单，最后一股的成交价就可能劣于第一股。与佣金和价差不同，单位成交金额的冲击随订单规模增加，这决定策略在自身交易吃掉优势之前能管理多少资金，即策略的**容量**。
 #
-# **Learning Objectives:**
-# - Write down the square-root impact model, name each of its inputs, and say which you can read
-#   off market data and which needs records of your own executions
-# - Measure how a stock's price moves against the direction of trading within a minute, and say why
-#   that measurement cannot establish that the trading caused the move
-# - Read a slope estimated across a cross-section together with its uncertainty, rather than off
-#   the point estimate alone
-# - Read an intraday volume profile and say what it implies for an order of fixed size
-# - Compute how much capital a strategy can run before impact consumes a stated gross return, and
-#   name every assumption that number rests on
+# 标准模型认为，冲击随**参与率**的平方根增加，参与率指订单占日成交量的比例。本笔记本列出模型，说明校准其系数究竟需要什么，再考察市场分钟数据能让我们接近校准到什么程度。然后分析日内哪些时段有足够的交易量可供执行，最后对具备足够数据的市场用模型计算容量。
 #
-# **Book Reference:** Chapter 18, Sections 18.3, 18.4, and 18.8
+# **学习目标：**
+# - 写出平方根冲击模型，解释各输入，并区分哪些可以从市场数据读取、哪些需要自己的成交记录。
+# - 衡量一分钟内价格相对于交易方向如何变化，说明为何这种测量不足以确定价格变动由交易造成。
+# - 解读横截面估计的斜率时，同时考虑点估计与不确定性。
+# - 阅读日内成交量分布，解释它对固定规模订单的含义。
+# - 计算在市场冲击耗尽给定毛收益前策略能管理多少资本，并列出该容量所依赖的全部假设。
 #
-# **Prerequisites:** Access to six market panels, VIX, and licensed NASDAQ-100 minute bars with
-# tick-direction volume fields.
+# **对应章节：** 第 18 章，第 18.3、18.4 与 18.8 节。
+#
+# **前置条件：** 能够访问六个市场面板、VIX 及含逐笔价格方向分类成交量字段的授权纳斯达克 100 分钟线。
 
 # %%
+# 中文说明
+# 使用一致的计量单位分析市场冲击情景与策略容量。
 """Unit-aware market-impact scenarios and capacity analysis."""
 
 import matplotlib.pyplot as plt
@@ -90,43 +82,29 @@ set_global_seeds(SEED)
 
 
 # %% [markdown]
-# What each setting decides:
+# 各项设置的作用如下：
 #
-# - `MAX_SYMBOLS` caps how many instruments each descriptive panel contributes, and `NQ100_SYMBOLS`
-#   caps the minute-bar sample. `NQ100_START_DATE` and `NQ100_END_DATE` bound that sample to one
-#   quarter, which is what the licensed minute data can be read in without a long load.
-# - `VOL_WINDOW` and `ADV_WINDOW` are both 20 sessions, so volatility and average daily volume are
-#   each measured over roughly a trading month. They set how quickly the impact model's inputs
-#   respond to a change in market conditions.
-# - `GROSS_ALPHA_BPS` is the return per rebalance a strategy earns before costs, and
-#   `TURNOVER_PER_REBALANCE` is the fraction of its capital it trades to get it. Together they fix
-#   how much impact the strategy can absorb: at 50 bps of gross return, an order that costs 50 bps
-#   of impact leaves nothing.
-# - `MAX_FEASIBLE_PARTICIPATION` is the largest share of daily volume the capacity curves are drawn
-#   over. It is a stated limit on where the model is being asked to apply, not an estimate of where
-#   trading becomes impossible; the square-root law was fitted on far smaller orders than that.
-# - `MODEL_REFERENCE_PARTICIPATION` is the participation rate at which the linear and square-root
-#   models are matched, so that the comparison between them isolates their shape.
-# - `PLOT_CLIP_QUANTILE` hides the most extreme observations at each end of both axes of the
-#   single-symbol scatter, so the bulk of the cloud is visible. Every fit uses all observations.
+# - `MAX_SYMBOLS` 限定各描述性面板纳入的工具数量，`NQ100_SYMBOLS` 限定分钟样本的证券数。`NQ100_START_DATE` 与 `NQ100_END_DATE` 将分钟数据限定为一个季度，使这份授权数据可以在合理时间内读完。
+# - `VOL_WINDOW` 与 `ADV_WINDOW` 均取 20 个交易日，因此波动率和平均日成交量均按约一个交易月衡量。这两个窗口决定冲击模型的输入多快响应市场环境变化。
+# - `GROSS_ALPHA_BPS` 是每次调仓扣除成本前赚得的收益，`TURNOVER_PER_REBALANCE` 是为此交易的资本比例。两者共同决定策略能承受多少冲击：若毛收益为 50 个基点，订单的冲击同为 50 个基点，就没有剩余。
+# - `MAX_FEASIBLE_PARTICIPATION` 是绘制容量曲线时采用的最高日成交量占比。这是人为声明的模型适用范围，并非测得此处再也无法交易；最初拟合平方根规律所用的订单要小得多。
+# - `MODEL_REFERENCE_PARTICIPATION` 指定两种模型对齐的参考参与率，从而隔离线性与平方根这两种曲线形状的差异。
+# - `PLOT_CLIP_QUANTILE` 隐去单证券散点图两轴两端最极端的观测，使点云主体可见。每次拟合仍使用全部观测。
 
 # %% [markdown]
-# ## 1. Descriptive Market Panels
+# <a id="1-descriptive-market-panels"></a>
 #
-# Impact is a fraction of price, so comparing it across markets means getting each market's volume
-# into a common unit first, and that is not always possible. Shares times a traded price is dollars
-# traded. Contracts times a price needs the contract multiplier. A count of price updates, which is
-# what the FX feed records as volume, is not convertible at all. The panels below are assembled in
-# their own units, and the table at the end of the section records which of them a dollar capacity
-# figure can be computed for.
+# ## 1. 用于描述的市场面板
 #
-# Each panel is trimmed to its most active instruments by volume over the whole sample, which uses
-# information from the end of the window to choose what to include at the start. That is acceptable
-# for describing a set of liquid instruments and would not be acceptable inside a backtest.
+# 冲击以价格比例表示，跨市场比较前需要先将各市场的成交量化为共同单位，但这不一定可行。股数乘实际成交价格得到美元成交额；合约数乘价格后还需乘合约乘数；外汇数据把价格更新次数当作成交量，这根本不能转换成美元成交额。下方先按各自的原始单位建立面板，在本节末尾的表中指出哪些面板能够支持以美元计的容量估算。
+#
+# 各面板按整个样本期间的成交量保留最活跃的工具，相当于使用窗口结束时的信息来决定窗口开始时纳入什么。描述一组流动性好的标的时这样做合理，在回测中则不合适。
 
 
 # %%
 def keep_top_symbols(df: pl.DataFrame, entity_col: str) -> pl.DataFrame:
+    # 中文说明
+    # 将描述性面板限制为最活跃的标的。
     """Restrict a descriptive panel to its most active entities."""
     if MAX_SYMBOLS <= 0:
         return df
@@ -136,13 +114,11 @@ def keep_top_symbols(df: pl.DataFrame, entity_col: str) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### Rolling Descriptive Features
+# <a id="rolling-descriptive-features"></a>
 #
-# The impact model needs two quantities per instrument per day: how volatile it is and how much of
-# it trades. Both are computed as trailing 20-session windows, and both windows end on the current
-# day rather than the day before. That makes them a description of the sample. A strategy deciding
-# how to trade on a given morning would have to use the window that ended the previous close,
-# because that day's volume and range are not known until it is over.
+# ### 滚动描述性特征
+#
+# 冲击模型对每项工具每天需要两个量：价格波动有多大，交易有多活跃。二者均用向后回看的 20 个交易日窗口计算，且窗口止于当日。这适合用来描述样本。若策略在某天早上决定如何交易，则必须使用截至上一交易日收盘的窗口，因为当天的成交量和高低价范围要到当日结束才知道。
 
 
 # %%
@@ -151,6 +127,8 @@ def add_impact_features(
     entity_col: str,
     time_col: str = "timestamp",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 在各实体内部加入收益、以原始单位计的 ADV 及波动率。
     """Add returns, native-unit ADV, and volatility within each entity."""
     return df.sort([entity_col, time_col]).with_columns(
         ret=pl.col("close").pct_change().over(entity_col),
@@ -164,10 +142,11 @@ def add_impact_features(
 
 
 # %% [markdown]
-# ### ETF and Crypto Panels
+# <a id="etf-and-crypto-panels"></a>
 #
-# ETF adjusted prices and observed share volume cannot reconstruct historical dollar turnover.
-# Crypto quote turnover is valid only when price times base volume is summed bar by bar.
+# ### ETF 与加密资产面板
+#
+# 用 ETF 的复权价格和实际观测到的成交股数，无法还原历史美元成交额。加密资产的计价货币成交额只有在逐根 K 线以价格乘基础资产成交量、然后求和时，计算才成立。
 
 # %%
 daily_stats = {}
@@ -200,10 +179,11 @@ entity_cols["Crypto Perps"], time_cols["Crypto Perps"] = "symbol", "timestamp"
 volume_units["Crypto Perps"] = "base asset; bar-level conversion to USDT turnover"
 
 # %% [markdown]
-# ### CME Futures Panel
+# <a id="cme-futures-panel"></a>
 #
-# Futures volume counts contracts. Dollar turnover requires the product multiplier, derived from
-# tick value divided by tick size. Returns use roll-adjusted prices; notional uses raw traded prices.
+# ### CME 期货面板
+#
+# 期货成交量按合约份数计。计算美元成交额需要相应产品的乘数，可由每跳的货币价值除以最小价格变动单位得到。计算收益采用换月调整价格；计算名义金额采用未经调整的实际交易价格。
 
 # %%
 spec_path = REPO_ROOT / "data" / "futures" / "market" / "futures_specs.yaml"
@@ -244,10 +224,11 @@ entity_cols["CME Futures"], time_cols["CME Futures"] = "product", "timestamp"
 volume_units["CME Futures"] = "contracts; multiplier-adjusted USD notional"
 
 # %% [markdown]
-# ### FX and S&P 500 Panels
+# <a id="fx-and-sp-500-panels"></a>
 #
-# OANDA volume is tick activity, so FX remains outside dollar-capacity comparisons. S&P 500 bars
-# pair traded prices with share volume and support row-level dollar turnover.
+# ### 外汇与标普 500 面板
+#
+# OANDA 的成交量记录报价更新活动，所以外汇不参加美元容量比较。标普 500 日线提供实际交易价格与成交股数，可逐行计算美元成交额。
 
 # %%
 fx = keep_top_symbols(load_fx_pairs(frequency="daily"), "symbol")
@@ -263,10 +244,11 @@ entity_cols["S&P 500 Equities"], time_cols["S&P 500 Equities"] = "symbol", "time
 volume_units["S&P 500 Equities"] = "shares; traded-price USD notional"
 
 # %% [markdown]
-# ### NASDAQ-100 Daily Panel
+# <a id="nasdaq-100-daily-panel"></a>
 #
-# The loader's default path keeps regular-session bars. Sorting before `last()` makes the daily
-# close explicit rather than relying on input order.
+# ### 纳斯达克 100 日度面板
+#
+# 加载器的默认路径保留正常交易时段的 K 线。调用 `last()` 前先排序，以明确得到每日收盘价，避免依赖输入数据原有顺序。
 
 # %%
 nq_daily = (
@@ -292,10 +274,11 @@ entity_cols["NASDAQ-100"], time_cols["NASDAQ-100"] = "symbol", "timestamp"
 volume_units["NASDAQ-100"] = "shares; traded-price USD notional"
 
 # %% [markdown]
-# ### Panel Contract
+# <a id="panel-contract"></a>
 #
-# Different histories and native units prevent a market-wide ranking. This table makes the sample
-# scope explicit before any scenario is plotted.
+# ### 面板的使用约定
+#
+# 观测历史和原始单位各不相同，不能直接给所有市场排名。绘制任何情景前，此表先写明样本范围。
 
 # %%
 panel_summary = pl.DataFrame(
@@ -315,30 +298,22 @@ panel_summary = pl.DataFrame(
 panel_summary
 
 # %% [markdown]
-# **Interpretation**: The `supports_usd_capacity` column is what decides which markets appear in
-# the capacity section later. Crypto, CME futures with their multipliers applied, and the two US
-# equity panels reach a dollar figure; the ETF and FX panels do not, for the reasons their
-# `volume_contract` entries give.
+# **解读**：`supports_usd_capacity` 列决定后续容量分析纳入哪些市场。加密资产、乘上合约乘数的 CME 期货以及两个美国股票面板都能换算成美元。ETF 与外汇不能，原因见其各自的 `volume_contract` 字段。
 
 # %% [markdown]
-# ## 2. Square-Root Impact Scenarios
+# <a id="2-square-root-impact-scenarios"></a>
 #
-# The model that most institutional cost estimates start from is
+# ## 2. 平方根冲击情景
+#
+# 多数机构的成本估计从这个模型开始：
 #
 # $$\text{Impact} = \sigma \cdot \eta \cdot \sqrt{\frac{Q}{V}}$$
 #
-# where $\sigma$ is the instrument's daily volatility, $Q$ is the size of the order, $V$ is its
-# average daily volume, and $\eta$ is a coefficient that has to come from somewhere else.
+# 其中 $\sigma$ 是交易工具的日波动率，$Q$ 是订单规模，$V$ 是平均日成交量，$\eta$ 则是必须另行取得的系数。
 #
-# Each of the first three is measurable from market data. $\eta$ is not: it says how much of the
-# volatility a given participation rate consumes, and the only way to observe that is to compare
-# what your own orders paid against the price when you decided to send them. Almgren, R., Thum, C.,
-# Hauptmann, E., and Li, H., "Direct Estimation of Equity Market Impact", *Risk* 18(7), 58-62, sets
-# out that procedure and what it requires.
+# 前三项都可结合同期市场与订单数据衡量。$\eta$ 无法单靠市场数据得出：它描述在给定参与率下，冲击占波动率的多大份额。要实际观察这一点，需要将自己的订单成交价格与决定发单时的价格对比。Almgren, R.、Thum, C.、Hauptmann, E. 与 Li, H. 在《Direct Estimation of Equity Market Impact》（直接估计股票市场冲击），*Risk* 18(7)，58–62 中介绍了具体步骤与数据要求。
 #
-# There are no execution records here, so the coefficients below are stated rather than estimated.
-# They are round figures ordered by how much impact each market is generally expected to show, and
-# the point of the section is what the model does with them, not what they are.
+# 这里没有执行记录，因此下面的系数直接声明为假设。为了演示，采用便于理解的近似值，并按各市场通常预期的冲击程度排序。本节关注模型如何使用它们，而非认定具体数值本身正确。
 
 # %%
 ETA_SCENARIO = {
@@ -371,18 +346,14 @@ scenario_df = pl.DataFrame(scenario_rows).sort("impact_ref_bps")
 scenario_df
 
 # %% [markdown]
-# **Interpretation**: Two things drive the differences between these rows, and only one of them was
-# measured. `median_daily_sigma` comes from each panel's own price history; `eta_assumption` was
-# typed in above. A market that appears expensive here is expensive under an assumption that was
-# chosen, and the table separates the two columns so that stays visible.
+# **解读**：表中各行的差异来自两件事，其中只有一项经过测量。`median_daily_sigma` 来自各面板自身的价格历史，`eta_assumption` 是上文直接输入的假设。某市场在此看来昂贵，指它在所选假设下昂贵。表格把两列分开，以便读者看清这个区别。
 
 # %% [markdown]
-# ### Scenario Curves
+# <a id="scenario-curves"></a>
 #
-# The same model drawn across a range of participation rates. What the square root does to the
-# shape is the point: the curve is steepest where the order is smallest, so the first slice of
-# participation costs proportionally more than the last, and doubling the order size raises the
-# cost per dollar traded by about forty percent rather than doubling it.
+# ### 情景曲线
+#
+# 在一系列参与率上绘制同一个模型，以观察平方根关系如何影响形状。订单最小时，曲线最陡，因此最初增加一点参与率的边际代价，高于较高参与率下再增加同等幅度的代价。订单规模翻倍只会使单位成交额的冲击大致增加四成，并不会翻倍。
 
 # %%
 participation_rates = np.linspace(0.001, 0.10, 100)
@@ -408,8 +379,12 @@ for row in scenario_df.iter_rows(named=True):
         label=f"{name} (eta={eta:.2f})",
     )
 
+# 显示文字：参与率（%）
 ax.set_xlabel("Participation Rate (%)")
+# 显示文字：模型冲击（基点）
 ax.set_ylabel("Modeled Impact (bps)")
+# 显示文字：模型冲击随参与率的变化，每个市场一条曲线
+# 显示文字：使用回顾性日波动率中位数的平方根模型
 add_message_title(
     ax,
     "Modeled impact against participation rate, one curve per market",
@@ -418,6 +393,7 @@ add_message_title(
 ax.legend(loc="upper left", fontsize=9)
 ax.set_xlim(0, 10)
 
+# 显示文字：每个市场一条关于参与率的凹形冲击曲线，六条曲线从共同原点扇形展开。加密资产曲线上升最陡，占据纵轴的主要范围；成本最低的三个市场在整个范围内都贴近底部，低于加密资产一个数量级以上，其中外汇最低。
 show_with_alt(
     fig,
     "Six concave impact curves against participation rate, one per market, fanning out from a "
@@ -429,6 +405,7 @@ show_with_alt(
 # %% tags=["results"]
 lowest_scenario = scenario_df.row(0, named=True)
 highest_scenario = scenario_df.row(-1, named=True)
+# 显示文字：**情景解读：** 在 `{MODEL_REFERENCE_PARTICIPATION:.0%}` 的参与率下，模型冲击从 `{lowest_scenario['market']}` 的 `{lowest_scenario['impact_ref_bps']:.2f}` 个基点，到 `{highest_scenario['market']}` 的 `{highest_scenario['impact_ref_bps']:.2f}` 个基点，相差 `{highest_scenario['impact_ref_bps'] / lowest_scenario['impact_ref_bps']:.0f}` 倍。波动率和假设系数都对这一差距有贡献。
 display(
     Markdown(
         f"**Scenario reading:** At {MODEL_REFERENCE_PARTICIPATION:.0%} participation, modeled "
@@ -441,45 +418,35 @@ display(
 )
 
 # %% [markdown]
-# ## 3. How Far Market Data Gets You Toward a Coefficient
+# <a id="3-how-far-market-data-gets-you-toward-a-coefficient"></a>
 #
-# Section 2 said $\eta$ needs your own execution records. This section asks what can be measured
-# without them, using the closest thing public market data offers: whether trading in one direction
-# is accompanied by the price moving that way.
+# ## 3. 仅用市场数据能在多大程度上接近冲击系数？
 #
-# Which side initiated a trade is not recorded on the tape, so it is inferred. The **tick rule**
-# calls a trade buyer-initiated if it printed above the previous trade and seller-initiated if it
-# printed below, on the reasoning that a buyer in a hurry lifts the offer and a seller hits the bid.
-# The minute bars carry uptick and downtick volume already classified that way, and their difference
-# is the minute's **signed order flow**: positive when more volume traded on upticks than downticks.
+# 第 2 节指出，估计 $\eta$ 需要自己的执行记录。本节使用公开行情中最接近的线索，考察没有这些记录时能衡量什么：交易集中于某一方向时，价格是否同时朝该方向变化？
 #
-# Regressing the minute's return on that signed flow gives a slope in the units of the model:
+# 成交记录没有直接标明由哪一方发起，所以需要推断。**逐笔价格规则**将高于上一笔的成交归为买方发起，低于上一笔的归为卖方发起，依据是急于成交的买方会吃掉卖价，卖方会主动击中买价。分钟线中已经包含这样分类的向上跳价成交量和向下跳价成交量。二者之差就是该分钟的**带符号订单流**：向上跳价的成交量较多时为正。
+#
+# 将分钟收益对该分钟的带符号订单流进行回归，可得到按模型单位衡量的斜率：
 #
 # $$r_t^{bps} = \lambda_{part}\left(10^4\frac{Q_t}{ADV}\right) + \varepsilon_t.$$
 #
-# Dividing flow by average daily volume before scaling both sides to basis points is what makes the
-# slope comparable across stocks: a hundred-dollar stock and a ten-dollar stock move by different
-# numbers of cents for the same percentage move, and a thousand shares means something different in
-# each.
+# 先将订单流除以平均日成交量，再将等式两边都换成基点，才能跨股票比较斜率：同样的百分比涨跌，百元股与十元股对应不同的美分数，一千股在两只股票里的含义也不一样。
 #
-# What the slope is not is an impact estimate. Both quantities are measured over the same minute,
-# so nothing in the data says the flow came first. A minute in which good news arrives will show
-# buying and a price rise together, with the news causing both. Section 18.4 of the chapter draws
-# the distinction the data cannot: **temporary impact**, which decays once the order stops, against
-# **permanent impact**, which is the information the trading revealed.
+# 这个斜率并不能直接估计冲击。两项数据在同一分钟内测量，无法断定订单流先发生。某分钟若出现利好消息，买盘与上涨会一起出现，因为两者都有共同原因。第 18.4 节区分了这些数据无法分开的两部分：**暂时性冲击**会在订单停止后衰减；**永久性冲击**反映交易揭示的信息。
 
 
 # %% [markdown]
-# ### Restore the Regular Session
+# <a id="restore-the-regular-session"></a>
 #
-# The microstructure feed deliberately bypasses the loader's clock filter, so the 09:30 to 16:00 ET
-# session is restored here before symbols are ranked or slopes fitted. Volume outside those hours
-# is thin and trades at wide spreads, so leaving it in would put the noisiest minutes of the day
-# into every regression.
+# ### 恢复正常交易时段
+#
+# 微观结构数据特意绕过加载器的交易时钟过滤，因此在为证券排序或拟合斜率前，先恢复美东时间 09:30 至 16:00 的正常时段。时段外成交量小、价差宽，保留它们会把一天中噪声最大的分钟混入每项回归。
 
 
 # %%
 def regular_session_mask(timestamp_col: str = "timestamp") -> pl.Expr:
+    # 中文说明
+    # 返回按数据说明定义的美国股票正常交易时段掩码。
     """Return the documented US-equity regular-session mask."""
     hour = pl.col(timestamp_col).dt.hour()
     minute = pl.col(timestamp_col).dt.minute()
@@ -487,7 +454,9 @@ def regular_session_mask(timestamp_col: str = "timestamp") -> pl.Expr:
 
 
 # %% [markdown]
-# ### Load and Reconcile the Signed-Flow Sample
+# <a id="load-and-reconcile-the-signed-flow-sample"></a>
+#
+# ### 加载并核对带符号订单流样本
 
 
 # %%
@@ -496,6 +465,8 @@ def session_integrity_ledger(
     regular: pl.DataFrame,
     selected: pl.DataFrame,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 核对原始记录、按交易时段筛选后的记录与最终入选的分钟记录。
     """Reconcile raw, session-filtered, and selected minute rows."""
     unique_keys = selected.select(pl.struct("symbol", "timestamp").n_unique()).item()
     return pl.DataFrame(
@@ -520,6 +491,8 @@ def session_integrity_ledger(
 
 # %%
 def load_nq_signed_flow_sample() -> tuple[pl.DataFrame, pl.DataFrame]:
+    # 中文说明
+    # 加载正常交易时段的高流动性样本，以及用于核对各阶段行数的明细。
     """Load a regular-session liquid sample and its row-conservation ledger."""
     raw = load_nasdaq100_bars(
         start_date=NQ100_START_DATE,
@@ -553,18 +526,14 @@ if nq_micro.is_empty():
 nq_integrity
 
 # %% [markdown]
-# The symbols are ranked by volume over the whole quarter, so this is a description of a liquid
-# late-2021 sample rather than a universe anyone could have selected in advance.
+# 资产按整个季度成交量排名，因此描述的是 2021 年后期的高流动性样本，不是任何人都能事前选定的资产范围。
 
 # %% [markdown]
-# ### Build Tick-Rule Signed Flow
+# <a id="build-tick-rule-signed-flow"></a>
 #
-# The return has to be measured over the same minute as the flow it is paired with, which means the
-# previous price is the previous minute **of the same session**. Carrying it across a session
-# boundary would pair the first minute's flow with the overnight move, and an overnight move is a
-# different quantity by an order of magnitude: it accumulates fifteen hours of news while the
-# market was closed and nobody could trade on it. The first minute of each day therefore has no
-# prior price and drops out.
+# ### 根据逐笔价格规则构建带符号订单流
+#
+# 收益必须与配对的订单流来自同一分钟，因此先前价格必须取**同一交易时段**的前一分钟。如果跨越时段边界，会把首分钟的订单流与隔夜价格变动相配，而隔夜变动的量级完全不同：它累积了市场关闭、无法交易的十五小时内的新闻。所以每天第一分钟没有可用的先前价格，须排除。
 
 # %%
 nq_flow = (
@@ -600,22 +569,19 @@ flow_summary = pl.DataFrame(
 flow_summary
 
 # %% [markdown]
-# ### Estimate a Price-Normalized Coefficient
+# <a id="estimate-a-price-normalized-coefficient"></a>
 #
-# One regression per symbol, its signed flow divided by its own average daily share volume so the
-# slope is in the model's units on both sides.
+# ### 估计经价格尺度归一化的系数
 #
-# The fit is a **Huber regression** rather than ordinary least squares. Least squares squares every
-# residual, so a handful of minutes in which the price jumped for an unrelated reason can set the
-# slope for a whole quarter. Huber squares small residuals and only takes the absolute value of
-# large ones, which caps how much any single minute can pull the line. The cost of that is that the
-# fitted line no longer minimizes squared error, so the R-squared reported beside it - which is
-# defined from squared error - can come out negative. That is not a failure of the fit; it says the
-# robust line deliberately declines to chase the outliers that a squared-error criterion rewards.
+# 每只证券单独回归。将其带符号订单流除以它自身的日均成交股数，这样斜率两侧均采用冲击模型可比的单位。
+#
+# 拟合采用 **Huber 回归**。普通最小二乘会将每项残差平方，少数因无关原因发生价格跳跃的分钟就可能决定整个季度的斜率。Huber 对较小残差用平方损失，对大残差只按绝对值线性增加损失，限制单一分钟对回归线的拉力。代价是拟合线不再使平方误差最小，而旁边报告的 R² 恰按平方误差定义，因而可能为负。这并非拟合失败，而是稳健回归有意不去追逐平方误差准则高度重视的离群点。
 
 
 # %%
 def estimate_normalized_lambda(symbol: str, flow: pl.DataFrame) -> dict | None:
+    # 中文说明
+    # 对一只证券估计每增加一个基点的带符号参与率，收益相应变化多少个基点。
     """Estimate return bps per signed-participation bps for one symbol."""
     sym_data = flow.filter(pl.col("symbol") == symbol)
     if len(sym_data) < 100:
@@ -674,6 +640,7 @@ lambda_df.select(
 median_lambda = float(lambda_df["lambda_participation"].median())
 median_r2 = float(lambda_df["r_squared"].median())
 negative_lambda_count = lambda_df.filter(pl.col("lambda_participation") <= 0).height
+# 显示文字：**关联汇总：** 对 `{len(lambda_df)}` 只证券拟合，其中 `{negative_lambda_count}` 只出现负斜率，表示该季度价格变动方向与自身订单流方向相反，不符合冲击模型描述的方向。斜率中位数为每一个基点的带符号参与率对应 `{median_lambda:.3f}` 个收益基点。R² 中位数为 `{median_r2:.4f}`，表示无论斜率多大，带符号订单流几乎不能解释逐分钟收益波动。
 display(
     Markdown(
         f"**Association summary:** {len(lambda_df)} symbols were fitted, of which "
@@ -687,19 +654,13 @@ display(
 )
 
 # %% [markdown]
-# ### Normalized Association Versus Dollar Liquidity
+# <a id="normalized-association-versus-dollar-liquidity"></a>
 #
-# If flow moves price the way the model says, a more liquid stock should move less for the same
-# participation, so the slope should fall as dollar turnover rises. Both quantities span orders of
-# magnitude, so the regression is run on their base-10 logarithms, where a straight line means a
-# power law and the slope is its exponent.
+# ### 归一化关联与美元流动性
 #
-# Two things about this regression have to be said before its output is read. The logarithm is
-# undefined for a negative slope, so the symbols whose fits came out negative are excluded, and the
-# count of them is reported below - selecting on the sign of the variable being explained tilts the
-# sample that remains. And the fit supplies a confidence interval from its own covariance estimate,
-# which is what the section reads, because a slope of the right sign means nothing if an interval
-# around it comfortably contains zero.
+# 如果订单流按模型所述推动价格，那么在相同参与率下，流动性更好的股票应该变动得更少，即美元成交额越大，斜率应越小。两项数值均跨越多个数量级，因此对两者的常用对数（底为 10）进行回归。在双对数坐标中，直线表示幂律，而斜率就是其指数。
+#
+# 读结果前要说明两点。首先，负斜率没有实数对数，因此将拟合出负斜率的证券排除，并在下方报告数量。按被解释变量的符号筛选会改变余下样本的构成。其次，本节主要看回归根据自身协方差估计给出的置信区间。如果区间宽到很容易包含零，即使斜率符号符合预期，也不足以提供证据。
 
 # %%
 lambda_cross = lambda_df.filter(pl.col("lambda_participation") > 0).to_pandas()
@@ -723,18 +684,22 @@ fig, ax = plt.subplots(figsize=FIGSIZE["single_tall"])
 ax.scatter(log_adv, log_lambda, color=COLORS["blue"], alpha=0.65, s=30)
 x_line = np.linspace(log_adv.min(), log_adv.max(), 100)
 ax.plot(x_line, intercept + slope * x_line, color=COLORS["amber"], linestyle="--")
+# 显示文字：log10（平均日美元成交额）
 ax.set_xlabel("log10(Average Daily Dollar Turnover)")
+# 显示文字：log10（每个带符号参与率基点对应的收益基点）
 ax.set_ylabel("log10(Return bps per Signed-Participation bp)")
 if slope_low <= 0 <= slope_high:
     slope_message = "Normalized flow does not resolve a liquidity gradient"
 else:
     direction = "falls" if slope < 0 else "rises"
     slope_message = f"Normalized flow association {direction} with dollar liquidity"
+# 显示文字：每只证券一个点；虚线是这些点的最小二乘拟合线
 add_message_title(
     ax,
     slope_message,
     subtitle="One point per symbol; dashed line is the least-squares fit through them",
 )
+# 显示文字：散点图的横轴为平均日美元成交额的对数，纵轴为斜率的对数，每只证券一个点，虚线为最小二乘拟合线。点云分布较宽，没有可见的倾斜趋势，拟合线也接近平坦。
 show_with_alt(
     fig,
     "A scatter of the log slope against log average daily dollar turnover, one point per symbol, "
@@ -744,6 +709,7 @@ show_with_alt(
 
 # %% tags=["results"]
 interval_reading = "excludes zero" if slope_low * slope_high > 0 else "includes zero"
+# 显示文字：**横截面解读：** 取对数时，`{len(lambda_df)}` 只证券中因斜率非正排除了 `{dropped_for_log}` 只，剩余 `{len(lambda_cross)}` 只。在余下样本中，双对数斜率为 `{slope:.2f}`，95% 区间为 `{slope_low:.2f}` 至 `{slope_high:.2f}`（`{interval_reading}`），回归 R² 为 `{r_squared_cross:.3f}`。在本样本中，流动性较高的股票对带符号订单流的反应并不比低流动性股票更小。
 display(
     Markdown(
         f"**Cross-sectional reading:** Taking logs drops {dropped_for_log} of the "
@@ -756,13 +722,11 @@ display(
 )
 
 # %% [markdown]
-# ## 4. A Representative Symbol
+# <a id="4-a-representative-symbol"></a>
 #
-# The summary numbers above are medians across a hundred regressions, and a median hides what any
-# one of them looks like. The symbol whose slope is closest to the median is plotted below, one
-# point per minute, so the strength of the relationship is visible directly. The most extreme
-# observations at each end of both axes are hidden so the bulk of the cloud fills the frame; every
-# fit above used all of them.
+# ## 4. 一只具有代表性的证券
+#
+# 上方汇总的是一百次回归的中位数，仅看中位数看不出单个回归的形状。下方选取斜率最接近中位数的证券作图，每分钟一个点，直接展示关联有多强。为让点云主体充满图框，两轴两端最极端的观测在图上被隐藏；上方所有拟合均使用了这些观测。
 
 # %%
 rep_symbol = (
@@ -789,13 +753,18 @@ fig, ax = plt.subplots(figsize=FIGSIZE["single_tall"])
 ax.scatter(x[plot_idx], y[plot_idx], color=COLORS["blue"], alpha=0.15, s=8)
 ax.axhline(0, color=COLORS["neutral"], linewidth=0.7)
 ax.axvline(0, color=COLORS["neutral"], linewidth=0.7)
+# 显示文字：按逐笔价格规则判定的带符号参与率（占 ADV 的基点）
 ax.set_xlabel("Tick-Rule Signed Participation (bps of ADV)")
+# 显示文字：同一分钟收益（基点）
 ax.set_ylabel("Same-Minute Return (bps)")
+# 显示文字：`{rep_symbol}` 的分钟收益在带符号订单流周围分布很散
+# 显示文字：每分钟一个点；两轴最外侧的观测在图中隐藏
 add_message_title(
     ax,
     f"{rep_symbol} minute returns scatter widely around its signed flow",
     subtitle="One point per minute; the outermost observations on each axis are hidden",
 )
+# 显示文字：密集散点展示单只股票的分钟收益与带符号参与率，中心在原点附近。点云大致呈圆形，略微向上倾斜，因此即使知道当分钟的订单流，对可能收益范围的压缩也很有限。
 show_with_alt(
     fig,
     "A dense scatter of one stock's minute returns against its signed participation, centred on "
@@ -804,24 +773,16 @@ show_with_alt(
 )
 
 # %% [markdown]
-# **Interpretation**: The cloud is what a median R-squared near zero looks like. Whatever slope
-# runs through it, knowing a minute's signed flow barely narrows the range of returns that minute
-# could have had, which rules this coefficient out as a bar-level predictor. It leaves it usable
-# for what the impact model asks of it - an average cost over many orders - and even for that, the
-# ordering problem stands: the flow and the return were measured over the same minute.
+# **解读**：这片点云就是 R² 中位数接近零的直观表现。无论拟合线斜率如何，知道一分钟的带符号订单流几乎不能缩小该分钟可能的收益范围，所以这个系数不能作为逐根 K 线的预测器。它仍可能用于冲击模型所需的任务，即估计许多订单上的平均成本；但即使为此使用，订单流和收益在同一分钟观测、先后顺序不明的问题仍在。
 
 # %% [markdown]
-# ## 5. Intraday Volume Profile
+# <a id="5-intraday-volume-profile"></a>
 #
-# Participation is an order's size divided by the volume available, and volume is not spread evenly
-# through the day. The profile below is what an execution schedule has to work against: trading the
-# same number of shares at a quiet hour is a larger share of that hour's volume, and by the model
-# costs more.
+# ## 5. 日内成交量分布
 #
-# The profile alone does not settle when to trade. Spreads are also widest at the open, and trading
-# alongside informed participants - **adverse selection**, where the counterparty knows something
-# you do not and the price keeps moving after your fill - varies through the day too. Volume says
-# what the denominator of the participation rate is; the other terms have to be checked separately.
+# 参与率为订单规模除以可用成交量，成交量在一天内并不均匀。下方分布是安排订单执行时必须面对的实际约束。在清淡时段交易同样股数，占该时段成交量的比例更大，按模型也会更贵。
+#
+# 仅凭成交量分布不能决定何时交易。开盘时价差也最宽，遭遇知情对手的风险也随时间变化。这种**逆向选择**指对手知道你不知道的信息，你成交后价格继续朝不利方向移动。成交量只告诉我们参与率的分母，其他成本来源须另行检查。
 
 # %%
 nq_volume_profile = (
@@ -872,7 +833,11 @@ ax.fill_between(th_pd["minute_of_day"], th_pd["vol_fraction"], color=COLORS["blu
 ax.plot(th_pd["minute_of_day"], th_pd["vol_fraction"], color=COLORS["blue"], linewidth=1.5)
 ax.axvspan(570, 600, color=COLORS["amber"], alpha=0.12)
 ax.axvspan(930, 960, color=COLORS["amber"], alpha=0.12)
+# 显示文字：日内时刻
+# 显示文字：占正常时段成交量的比例
 ax.set(xlabel="Time of Day", ylabel="Fraction of Regular-Session Volume")
+# 显示文字：成交量集中在交易时段的两端
+# 显示文字：分钟成交量占全天正常时段的比例，在整个样本内求平均
 add_message_title(
     ax,
     "Volume concentrates at both ends of the session",
@@ -884,6 +849,8 @@ ax.set_xticks(tick_times, [f"{minute // 60}:{minute % 60:02d}" for minute in tic
 
 midday_idx = th_pd.loc[th_pd["minute_of_day"].between(700, 840), "vol_fraction"]
 if len(midday_idx) > 0:
+    # 显示文字：同样规模的订单
+    # 在清淡时段占比更大
     ax.annotate(
         "A fixed order is a larger\nshare of a quieter hour",
         xy=(780, midday_idx.min()),
@@ -893,6 +860,7 @@ if len(midday_idx) > 0:
         ha="center",
     )
 
+# 显示文字：从开盘到收盘，逐分钟显示成交量占全时段的比例。曲线在最初几分钟最高，上午逐步下降，午间进入较平坦的低谷，临近收盘又陡峭上升，呈常见的 U 形。
 show_with_alt(
     fig,
     "The share of the session's volume traded in each minute, from the open to the close. The "
@@ -901,6 +869,7 @@ show_with_alt(
 )
 
 # %% tags=["results"]
+# 显示文字：**成交量解读：** 开盘后前三十分钟占全天成交量的 `{open_share:.1%}`，收盘前最后三十分钟占 `{close_share:.1%}`。两段合起来，只占约六分之一的交易分钟，却完成全天 `{boundary_share:.1%}` 的交易。若全天匀速执行，订单占午间成交量的比例就会明显高于两端。这一观察构成下一本执行调度笔记本的基础。
 display(
     Markdown(
         f"**Volume reading:** The first thirty minutes of the session carry {open_share:.1%} of "
@@ -912,18 +881,13 @@ display(
 )
 
 # %% [markdown]
-# ## 6. Bounded Capacity Scenarios
+# <a id="6-bounded-capacity-scenarios"></a>
 #
-# Capacity is the point where a strategy's own trading costs as much as it earns. Running more
-# capital means trading more of each instrument, which raises participation, which raises impact,
-# until the impact reaches the gross return. Everything needed to compute that is now in place: the
-# gross return per rebalance and the turnover it takes, both declared above, and the impact model
-# with its stated coefficient.
+# ## 6. 带参与率边界的容量情景
 #
-# The exercise runs only on the four markets whose volume converts to dollars, and assumes the
-# strategy spreads its trading across instruments in proportion to how much each one trades - so
-# participation is the same everywhere and the universe's total daily dollar volume is the
-# denominator.
+# 容量是策略自身的交易成本恰好等于其收益时的资本规模。管理的资本越多，每个工具需要交易的数量越大，参与率和冲击随之上升，直到冲击吃掉毛收益。现在计算所需的要素均已给定：上文声明了每次调仓毛收益及为此需要的换手，冲击模型及其假设系数也已确定。
+#
+# 只考察成交量可换算成美元的四个市场，并假定策略按各工具成交额占比分散交易。因此所有工具的参与率相同，分母是整个资产范围的日美元成交额。
 
 # %%
 capacity_markets = ["Crypto Perps", "CME Futures", "S&P 500 Equities", "NASDAQ-100"]
@@ -962,14 +926,11 @@ unsupported_capacity = pl.DataFrame(
 unsupported_capacity
 
 # %% [markdown]
-# ### Scenario Bounds
+# <a id="scenario-bounds"></a>
 #
-# Two capacity numbers come out of this, and they answer different questions. The first is the
-# capital at which the strategy's participation reaches the ceiling declared in the settings: past
-# that point the square-root model is being extrapolated far outside the order sizes it was built
-# from, so the curve simply stops. The second is the capital at which impact equals the gross
-# return and the strategy earns nothing net, which exists only when that happens inside the
-# ceiling.
+# ### 情景边界
+#
+# 本练习产生两个回答不同问题的容量数字。第一项是策略参与率刚好达到设置中声明的上限时的资本。再往上，就会把平方根模型外推到远超其建模样本的订单规模，因此曲线到此结束。第二项是冲击恰好等于毛收益、净收益归零的资本；仅当这一点落在参与率上限以内时，才报告该值。
 
 # %%
 capacity_summary_rows = []
@@ -995,11 +956,15 @@ capacity_summary = pl.DataFrame(capacity_summary_rows)
 capacity_summary
 
 # %% [markdown]
-# ### Capacity-Curve Helper
+# <a id="capacity-curve-helper"></a>
+#
+# ### 容量曲线辅助函数
 
 
 # %%
 def capacity_curve(row: dict, aum_grid: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 计算一组管理规模（AUM）下每次调仓后的净阿尔法，超出参与率上限的位置留空。
     """Return net alpha per rebalance across an AUM grid, blank beyond the participation ceiling."""
     participation = aum_grid * TURNOVER_PER_REBALANCE / row["total_addv_usd"]
     feasible = participation <= MAX_FEASIBLE_PARTICIPATION
@@ -1031,14 +996,19 @@ for row in capacity_summary.iter_rows(named=True):
 
 ax.axhline(0, color=COLORS["neutral"], linewidth=0.7)
 ax.set_xscale("log")
+# 显示文字：情景资产管理规模（百万美元）
 ax.set_xlabel("Scenario AUM ($M)")
+# 显示文字：净阿尔法（每次调仓的基点数）
 ax.set_ylabel("Net Alpha (bps per rebalance)")
+# 显示文字：资本越大，净收益越低；深度更好的市场下降较慢
+# 显示文字：毛收益、换手和参与率上限如上所设，圆点标出各曲线终点
 add_message_title(
     ax,
     "Net return falls with capital, and the deeper market falls slower",
     subtitle="Gross return, turnover and participation ceiling as declared above; dots end each curve",
 )
 ax.legend(loc="lower left", fontsize=9)
+# 显示文字：四条向下倾斜的曲线分别表示各市场随情景资本变化的每次调仓净收益，横轴为资本的对数刻度，每条线都以参与率上限处的圆点结束。各线覆盖的资本规模相差数个数量级，CME 期货位于最右侧。
 show_with_alt(
     fig,
     "Four downward-sloping curves of net return per rebalance against scenario capital on a log "
@@ -1051,6 +1021,7 @@ capacity_reading = ", ".join(
     f"{row['market']} {row['max_aum_at_participation_bound'] / 1e9:,.1f}bn"
     for row in capacity_summary.sort("max_aum_at_participation_bound").iter_rows(named=True)
 )
+# 显示文字：**容量解读：** 到达声明的参与率上限时，四条曲线结束在以下情景资本水平：`{capacity_reading}`。排序遵循整体日美元成交额，而各水平值又会随假设而非实测的系数按比例变化，因此排序比绝对水平更有依据。
 display(
     Markdown(
         f"**Capacity reading:** At the declared participation ceiling the four curves end at "
@@ -1061,17 +1032,13 @@ display(
 )
 
 # %% [markdown]
-# ## 7. Normalize Before Comparing Model Shapes
+# <a id="7-normalize-before-comparing-model-shapes"></a>
 #
-# A backtest that swaps a square-root impact model for a linear one has changed two things at once:
-# the shape of the cost curve and the coefficient scaling it. Comparing the results then says
-# nothing about which shape is right.
+# ## 7. 比较模型形状前先统一尺度
 #
-# Setting the two models equal at one reference participation removes the scale difference, so the
-# only thing left between them is the shape. What that shape decides is which end of the size range
-# a model is pessimistic about: below the reference point the square root charges more than the
-# linear model, above it less. A backtest calibrated on typical order sizes and then run on much
-# larger ones is exactly where the difference bites.
+# 回测若直接将平方根冲击模型换成线性模型，会同时改变成本曲线的形状及决定尺度的系数。此时比较结果，不能说明究竟哪种形状合理。
+#
+# 使两种模型在某一参考参与率下具有相同冲击值，可以去除尺度差异，剩下的才是形状影响。形状决定模型对规模区间的哪一端估得较悲观：参考点之下，平方根模型比线性模型收费高；参考点之上则较低。如果在常见订单规模校准回测，再拿它运行大得多的订单，这项差异就格外重要。
 
 # %%
 etf_scenario = scenario_df.filter(pl.col("market") == "ETFs").row(0, named=True)
@@ -1108,14 +1075,19 @@ ax.axvline(
     MODEL_REFERENCE_PARTICIPATION * 100, color=COLORS["silver_muted"], linestyle="--", linewidth=1
 )
 ax.set_xscale("log")
+# 显示文字：参与率（%）
 ax.set_xlabel("Participation Rate (%)")
+# 显示文字：模型冲击（基点）
 ax.set_ylabel("Modeled Impact (bps)")
+# 显示文字：两种模型在对齐点的两侧逐渐分离
+# 显示文字：ETF 情景；虚线标记两种模型取相同数值的参考参与率
 add_message_title(
     ax,
     "The two models diverge on both sides of the point where they agree",
     subtitle="ETF scenario; the dashed line marks the reference participation they are matched at",
 )
 ax.legend()
+# 显示文字：两条冲击曲线对参与率作图，采用对数横轴，在虚线标出的参考点相交。其左侧平方根曲线高于线性曲线，右侧低于线性曲线，向两侧远离交点时差距均扩大。
 show_with_alt(
     fig,
     "Two impact curves against participation on a log axis, crossing at the dashed reference line. "
@@ -1124,6 +1096,7 @@ show_with_alt(
 )
 
 # %% tags=["results"]
+# 显示文字：**曲线形状解读：** 在 `{MODEL_REFERENCE_PARTICIPATION:.0%}` 的参考参与率，两种模型的成本均为 `{reference_impact * 10000:.2f}` 个基点。参与率为 `{participation_grid[0]:.1%}` 时，线性模型为 `{linear_impact[0] * 10000:.2f}` 个基点，平方根模型为 `{sqrt_impact[0] * 10000:.2f}` 个基点；参与率为 `{participation_grid[-1]:.0%}` 时，二者分别为 `{linear_impact[-1] * 10000:.2f}` 与 `{sqrt_impact[-1] * 10000:.2f}` 个基点。选择线性模型会低估小订单成本，高估大订单成本。
 display(
     Markdown(
         f"**Shape reading:** Both models charge {reference_impact * 10_000:.2f} bps at the "
@@ -1136,18 +1109,13 @@ display(
 )
 
 # %% [markdown]
-# ## 8. Where Market Stress Enters the Model
+# <a id="8-where-market-stress-enters-the-model"></a>
 #
-# In $I = \sigma \cdot \eta \cdot \sqrt{Q/V}$, only $\sigma$ is a market-state variable. A
-# strategy that trades the same participation in a stressed market pays more because the volatility
-# it is scaling has risen, and the model says that happens even if nothing about market depth or
-# the coefficient has changed at all.
+# ## 8. 市场压力通过哪一项进入模型？
 #
-# This section isolates that one channel. The coefficient stays at the ETF value stated in Section
-# 2 and participation stays at the reference rate, so the only thing varying between the four bars
-# is the median volatility of the days in each bucket. The buckets are quartiles of the VIX over
-# its whole history, which makes them a description of what happened rather than a rule a strategy
-# could have applied on the day.
+# 在 $I = \sigma \cdot \eta \cdot \sqrt{Q/V}$ 中，只有 $\sigma$ 是反映市场状态的变量。策略以相同参与率在承压市场交易时，因为模型所缩放的波动率提高，成本也较高。即使市场深度和系数完全没有变化，模型也会给出这一结果。
+#
+# 本节单独观察这个渠道：系数固定为第 2 节设定的 ETF 数值，参与率固定在参考水平，因此四根柱唯一变化的是各组交易日的波动率中位数。分组采用 VIX 完整历史的四分位数，描述的是已经发生的情况，不能视作策略在当日已能使用的规则。
 
 # %%
 macro = load_macro(series=["vixcls"])
@@ -1184,11 +1152,15 @@ etf_vix = (
 eta_base = ETA_SCENARIO["ETFs"]
 
 # %% [markdown]
-# ### Regime-Specific Impact Helper
+# <a id="regime-specific-impact-helper"></a>
+#
+# ### 按市场状态估计冲击的辅助函数
 
 
 # %%
 def regime_impact_row(regime: str) -> dict:
+    # 中文说明
+    # 根据一个 VIX 分组的波动率中位数，计算参考参与率下的模型冲击。
     """Model impact at the reference participation from one VIX bucket's median volatility."""
     subset = etf_vix.filter(
         (pl.col("vix_regime") == regime)
@@ -1225,10 +1197,7 @@ if (
 regime_df
 
 # %% [markdown]
-# Reading the bars: the height of each one is the model's output, not a measurement of what trading
-# cost in that state. It answers "how much more would the same order cost if only volatility
-# changed", and the answer to "how much more did it actually cost" would need execution records
-# from those days, which is the same thing Section 2 said was missing.
+# 读图时注意，柱高是模型输出，未直接测量在相应市场状态下的实际交易成本。它回答“如果只有波动率改变，同一笔订单会贵多少”；要知道实际贵了多少，仍需要那些交易日的执行记录，这正是第 2 节指出的缺失信息。
 
 # %%
 impacts = regime_df["impact_ref_bps"].to_numpy()
@@ -1237,14 +1206,19 @@ impact_ratio = impacts[-1] / impacts[0]
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
 colors = [COLORS["blue"], COLORS["slate"], COLORS["amber"], COLORS["copper"]]
 ax.bar(regimes, impacts, color=colors)
+# 显示文字：参考参与率下的模型冲击（基点）
 ax.set_ylabel("Modeled impact at the reference participation (bps)")
+# 显示文字：VIX 四分位组，分界值用完整历史确定
 ax.set_xlabel("VIX quartile, boundaries set on the whole history")
+# 显示文字：仅波动率上升就足以使模型冲击明显增加
+# 显示文字：系数和参与率固定，只有波动率中位数不同
 add_message_title(
     ax,
     "Rising volatility alone raises modeled impact substantially",
     subtitle="Coefficient and participation held fixed, so only median volatility differs",
 )
 
+# 显示文字：四根柱给出 VIX 各四分位组的模型冲击，从最平静到最承压的组依次上升。最高压力组的柱高约为最平静组的两倍。
 show_with_alt(
     fig,
     "Four bars of modeled impact, one per VIX quartile, rising from the calmest to the most "
@@ -1252,6 +1226,7 @@ show_with_alt(
 )
 
 # %% tags=["results"]
+# 显示文字：**回顾性解读：** 系数固定为 `{eta_base:.2f}` 时，参考参与率下的模型冲击从最平静 VIX 四分位组的 `{impacts[0]:.2f}` 个基点，升至压力最大组的 `{impacts[-1]:.2f}` 个基点，是前者的 `{impact_ratio:.2f}` 倍。全部差异来自波动率项。
 display(
     Markdown(
         f"**Retrospective reading:** With the coefficient fixed at {eta_base:.2f}, modeled impact "
@@ -1264,6 +1239,7 @@ display(
 # %% tags=["results"]
 low_scenario = scenario_df.sort("impact_ref_bps").row(0, named=True)
 high_scenario = scenario_df.sort("impact_ref_bps").row(-1, named=True)
+# 显示文字：在参考参与率下，六种情景的冲击从 `{low_scenario['market']}` 的 `{low_scenario['impact_ref_bps']:.2f}` 个基点到 `{high_scenario['market']}` 的 `{high_scenario['impact_ref_bps']:.2f}` 个基点。在 `{len(lambda_df)}` 个分钟级回归中，斜率中位数为每一个基点的带符号参与率对应 `{median_lambda:.3f}` 个收益基点，R² 中位数为 `{median_r2:.4f}`。相对于美元成交额的横截面斜率为 `{slope:.2f}`，95% 区间为 `{slope_low:.2f}` 至 `{slope_high:.2f}`。开盘后与收盘前各三十分钟合计占全时段成交量的 `{boundary_share:.1%}`。
 display(
     Markdown(
         f"At the reference participation the six scenarios span "
@@ -1278,59 +1254,35 @@ display(
 )
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Find out which of a cost model's inputs you can measure before you use it.** Volatility,
-#    volume and order size come off market data. The impact coefficient does not: it is the ratio
-#    of what your orders paid to what the price was when you decided to send them, and without
-#    execution records of your own it is an assumption however precisely you quote it.
+# ## 要点回顾
 #
-# 2. **Two quantities measured over the same interval cannot establish that one caused the other.**
-#    Signed flow and return in the same minute move together, and a piece of news arriving in that
-#    minute produces both. Separating temporary from permanent impact takes data on what happened
-#    after the order stopped, which minute bars do not carry.
+# 1. **使用成本模型前，先确定哪些输入能够测量。** 波动率、成交量和订单规模可从市场及下单数据读取。冲击系数则需要对比实际成交所付出的价格与决定发单时的价格，没有自己的执行记录，再精确地列出它也仍然只是假设。
 #
-# 3. **Read a cross-sectional slope with its interval, and check what was dropped to fit it.** A
-#    slope with the sign the theory predicts is not evidence when the interval around it contains
-#    zero, and taking logs of a coefficient silently excludes every instrument whose estimate came
-#    out negative. Report that count next to the slope.
+# 2. **同一区间内测得的两项变动无法确定因果方向。** 同一分钟的带符号订单流和收益可能一起变化，而该分钟到来的消息可以同时引起两者。要分开暂时性与永久性冲击，需要知道订单停止后发生了什么，分钟线不含关于该订单的这种信息。
 #
-# 4. **A robust fit and an R-squared answer to different criteria.** Huber regression caps the
-#    influence of extreme observations, so its line does not minimize squared error and the
-#    R-squared beside it can be negative. Read that as a property of the estimator, not a broken
-#    fit, and do not switch to least squares to make the number look better.
+# 3. **解读横截面斜率时，同时检查区间与被排除的样本。** 若区间包含零，符号符合理论也不能单独作为证据。对系数取对数会无声排除估计为负的所有工具，应在斜率旁列出数量。
 #
-# 5. **Compute participation against the volume in the interval you actually trade in.** Volume is
-#    concentrated at the open and the close, so the same order is a much larger share of a midday
-#    hour than a daily average implies. A cost estimate built on daily volume understates what an
-#    order worked through the quiet part of the day pays.
+# 4. **稳健拟合与 R² 衡量不同准则。** Huber 回归限制极端观测的影响，拟合线不以平方误差最小为目标，因此 R² 可以为负。应把它看作估计器的性质，而非拟合损坏，也不应为让数字好看就改用最小二乘。
 #
-# 6. **Match cost models at a reference point before comparing their shapes.** A linear and a
-#    square-root model with different coefficients differ in two ways at once. Set them equal
-#    somewhere and the remaining difference is the shape, which is what decides whether a model
-#    calibrated on ordinary orders is optimistic or pessimistic about large ones.
+# 5. **按实际执行时段的成交量计算参与率。** 成交量集中于开盘和收盘，因此同样一笔订单在清淡的午间会占用远超过全天均值所暗示的成交份额。按日成交量估计会低估在清淡时段执行所付出的成本。
 #
-# 7. **State the capital, turnover and participation limit a capacity number rests on.** Capacity
-#    is not a property of a market: it is the point where a stated gross return meets a modeled
-#    cost, and changing any of the three inputs moves it.
+# 6. **先在同一参考点对齐成本模型，再比较形状。** 系数不同的线性和平方根模型同时存在两种差异。在某点设定两者相等，才能将其余差异归于曲线形状。形状决定了根据常规订单校准的模型，对大额订单会偏乐观还是偏悲观。
 #
-# ### Known limitations
+# 7. **报告容量时列出资本、换手与参与率上限。** 容量并非一个市场固有的属性，而是给定毛收益与模型成本相等的位置；三个输入中任一项发生变化，容量也会随之改变。
 #
-# - The impact coefficients are stated, not estimated. Every impact and capacity level in the
-#   notebook scales directly with them, so the orderings are better founded than the levels.
-# - The minute-level regressions cover one quarter of one market. Volatility, and with it the
-#   relationship between flow and returns, differs across periods.
-# - Trade direction comes from the tick rule, which misclassifies trades inside the spread and at
-#   the touch. A misclassified minute enters the regression with the wrong sign on its flow.
-# - The volatility and volume windows end on the day being described, so they summarize the sample
-#   rather than what a strategy would have known that morning.
-# - The capacity exercise assumes trading spread across each universe in proportion to dollar
-#   volume, and one shared participation rate. A strategy concentrated in a few names hits its
-#   capacity far sooner than these curves suggest.
-# - The participation ceiling extends the square-root model well beyond the order sizes it was
-#   built from. Where the curves end is a stated limit, not a measured one.
+# <a id="known-limitations"></a>
 #
-# **Next:** `04_vwap_twap_execution` builds the execution schedules that spread an order across the
-# volume profile shown here.
+# ### 已知局限
 #
-# **Book:** Chapter 18, Sections 18.3, 18.4 and 18.8.
+# - 冲击系数是给定假设，未经估算。本笔记本中的冲击和容量水平都会随之变化，因此相对排序比绝对数值更有依据。
+# - 分钟回归只覆盖一个市场的一个季度。波动率随时期变化，订单流与收益的关系也会不同。
+# - 交易方向由逐笔价格规则推断，它可能将价差内部或恰好以最优报价成交的交易分错类。某分钟若被错分，回归中订单流符号就会出错。
+# - 波动率和成交量窗口包含所描述的当日，因此汇总的是样本情况，而非策略当天上午已经知道的信息。
+# - 容量练习假设交易按各资产范围内的美元成交额分散，采用统一参与率。集中交易少数标的的策略会比图示更早达到容量限制。
+# - 声明的参与率上限将平方根模型外推到了远超原建模订单规模的区域。因此曲线终点只是给定边界，并非测量结果。
+#
+# **下一步：** `04_vwap_twap_execution` 使用本例的成交量分布构建分散执行订单的时间表。
+#
+# **教材：** 第 18 章，第 18.3、18.4 与 18.8 节。

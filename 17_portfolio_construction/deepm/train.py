@@ -1,3 +1,5 @@
+# 中文说明
+# DeePM 式模型的训练工具。
 """Training utilities for DeePM-style models."""
 
 from __future__ import annotations
@@ -24,6 +26,8 @@ class TrainHistory:
 
 
 class EarlyStopping:
+    # 中文说明
+    # 对验证指标做指数移动平均（EMA）平滑，据此提前停止训练。
     """Validation-metric early stopping with EMA smoothing."""
 
     def __init__(
@@ -44,6 +48,8 @@ class EarlyStopping:
         self._bad_count: int = 0
 
     def update(self, value: float, step: int) -> tuple[bool, float, float]:
+        # 中文说明
+        # 更新状态，返回（stop、ema、best_ema）。
         """Update state. Returns (stop, ema, best_ema)."""
         if self._ema is None:
             self._ema = float(value)
@@ -71,6 +77,8 @@ def evaluate_pooled_sharpe(
     cfg: TrainingConfig,
     device: torch.device,
 ) -> float:
+    # 中文说明
+    # 对加载器中的全部样本合并计算夏普比率。
     """Compute pooled Sharpe over the entire loader."""
     model.eval()
     returns: list[torch.Tensor] = []
@@ -126,6 +134,8 @@ def train_model(
     static_meta: StaticAssetMetadata,
     cfg: TrainingConfig,
 ) -> tuple[dict[str, torch.Tensor], TrainHistory]:
+    # 中文说明
+    # 训练 DeePM 式模型，返回最佳模型的状态字典。
     """Train a DeePM-style model and return the best state dict."""
     validate_training_config(cfg)
     set_seed(cfg.seed)

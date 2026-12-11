@@ -14,25 +14,29 @@
 # ---
 
 # %% [markdown]
-# # VectorBT Pro and OSS on Current Case-Study Strategies
+# <a id="vectorbt-pro-and-oss-on-current-case-study-strategies"></a>
 #
-# This notebook reports the VectorBT Pro and VectorBT OSS rows from the current real-strategy audit.
-# Required comparisons use ETF, CME futures, USD-quoted foreign-exchange, and US equity-panel target
-# streams where the pinned VectorBT edition supports the asset and accounting contract.
+# # 当前案例策略在 VectorBT Pro 与开源版上的表现
 #
-# **Learning objectives**
+# 本篇给出本轮真实策略核验中 VectorBT Pro 和 VectorBT OSS 的比较结果。只要指定的 VectorBT 版本支持相应资产与记账方式，就要求在 ETF、CME 期货、美元报价外汇和美国股票面板的目标流上进行核对。
 #
-# - Compare VectorBT Pro and OSS with ML4T on supported real-data workloads
-# - Distinguish fill precision from the monetary unit used for account values
-# - Understand why VectorBT OSS is not used for the CME futures contract
-# - Read engine-only runtime evidence without treating it as a universal ranking
+# **学习目标**
 #
-# **Book reference**: Chapter 16, Section 16.3
+# - 在支持的真实数据工作负载上，将 VectorBT Pro 和 OSS 与 ML4T 比较。
+# - 区分成交记录的精度与账户价值采用的货币单位。
+# - 理解为什么 CME 期货合约未使用 VectorBT OSS。
+# - 解读纯引擎耗时，同时明确其适用范围。
+#
+# **书中对应内容**：第 16 章第 16.3 节。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 环境设置
 
 # %%
+# 中文说明
+# 当前 VectorBT 的一致性验证证据。
 """Current VectorBT parity evidence."""
 
 import json
@@ -43,7 +47,7 @@ from IPython.display import display
 from utils.paths import get_chapter_dir
 
 # %% tags=["parameters"]
-# Production defaults - Papermill injects overrides after this cell
+# 正式运行的默认设置；Papermill 在此单元之后注入覆盖值
 ROUND_SECONDS = 3
 
 # %%
@@ -63,7 +67,9 @@ CASE_NAMES = {
 }
 
 # %% [markdown]
-# ## 1. Required comparisons
+# <a id="1-required-comparisons"></a>
+#
+# ## 1. 必须进行的比较
 
 # %% tags=["results"]
 results = (
@@ -95,13 +101,12 @@ assert results["valuation_timestamps_match"].all()
 display(results)
 
 # %% [markdown]
-# Both VectorBT editions participate in the ETF, USD-quoted foreign-exchange, and US equity-panel
-# comparisons. VectorBT Pro also supplies contract multipliers and futures-style leverage for the
-# CME comparison. Fill prices retain eight-decimal precision, quantities retain five-decimal
-# precision, and account monetary values must round to the same cent.
+# VectorBT 的两个版本都参加 ETF、美元报价外汇和美国股票面板的比较。VectorBT Pro 还为 CME 比较提供合约乘数及期货式杠杆。成交价保留八位小数、数量保留五位小数，账户货币价值则必须四舍五入至同一美分。
 
 # %% [markdown]
-# ## 2. Unsupported asset models
+# <a id="2-unsupported-asset-models"></a>
+#
+# ## 2. 不支持的资产模型
 
 # %% tags=["results"]
 unsupported = (
@@ -117,13 +122,14 @@ unsupported = (
 display(unsupported)
 
 # %% [markdown]
-# VectorBT OSS does not provide the native multiplier and margin-account model required by the CME
-# bundle. Neither edition is used to emulate crypto-perpetual funding and margin accounting.
+# VectorBT OSS 不提供 CME 输入包要求的原生合约乘数与保证金账户模型。两个版本都未用于模拟加密货币永续合约的资金费和保证金核算。
 
 # %% [markdown]
-# ## 3. Engine-only timing
+# <a id="3-engine-only-timing"></a>
 #
-# Each correctness-passing VectorBT row has an engine-only timing record.
+# ## 3. 纯引擎耗时
+#
+# 每一行通过正确性核验的 VectorBT 结果都有一条纯引擎耗时记录。
 
 # %% tags=["results"]
 timing = (
@@ -143,12 +149,12 @@ assert timing.height == 7
 display(timing)
 
 # %% [markdown]
-# The measured region excludes data loading, target construction, adapter preparation, and output
-# extraction. The observed ratios do not establish the same relationship for other datasets,
-# strategy mechanics, or machines.
+# 计时范围排除数据载入、目标构造、适配器准备和结果提取。测得的比率不能证明其他数据集、策略机制或机器上存在同样的快慢关系。
 
 # %% [markdown]
-# ## 4. Synthetic stress evidence
+# <a id="4-synthetic-stress-evidence"></a>
+#
+# ## 4. 合成压力测试证据
 
 # %% tags=["results"]
 stress = (
@@ -160,6 +166,4 @@ stress = (
 display(stress)
 
 # %% [markdown]
-# VectorBT Pro and OSS both pass the generated stress comparison against their matching ML4T
-# profiles. This establishes scale conformance for the fixed target-order recipe. It does not create
-# support for the excluded asset models.
+# VectorBT Pro 和 OSS 都在与匹配的 ML4T 配置比较时通过了生成数据的压力测试。这验证了固定目标订单流程扩大规模后的相容性，并没有使此前排除的资产模型变得可用。

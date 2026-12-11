@@ -14,40 +14,44 @@
 # ---
 
 # %% [markdown]
-# # How wrong can the cost assumption be before the strategy stops working?
+# <a id="how-wrong-can-the-cost-assumption-be-before-the-strategy-stops-working"></a>
 #
-# **Docker image**: `ml4t`
+# # 成本假设能错到什么程度，策略才会失效？
 #
-# ## Purpose
-# A backtest's cost assumption is a guess. Commission schedules are knowable, but the spread paid
-# on a real order, and the price move caused by the order itself, are not knowable in advance and
-# vary with size and with the market. So the useful question is not "what does this strategy earn
-# net of costs" but "how far off can the guess be before the answer changes".
+# **Docker 镜像**：`ml4t`
 #
-# This notebook answers that for the ETF momentum baseline built in `01_backtest_first_principles`.
-# The universe, the protocol and the simulator are unchanged; the only thing that varies is the fee
-# charged per traded leg. Two numbers come out of it: the cost at which the strategy earns nothing,
-# and the multiplier that converts any fee into an annual drag.
+# <a id="purpose"></a>
 #
-# ## Learning objectives
+# ## 本篇目的
 #
-# - Re-simulate one strategy across a range of cost assumptions and read the resulting curve rather
-#   than a single net figure.
-# - Find the cost at which the strategy's growth rate reaches zero, and say what that number does
-#   and does not bound.
-# - Measure how much the strategy trades per year, and use it to estimate the annual cost of any
-#   fee without re-running anything.
-# - Reconcile the exact simulator result against that estimate, and account for the difference.
+# 回测中的成本假设是一种估计。佣金费率表可以查知，但实际下单要付出多大的买卖价差、订单本身又会推动价格多少，事先都无法确知，并且会随订单规模和市场状态而变。因此值得问的不仅是“扣费后能赚多少”，还应问“成本估计偏离多少，就会改变结论”。
 #
-# ## Book reference
-# Chapter 16, Section 16.6 (diagnosing economic value).
+# 本篇针对 `01_backtest_first_principles` 构建的 ETF 动量基准回答这个问题。资产池、交易协议和模拟器都保持一致，只改变每条交易腿收取的费用。最终得到两个数：一是恰好耗尽策略收益的成本，二是把给定费率转换为年化收益拖累的乘数。
 #
-# ## Prerequisites
+# <a id="learning-objectives"></a>
 #
-# - `01_backtest_first_principles`, which builds the strategy. The helper `_etf_baseline.py`
-#   reproduces its weights and returns so this notebook does not restate them.
+# ## 学习目标
+#
+# - 在一系列成本假设下重新模拟同一策略，解读整条曲线。
+# - 找出使策略增长率归零的成本，说明这个数字能界定什么、无法界定什么。
+# - 测量策略每年交易了多少，并用它估算任意费率的年度成本，而无需重新运行回测。
+# - 将估算和模拟器的精确结果核对，并解释差额来源。
+#
+# <a id="book-reference"></a>
+#
+# ## 书中对应内容
+#
+# 第 16 章第 16.6 节，诊断经济价值。
+#
+# <a id="prerequisites"></a>
+#
+# ## 前置条件
+#
+# - `01_backtest_first_principles` 构建了该策略。辅助模块 `_etf_baseline.py` 复现其权重和收益，因此这里不再重复构建过程。
 
 # %%
+# 中文说明
+# 分析成本假设偏离多少才会使 ETF 动量基准策略失效。
 """How far the cost assumption can be wrong before the ETF momentum baseline stops working."""
 
 import matplotlib.pyplot as plt
@@ -77,32 +81,26 @@ from utils.style import (
 )
 
 # %% tags=["parameters"]
-# Production defaults - Papermill injects overrides for CI
+# 正式运行的默认设置；Papermill 为持续集成测试注入覆盖值
 START_DATE = "2010-01-01"
 END_DATE = "2024-01-01"
 COST_GRID_BP = [0, 1, 2, 5, 10, 15, 25, 40, 60, 100, 150, 200]
 
 # %% [markdown]
-# ### What each setting decides
+# <a id="what-each-setting-decides"></a>
 #
-# **Cost grid.** The per-leg fees the strategy is re-simulated at, in basis points of traded
-# notional. It starts at zero, so the sweep contains the gross case, and runs far past anything a
-# retail account would pay, so it also contains the point where the strategy earns nothing. The
-# spacing is deliberately uneven: close together where the curve is steep near realistic fees,
-# wide apart out in the tail where only the crossing matters.
+# ### 各个设置决定什么？
+#
+# **成本网格。** 以交易名义金额的基点数表示单边费率，在每个费率上重新模拟策略。网格从零开始，包含未扣成本的情形；上限远高于零售账户通常支付的费率，以确保包括策略收益降为零的位置。间隔有意不均匀：现实费率附近的曲线较陡，取点较密；尾部只关心零交点，取点较疏。
 
 # %% [markdown]
-# ## 1. Build the strategy once, simulate it many times
+# <a id="1-build-the-strategy-once-simulate-it-many-times"></a>
 #
-# The weights do not depend on the fee. This strategy ranks funds on their own price history and
-# rebalances on a fixed schedule, so it picks the same ETFs in the same months whether trading is
-# free or ruinous. That is what makes the sweep clean: the weights are built once and handed to the
-# simulator at each cost, so the only thing that changes between runs is the money paid to trade.
+# ## 1. 只构建一次策略，在不同费用下反复模拟
 #
-# It is also an assumption worth naming. A strategy that sized positions by expected net return, or
-# that skipped trades below a cost threshold, would change its behaviour as fees rose, and its
-# sensitivity curve would be flatter than this one for a reason that has nothing to do with the
-# edge.
+# 权重不依赖费率。策略根据基金各自的价格历史排名，按固定日程再平衡，所以无论交易免费还是费用高得无法承受，同一个月入选的 ETF 都不会变。这使比较很直接：只构建一次权重，然后在各费率上交给模拟器运行，各次运行唯一改变的是交易付出的钱。
+#
+# 这个假设本身需要说明。有些策略根据预期净收益决定仓位，或跳过收益不足以补偿成本的交易。它们会在费用上升时改变行为，敏感性曲线因此可能比这里平坦，而这与交易优势本身无关。
 
 # %%
 panel = load_panel(START_DATE, END_DATE)
@@ -111,19 +109,20 @@ weights = momentum_weights(panel)
 result_gross = simulate(panel, weights, fees=0.0)
 turnover_2way = annualized_turnover(result_gross)
 gross = metrics(result_gross)
+# 显示文字：毛表现（零成本）：CAGR=`{gross['cagr'] * 100:.2f}`%，夏普比率=`{gross['sharpe']:.2f}`，最大回撤 MaxDD=`{gross['max_drawdown'] * 100:.1f}`%
 print(
     f"Gross (zero-cost): CAGR={gross['cagr'] * 100:.2f}%  "
     f"Sharpe={gross['sharpe']:.2f}  MaxDD={gross['max_drawdown'] * 100:.1f}%"
 )
+# 显示文字：年化双边换手率（买卖 2 侧合计）：`{turnover_2way * 100:.0f}`%（成交金额绝对值总和 / 平均权益 / 年数）
 print(f"Annualized 2-way turnover: {turnover_2way * 100:.0f}% (sum |trades| / mean equity / years)")
 
 # %% [markdown]
-# ## 2. Re-simulate at every cost
+# <a id="2-re-simulate-at-every-cost"></a>
 #
-# Each row is a complete run of the same strategy at a different fee, scored on the same metrics.
-# The row at the baseline's own fee reproduces `01_backtest_first_principles` to the cent, which is
-# what `tests/test_etf_baseline_parity.py` asserts: the helper the diagnostics import is that
-# notebook's simulator, ported rather than reimplemented.
+# ## 2. 对每个成本水平重新模拟
+#
+# 每一行都以不同费率完整运行同一策略，并用相同指标评分。采用基准费率的那一行可将 `01_backtest_first_principles` 的结果复现到美分，这一点由 `tests/test_etf_baseline_parity.py` 的断言核验。诊断所用辅助模块直接移植自该笔记本的模拟器。
 
 # %%
 rows = []
@@ -146,19 +145,17 @@ sweep = pd.DataFrame(rows)
 sweep
 
 # %% [markdown]
-# ## 3. The cost at which the strategy earns nothing
+# <a id="3-the-cost-at-which-the-strategy-earns-nothing"></a>
 #
-# Two ways to get there, and they disagree, which is the point of showing both.
+# ## 3. 策略收益归零时的成本
 #
-# The first divides the gross growth rate by the annual turnover: if the strategy earns some
-# percent a year and turns over its book some number of times, the fee that consumes the whole
-# return is the ratio. It is one line and it ignores compounding.
+# 有两种估计方法，所得结果并不相同，这正是将两者都展示出来的原因。
 #
-# The second interpolates the simulator's own growth-rate curve between the last cost with a
-# positive result and the first without. That keeps the answer tied to the runs plotted below, and
-# it accounts for the fact that a fee paid early reduces the capital available to earn later.
+# 第一种以毛增长率除以年度换手率。如果策略每年赚得一定百分比，同时交易金额相当于资本的若干倍，那么两者之比就是恰好耗尽全部收益的费率。一行公式即可，但忽略了复利。
 #
-# Neither is a target. Both are ceilings, and a ceiling computed on one sample.
+# 第二种以模拟器实际生成的增长率曲线为依据，在最后一个增长为正的费率与第一个增长不再为正的费率之间插值。这样答案来自下方绘出的各次运行，也考虑到了较早缴纳的费用会减少日后能够继续增值的资本。
+#
+# 两个数字都是基于这一个样本得到的上限，均不应作为缴费目标。
 
 # %%
 assert sweep["cagr"].is_monotonic_decreasing, "the sweep must fall monotonically in cost"
@@ -171,37 +168,32 @@ break_even_bp = positive["cost_bp_per_leg"] + (0 - positive["cagr"]) * (
 ) / (negative["cagr"] - positive["cagr"])
 linear_break_even_bp = break_even_cost_bp(result_gross)
 
+# 显示文字：基准费率：单边 `{DEFAULT_FEES * 10000:.0f}` 个基点
 print(f"Baseline fee:                          {DEFAULT_FEES * 10_000:.0f} bp per leg")
+# 显示文字：盈亏平衡费率（增长率除以换手率）：单边 `{linear_break_even_bp:.0f}` 个基点
 print(f"Break-even, growth rate over turnover: {linear_break_even_bp:.0f} bp per leg")
+# 显示文字：盈亏平衡费率（模拟结果插值）：单边 `{break_even_bp:.0f}` 个基点
 print(f"Break-even, simulator interpolation:   {break_even_bp:.0f} bp per leg")
+# 显示文字：相对于基准费率的容许倍数：`{break_even_bp / (DEFAULT_FEES * 10000):.0f}` 倍
 print(f"Headroom over the baseline fee:        {break_even_bp / (DEFAULT_FEES * 10_000):.0f}x")
 
 # %% [markdown]
-# The gap between the two estimates is compounding. The linear one assumes the fee is a flat
-# deduction from the growth rate; the simulator knows that money paid in fees in the first year is
-# money not compounding for the next thirteen, so it reaches zero sooner. On a long sample the
-# difference is not small.
+# 两种估计之间的差异来自复利。线性方法把费率看作增长率上的固定扣减，模拟器则会考虑到第一年交出去的费用在随后十三年里都无法复利增长，所以更早达到盈亏平衡。在长样本上，这个差异并不小。
 #
-# A large headroom figure is reassuring only for the thing it measures. Three limits on it:
+# 即使测得的容许倍数很大，也只能在所衡量的范围内让人放心。它有三项限制：
 #
-# The fee here is the whole cost. A real order also pays the spread and moves the price against
-# itself, and neither is in this number. What the sweep bounds is total round-trip cost, so a
-# reader comparing it against a commission schedule alone is comparing the wrong quantities.
+# 这里的费率代表总成本。实际订单还需承担买卖价差，并会对价格产生不利冲击，这两项在本模型里都没有单独列入。扫描所界定的是完整往返交易的总成本容许空间，只拿它与佣金费率表比较，就比较错了对象。
 #
-# The average is doing a lot of work. A strategy that traded heavily in the years that produced its
-# return, and lightly otherwise, is more fragile than its average turnover suggests, and this
-# diagnostic cannot see the difference.
+# 平均值掩盖了交易时点。若策略在创造收益的年份交易密集，其他年份交易很少，它会比平均换手率所显示的更脆弱，而本诊断区分不了这种情况。
 #
-# And the crossing is a property of this sample. A period in which the strategy earned less would
-# put it closer to the fee actually paid.
+# 零交点也取决于本样本。换到策略收益较低的时期，它就会更靠近实际支付的费率。
 
 # %% [markdown]
-# ## 4. The curve
+# <a id="4-the-curve"></a>
 #
-# Both panels put per-leg cost on the horizontal axis. What to read off them is the *slope* at the
-# baseline fee, not the level: it says how much of the result a small error in the cost estimate
-# would move. A steep curve there means the backtest's conclusion depends on getting the fee right;
-# a flat one means it does not.
+# ## 4. 如何读敏感性曲线
+#
+# 两幅图横轴都表示每条交易腿的成本。应特别观察基准费率附近的*斜率*：它反映成本估计出现小幅误差时，结果会改变多少。此处曲线越陡，回测结论就越依赖费率估计的准确性；若曲线平缓，成本估错一点对结论影响就小。
 
 # %%
 fig, axes = plt.subplots(1, 2, figsize=FIGSIZE["dual_h"], constrained_layout=True)
@@ -211,8 +203,10 @@ for ax, series, label in (
     (axes[1], sweep["cagr"] * 100, "Growth rate (% per year)"),
 ):
     ax.plot(sweep["cost_bp_per_leg"], series, color=COLORS["blue"], marker="o")
+    # 显示文字：基准费率
     ax.axvline(DEFAULT_FEES * 10_000, color=COLORS["neutral"], linestyle="--", label="Baseline fee")
     zero_line(ax)
+    # 显示文字：每条交易腿的成本（基点）
     ax.set_xlabel("Cost per traded leg (basis points)")
     ax.set_ylabel(label)
 
@@ -220,11 +214,14 @@ axes[1].axvline(break_even_bp, color=COLORS["copper"], linestyle=":", label="Bre
 axes[0].legend(frameon=False)
 axes[1].legend(frameon=False)
 
+# 显示文字：夏普比率和增长率随单边交易成本的变化
+# 显示文字：所有费率均使用同一策略、同一权重，仅改变费用
 add_message_title(
     axes[0],
     "Sharpe ratio and growth rate against cost per traded leg",
     subtitle="Same strategy and same weights at every cost; only the fee changes",
 )
+# 显示文字：两幅成本扫描图旨在单独展示费用对策略关键指标的影响。各成本水平都重放相同信号和权重，只有每条交易腿的收费不同。两图横轴均以基点表示此项成本。左图纵轴为夏普比率，右图为以每年百分比表示的复合增长率。两图都有竖虚线标出本章其他部分使用的基准费率，右图另以点线标注盈亏平衡成本，即增长率刚降至零的费率。
 show_with_alt(
     fig,
     "Two panels of the cost sweep, drawn to isolate what the fee alone does to a strategy's "
@@ -237,15 +234,15 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## 5. Turnover as the multiplier
+# <a id="5-turnover-as-the-multiplier"></a>
 #
-# Once the turnover is known, the annual cost of any fee can be read without re-running anything:
+# ## 5. 用换手率作为乘数
+#
+# 一旦知道换手率，就可以估算任意费率的年度成本，无需再次运行模拟：
 #
 # $$\text{annual drag} \approx \text{annual turnover} \times \text{fee per leg}.$$
 #
-# That is the number worth carrying in your head when someone quotes a commission schedule. The
-# comparison below checks it against what the simulator actually charged, which is the only way to
-# know whether the approximation is good enough to rely on.
+# 当有人报出一张佣金费率表时，这就是值得记在心里的数字。下面把估计同模拟器实际收取的成本对照，检验这种近似是否足够可靠。
 
 # %%
 fee_bp = DEFAULT_FEES * 10_000
@@ -253,33 +250,27 @@ estimated_drag_pct = turnover_2way * DEFAULT_FEES * 100
 realized_drag_pct = (
     gross["cagr"] - sweep.loc[sweep["cost_bp_per_leg"] == fee_bp, "cagr"].iloc[0]
 ) * 100
+# 显示文字：年度换手倍数：`{turnover_2way:.2f}` 倍
 print(f"Annual turnover:                     {turnover_2way:.2f}x")
+# 显示文字：单边 `{fee_bp:.0f}` 个基点时的预计拖累：每年 `{estimated_drag_pct:.2f}`%
 print(f"Estimated drag at {fee_bp:.0f} bp per leg:      {estimated_drag_pct:.2f}% per year")
+# 显示文字：模拟器实测的成本拖累：每年 `{realized_drag_pct:.2f}`%
 print(f"Drag the simulator actually charged: {realized_drag_pct:.2f}% per year")
 
 # %% [markdown]
-# The estimate is close and slightly low, for the same reason the linear break-even was high:
-# multiplying turnover by the fee counts the money paid out and stops there, while the simulator
-# also loses whatever that money would have earned had it stayed invested. Over a long sample the
-# second part is not negligible, and it always runs in the same direction.
+# 估计值接近实际，但略微偏低，原因与线性盈亏平衡估计偏高相同。换手率乘费率只计算直接交出去的钱，而模拟器还会损失这些钱原本能继续赚取的收益。样本较长时，后一部分不可忽略，而且影响方向始终相同。
 
 # %% [markdown]
-# ## 6. Where the money went, and the same view from the library
+# <a id="6-where-the-money-went-and-the-same-view-from-the-library"></a>
 #
-# The waterfall below accounts for the whole gross-to-net gap in dollars rather than in percentage
-# points, and it separates the two components section 5 just discussed: the fees themselves, and
-# the return those fees would have earned. The assertion is the check that nothing is unaccounted
-# for.
+# ## 6. 钱花在哪里？再用库函数看同一个问题
 #
-# After it, the same sensitivity curve from `ml4t-diagnostic`, which computes the drag from the
-# gross return series rather than by re-simulating. It is one call instead of a loop, and it is an
-# approximation - the comparison printed with it is how much of one.
+# 下方瀑布图用美元而非百分点核对毛收益与净收益的全部差额，并分拆第 5 节刚讨论的两个部分：实际费用，以及这些费用原本可以带来的收益。断言检查确保没有未能解释的部分。
+#
+# 之后使用 `ml4t-diagnostic` 绘出同样的敏感性曲线。它从毛收益序列推算成本拖累，不重新模拟策略，因而一次调用即可取代整个循环。不过这是近似；旁边打印的比较会给出近似误差。
 
 # %% [markdown]
-# The dollar figures below are measured from the starting capital rather than from each run's
-# first closing equity. That first close already contains a session's return and, in the net run,
-# the opening commission, so measuring from it would give the two runs different bases and drop
-# the difference into the path effect, which is the reconciling residual and so cannot report it.
+# 以下美元金额均以初始资本为基准，而不以每次运行首日的收盘权益为基准。首日收盘时已包含当天的收益，在净收益模拟中还扣了开仓佣金。若从首日收盘起算，就会让两次运行的起点不同，将这笔差额错误归入作为调节余项的路径效应，无法再单独看出它。
 
 # %%
 result_net = results_by_cost[fee_bp]
@@ -295,12 +286,13 @@ waterfall = go.Figure(
         x=["Gross PnL", "Commissions", "Compounding/path effect", "Net PnL"],
         y=[gross_pnl_dollars, -commission_dollars, -path_effect_dollars, net_pnl_dollars],
         connector={"line": {"color": COLORS["neutral"]}},
-        # Plotly's waterfall defaults are its own blue and red, not the house palette.
+        # Plotly 瀑布图默认使用自己的蓝红配色，与本书配色不同。
         decreasing={"marker": {"color": COLORS["copper"]}},
         increasing={"marker": {"color": COLORS["blue"]}},
         totals={"marker": {"color": COLORS["blue"]}},
     )
 )
+# 显示文字：损益（美元）
 waterfall.update_layout(
     title=(
         "Gross to net profit and loss, in dollars"
@@ -309,6 +301,7 @@ waterfall.update_layout(
     yaxis_title="Profit and loss (USD)",
     showlegend=False,
 )
+# 显示文字：瀑布图以美元计算全样本的损益，从毛损益起步，以净损益结束。中间两根柱分别表示佣金，以及复利与路径的综合效应，两者都从当前累计额扣除。路径效应与佣金单列，因为它本身不是另一笔收费，而是提前支付费用改变之后所有复利结果的影响。
 show_plotly_with_alt(
     waterfall,
     (
@@ -327,12 +320,12 @@ gross_returns_pl = pl.from_pandas(result_gross.returns.rename("returns").reset_i
 sensitivity = plot_cost_sensitivity(
     returns=gross_returns_pl,
     base_costs_bps=DEFAULT_FEES * 10_000,
-    # The parameter is named for a trade count, and what the drag calculation needs is turnover:
-    # dollars traded per dollar of capital per year. That is what is passed.
+    # 参数名看似要求交易次数，但计算成本拖累所需的是换手率，即每年每美元资本对应多少美元成交额。这里传入的正是这个量。
     trades_per_year=float(turnover_2way),
     cost_multipliers=[bp / (DEFAULT_FEES * 10_000) for bp in COST_GRID_BP],
     title="Cost sensitivity from the gross return series",
 )
+# 显示文字：库的成本敏感性辅助函数输出两幅图，左为夏普比率，右为增长率，均以基点表示的交易成本为横轴。标记指出本篇其他部分采用的成本，点线指出辅助函数计算的盈亏平衡成本。这些图用于与上面由笔记本自行扫描的结果对照，两套代码回答相同的问题。
 show_plotly_with_alt(
     sensitivity,
     (
@@ -345,41 +338,23 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# The library figure has the same shape and does not have the same zero crossing, because it
-# deducts a uniform daily drag from the gross return series instead of re-simulating. Which one to
-# quote depends on what the number is for: the library call is the right thing to put in a
-# production report bundle beside everything else `09_performance_reporting` assembles, and the
-# sweep in section 2 is the right thing to quote a break-even from, because it is the one that
-# actually ran the strategy at each fee.
+# 库函数得到的曲线形状相同，零交点却不同，因为它对毛收益序列逐日扣除均匀的成本拖累，而不重新模拟策略。引用哪个结果取决于用途：在生产报告包里与 `09_performance_reporting` 汇总的其他内容并列展示时，可使用库函数；要报告盈亏平衡费率，应引用第 2 节的扫描，因为后者确实在每个费率上运行了策略。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **A net Sharpe is one point on a curve, and the curve is the reportable thing.** A backtest
-#    that quotes a single net figure has hidden the one property a reader needs: whether the
-#    conclusion depends on the cost assumption being right.
-# 2. **Turnover converts any fee into an annual drag, in one multiplication.** Measure it once and
-#    the cost of any commission schedule can be read off without re-running anything. It is also
-#    the number that says whether a break-even figure is comfortable: two strategies with the same
-#    gross return and a tenfold difference in turnover have a tenfold difference in headroom.
-# 3. **The back-of-envelope estimate is biased in a known direction.** Multiplying turnover by the
-#    fee counts the money paid and stops. The simulator also loses what that money would have
-#    earned, so the true drag is larger and the true break-even is lower. Use the shortcut to
-#    reason quickly and the simulator to quote a number.
-# 4. **A break-even cost bounds total round-trip cost, not commission.** Spread and market impact
-#    come out of the same allowance. Comparing the headroom against a broker's commission schedule
-#    alone reads it as far more comfortable than it is.
-# 5. **This diagnostic cannot tell you a strategy works.** It says how sensitive an answer is to
-#    one assumption. Read it with the benchmark comparison and the regime split in
-#    `10_regime_backtest_analysis` before concluding anything about economic value.
+# ## 要点回顾
 #
-# ### Known limitations
+# 1. **净夏普比率只是曲线上的一个点，报告应展示曲线。** 回测若只引用单一净收益指标，读者就看不到最需要知道的特性：结论是否取决于成本假设恰好正确。
+# 2. **换手率乘以费率，就能把费率换算为年度收益拖累。** 测量一次换手率即可估算任意佣金安排的成本，也能判断盈亏平衡成本是否留有充足余地。若两种策略毛收益相同，但换手率相差十倍，能承受的成本空间也相差十倍。
+# 3. **粗略估算的偏差方向已知。** 换手率乘费率只算直接成本；模拟器还需扣除交出去的钱原本能赚得的收益。因此实际拖累更大，真正的盈亏平衡费率更低。快速判断可以用简算，正式报告数字则应使用模拟。
+# 4. **盈亏平衡成本限定的是总往返交易成本。** 买卖价差和市场冲击都要从同一份预算中支出。只与券商佣金费率比较，会大幅高估成本余量。
+# 5. **本诊断无法单独证明策略有效。** 它只说明结论对于某个假设有多敏感。讨论经济价值之前，应结合 `10_regime_backtest_analysis` 中的基准比较与市场状态分组结果。
 #
-# - The weights are fixed across the sweep, so the strategy never reacts to a higher fee by
-#   trading less. A real implementation would, which makes this curve steeper than a well-managed
-#   one and shallower than a naive one.
-# - Cost is a flat rate on notional. It does not grow with order size and does not depend on how
-#   much volume the market had, so nothing here bounds what a large account would pay. Chapter 18
-#   replaces the flat rate with a model that does.
-# - Everything is measured on one sample of one strategy on ten funds, and the break-even is a
-#   property of the returns that sample happened to produce.
+# <a id="known-limitations"></a>
+#
+# ### 已知局限
+#
+# - 各费率的权重固定，策略不会因成本上升而减少交易。实际执行可能有所调整，因此这里的曲线比管理良好的策略更陡，又比不加管理的策略更缓。
+# - 成本是名义交易额的固定比例，不随订单规模或市场成交量改变。因此这里无法界定大账户实际会付出多少。第 18 章将用能反映这些因素的模型替代固定费率。
+# - 所有指标都来自十只基金、一个策略和一段样本。盈亏平衡点取决于这段样本实际产生的收益。

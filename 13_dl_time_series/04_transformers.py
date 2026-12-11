@@ -14,41 +14,30 @@
 # ---
 
 # %% [markdown]
-# # Transformer Architectures for Time Series
+# <a id="transformer-architectures-for-time-series"></a>
 #
-# **Docker image**: `ml4t-gpu`
+# # 用于时间序列的 Transformer 架构
 #
-# `03_great_debate` measured a Transformer whose predictions barely moved when the
-# days inside each input window were shuffled, while the linear models' predictions
-# moved by more than their own size - on that test set it was not using the ordering.
-# Attention compares every token to every other and has no built-in notion of order,
-# so what a token *is* decides what attention can find. The vanilla design makes one
-# day one token, which gives attention 60 nearly interchangeable scalars to relate.
+# **Docker 镜像**：`ml4t-gpu`
 #
-# Both architectures here answer that by changing the token. **PatchTST** makes a token
-# a short run of consecutive days, so each one carries a piece of local shape rather
-# than a single number. **iTransformer** goes further and makes a token an entire
-# feature's history, so attention relates whole variables to each other and temporal
-# order lives inside a token rather than between tokens. Neither is a bigger
-# Transformer; both are a different answer to what should be compared with what.
+# 在 `03_great_debate` 中，打乱每个输入窗口的日期后，Transformer 的预测几乎不动，而线性模型预测的变化幅度甚至超过了预测值本身的大小。在那个测试集上，该 Transformer 几乎没有使用日期顺序。注意力机制把每个词元与其余词元都作比较，本身没有先后概念，因此*究竟把什么作为词元*决定了注意力能够发现什么。标准设计让一天对应一个词元，于是注意力要寻找的是 60 个几乎可以互换的标量之间的联系。
 #
-# **Learning objectives**:
-# - Build a patched Transformer over one feature at a time, and say what patching buys
-#   in attention cost as the window grows.
-# - Build an inverted Transformer whose tokens are features, and explain why it needs
-#   no positional encoding when the vanilla design does.
-# - Score both against a ridge regression on the same flattened window, and against
-#   forecasting zero, so a difference between architectures is read against a
-#   difference from nothing.
-# - Read an attention matrix per head, and say what such a matrix does and does not
-#   establish about which inputs matter.
+# 这里的两种架构通过改变词元来回应这一问题。**PatchTST** 把连续数天划为一个词元，使每个词元携带一段局部形态，而非单一数字。**iTransformer** 更进一步，将一个特征的整段历史视作一个词元。因此，注意力关联的是不同变量，时间顺序则位于词元内部。两种方法的关键都在于重新选择哪些对象应当相互比较，并不在于扩大 Transformer 的规模。
 #
-# **Book Reference**: Chapter 13, Section 13.5 (Modern transformer variants).
-# PatchTST: Nie et al. (2023); iTransformer: Liu et al. (2024).
+# **学习目标**：
 #
-# **Prerequisites**: `03_great_debate`; ETF features from `case_studies/etfs/`.
+# - 构建逐个特征处理的分块 Transformer，解释输入窗口变长时分块如何节省注意力计算。
+# - 构建以特征为词元的倒置 Transformer，解释为什么标准设计需要位置编码，而倒置设计不需要。
+# - 把两者与同一窗口展平后拟合的岭回归以及恒为零的预测作比较，在有基准参照的前提下判断架构差异。
+# - 分别阅读各个头的注意力矩阵，说清楚对于“哪些输入重要”，这些矩阵能说明什么、又有哪些结论无法从中得到。
+#
+# **书中对应内容**：第 13 章第 13.5 节，现代 Transformer 变体。PatchTST 见 Nie 等（2023）；iTransformer 见 Liu 等（2024）。
+#
+# **前置条件**：`03_great_debate`；来自 `case_studies/etfs/` 的 ETF 特征。
 
 # %%
+# 中文说明
+# 在 ETF 收益预测上比较 PatchTST 与 iTransformer。
 """Compare PatchTST and iTransformer on ETF returns."""
 
 import os
@@ -89,6 +78,7 @@ LABEL_HORIZON = 21
 
 # %%
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+# 显示文字：使用的设备：`{DEVICE}`
 print(f"Using device: {DEVICE}")
 
 set_global_seeds(SEED)
@@ -97,19 +87,13 @@ torch.backends.cudnn.benchmark = False
 torch.backends.cudnn.deterministic = True
 
 # %% [markdown]
-# ## The data
+# <a id="the-data"></a>
 #
-# This is the first notebook in the chapter to read the ETF **case study** rather than
-# raw prices: a panel of momentum features and a forward-return label, built by the
-# pipeline in `case_studies/etfs/` and shared with the Chapter 11 and 12 notebooks that
-# fit tabular models to the same target. Using it means the comparison here can be read
-# against those.
+# ## 数据
 #
-# The eight features are trailing returns over horizons from a week to a year. They are
-# already the kind of input a Transformer is supposed to relate to each other, which is
-# what makes the inverted design applicable at all - a token has to be something worth
-# comparing, and "this fund's momentum over 252 days" is. The label is the forward
-# 21-day return, so this is a monthly-horizon problem on a daily grid.
+# 这是本章第一篇读取 ETF **案例研究**而非原始价格的笔记本，使用一个含动量特征和远期收益标签的面板。面板由 `case_studies/etfs/` 的流程生成，第 11、12 章对同一目标拟合表格模型时也使用它。因此可以参照那些结果来理解这里的比较。
+#
+# 八个特征均为历史收益，回看期从一周到一年。它们本身就是值得让 Transformer 相互联系的输入，这也是倒置设计在这里有意义的前提：词元必须代表一个值得比较的对象，例如“这只基金过去 252 天的动量”。标签为未来 21 天的收益，因此是在日频数据上预测月度收益。
 
 # %%
 mds = load_dl_dataset("etfs")
@@ -131,23 +115,21 @@ if missing_features:
     raise ValueError(f"Missing required ETF momentum features: {missing_features}")
 
 df = mds.dataset.drop_nulls(subset=FEATURE_COLS + [TARGET_COL])
+# 显示文字：特征：`{FEATURE_COLS}`
 print(f"Features: {FEATURE_COLS}")
+# 显示文字：目标：`{TARGET_COL}`
 print(f"Target: {TARGET_COL}")
+# 显示文字：dropna 后的行数：`{len(df):,}`
 print(f"Rows after dropna: {len(df):,}")
 
 # %% [markdown]
-# ### What is in the panel
+# <a id="what-is-in-the-panel"></a>
 #
-# A row per fund per date, so the panel has two extents worth knowing before anything
-# is fitted: how far back it goes, and how many funds are quoting on a given date. The
-# second one moves - funds launch - and it matters here because the ranking metric is
-# computed across whatever funds exist on each date. A date with six funds and a date
-# with ninety contribute equally to the average, and a rank correlation over six names
-# is a much noisier number.
+# ### 面板中有哪些数据
 #
-# The table gives each input feature its horizon in trading days and its coverage, and
-# the label its spread. The horizons span a week to a year over the same window, which
-# is what gives attention over features something to relate.
+# 每只基金在每个日期占一行，建模前应先了解面板的两个维度：历史可追溯多久，以及任一给定日期有多少只基金报价。基金会陆续成立，因此后一个数字随时间变化。它在此处很重要，因为排名指标按各日期当时存在的基金计算。只有六只基金的一天与有九十只基金的一天在求平均时权重相同，但只用六只标的算出的秩相关噪声大得多。
+#
+# 表中列出每个输入特征的期限（交易日数）、覆盖情况，以及标签分布的离散程度。各期限在同一输入窗口中从一周跨到一年，因此在特征维度上做注意力时，才有不同尺度可供关联。
 
 # %%
 horizon_days = {c: int(c.removeprefix("ret_").removesuffix("d")) for c in FEATURE_COLS}
@@ -159,11 +141,13 @@ profile = pl.DataFrame(
     }
 )
 per_date = df.group_by(mds.date_col).len().sort(mds.date_col)
+# 显示文字：`{df[mds.date_col].min()}` 至 `{df[mds.date_col].max()}`，共 `{df[mds.entity_cols[0]].n_unique()}` 只基金；每日基金数为 `{per_date['len'].min()}` 至 `{per_date['len'].max()}` 只，中位数 `{per_date['len'].median():.0f}`
 print(
     f"{df[mds.date_col].min()} to {df[mds.date_col].max()}, "
     f"{df[mds.entity_cols[0]].n_unique()} funds; funds per date "
     f"{per_date['len'].min()} to {per_date['len'].max()}, median {per_date['len'].median():.0f}"
 )
+# 显示文字：标签 `{TARGET_COL}`：均值 `{df[TARGET_COL].mean():+.5f}`，标准差 `{df[TARGET_COL].std():.5f}`
 print(
     f"Label {TARGET_COL}: mean {df[TARGET_COL].mean():+.5f}, "
     f"standard deviation {df[TARGET_COL].std():.5f}"
@@ -171,12 +155,11 @@ print(
 profile
 
 # %% [markdown]
-# ## Sequence Creation
+# <a id="sequence-creation"></a>
 #
-# Both models consume standard `(batch, lookback, n_features)` tensors. PatchTST does
-# its patching internally - overlapping stride, channel-independent embedding, and
-# RevIN - rather than requiring pre-patched inputs. iTransformer transposes the same
-# tensor to treat each feature as a token.
+# ## 创建序列
+#
+# 两种模型都接收标准的 `(batch, lookback, n_features)` 张量。PatchTST 在模型内部完成分块，包括步幅形成的重叠、各通道独立的嵌入及 RevIN，因此不需要预先分块的输入。iTransformer 将同一张量转置，把每个特征当成一个词元。
 
 # %%
 X_reg, y_reg, timestamps, symbols = create_sequences_multi_asset(
@@ -195,11 +178,7 @@ symbols = symbols[sequence_order]
 print(f"Sequences: {X_reg.shape}")
 
 # %% [markdown]
-# The split is by **date**, at fixed fractions of the trading days, and an example is
-# placed by the date it carries. The label is a 21-day forward return, so an example
-# within `LABEL_HORIZON` days of a boundary resolves on the far side of it; those are
-# dropped. Input windows may still reach back across a boundary, and should - at
-# decision time a model has all of the past available to it.
+# 按**日期**划分数据，在总交易日数的固定比例处设置边界，按照每个样本的日期分配分区。标签为未来 21 天收益，因此距边界不足 `LABEL_HORIZON` 天的样本，其结果要到边界另一侧才确定，这些样本会被剔除。但输入窗口可以、也应当向前延伸越过边界，因为在决策时，过去发生的一切都已可用。
 
 # %%
 unique_dates = np.sort(np.unique(timestamps))
@@ -219,7 +198,9 @@ X_val, y_val = X_reg[val_mask], y_reg[val_mask]
 X_test, y_test = X_reg[test_mask], y_reg[test_mask]
 test_dates, test_symbols = timestamps[test_mask], symbols[test_mask]
 
+# 显示文字：训练集：`{len(y_train):,}`，验证集：`{len(y_val):,}`，测试集：`{len(y_test):,}`
 print(f"Train: {len(y_train):,}, Val: {len(y_val):,}, Test: {len(y_test):,}")
+# 显示文字：在每道边界前剔除 `{LABEL_HORIZON}` 个目标日期：验证集始于 `{train_end_date}`，测试集始于 `{val_end_date}`
 print(
     f"Purged {LABEL_HORIZON} target dates before each boundary: "
     f"validation starts {train_end_date}, test starts {val_end_date}"
@@ -227,29 +208,23 @@ print(
 
 
 # %% [markdown]
-# ### Scoring: the information coefficient
+# <a id="scoring-the-information-coefficient"></a>
 #
-# Every model is scored the same way. On each date, rank the funds by prediction, rank
-# them by what they actually returned, and correlate the two rankings - the Spearman
-# rank correlation, averaged over dates. It measures whether the ordering was useful,
-# which is what a cross-sectional strategy acts on, and it is a different question from
-# whether the predicted return levels were close, which squared error measures. Both
-# are reported below because a model can do well on one and badly on the other.
+# ### 评分：信息系数
 #
-# The helper takes flat arrays so the Transformers and the ridge baseline go through
-# exactly the same scoring path.
+# 所有模型采用相同的评分方法。每天按预测值给基金排名，然后按实际收益排名，计算两组排名之间的 Spearman 秩相关系数，最后在日期间取平均。这衡量的是排序是否有用，而横截面策略据以行动的就是排序。另一个问题是预测收益水平与实际收益有多接近，这由平方误差衡量。一个模型在两项指标上的表现可能迥异，所以下文都予以报告。
 #
-# A date's IC is undefined when a model predicts the same number for every fund on it:
-# the predicted ranks are all tied and there is nothing to correlate. The library
-# returns `NaN` for such a date, and polars treats `NaN` and null as different values,
-# so `drop_nulls` alone leaves it in place and one of them makes the whole mean `NaN`.
-# Both are filtered here, and the table below reports how many dates each mean was
-# taken over, so a model that ties often is visible rather than hidden behind an
-# average over whichever dates happened to survive.
+# 辅助函数接受一维数组，使 Transformer 与岭回归基准完全沿用同一套评分流程。
+#
+# 如果模型对同一天的所有基金给出相同预测，该日 IC 就没有定义：预测排名全部并列，无法计算相关系数。库对此返回 `NaN`，Polars 又将 `NaN` 与 null 视作不同值。因此仅用 `drop_nulls` 会留下前者，一个这样的值就可能导致整个均值为 `NaN`。这里把两者都过滤掉，并在下表报告每个均值实际覆盖多少日期，这样经常预测并列的模型就不会藏在仅用幸存日期算出的平均值背后。
 
 
 # %%
 def cross_sectional_ic_mean(y_true, y_pred, dates, syms):
+    # 中文说明
+    # 仅在 IC 有定义的日期计算横截面 Spearman IC，并逐日取平均。
+    #
+    # 返回均值，以及有定义的日期数和全部日期数。同时过滤 null 和 NaN；Polars 的 `drop_nulls` 会保留 NaN。
     """Mean cross-sectional Spearman IC over the dates where it is defined.
 
     Returns the mean and the defined/total date counts. Filters both null and NaN,
@@ -271,63 +246,40 @@ def cross_sectional_ic_mean(y_true, y_pred, dates, syms):
 
 
 # %% [markdown]
-# The label is a 21-day forward return, so an example dated within 21 trading days of a
-# boundary has an outcome that lands on the far side of it. Those examples are dropped -
-# the purge printed above - which is what keeps a training label from being resolved by
-# days the validation set is being asked about. Input windows may still reach back
-# across a boundary, and should: at decision time a model has all of the past.
+# 标签是 21 天远期收益。如果样本日期距分区边界不足 21 个交易日，它的结果就要到边界另一侧才会揭晓。因此剔除这些样本，即上方打印的清除记录，避免使用验证集将要预测的一段日期来确定训练标签。输入窗口则可以、也应当越过边界回溯，因为决策时可以看到全部过去。
 #
-# One chronological cut is a simplification. Chapter 6 sets out the expanding
-# walk-forward protocol that a deployment estimate needs.
+# 单次按时间切分是简化处理。第 6 章说明了估计部署表现所需的扩展窗口前推验证流程。
 
 # %% [markdown]
 # ## PatchTST
 #
-# The paper's PatchTST has three structural properties that must be preserved, or
-# the model loses the structure that distinguishes it and reduces to a generic
-# Transformer over tokens:
+# 必须保留原论文中 PatchTST 的三项结构特性，否则就会失去它区别于通用词元 Transformer 的设计：
 #
-# 1. **Channel-independent patching.** Each feature channel is treated as its own
-#    univariate sequence and passed through the same shared Transformer weights.
-#    No cross-channel mixing inside the encoder. This is the central regularizer.
-# 2. **Overlapping patches.** Stride is smaller than patch length (typically
-#    `stride = patch_len / 2`), so adjacent patches share timesteps. This keeps
-#    local temporal context across the patch boundary.
-# 3. **RevIN (Reversible Instance Normalization).** Per-sample per-channel mean/std
-#    are removed before the backbone and added back after the prediction head,
-#    making the model robust to distribution shift.
+# 1. **各通道独立分块。** 把每个特征通道当作独立的单变量序列，用同一套 Transformer 权重进行处理。编码器内部不混合通道，这是核心的正则化约束。
+# 2. **分块重叠。** 步幅小于块长度（通常为 `stride = patch_len / 2`），相邻块共享部分时间步，从而让局部时间上下文跨过块边界。
+# 3. **RevIN（可逆实例归一化）。** 在进入主干前，用每个样本各通道自身的均值和标准差归一化，经过预测头后再还原尺度，以减轻分布漂移对模型的影响。
 #
-# We use the paper authors' reference implementation
-# (`case_studies.config.patchtst.PatchTST`) directly, wired via a thin scalar-
-# regression head. This matches the case-study pipelines, so findings in this
-# chapter and in Section 13.9 use the same model.
+# 我们直接使用论文作者的参考实现（`case_studies.config.patchtst.PatchTST`），连接轻量的标量回归头。这与案例研究的流程一致，因此本篇及第 13.9 节的结果使用的是同一个模型。
 
 
 # %% [markdown]
 # ## iTransformer
 #
-# The other answer to what a token should be: make it a whole **feature**, not a day
-# and not a patch of days. Each of the eight momentum horizons becomes one token
-# carrying its entire `LOOKBACK`-day history, and attention then relates horizons to
-# horizons rather than moments to moments.
+# 另一种回答“什么应当作为词元”的方式，是把一整个**特征**视为词元，而不把单日或连续数天的一块作为词元。八种期限的动量，各自成为一个词元，承载自己完整的 `LOOKBACK` 天历史。注意力关联的因此是不同期限，而非不同时刻。
 #
-# Two consequences follow from that one choice. There is no positional encoding,
-# because features have no natural order to encode - temporal order lives inside a
-# token, handled by the projection that maps a history to a vector. And attention now
-# has eight tokens instead of sixty, which is a far smaller matrix and a far more
-# interpretable one, since each row and column names something a reader can identify.
+# 这个选择有两个后果。第一，不需要位置编码，因为特征并无天然次序。时间顺序保留在词元内部，由将整段历史映射为向量的投影处理。第二，注意力现在只有八个词元而非六十个，所需矩阵小得多，也更好解释，因为每一行、每一列都对应读者能够识别的特征。
 
 
 # %%
 class iTransformer(nn.Module):
+    # 中文说明
+    # 配有标量回归适配层的教学规模 iTransformer。
     """Teaching-scale iTransformer with a scalar regression adapter."""
 
     def __init__(self, lookback, n_features, d_model, n_heads, n_layers, dropout):
         super().__init__()
         self.n_features = n_features
-        # Each feature's complete history is one variate token. The paper
-        # intentionally omits positional embeddings: temporal order lives in
-        # the neurons of this projection, not in the token order.
+        # 每个特征的完整历史对应一个变量词元。论文刻意省略位置嵌入：时间顺序体现在这层投影的神经元中，而非词元排列中。
         self.input_proj = nn.Linear(lookback, d_model)
 
         encoder_layer = nn.TransformerEncoderLayer(
@@ -342,27 +294,29 @@ class iTransformer(nn.Module):
         self.feature_head = nn.Linear(n_features, 1)
 
     def forward(self, x):
-        # x: (batch, lookback, n_features)
+        # x 的形状：（批大小，回看期长度，特征数 n_features）
         means = x.mean(dim=1, keepdim=True).detach()
         variances = x.var(dim=1, keepdim=True, unbiased=False)
         x = (x - means) / torch.sqrt(variances + 1e-5)
-        x = x.permute(0, 2, 1)  # (batch, n_features, lookback)
-        x = self.input_proj(x)  # (batch, n_features, d_model)
+        x = x.permute(0, 2, 1)  # （批大小，特征数 n_features，回看期长度）
+        x = self.input_proj(x)  # （批大小，特征数 n_features，模型维度 d_model）
         x = self.encoder(x)
         per_feature = self.token_head(x).squeeze(-1)
         return self.feature_head(per_feature).squeeze(-1)
 
 
 # %% [markdown]
-# ## Training
+# <a id="training"></a>
 #
-# A chunked validation forward keeps full-channel PatchTST in particular from
-# OOMing on the whole val tensor at once; we reuse the same helper at test
-# time.
+# ## 训练
+#
+# 在验证集上分批执行前向传播，尤其可避免全通道 PatchTST 一次性处理整个验证张量时显存耗尽。测试时也复用同一辅助函数。
 
 
 # %%
 def _chunked_forward(model, X_t, batch_size):
+    # 中文说明
+    # 在 `X_t` 上分批运行 `model` 并拼接输出。
     """Run `model` over `X_t` in batches and concatenate outputs."""
     out = []
     for i in range(0, len(X_t), batch_size):
@@ -371,12 +325,11 @@ def _chunked_forward(model, X_t, batch_size):
 
 
 # %% [markdown]
-# ### Training loop
+# <a id="training-loop"></a>
 #
-# AdamW + cosine schedule + gradient clipping. Early stopping on val loss
-# with a patience of five epochs, and the weights from the lowest-scoring epoch are
-# restored before returning. GPU memory is released after training so the next
-# model's allocations do not stack on stale tensors.
+# ### 训练循环
+#
+# 采用 AdamW、余弦学习率调度和梯度裁剪。按验证损失早停，容忍五个轮次不改善。返回前恢复验证损失最低时的权重。训练结束后释放 GPU 显存，避免下一模型的新分配与已不需要的张量累积占用空间。
 
 
 # %%
@@ -416,6 +369,7 @@ def train_model(model, X_tr, y_tr, X_v, y_v, epochs, batch_size, lr):
         else:
             patience_counter += 1
         if (epoch + 1) % 10 == 0:
+            # 显示文字：轮次 `{epoch + 1}`：训练损失=`{avg_train:.6f}`，验证损失=`{val_loss:.6f}`
             print(f"  Epoch {epoch + 1}: train={avg_train:.6f}, val={val_loss:.6f}")
         if patience_counter >= 5:
             break
@@ -428,7 +382,9 @@ def train_model(model, X_tr, y_tr, X_v, y_v, epochs, batch_size, lr):
 
 
 # %% [markdown]
-# ## Train PatchTST
+# <a id="train-patchtst"></a>
+#
+# ## 训练 PatchTST
 
 # %%
 set_global_seeds(SEED)
@@ -443,15 +399,19 @@ patchtst = PatchTST(
     revin=True,
 ).to(DEVICE)
 n_params = sum(p.numel() for p in patchtst.parameters())
+# 显示文字：PatchTST：回看期=`{LOOKBACK}`，块大小 patch_size=`{PATCH_SIZE}`，步幅=`{PATCH_SIZE // 2}`
 print(f"PatchTST: lookback={LOOKBACK}, patch_size={PATCH_SIZE}, stride={PATCH_SIZE // 2}")
 print(f"Parameters: {n_params:,}")
 
 patchtst, hist_patch = train_model(patchtst, X_train, y_train, X_val, y_val, EPOCHS, BATCH_SIZE, LR)
 
 # %% [markdown]
-# ## Train iTransformer
+# <a id="train-itransformer"></a>
+#
+# ## 训练 iTransformer
 
 # %%
+# 显示文字：iTransformer：`{len(FEATURE_COLS)}` 个特征词元，回看期=`{LOOKBACK}`
 print(f"\niTransformer: {len(FEATURE_COLS)} feature tokens, lookback={LOOKBACK}")
 
 set_global_seeds(SEED)
@@ -462,11 +422,11 @@ print(f"Parameters: {n_params_i:,}")
 itrans, hist_itrans = train_model(itrans, X_train, y_train, X_val, y_val, EPOCHS, BATCH_SIZE, LR)
 
 # %% [markdown]
-# ### Training Convergence
+# <a id="training-convergence"></a>
 #
-# Comparing validation loss curves reveals how quickly each architecture learns
-# from the same data. PatchTST's reduced sequence length (patches vs full lookback)
-# can affect convergence speed.
+# ### 训练收敛情况
+#
+# 比较验证损失曲线，可以看出两种架构从相同数据中学习的速度。PatchTST 以分块替代整段回看窗口中的单个时间步，缩短了序列，可能影响收敛速度。
 
 # %%
 fig = go.Figure()
@@ -477,11 +437,14 @@ for name, hist in [("PatchTST", hist_patch), ("iTransformer", hist_itrans)]:
         )
     )
 
+# 显示文字：各轮次的验证误差，曲线长度由早停决定
+# 显示文字：验证窗口上的均方误差
 fig.update_layout(
     title="Validation error per epoch, with early stopping deciding the length",
     xaxis_title="Epoch",
     yaxis_title="Mean squared error on the validation windows",
 )
+# 显示文字：两条曲线分别对应两种架构，展示验证均方误差随训练轮次的变化。各曲线止于该模型触发早停的轮次，因此长度不同，图例标出了各自的轮次数。
 show_plotly_with_alt(
     fig,
     "Two lines, one per architecture, plotting validation mean squared error against "
@@ -490,18 +453,21 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## Evaluation
+# <a id="evaluation"></a>
 #
-# We compare both Transformer variants against a Ridge regression baseline
-# that flattens the lookback window into a single feature vector.
+# ## 评估
+#
+# 将两种 Transformer 变体与岭回归基准进行比较。岭回归先把回看窗口展平成一个特征向量。
 
 # %%
-# Transformer predictions
+# Transformer 预测
 patchtst.eval()
 itrans.eval()
 
 
 def _predict_chunked(model, X, batch_size=BATCH_SIZE):
+    # 中文说明
+    # `_chunked_forward` 的 NumPy 数组版本，用于测试阶段的评估器。
     """NumPy-array variant of `_chunked_forward` for the test-time evaluator."""
     model.eval()
     X_t = torch.FloatTensor(X).to(DEVICE)
@@ -517,11 +483,7 @@ pred_patch = _predict_chunked(patchtst, X_test)
 pred_itrans = _predict_chunked(itrans, X_test)
 
 # %% [markdown]
-# The ridge baseline flattens each window into one long vector and fits a single
-# penalised linear map. Ridge shrinks coefficients towards zero by a penalty on their
-# size, which makes it sensitive to the scale of each input, so the pipeline
-# standardises first - fitted on the training inputs alone and applied unchanged to the
-# held-back ones, so no test statistic reaches the transform.
+# 岭回归基准将每个窗口展平为一个长向量，再拟合一个带惩罚项的线性映射。岭回归通过按系数大小施加惩罚来把它们向零收缩，所以对各输入的量纲敏感。因此先做标准化：标准化器仅在训练输入上拟合，然后直接应用于留出的数据，从而不让任何测试统计量进入变换。
 
 # %%
 X_flat_train = X_train.reshape(len(X_train), -1)
@@ -531,7 +493,7 @@ ridge.fit(X_flat_train, y_train)
 pred_ridge = ridge.predict(X_flat_test)
 
 # %%
-# Compute metrics
+# 计算指标。
 results = {}
 for name, pred in [("PatchTST", pred_patch), ("iTransformer", pred_itrans), ("Ridge", pred_ridge)]:
     mse = np.mean((pred - y_test) ** 2)
@@ -557,11 +519,7 @@ summary_df = pl.DataFrame(
 summary_df
 
 # %% [markdown]
-# **Interpretation**: Cross-sectional IC asks whether a model ranks ETFs well
-# within each decision date; MSE asks whether its return levels are calibrated.
-# The two panels can therefore disagree. Treat this purged single split as an
-# architectural demonstration, not an architecture ranking. The authoritative
-# comparison is the walk-forward evaluation in Section 13.9.
+# **解读**：横截面 IC 衡量模型能否在每个决策日期给 ETF 排好次序；MSE 衡量其预测收益水平是否校准。因此两个面板可能给出不同判断。这里采用的单次时间切分虽已剔除跨界目标，但其用途是演示架构。正式比较见第 13.9 节的前推验证。
 
 # %%
 fig = make_subplots(
@@ -601,10 +559,13 @@ for name, r in results.items():
         col=2,
     )
 
+# 显示文字：分别评估排序能力与收益水平的校准
 fig.update_layout(
     title="Ranking skill and calibration are scored separately",
 )
+# 显示文字：每日 Spearman 秩 IC 的均值
 fig.update_yaxes(title_text="Mean daily Spearman IC", row=1, col=1)
+# 显示文字：相对于零值预测的测试 MSE
 fig.update_yaxes(title_text="Test MSE relative to zero forecast", row=1, col=2)
 fig.add_hline(y=0, line_color=COLORS["neutral"], row=1, col=1)
 fig.add_hline(
@@ -616,6 +577,7 @@ fig.add_hline(
     row=1,
     col=2,
 )
+# 显示文字：两幅柱形图都列出 PatchTST、iTransformer 和岭回归基准。左图展示各自每日横截面秩相关的平均值，以零线为参照；右图展示各模型测试均方误差为零值预测均方误差的多少倍，点线标出一倍的位置。
 show_plotly_with_alt(
     fig,
     "Two bar charts over PatchTST, iTransformer and the ridge baseline. The left gives "
@@ -625,39 +587,21 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# The two panels answer the two questions separately, and they can disagree: ranking
-# the funds correctly on each date and predicting the right return levels are not the
-# same achievement, and a model that shrinks its predictions towards zero improves one
-# while doing nothing for the other.
+# 两幅图分别回答两个问题，结论可能不同。在每一天把基金的收益顺序排对，与把收益水平预测准确，是不同的能力。将预测值向零收缩，就可能改善其中一项，而丝毫无助于另一项。
 #
-# The ridge regression is the reference that matters. It sees the identical window,
-# flattened into one long vector, and fits a single penalised linear map - no attention,
-# no patches, no tokens. Whatever the two Transformers do differently has to show up as
-# a difference from that, not merely as a difference from each other. The zero forecast
-# on the right panel plays the same role for the error column.
+# 尤其应看岭回归这个参照。它接收相同窗口，展平成一个长向量，再拟合带有惩罚项的线性映射，其中没有注意力、没有分块也没有词元。两种 Transformer 的特殊设计若带来什么改变，应体现在相对岭回归的差异上，仅仅彼此有所不同无法说明这一点。右图的零值预测对误差指标起着同样的基准作用。
 
 # %% [markdown]
-# ### What the iTransformer's attention looks like
+# <a id="what-the-itransformers-attention-looks-like"></a>
 #
-# Because a token here is a whole feature, the attention matrix is
-# feature-by-feature: row $i$, column $j$ is how much weight the model put on
-# feature $j$ while producing feature $i$'s output. Each row is a softmax and so sums
-# to one, which means the reference point is not zero but $1/N$ - the weight a row
-# would give every column if it favoured none of them. The heatmaps below plot the
-# distance from that uniform reference, in percentage points.
+# ### iTransformer 的注意力是什么样的？
 #
-# **One matrix per attention head.** A layer with `N_HEADS` heads computes that many
-# separate attention patterns and concatenates their outputs, and PyTorch's
-# `need_weights=True` returns the mean across heads *by default*. That average is not
-# what any head did: two heads attending to complementary halves of the feature set
-# average to something flatter than either, so a head-averaged matrix can look
-# near-uniform when no head is. `average_attn_weights=False` returns them separately,
-# which is what is drawn here.
+# 由于一个词元代表一整个特征，注意力矩阵的两轴都对应特征。第 $i$ 行、第 $j$ 列表示模型在生成特征 $i$ 的输出时，赋予特征 $j$ 多大权重。每一行都经过 softmax，总和为一。因此，合适的参照是 $1/N$，即对各列毫无偏好时每列获得的权重。下方热力图以百分点为单位，绘出实际权重与这一均匀参照的差值。
+#
+# **每个注意力头单独绘制一个矩阵。** 具有 `N_HEADS` 个头的层分别计算同样数目的注意力模式，再将各头的输出拼接。PyTorch 的 `need_weights=True` *默认*返回各头的均值。但均值并不是任何一个头实际做的事。两个头若分别关注互补的两半特征，平均后就会比各自的分布更平坦，即使没有一个头均匀分配权重，平均矩阵看起来也可能接近均匀。这里用 `average_attn_weights=False` 分别返回各头的矩阵，再据此绘图。
 
 # %% [markdown]
-# The encoder is fed the input it actually sees: instance-normalised, transposed so
-# features become tokens, then projected. These layers have `norm_first` set to False,
-# so `self_attn` receives that projection unnormalised, which is what the cell passes.
+# 使用编码器实际看到的输入：先做实例归一化，再转置使特征成为词元，最后进行投影。这些层将 `norm_first` 设置为 False，因此 `self_attn` 接收的正是尚未再次归一化的投影，本单元传入的也是同一形式。
 
 # %%
 itrans.eval()
@@ -672,11 +616,12 @@ with torch.no_grad():
     _, attn = first_layer.self_attn(
         x_proj, x_proj, x_proj, need_weights=True, average_attn_weights=False
     )
-# (batch, heads, features, features) -> averaged over the sampled windows only.
+# （批大小，头数，特征数，特征数）→ 仅沿抽样窗口求平均。
 per_head_attn = attn.mean(dim=0).cpu().numpy()
 uniform_attention = 1 / len(FEATURE_COLS)
 head_deviation_pp = 100 * (per_head_attn - uniform_attention)
 span = float(np.max(np.abs(head_deviation_pp)))
+# 显示文字：`{head_deviation_pp.shape[0]}` 个注意力头，`{len(FEATURE_COLS)}` 个特征词元；均匀权重为 `{100 * uniform_attention:.1f}`%
 print(
     f"{head_deviation_pp.shape[0]} heads, {len(FEATURE_COLS)} feature tokens; "
     f"uniform weight is {100 * uniform_attention:.1f}%"
@@ -712,12 +657,16 @@ for h in range(head_deviation_pp.shape[0]):
         row=1,
         col=h + 1,
     )
+# 显示文字：各注意力头在不同动量期限上的权重相对均匀权重的偏离
 fig.update_layout(
     title="Each head's attention over the momentum horizons, against uniform",
     height=460,
 )
+# 显示文字：键特征
 fig.update_xaxes(title_text="Key feature")
+# 显示文字：查询特征
 fig.update_yaxes(title_text="Query feature", row=1, col=1)
+# 显示文字：iTransformer 第一层编码器的每个注意力头对应一张热力图，各图共用同一色阶。横纵轴都代表动量期限。每个格子显示相应查询—键特征对的注意力权重偏离均匀权重多少个百分点。
 show_plotly_with_alt(
     fig,
     "One heatmap per attention head of the iTransformer's first encoder layer, on a "
@@ -727,60 +676,23 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# Read the heads separately and compare the patterns, keeping the claims to the
-# patterns. Heads that concentrate weight on different feature pairs are attending
-# differently; a head close to uniform is spreading its weight evenly across the
-# tokens. Both are observations about these matrices on these windows, and neither
-# extends to what the heads contribute.
+# 分开阅读各头并比较图案，解读时应限于观察到的图案。将权重集中于不同特征对的头具有不同的关注模式，而接近均匀的头把权重较平均地分给各词元。这些都是对这些窗口上所得矩阵的观察，不能直接推出每个头对最终输出贡献了多少。
 #
-# It is tempting to read two similar matrices as one head being redundant, and that
-# does not follow: each head multiplies its weights into its **own** learned value
-# projection, so two heads with the same attention pattern can still write
-# complementary things into the output. Establishing that a head contributes little
-# means removing it and measuring what the predictions do, which this notebook does not
-# do.
+# 看到两张矩阵相似，就可能认为其中一个头多余，但这个结论并不成立。各头的权重都会乘上**各自**学得的值投影。两个头即使有相同的注意力模式，也可能向输出写入互补内容。要证实某个头贡献很小，应当移除它，再测量预测如何改变。本文没有进行这一检验。
 #
-# Three further limits. It is the **first** layer of two, so it is not the model's
-# overall view of the features. It is averaged over the sampled holdout windows, so a
-# head that behaves differently in different market conditions shows up here as its
-# average behaviour. And attention weight is not importance: a
-# feature can receive little attention and still dominate the output through the
-# residual path around the attention block, which is why these matrices are a
-# description of one internal computation and not a feature-importance ranking, causal
-# or otherwise.
+# 还有三项限制。这里画的是两个编码层中的**第一层**，不能代表整个模型如何看待各特征。其次，矩阵对抽取的留出窗口取了平均，因此若某个头在不同市场条件下行为不同，图中看到的也是其平均行为。最后，注意力权重并不代表特征重要性。某个特征即使很少受到注意，也可能通过绕开注意力块的残差路径主导输出。因此这些矩阵描述的是内部某一步计算，不能作为特征重要性排名，更不能据以推断因果。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **What a token is decides what attention can do.** Self-attention relates tokens
-#    to each other and has no notion of order beyond what the tokens carry, so the
-#    vanilla choice of one day per token gives it 60 interchangeable scalars. Patching
-#    puts local shape inside a token; inverting puts a whole variable inside one. Both
-#    architectures are that one decision, not a larger model.
-# 2. **Patching cuts the cost of attention quadratically in the patch size.** Attention
-#    is $O(L^2)$ in the number of tokens, so tokens of `PATCH_SIZE` days over a window
-#    of $L$ make it $O((L/P)^2)$ - which is what makes a long window affordable, and the
-#    reason to reach for patching before reaching for a smaller window.
-# 3. **The inverted design needs no positional encoding, and that is a consequence
-#    rather than a saving.** Its tokens are features, and features have no natural
-#    order to encode; temporal order lives inside a token, where the projection handles
-#    it. Ask what a design's tokens are before asking what it does about position.
-# 4. **Read an attention matrix per head, and read it as a description.** PyTorch
-#    averages heads by default, and an average across heads is not what any head did.
-#    Even per head, attention weight is not importance - the residual path routes
-#    around the attention block - so these matrices say what one internal computation
-#    did and not which inputs mattered.
-# 5. **Score ranking and calibration separately, and both against something that is
-#    not a Transformer.** A ridge regression on the same flattened window is the
-#    comparison that decides whether the architecture bought anything; the two
-#    Transformers against each other cannot answer that.
+# ## 要点回顾
 #
-# **Known limitations.** One chronological split of one ETF panel, one label horizon,
-# one seed, and teaching-scale dimensions throughout - both models here are small
-# enough to train in minutes and neither is the size its paper used. Nothing here ranks
-# the architectures; `12_case_study_insights` is where the same families are compared
-# across case studies under walk-forward validation. The attention read-out is the
-# first of two encoder layers, averaged over sampled holdout windows.
+# 1. **词元的定义决定注意力能做什么。** 自注意力建立词元之间的联系，除了词元本身携带的信息，它无法自行识别顺序。标准设计以一天为一个词元，交给它的是 60 个可互换的标量。分块把局部形态置入词元；倒置则将一整个变量的历史放进词元。两种架构的关键都是这个选择。
+# 2. **分块带来的注意力成本下降与块大小呈平方关系。** 注意力的计算成本随词元数按 $O(L^2)$ 增长。对长度为 $L$ 的窗口，每 `PATCH_SIZE` 天组成一个词元，成本便成为 $O((L/P)^2)$。这让长窗口变得可承受，也是需要控制计算成本时，应先考虑分块再考虑缩短窗口的原因。
+# 3. **倒置设计不需要位置编码，这是词元定义的必然结果。** 它的词元代表没有天然次序的特征。时间顺序位于词元内部，交给投影处理。要理解一种架构如何处理位置，应先问它把什么作为词元。
+# 4. **逐头读注意力矩阵，并把它视为对计算过程的描述。** PyTorch 默认对各头取平均，而均值并不代表任何一个头。即使单看各头，注意力权重也不是特征重要性，因为残差路径绕过了注意力块。矩阵只说明内部一次计算做了什么。
+# 5. **分别评估排序与校准，两者都要与非 Transformer 的基准对照。** 在同一展平窗口上运行的岭回归，能帮助判断复杂架构是否带来了额外收益。只让两种 Transformer 彼此比较回答不了这个问题。
 #
-# **Next**: `05_tcn` drops attention entirely and gets a long receptive field from
-# dilated causal convolutions instead.
+# **已知局限。** 此处只用一个 ETF 面板、一次时间切分、一种标签期限和一个随机种子。全程采用教学规模的维度，两种模型都可以在几分钟内训练完毕，均小于原论文的规模。因此不能从本篇对这些架构的一般表现排名。`12_case_study_insights` 才是在多个案例上采用前推验证比较这些模型族的地方。图中提取的是两个编码层中第一层的注意力，并对抽取的留出窗口做了平均。
+#
+# **下一篇**：`05_tcn` 完全放弃注意力，改用膨胀因果卷积获得较长的感受野。

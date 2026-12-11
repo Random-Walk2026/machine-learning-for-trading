@@ -1,3 +1,7 @@
+# 中文说明
+# 构建宏观经济图先验的工具。
+#
+# 根据宏观分组标签与组间连接构建资产层面的邻接矩阵，供 DeePM 中带邻接掩码的注意力使用。
 """Macroeconomic graph prior utilities.
 
 Builds an asset-level adjacency matrix from macro group labels and
@@ -14,11 +18,13 @@ import numpy as np
 
 @dataclass(frozen=True, slots=True)
 class MacroGraph:
+    # 中文说明
+    # 资产层面的宏观关系图。
     """Asset-level macro graph."""
 
     assets: list[str]
     groups: list[str]
-    adjacency: np.ndarray  # Boolean (N, N)
+    adjacency: np.ndarray  # 布尔矩阵 (N, N)
 
 
 def build_macro_adjacency(
@@ -28,6 +34,11 @@ def build_macro_adjacency(
     cross_group_edges: Iterable[tuple[str, str]] = (),
     include_self_loops: bool = True,
 ) -> MacroGraph:
+    # 中文说明
+    # 根据组标签与组间连接构建布尔邻接矩阵。
+    #
+    # 参数
+    # ---------- assets：与价格面板列顺序一致的资产标识。asset_to_group：从资产到宏观组标签的映射。cross_group_edges：无向边 (group_a, group_b)。include_self_loops：若为 True，设置 A[i,i] = True。
     """Build a boolean adjacency matrix from group labels and group edges.
 
     Parameters
@@ -68,6 +79,8 @@ def build_macro_adjacency(
 
 
 def adjacency_to_attn_mask(adjacency: np.ndarray) -> np.ndarray:
+    # 中文说明
+    # 将布尔邻接矩阵转为注意力掩码（True = 禁止关注）。
     """Convert boolean adjacency to attention mask (True = disallowed)."""
     if adjacency.ndim != 2 or adjacency.shape[0] != adjacency.shape[1]:
         raise ValueError("adjacency must be square (N,N)")

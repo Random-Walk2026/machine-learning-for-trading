@@ -14,55 +14,61 @@
 # ---
 
 # %% [markdown]
-# # Cross-Library HPO: XGBoost vs LightGBM vs CatBoost
+# <a id="cross-library-hpo-xgboost-vs-lightgbm-vs-catboost"></a>
 #
-# **Docker image**: `ml4t-gpu`
+# # 跨库超参数优化：XGBoost、LightGBM 与 CatBoost
 #
-# **Chapter 12, Section 12.4**: Advanced Hyperparameter Tuning with Optuna
+# **Docker 镜像**：`ml4t-gpu`
 #
-# > **GPU recommended**: This notebook trains models with PyTorch/CUDA. It will run on CPU
-# > but training may be very slow. For GPU acceleration:
+# **第 12 章 §12.4**：用 Optuna 进行高级超参数调优
+#
+# > **推荐使用 GPU**：本篇用 PyTorch/CUDA 训练模型。CPU 也能运行，但训练可能很慢。以下命令可启用 GPU 加速：
 # > ```bash
 # > docker compose run --rm ml4t-gpu python 12_gradient_boosting/05_cross_library_hpo.py
 # > ```
 #
+# <a id="purpose"></a>
 #
-# ## Purpose
-# Optuna-based HPO for XGBoost, LightGBM, and CatBoost on the Chen-Pelger-Zhu
-# (2020) firm characteristics dataset. **Loss type is a hyperparameter**
-# within each library's study, treating the choice of MSE vs MAE as a tunable
-# decision rather than a fixed prior.
+# ## 目的
+# 在 Chen、Pelger 和 Zhu（2020）的公司特征数据上，用 Optuna 为 XGBoost、LightGBM 和 CatBoost 搜索超参数。每个库的研究都将**损失函数类型纳入超参数**，让搜索决定使用 MSE 还是 MAE，而不预先固定。
 #
-# ## Learning Objectives
-# - Tune XGBoost, LightGBM, and CatBoost with Optuna under a shared protocol
-# - Treat loss function selection as a first-class hyperparameter
-# - Compare best-valid and best-test IC after model reconstruction
-# - Diagnose which hyperparameters drive gains in noisy financial targets
+# <a id="learning-objectives"></a>
 #
-# **Prerequisites**: Requires the firm characteristics dataset and supporting
-# loaders from `data/__init__.py`.
+# ## 学习目标
+# - 按统一流程使用 Optuna 调节 XGBoost、LightGBM 与 CatBoost。
+# - 将损失函数作为正式的超参数。
+# - 根据最优配置重建模型，比较最佳验证和测试 IC。
+# - 诊断哪些超参数能改善高噪声金融目标的预测。
 #
-# ## Key Concepts
-# - TPE with configurable warm-up trials for each library
-# - MedianPruner for early stopping of unpromising trials
-# - SQLite persistence for reproducibility
-# - Loss function as a categorical hyperparameter
-# - Hyperparameter importance analysis (including loss_type)
+# **前置条件**：需要公司特征数据集及 `data/__init__.py` 中的相应加载器。
 #
-# ## Cross-References
-# - **Section 12.4**: GBM-specific tuning strategy, pruning
-# - **Chapter 20**: These results feed into the cross-model synthesis
-# - **Related**: `04_optuna_tuning` (ETF case study), `07_hpo_comparison` (grid vs Optuna)
+# <a id="key-concepts"></a>
+#
+# ## 核心概念
+# - 为各库配置 TPE 开始前的预热试验数。
+# - 用 MedianPruner 提前终止希望较小的试验。
+# - 使用 SQLite 持久化记录便于复现。
+# - 将损失函数视为分类超参数。
+# - 分析超参数重要性，包括 loss_type。
+#
+# <a id="cross-references"></a>
+#
+# ## 交叉参考
+# - **§12.4**：GBM 的调参策略与剪枝。
+# - **第 20 章**：本篇结果供跨模型综合比较使用。
+# - **相关笔记本**：`04_optuna_tuning` 是 ETF 案例，`07_hpo_comparison` 比较网格搜索与 Optuna。
 
 # %% [markdown]
-# ## 1. Setup
+# <a id="1-setup"></a>
+#
+# ## 1. 环境设置
 
 # %%
+# 中文说明
+# 跨库超参数优化：在金融数据上用 Optuna 调节 XGBoost、LightGBM 和 CatBoost。
 """Cross-Library HPO: tune XGBoost, LightGBM, and CatBoost with Optuna on financial data."""
 
-# Import torch before ml4t.diagnostic. ml4t.diagnostic transitively dlopens
-# the older system libcudart.so.12; loading torch first makes its bundled
-# CUDA runtime win symbol resolution.
+# 先导入 torch，再导入 ml4t.diagnostic；后者会间接通过 dlopen 加载较旧的系统 libcudart.so.12。先导入 torch 可让其自带的 CUDA 运行时优先参与符号解析。
 import warnings
 
 import catboost as cb
@@ -82,9 +88,7 @@ from utils.paths import get_output_dir
 from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, show_with_alt
 
-# LightGBM records synthetic feature names when fitted on an array with an eval_set,
-# and sklearn then warns at every predict on an array that has none to compare. One
-# message, not the category: the fit and the predictions are unaffected.
+# 使用数组和 eval_set 拟合时，LightGBM 会记录自动生成的特征名，之后用无列名数组预测，sklearn 会因缺少可比名称而每次警告。只过滤这一条消息，不屏蔽整个警告类别；拟合和预测均不受影响。
 warnings.filterwarnings(
     "ignore",
     message="X does not have valid feature names",
@@ -110,39 +114,36 @@ CATBOOST_LOG_DIR = OUTPUT_DIR / "catboost_info"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # %% [markdown]
-# ### Device Detection
+# <a id="device-detection"></a>
 #
-# XGBoost and CatBoost support GPU acceleration. We detect availability
-# at startup rather than hardcoding `device="cuda"`.
+# ### 检测设备
+#
+# XGBoost 和 CatBoost 支持 GPU 加速。启动时检测是否可用，不将 `device="cuda"` 写死。
 
 # %%
 GPU_AVAILABLE = torch.cuda.is_available()
 
 XGB_DEVICE = "cuda" if GPU_AVAILABLE else "cpu"
 CB_TASK_TYPE = "GPU" if GPU_AVAILABLE else "CPU"
-# CatBoost scores an MAE eval metric every fifth iteration on GPU, which it cannot
-# compute on the device; declaring that period keeps the behaviour without the
-# per-fit announcement on stderr.
+# 在 GPU 上，CatBoost 每五轮评估一次 MAE；这个指标不能在设备上计算。显式声明周期可维持原行为，并避免每次拟合都向 stderr 提示。
 CB_METRIC_PERIOD = 5 if GPU_AVAILABLE else 1
+# 显示文字：GPU 是否可用：`{GPU_AVAILABLE}`（XGB：`{XGB_DEVICE}`，CatBoost：`{CB_TASK_TYPE}`）
 print(f"GPU available: {GPU_AVAILABLE} (XGB: {XGB_DEVICE}, CatBoost: {CB_TASK_TYPE})")
 
 # %% [markdown]
-# > **Reproducibility.** This search runs on a GPU for speed. GPU training is not
-# > bitwise reproducible: fixed seeds pin each model's random choices but not the
-# > order in which parallel hardware sums floating-point values, so the selected
-# > configurations and IC values here are stable across reruns rather
-# > than identical to the last decimal. For runs that must reproduce exactly, train
-# > on CPU with deterministic settings; `02_gbm_comparison` measures the
-# > GPU-versus-CPU prediction gap and gives the deterministic CPU recipe in full.
+# > **可复现性。** 此处用 GPU 加快搜索。GPU 训练不能保证逐位复现：固定随机种子能固定模型的随机选择，却无法固定并行硬件累加浮点值的次序。因此重跑时选出的配置和 IC 总体稳定，不会精确一致到最后一位小数。如果必须完全复现，可在 CPU 上使用确定性设置。`02_gbm_comparison` 测量了 GPU 与 CPU 的预测差异，也完整给出了确定性 CPU 配置。
 
 # %% [markdown]
-# ## 2. Load Academic Dataset
+# <a id="2-load-academic-dataset"></a>
+#
+# ## 2. 加载学术数据集
 
 # %%
 train_df = load_firm_characteristics(split="train")
 valid_df = load_firm_characteristics(split="valid")
 test_df = load_firm_characteristics(split="test")
 
+# 显示文字：训练：`{len(train_df):,}`（1967–1989），验证：`{len(valid_df):,}`（1990–1999），测试：`{len(test_df):,}`（2000–2016）
 print(
     f"Train: {len(train_df):,} (1967-1989), Valid: {len(valid_df):,} (1990-1999), Test: {len(test_df):,} (2000-2016)"
 )
@@ -157,40 +158,37 @@ y_valid = valid_df["ret"].to_numpy()
 X_test = test_df.select(feature_cols).to_numpy()
 y_test = test_df["ret"].to_numpy()
 
-# Per-date timestamps for cross-sectional IC. Firm IDs are anonymized in this
-# dataset, so synthesize per-row entity IDs to make the cross-section join 1:1.
+# 用逐日时间戳计算横截面 IC。本数据集对公司 ID 作了匿名化，因此为每行生成实体 ID，确保横截面连接一对一（1:1）。
 dates_valid = valid_df["timestamp"].to_numpy()
 entities_valid = np.arange(len(y_valid))
 dates_test = test_df["timestamp"].to_numpy()
 entities_test = np.arange(len(y_test))
 
+# 显示文字：特征数：`{len(feature_cols)}`，各子集形状：`{X_train.shape}` / `{X_valid.shape}` / `{X_test.shape}`
 print(f"Features: {len(feature_cols)}, Shapes: {X_train.shape} / {X_valid.shape} / {X_test.shape}")
 
 
 # %% [markdown]
-# ## 3. Study Configuration
+# <a id="3-study-configuration"></a>
 #
-# SQLite storage enables persistent studies. The database-backed approach
-# also supports parallel workers in production settings (PostgreSQL/MySQL
-# for true parallelism; SQLite for single-worker reproducibility).
+# ## 3. 配置优化研究
 #
-# Persistence has one sharp edge worth flagging: with `load_if_exists=True`,
-# re-running the notebook against an existing database *appends* new trials to
-# the old study rather than starting over, so the trial counts and best configs
-# would creep upward on every execution. To keep the results reproducible we
-# delete any prior database at the top of the run, so a fresh execution always
-# optimizes exactly `N_TRIALS` seeded trials per library.
+# 用 SQLite 将研究持久保存。数据库后端也可在生产环境支持多个工作进程；真正并行可用 PostgreSQL/MySQL，SQLite 适合单工作进程的可复现运行。
+#
+# 持久化有一个容易忽视的问题：使用 `load_if_exists=True` 时，对已有数据库重跑笔记本会向旧研究*追加*新试验，不会从头开始，于是每次执行试验总数都上升，最佳配置也会不断改变。为保持可复现，本篇每次完整运行开始时先删除已有研究数据库，再为每个库按种子执行恰好 `N_TRIALS` 次试验。
 
 # %%
 STORAGE_PATH = f"sqlite:///{OUTPUT_DIR / 'hpo_studies.db'}"
 
-# Reset persisted studies so each full run reproduces from scratch (see above).
+# 重置已持久化的研究，使每次完整运行都从头复现（见上文）。
 _db_file = OUTPUT_DIR / "hpo_studies.db"
 if _db_file.exists():
     _db_file.unlink()
 
 
 def create_study(study_name: str, direction: str = "maximize") -> optuna.Study:
+    # 中文说明
+    # 创建或载入使用 TPE 采样器和剪枝的 Optuna 研究。
     """Create or load an Optuna study with TPE sampler and pruning."""
     return optuna.create_study(
         study_name=study_name,
@@ -205,15 +203,17 @@ def create_study(study_name: str, direction: str = "maximize") -> optuna.Study:
 all_results = []
 
 # %% [markdown]
-# ## 4. Objective Functions with Loss as Hyperparameter
+# <a id="4-objective-functions-with-loss-as-hyperparameter"></a>
 #
-# Each library has one study where `loss_type` (MSE/MAE) is a categorical
-# parameter. This treats the loss function as a tunable decision rather than
-# a fixed choice.
+# ## 4. 在目标函数中将损失作为超参数
+#
+# 每个库单独建立一项研究，将 `loss_type`（MSE/MAE）作为分类参数，让损失函数由调优决定。
 
 
 # %%
 def make_xgboost_objective():
+    # 中文说明
+    # 为 XGBoost 创建将损失类型作为超参数的目标函数。
     """Factory for XGBoost objective with loss as hyperparameter."""
 
     def objective(trial: optuna.Trial) -> float:
@@ -244,11 +244,15 @@ def make_xgboost_objective():
 
 
 # %% [markdown]
-# ### LightGBM Objective Factory
+# <a id="lightgbm-objective-factory"></a>
+#
+# ### 创建 LightGBM 目标函数
 
 
 # %%
 def make_lightgbm_objective():
+    # 中文说明
+    # 为 LightGBM 创建将损失类型作为超参数的目标函数。
     """Factory for LightGBM objective with loss as hyperparameter."""
 
     def objective(trial: optuna.Trial) -> float:
@@ -282,11 +286,15 @@ def make_lightgbm_objective():
 
 
 # %% [markdown]
-# ### CatBoost Objective Factory
+# <a id="catboost-objective-factory"></a>
+#
+# ### 创建 CatBoost 目标函数
 
 
 # %%
 def make_catboost_objective():
+    # 中文说明
+    # 为 CatBoost 创建将损失类型作为超参数的目标函数。
     """Factory for CatBoost objective with loss as hyperparameter."""
 
     def objective(trial: optuna.Trial) -> float:
@@ -316,15 +324,17 @@ def make_catboost_objective():
 
 
 # %% [markdown]
-# ## 5. Model Building Helper
+# <a id="5-model-building-helper"></a>
 #
-# Shared function to reconstruct and evaluate models from Optuna trial
-# parameters. This eliminates the ~80 lines of duplicated model-building
-# code that would otherwise appear in the optimization and per-loss sections.
+# ## 5. 模型构建辅助函数
+#
+# 使用共享函数根据 Optuna 试验参数重建并评估模型，优化一节和逐损失分析一节便无需重复约 80 行模型构建代码。
 
 
 # %%
 def build_model(lib_code, params):
+    # 中文说明
+    # 根据 Optuna 参数和选定库构建模型实例。
     """Build model instance from Optuna params and selected library."""
     loss_type = params.get("loss_type", "mse")
     eval_params = {k: v for k, v in params.items() if k not in ["loss_type"]}
@@ -364,7 +374,9 @@ def build_model(lib_code, params):
 
 
 # %% [markdown]
-# ### Evaluate Best-Config Model
+# <a id="evaluate-best-config-model"></a>
+#
+# ### 评估最佳配置的模型
 
 
 # %%
@@ -382,6 +394,8 @@ def build_and_evaluate(
     dates_te,
     entities_te,
 ):
+    # 中文说明
+    # 用 Optuna 搜索得到的参数拟合模型，返回 (model, valid_ic, test_ic)。
     """Fit model from Optuna params and return (model, valid_ic, test_ic)."""
     model = build_model(lib_code, params)
     if lib_code == "xgb":
@@ -402,7 +416,9 @@ def build_and_evaluate(
 
 
 # %% [markdown]
-# ## 6. Run Optimization
+# <a id="6-run-optimization"></a>
+#
+# ## 6. 运行优化
 
 # %%
 LIBRARY_CONFIGS = [
@@ -414,6 +430,7 @@ if N_LIBRARIES > 0:
     LIBRARY_CONFIGS = LIBRARY_CONFIGS[:N_LIBRARIES]
 
 for lib_name, study_name, objective, lib_code in LIBRARY_CONFIGS:
+    # 显示文字：正在优化 `{lib_name}`（`{N_TRIALS}` 次试验）……
     print(f"\nOptimizing {lib_name} ({N_TRIALS} trials)...")
 
     study = create_study(study_name)
@@ -435,6 +452,7 @@ for lib_name, study_name, objective, lib_code in LIBRARY_CONFIGS:
     )
 
     loss_type = study.best_params["loss_type"]
+    # 显示文字：最佳配置：验证 IC=`{valid_ic:.4f}`，测试 IC=`{test_ic:.4f}`，损失=`{loss_type.upper()}`
     print(f"  Best: Valid IC={valid_ic:.4f}, Test IC={test_ic:.4f}, Loss={loss_type.upper()}")
 
     all_results.append(
@@ -449,10 +467,11 @@ for lib_name, study_name, objective, lib_code in LIBRARY_CONFIGS:
     )
 
 # %% [markdown]
-# ## 7. Per-Loss Analysis
+# <a id="7-per-loss-analysis"></a>
 #
-# Extract each library's highest-scoring MSE and MAE configuration to
-# assess whether loss function choice matters.
+# ## 7. 逐损失分析
+#
+# 分别取每个库在 MSE 和 MAE 下评分最高的配置，评估选择损失函数是否重要。
 
 # %%
 detailed_results = []
@@ -496,7 +515,9 @@ for lib_name, study_name, _, lib_code in LIBRARY_CONFIGS:
         )
 
 # %% [markdown]
-# ## 8. Results Summary
+# <a id="8-results-summary"></a>
+#
+# ## 8. 结果汇总
 
 # %%
 results_df = pl.DataFrame(all_results).sort("test_ic", descending=True)
@@ -513,7 +534,9 @@ detailed_df.select(["model", "loss_type", "valid_ic", "test_ic"])
 detailed_df.write_csv(OUTPUT_DIR / "hpo_gbm_detailed.csv")
 
 # %% [markdown]
-# ## 9. MSE vs MAE Comparison
+# <a id="9-mse-vs-mae-comparison"></a>
+#
+# ## 9. MSE 与 MAE 比较
 
 # %%
 loss_comparison = []
@@ -546,19 +569,11 @@ loss_comparison_df = pl.DataFrame(
 loss_comparison_df
 
 # %% [markdown]
-# A library appears below only when its study completed a trial under each loss,
-# which a short search need not do: the sampler can spend every trial on one of the
-# two. Each bar is the highest-scoring configuration the search found *conditional on*
-# that
-# loss, scored on the held-out 2000-2016 window. The two therefore differ in depth,
-# learning rate and regularization as well as in the loss, and the sampler did not
-# spend equal effort on each - the loss distribution printed further down says how
-# unequal. So the gap is the difference between how far the search got under each
-# loss, which is the practical question, and not the isolated effect of the loss
-# function on an otherwise matched model.
+# 只有两种损失下都至少完成一次试验的库才会在下方展示。搜索次数少时不一定满足这一条件，采样器可能把全部预算给同一种损失。每根柱取搜索在*给定该损失*时找到的最高分配置，再用 2000–2016 年留出窗口计分。因此两根柱不仅损失函数不同，深度、学习率、正则化也各异；采样器分给两类损失的预算也不相等，下方的损失分布会给出差距。两柱之差回答的是各损失下搜索实际走到了什么水平，这正是实践问题；它并非在其余参数严格配平时隔离出的损失函数效应。
 
 # %%
 if loss_comparison_df.is_empty():
+    # 显示文字：本次运行没有任何库在两种损失下都完成试验，因此画不出 MSE 对 MAE 的柱对。比较至少需要两种损失各有一个配置。
     print(
         "No library completed a trial under both losses in this run, so there is no\n"
         "MSE-against-MAE pair to draw. The comparison needs one configuration of each."
@@ -572,7 +587,9 @@ else:
     width = 0.38
 
     fig, ax = plt.subplots(figsize=(8, 5))
+    # 显示文字：MSE 损失
     bars_mse = ax.bar(x - width / 2, mse_ics, width, label="MSE loss", color=COLORS["slate"])
+    # 显示文字：MAE 损失
     bars_mae = ax.bar(x + width / 2, mae_ics, width, label="MAE loss", color=COLORS["amber"])
     for bars in (bars_mse, bars_mae):
         for bar in bars:
@@ -586,34 +603,34 @@ else:
     ax.set_xticks(x)
     ax.set_xticklabels(libs)
     ax.set_xlabel("Library")
+    # 显示文字：留出测试 IC（2000–2016 年）
     ax.set_ylabel("Held-out test IC (2000-2016)")
     ax.legend()
+    # 显示文字：各库在 MSE 和 MAE 下最佳配置的留出 IC
     ax.set_title("Held-out IC of each library's best MSE and MAE configuration")
+    # 显示文字：分组柱状图展示留出测试信息系数，每个库一对柱，分别为其最佳 MSE 配置和最佳 MAE 配置。
     show_with_alt(
         fig,
         "Grouped bars of held-out test information coefficient, one pair per library, "
         "comparing its best MSE configuration against its best MAE configuration.",
     )
 
-    # The count and the average gap are results, so they belong here rather than in
-    # the title, where a reader would have to check them against the chart.
+    # 库的数量与平均差距都是运行结果，应在这里报告；若先写入标题，读者还得对照图表核实。
     n_mae = int((loss_comparison_df["loss_choice"] == "MAE").sum())
     mean_gain = float(loss_comparison_df["difference"].mean())
+    # 显示文字：在 `{loss_comparison_df.height}` 个库中有 `{n_mae}` 个的 MAE 在留出窗口上取得更高 IC，平均差为 `{mean_gain:+.4f}`。
     print(
         f"MAE scores higher on the held-out window for {n_mae} of "
         f"{loss_comparison_df.height} libraries, by {mean_gain:+.4f} IC on average."
     )
 
 # %% [markdown]
-# **What to read off it.** The gap between the two bars of one library is the
-# cost of fixing the loss by prior instead of letting the search choose it. MAE
-# is the more robust of the two to outliers, which is the reason to expect it to
-# matter on a target with fat tails - but expecting it is not the same as
-# measuring it, and the sign of the gap is what the run reports. Declaring the
-# loss a hyperparameter is what makes the question answerable at all.
+# **如何读图。** 同一库两根柱的差距，体现了凭先验固定损失函数、而不让搜索选择所可能付出的代价。对异常值而言，MAE 比 MSE 更稳健，因此可预期损失选择对厚尾目标有影响。但预期不能代替测量，差距的符号应以实际运行为准。只有把损失列为超参数，才有机会回答这个问题。
 
 # %% [markdown]
-# ## 10. Hyperparameter Importance
+# <a id="10-hyperparameter-importance"></a>
+#
+# ## 10. 超参数重要性
 
 # %%
 importance_records = []
@@ -628,15 +645,14 @@ for lib_name, study_name, _, _ in LIBRARY_CONFIGS:
                     {"model": lib_name, "param": param, "importance": round(imp, 4)}
                 )
     except Exception as e:
+        # 显示文字：未能分析 `{study_name}`：`{e}`
         print(f"Could not analyze {study_name}: {e}")
 
 importance_df = pl.DataFrame(importance_records)
 importance_df
 
 # %% [markdown]
-# Ranking the fANOVA importances per library puts the loss-type decision at or
-# near the top of every panel: the categorical MSE/MAE switch explains more of
-# the validation-IC variance than any continuous hyperparameter.
+# 逐库按 fANOVA 重要性排序后，损失类型在每幅子图中都居于或接近榜首；MSE/MAE 这一分类开关所解释的验证 IC 方差超过任何一个连续超参数。
 
 # %%
 lib_order = [ln for ln, *_ in LIBRARY_CONFIGS]
@@ -653,10 +669,13 @@ for ax, lib_name in zip(axes, lib_order, strict=False):
     for i, imp in enumerate(imps):
         ax.text(imp + 0.01, i, f"{imp:.2f}", va="center", fontsize=8)
     ax.set_xlim(0, 1.05)
+    # 显示文字：fANOVA 重要性
     ax.set_xlabel("fANOVA importance")
     ax.set_title(lib_name)
 
+# 显示文字：各超参数的 fANOVA 重要性，每个库一幅子图
 fig.suptitle("fANOVA importance by hyperparameter, one panel per library", fontsize=13)
+# 显示文字：每个库各有一幅水平柱状图，按 fANOVA 重要性对各超参数排序，用金色标出损失类型这一柱。
 show_with_alt(
     fig,
     "One horizontal bar panel per library, ranking its hyperparameters by fANOVA "
@@ -667,7 +686,9 @@ show_with_alt(
 importance_df.write_csv(OUTPUT_DIR / "hpo_gbm_importance.csv")
 
 # %% [markdown]
-# ## 11. Optimization History
+# <a id="11-optimization-history"></a>
+#
+# ## 11. 优化历史
 
 # %%
 history = {}
@@ -686,6 +707,7 @@ for lib_name, study_name, _, _ in LIBRARY_CONFIGS:
         values.append(trial.value if trial.value is not None else np.nan)
     history[lib_name] = np.array(values, dtype=float)
 
+    # 显示文字：`{lib_name}`：第 `{best_num}`/`{total}` 次试验取得最佳，损失=`{study.best_params['loss_type'].upper()}`；试验分布为 MSE=`{loss_counts['mse']}`、MAE=`{loss_counts['mae']}`。
     print(
         f"{lib_name}: best at trial #{best_num}/{total}, "
         f"loss={study.best_params['loss_type'].upper()}, "
@@ -693,8 +715,7 @@ for lib_name, study_name, _, _ in LIBRARY_CONFIGS:
     )
 
 # %% [markdown]
-# Tracking the highest validation IC found so far against the trial index shows where
-# TPE improved and where it sat still.
+# 以试验编号为横轴跟踪截至当时的最高验证 IC，可以看出 TPE 在哪些阶段带来改进、哪些阶段停滞。
 
 # %%
 palette = [COLORS["slate"], COLORS["amber"], COLORS["copper"]]
@@ -706,11 +727,16 @@ for (lib_name, values), color in zip(history.items(), palette, strict=False):
     trials_axis = np.arange(len(values))
     ax.plot(trials_axis, running_best, color=color, linewidth=2, label=lib_name)
 
+# 显示文字：TPE 预热结束
 ax.axvline(N_WARMUP_TRIALS, linestyle="--", color="gray", linewidth=0.8, label="End of TPE warm-up")
+# 显示文字：试验编号
 ax.set_xlabel("Trial number")
+# 显示文字：截至当前的最佳验证 IC
 ax.set_ylabel("Best validation IC so far")
 ax.legend()
+# 显示文字：逐次试验的历史最佳验证 IC，并标出 TPE 预热期
 ax.set_title("Best validation IC so far, by trial, against the TPE warm-up")
+# 显示文字：横轴为试验编号，纵轴是截至当前找到的最佳验证信息系数，每个库一条线；垂直虚线标出 TPE 预热结束。
 show_with_alt(
     fig,
     "Best validation information coefficient found so far against trial number, one "
@@ -718,6 +744,7 @@ show_with_alt(
 )
 earliest_late_best = min(best_trials.values())
 _late = sum(1 for t in best_trials.values() if t > N_WARMUP_TRIALS)
+# 显示文字：`{len(best_trials)}` 个库中有 `{_late}` 个在 `{N_WARMUP_TRIALS}` 次预热试验后才找到最佳配置；在这些库中，最早也在第 `{earliest_late_best}` 次试验才找到。
 print(
     f"{_late} of {len(best_trials)} libraries found their best configuration after the "
     f"{N_WARMUP_TRIALS}-trial warm-up; the earliest any of them found it was trial "
@@ -726,27 +753,19 @@ print(
 
 # %%
 best_overall = results_df.row(0, named=True)
+# 显示文字：最佳 GBM：`{best_overall['model']}`（`{best_overall['loss_type']}`），IC=`{best_overall['test_ic']:.4f}`
 print(
     f"Best GBM: {best_overall['model']} ({best_overall['loss_type']}) IC={best_overall['test_ic']:.4f}"
 )
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Loss type matters as a hyperparameter.** Putting MSE and MAE in the search
-#    space lets Optuna discover the better loss for each library. Here the
-#    categorical loss switch is the single most important hyperparameter in every
-#    study, and MAE wins across all three libraries on these heavy-tailed returns.
-# 2. **Early stopping tames a large search range.** Setting `n_estimators` up to
-#    1000 with an early-stopping patience of 50 lets the data pick the tree count
-#    instead of the search wasting compute on over-grown models.
-# 3. **The library matters less than the tuning.** Read the spread of the three
-#    libraries' test IC in the summary table against the MSE-to-MAE gap in the loss
-#    comparison: the second is the larger of the two here, so a careful search over
-#    loss and depth buys more than switching implementations.
-# 4. **These GBM results connect to Chapter 20.** The per-library, per-loss IC
-#    values illustrate the kind of tuned tabular baselines the cross-model
-#    synthesis in Chapter 20 builds on.
+# ## 要点
 #
-# **Next**: See `04_optuna_tuning` for the full Optuna workflow on the ETF case
-# study, including walk-forward HPO and pruning effectiveness.
+# 1. **损失类型是重要的超参数。** 同时将 MSE 和 MAE 纳入搜索空间，Optuna 就能按库选择较优损失。在本例各研究中，损失类型都是重要性最高的单个超参数；面对这些厚尾收益，三个库均以 MAE 获胜。
+# 2. **提前停止控制大范围搜索的成本。** 将 `n_estimators` 的上限设为 1000，提前停止耐心值设为 50，由数据选择树数，避免预算花在已经长得过大的模型上。
+# 3. **充分调参比更换库更重要。** 将汇总表里三个库的测试 IC 极差，与损失比较中 MSE 改为 MAE 的差距对照；本例后者较大，仔细搜索损失和深度比更换实现带来的收益更多。
+# 4. **这些 GBM 结果将用于第 20 章。** 各库、各损失下的 IC 展示了经调优的表格模型基准，第 20 章在此基础上综合比较不同模型。
+#
+# **接下来**：`04_optuna_tuning` 演示 ETF 案例中的完整 Optuna 流程，包括滚动向前 HPO 和剪枝效果。

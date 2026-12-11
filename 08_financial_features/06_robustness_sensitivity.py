@@ -14,33 +14,40 @@
 # ---
 
 # %% [markdown]
-# # Robustness and Sensitivity Analysis
+# <a id="robustness-and-sensitivity-analysis"></a>
 #
-# **Chapter 8: Feature Engineering**
-# **Section Reference**: 8.6, Combining Features and Controlling Search
+# # 稳健性与敏感性分析
 #
-# **Docker image**: `ml4t`
+# **第 8 章：特征工程**
+# **对应小节**：8.6，组合特征与控制搜索范围
 #
-# ## Purpose
+# **Docker 镜像**：`ml4t`
 #
-# A robust signal maintains performance across reasonable variations in
-# parameters, regimes, and implementation choices. This notebook teaches how
-# to assess robustness through parameter sweeps, regime conditioning, and
-# signal × state interactions.
+# <a id="purpose"></a>
 #
-# ## Learning Objectives
+# ## 本篇目的
 #
-# 1. Conduct parameter sweeps as response-surface analysis
-# 2. Define robustness as the **breadth of the near-optimal region**
-# 3. Analyze regime-conditional IC with clean conditioning variables
-# 4. Build signal × state interaction features (gating, scaling, conditional)
-# 5. Apply RAS correction for parameter snooping
+# 合理调整参数、更换市场状态或改变实现方式之后，稳健的信号仍能保持表现。本笔记本通过参数扫描、按市场状态分组以及信号与状态的交互来检验稳健性。
 #
-# ## Data Policy
+# <a id="learning-objectives"></a>
 #
-# All examples use **real ETF data**.
+# ## 学习目标
+#
+# 1. 通过参数扫描分析响应曲面。
+# 2. 用**近似最优区域的宽度**定义稳健性。
+# 3. 选择合适的条件变量，分析各市场状态下的信息系数（IC）。
+# 4. 构造信号与状态的交互特征，包括门控、缩放和条件分析。
+# 5. 用 RAS 修正参数搜索带来的偏差。
+#
+# <a id="data-policy"></a>
+#
+# ## 数据使用原则
+#
+# 所有示例均使用**真实 ETF 数据**。
 
 # %%
+# 中文说明
+# 稳健性与敏感性：扫描参数、按市场状态做条件分析，并构造交互特征。
 """Robustness and Sensitivity: parameter sweeps, regime conditioning, and interaction features."""
 
 from __future__ import annotations
@@ -58,7 +65,7 @@ from plotly.subplots import make_subplots
 
 from utils.paths import get_case_study_dir
 from utils.reproducibility import set_global_seeds
-from utils.style import (  # importing utils.style activates the ml4t Plotly template
+from utils.style import (  # 导入 utils.style 会启用 ml4t 的 Plotly 模板
     COLORS,
     show_plotly_with_alt,
     show_with_alt,
@@ -68,16 +75,17 @@ from utils.style import (  # importing utils.style activates the ml4t Plotly tem
 START_DATE = "2015-01-01"
 END_DATE = "2024-01-01"
 SEED = 42
-# Thresholds the diagnostics below apply. Declared here so the code, the printed lines
-# and the prose cannot drift apart.
-ROBUST_THRESHOLD_PCT = 0.90  # a parameter is in the robust region at this share of the peak
-REGIME_IC_RANGE_MIN = 0.04  # IC spread across regimes below which conditioning is not warranted
+# 下列诊断使用的阈值在这里统一定义，使代码、打印结果和正文采用相同口径。
+ROBUST_THRESHOLD_PCT = 0.90  # 参数对应的表现达到峰值的这个比例，即进入稳健区域
+REGIME_IC_RANGE_MIN = 0.04  # 如果各状态间的 IC 极差低于此值，就没有必要进行条件分析
 
 # %%
 set_global_seeds(SEED)
 
 # %% [markdown]
-# ## Data Loading
+# <a id="data-loading"></a>
+#
+# ## 载入数据
 
 # %%
 from data import load_etfs
@@ -85,13 +93,7 @@ from data import load_etfs
 etfs = load_etfs()
 
 # %% [markdown]
-# Parameter sweeps and robustness diagnostics are development decisions, so the holdout
-# must not inform them; the rule is set out in `06_strategy_definition/02_cv_foundations`.
-# The boundary comes from the case study's own `setup.yaml` under
-# `evaluation.holdout_start`, and the analysis window is clamped to it so that an
-# `END_DATE` override cannot reach past it. Every IC computed below, in the sweep, the
-# snooping correction, the regime conditioning and the implementation variants alike,
-# reads pre-holdout data only.
+# 参数扫描和稳健性诊断属于开发阶段的决策，必须隔离留出集。具体规则见 `06_strategy_definition/02_cv_foundations`。边界取自案例自身 `evaluation.holdout_start` 下的 `setup.yaml`，分析窗口限制在该边界以内，即使覆盖 `END_DATE` 也不能越界。下文所有 IC 的计算，包括参数扫描、搜索偏差修正、按状态分组以及不同实现方式的比较，都只读取留出期开始之前的数据。
 
 # %%
 setup = yaml.safe_load((get_case_study_dir("etfs") / "config" / "setup.yaml").read_text())
@@ -106,8 +108,10 @@ etfs_filtered = etfs.filter(
     & (pl.col("timestamp") < end_date)
 ).sort(["symbol", "timestamp"])
 
+# 显示文字：ETF 数据：`{len(etfs_filtered):,}` 行
 print(f"ETF data: {len(etfs_filtered):,} rows")
 print(f"Symbols: {etfs_filtered['symbol'].n_unique()}")
+# 显示文字：日期范围：`{etfs_filtered['timestamp'].min()}` 至 `{etfs_filtered['timestamp'].max()}`
 print(f"Date range: {etfs_filtered['timestamp'].min()} to {etfs_filtered['timestamp'].max()}")
 
 # %%
@@ -118,19 +122,25 @@ prices_wide = (
 )
 
 symbols = [c for c in prices_wide.columns if c != "timestamp"]
+# 显示文字：正在为 `{len(symbols)}` 个交易标的计算特征
 print(f"Computing features for {len(symbols)} symbols")
 
 # %% [markdown]
-# ## IC Computation Helpers
+# <a id="ic-computation-helpers"></a>
 #
-# All IC statistics use HAC standard errors via the `ml4t-diagnostic` library
-# to account for serial dependence.
+# ## IC 计算辅助函数
+#
+# 所有 IC 统计量都通过 `ml4t-diagnostic` 库计算异方差与自相关一致（HAC）标准误，以处理时间序列相关性。
 
 # %%
 from ml4t.diagnostic.metrics import compute_ic_hac_stats
 
 
 def _ic_stats_with_icir(ic_series: np.ndarray, label_horizon: int | None = None) -> dict:
+    # 中文说明
+    # 计算经 HAC 调整的 IC 统计量，并增加 ICIR（IC 均值 / IC 标准差）。
+    #
+    # 将 ``label_horizon`` 传给 HAC 带宽参数，使远期收益标签在时间上重叠时，Newey–West 滞后阶数至少为 ``horizon - 1``。
     """Compute HAC-adjusted IC stats and add ICIR (mean IC / std IC).
 
     ``label_horizon`` is forwarded to the HAC bandwidth so overlapping
@@ -143,9 +153,11 @@ def _ic_stats_with_icir(ic_series: np.ndarray, label_horizon: int | None = None)
 
 
 # %% [markdown]
-# ### Compute IC Series for a Momentum Signal
-# For each date, compute cross-sectional Spearman IC between the momentum
-# signal and forward returns.
+# <a id="compute-ic-series-for-a-momentum-signal"></a>
+#
+# ### 计算动量信号的 IC 序列
+#
+# 逐个日期计算动量信号与远期收益在当日横截面上的 Spearman 秩相关系数。
 
 
 # %%
@@ -155,6 +167,8 @@ def compute_momentum_ic_series(
     lookback: int,
     forward_horizon: int = 20,
 ) -> np.ndarray:
+    # 中文说明
+    # 计算动量信号的每日横截面 IC 序列。
     """Compute daily cross-sectional IC series for a momentum signal."""
     momentum = prices_df.select(
         pl.col("timestamp"),
@@ -186,16 +200,13 @@ def compute_momentum_ic_series(
 
 
 # %% [markdown]
-# ## Parameter Sweep: Response Surface
+# <a id="parameter-sweep-response-surface"></a>
 #
-# We vary the momentum lookback period and observe how IC changes. The goal
-# is not to find the "best" parameter but to understand the **response
-# surface** and identify a **robust region**.
+# ## 参数扫描与响应曲面
 #
-# **One knob at a time**: The sweep varies lookback while holding everything
-# else constant (return metric, normalization, label horizon). Changing
-# multiple parameters simultaneously makes it impossible to attribute
-# performance changes to any single choice.
+# 改变动量回看期，观察 IC 如何随之变化。目标是理解**响应曲面**并找出**稳健区域**，而非只取表现“最好”的参数。
+#
+# **每次只调一个参数**：扫描只改变回看期，固定收益指标、归一化方式和标签期限等其他选择。同时更改多个参数，就无法将表现变化归因于某一个选择。
 
 # %%
 LOOKBACK_RANGE = [5, 10, 21, 42, 63, 126, 189, 252]
@@ -203,6 +214,7 @@ FORWARD_HORIZON = 20
 
 sweep_results = {}
 
+# 显示文字：参数扫描：动量回看期
 print("Parameter Sweep: Momentum Lookback")
 print("-" * 60)
 
@@ -211,7 +223,7 @@ for lb in LOOKBACK_RANGE:
 
     if len(ic_series) >= 20:
         stats_result = _ic_stats_with_icir(ic_series, label_horizon=FORWARD_HORIZON)
-        stats_result["ics"] = ic_series  # Keep for later use
+        stats_result["ics"] = ic_series  # 保留供后续使用
         sweep_results[lb] = stats_result
 
         sig = (
@@ -224,6 +236,7 @@ for lb in LOOKBACK_RANGE:
             )
         )
 
+        # 显示文字：回看 `{lb:3d}` 天：IC=`{stats_result['mean_ic']:.4f}`，ICIR=`{stats_result['icir']:.2f}`，HAC t=`{stats_result['t_stat']:.2f}``{sig}`
         print(
             f"  Lookback {lb:3d}d: IC={stats_result['mean_ic']:.4f}, "
             f"ICIR={stats_result['icir']:.2f}, "
@@ -231,7 +244,7 @@ for lb in LOOKBACK_RANGE:
         )
 
 # %%
-# Visualize response surface
+# 绘制响应曲面
 if sweep_results:
     fig = make_subplots(
         rows=1,
@@ -271,16 +284,20 @@ if sweep_results:
         col=2,
     )
 
+    # 显示文字：ETF 动量随回看窗口变化的响应曲面（95% HAC 置信带）
     fig.update_layout(
         title="ETF momentum response surface across lookback windows (95% HAC band)",
         height=400,
         showlegend=False,
     )
+    # 显示文字：回看期（天）
     fig.update_xaxes(title_text="Lookback (days)", row=1, col=1)
     fig.update_xaxes(title_text="Lookback (days)", row=1, col=2)
+    # 显示文字：平均 IC
     fig.update_yaxes(title_text="Mean IC", row=1, col=1)
     fig.update_yaxes(title_text="ICIR", row=1, col=2)
 
+    # 显示文字：两幅并排的图都扫描动量信号的回看窗口，横轴以天计，从几天延伸至约二百五十天。左图用深色折线表示平均信息系数，竖直误差棒表示百分之九十五的置信区间，虚线标出零值。曲线始于零以下，在四十天左右触底，在一百天附近上穿零线，到一百九十天左右形成较宽的高点，最右端又回落到零线。包括高点在内，每根误差棒都跨过零线。右图以琥珀色折线绘制同一组估计值的信息比率，不画误差棒，用实线标出零值，走势与左图相似。
     show_plotly_with_alt(
         fig,
         (
@@ -298,13 +315,11 @@ if sweep_results:
     )
 
 # %% [markdown]
-# ## Robustness: Breadth of Near-Optimal Region
+# <a id="robustness-breadth-of-near-optimal-region"></a>
 #
-# Robustness is **not** a scalar score such as a mean-over-standard-deviation ratio. It is
-# the breadth of the near-optimal region: how many parameter values reach a performance
-# within `ROBUST_THRESHOLD_PCT` of the peak. A robust signal has a broad plateau; a fragile
-# one has a narrow peak, and a single tall value surrounded by poor neighbours is the
-# shape that does not survive contact with new data.
+# ## 稳健性：近似最优区域的宽度
+#
+# 稳健性并非均值除以标准差之类的单一分数。这里考察的是近似最优区域的宽度，即有多少个参数值的表现达到峰值的 `ROBUST_THRESHOLD_PCT`。稳健的信号具有宽阔的平台，脆弱的信号只形成狭窄的尖峰。一个孤立的高点两侧都表现很差，这种形态很难经受新数据的检验。
 
 
 # %%
@@ -313,6 +328,8 @@ def compute_robust_region(
     metric: str = "icir",
     threshold_pct: float = ROBUST_THRESHOLD_PCT,
 ) -> dict:
+    # 中文说明
+    # 计算稳健区域，纳入表现达到最佳值 threshold_pct 比例的参数。
     """Compute the robust region as parameters within threshold_pct of best."""
     if not sweep_results:
         return {}
@@ -343,29 +360,37 @@ if sweep_results:
         sweep_results, metric="icir", threshold_pct=ROBUST_THRESHOLD_PCT
     )
 
+    # 显示文字：最佳回看期：`{robustness['best_param']}` 天（ICIR = `{robustness['best_value']:.2f}`）
     print(f"Best lookback: {robustness['best_param']} days (ICIR = {robustness['best_value']:.2f})")
+    # 显示文字：`{ROBUST_THRESHOLD_PCT:.0%}` 阈值：ICIR >= `{robustness['threshold']:.2f}`
     print(f"{ROBUST_THRESHOLD_PCT:.0%} threshold: ICIR >= {robustness['threshold']:.2f}")
+    # 显示文字：落在稳健区域的参数：`{robustness['robust_params']}`
     print(f"Robust parameters: {robustness['robust_params']}")
     rr = robustness["robust_range"]
+    # 显示文字：稳健范围：`{rr[0]}` 至 `{rr[1]}` 天
+    # 显示文字：稳健范围：无
     print(f"Robust range: {rr[0]} to {rr[1]} days" if rr else "Robust range: None")
+    # 显示文字：稳健参数占测试参数的比例：`{robustness['robust_fraction']:.0%}`
     print(f"Robust fraction: {robustness['robust_fraction']:.0%} of tested parameters")
 
     frac = robustness["robust_fraction"]
     band = ">50%" if frac >= 0.5 else "25-50%" if frac >= 0.25 else "<25%"
+    # 显示文字：稳健参数占比 `{frac:.0%}`（近似最优的参数占 `{band}`）
     print(f"\nRobust fraction {frac:.0%} ({band} of parameters near-optimal)")
 
-    # Before ranking the sweep, ask whether any entry in it is distinguishable from zero.
+    # 对扫描结果排序前，先检查其中是否有任何估计值能够与零区分开来。
     T_CRIT = 1.96
     _tstats = {p_: abs(r["t_stat"]) for p_, r in sweep_results.items() if "t_stat" in r}
     if _tstats:
         _sig = [p_ for p_, t in _tstats.items() if t >= T_CRIT]
+        # 显示文字：平均 IC 满足 |t| >= `{T_CRIT}` 的回看期数：`{len(_sig)}` / `{len(_tstats)}`。扫描中最大的 |t| 为 `{max(_tstats.values()):.2f}`
         print(
             f"lookbacks whose mean IC clears |t| >= {T_CRIT}: {len(_sig)} of {len(_tstats)}"
             f"; largest |t| in the sweep is {max(_tstats.values()):.2f}"
         )
 
 # %%
-# Visualize robust region
+# 绘制稳健区域
 if sweep_results and robustness:
     fig = go.Figure()
 
@@ -402,7 +427,7 @@ if sweep_results and robustness:
         )
 
 # %%
-# Add best-point marker and display
+# 标记最佳点并显示图形
 if sweep_results and robustness:
     fig.add_trace(
         go.Scatter(
@@ -414,12 +439,15 @@ if sweep_results and robustness:
         )
     )
 
+    # 显示文字：各回看窗口的 ICIR，阴影标出稳健区域
+    # 显示文字：回看期（天）
     fig.update_layout(
         title="ICIR by lookback window, with the robust region shaded",
         xaxis_title="Lookback (days)",
         yaxis_title="ICIR",
         height=450,
     )
+    # 显示文字：单幅图以天数为横轴，绘制动量信号的信息比率。深色折线上每个标记代表一个测试值。折线始于零以下，在四十天左右触底，在一百天附近上穿零线，接近两百天时达到峰值，到了最长的测试窗口则回到零附近。靠近图顶的琥珀色水平虚线标出定义稳健区域时采用的峰值比例。只有峰值一个标记位于虚线上方，红星和注释将其标作稳健区域，左右两个相邻点都明显低于虚线。
     show_plotly_with_alt(
         fig,
         (
@@ -436,29 +464,16 @@ if sweep_results and robustness:
     )
 
 # %% [markdown]
-# Read the robust fraction printed above against the shaded region in the figure. On this
-# sweep the region is a single point: one lookback reaches the threshold and none of its
-# neighbours do. That is the narrow-peak shape, and it is the one to distrust. A lookback
-# that works at its own value and fails a step either side is more plausibly the luckiest
-# draw from the sweep than a property of the signal.
+# 将上方打印的稳健参数占比与图中的阴影区域对照。本次扫描的区域只有一个点：仅有一个回看期达到阈值，相邻回看期都未达到。这正是应当警惕的窄峰。一个回看期只在自身取值上奏效、向任一侧挪一步就失效，更可能是扫描中最幸运的结果，很难把它视为信号的固有特性。
 #
-# The line printed beneath it is the stronger statement, and it is worth pausing on. Not
-# one lookback in the sweep produces a mean IC distinguishable from zero at the usual
-# threshold, and the error bars in the response-surface figure show the same thing: every
-# band crosses the zero line, the one at the peak included. So "best lookback" here names
-# the largest of a set of estimates that are individually consistent with no signal at
-# all. Ranking them is still the right diagnostic, because the shape of the surface is
-# informative even when its level is not, but the ranking does not license a claim that
-# the top-scoring window carries an edge. The snooping correction below quantifies how much of that peak is
-# attributable to having looked at several windows.
+# 下方打印的另一行给出了更强的判断，值得仔细读。在通常使用的显著性阈值下，扫描中没有任何一个回看期的平均 IC 能够与零区分开。响应曲面图的误差棒也表明，每个置信区间都穿过零线，峰值也一样。因此，这里的“最佳回看期”只意味着一组估计中的最大值，其中每一项单独看都与根本没有信号的情形相容。排序仍是合适的诊断方法，因为即使整体水平无法说明问题，曲面的形状仍提供信息。但不能据这个排名断言得分最高的窗口具有交易优势。下文的搜索偏差修正将量化，这个峰值中有多少可以归因于我们查看了多个窗口。
 
 # %% [markdown]
-# ### RAS Correction for Parameter Snooping
+# <a id="ras-correction-for-parameter-snooping"></a>
 #
-# After sweeping N parameter combinations, the highest IC in the sweep is biased upward:
-# it was chosen for being highest. RAS deflates it with a correlation-aware multiple-
-# testing correction, in which nearby parameters produce correlated IC estimates and so
-# count as fewer independent tests than their number suggests.
+# ### 用 RAS 修正参数搜索偏差
+#
+# 扫描 N 种参数组合后，最高 IC 会向上偏，因为我们正是按“最高”这一条件选中了它。RAS 通过考虑相关性的多重检验修正下调这个估计。相近参数产生的 IC 估计彼此相关，因而实际相当于进行的独立检验次数少于所扫描的参数个数。
 
 # %%
 from ml4t.diagnostic.evaluation.stats import (
@@ -475,13 +490,12 @@ if sweep_results:
 
     if len(ic_matrix) >= 2:
         min_len = min(len(s) for s in ic_matrix)
-        ic_matrix_aligned = np.array([s[:min_len] for s in ic_matrix])  # (N strategies, T)
+        ic_matrix_aligned = np.array([s[:min_len] for s in ic_matrix])  # （N 个策略，T 个时间段）
         best_ic_values = np.array([np.mean(s) for s in ic_matrix_aligned])
 
-        # R-hat is the empirical Rademacher complexity, not a count of parameters; it
-        # takes a (periods x strategies) matrix and reads how correlated the swept ICs are.
+        # R-hat 表示经验 Rademacher 复杂度，并非参数个数。它接收“时期 × 策略”矩阵，反映扫描得到的各组 IC 之间有多强的相关性。
         r_hat = rademacher_complexity(ic_matrix_aligned.T, random_state=SEED)
-        # The snooping bias is about the cherry-picked HIGHEST IC, so deflate that.
+        # 搜索偏差来自挑出最高 IC，因此应下调这个特意选出的最大值。
         best_idx = int(np.argmax(best_ic_values))
         ras_adjusted = ras_ic_adjustment(
             observed_ic=best_ic_values,
@@ -490,22 +504,27 @@ if sweep_results:
             kappa=0.05,
         )
 
+        # 显示文字：=== 用 RAS 修正参数搜索偏差 ===
         print("=== RAS Correction for Parameter Snooping ===\n")
+        # 显示文字：未修正的最高 IC：`{best_ic_values[best_idx]:.4f}`
         print(f"Best uncorrected IC:           {best_ic_values[best_idx]:.4f}")
+        # 显示文字：Rademacher 复杂度（R-hat）：`{r_hat:.4f}`
         print(f"Rademacher complexity (R-hat): {r_hat:.4f}")
+        # 显示文字：经 RAS 调整的 IC（下界）：`{ras_adjusted[best_idx]:.4f}`
         print(f"RAS-adjusted IC (lower bound): {ras_adjusted[best_idx]:.4f}")
+        # 显示文字：测试的参数数目：`{len(ic_matrix)}`
         print(f"Parameters tested:             {len(ic_matrix)}")
+        # 显示文字：时间段数：`{min_len}`
         print(f"Time periods:                  {min_len}")
 
 # %% [markdown]
-# ## Regime-Conditional Performance
+# <a id="regime-conditional-performance"></a>
 #
-# A robust signal maintains predictive power across market regimes. We use
-# 42-day realized volatility on SPY as a clean, pre-defined conditioning
-# variable. Tercile thresholds use expanding-window percentiles to avoid
-# lookahead bias.
+# ## 不同市场状态下的表现
 #
-# **Warning**: Avoid conditioning on variables derived from the signal itself.
+# 稳健的信号在不同市场状态下仍有预测力。这里用 SPY 的 42 天已实现波动率作为预先定义且独立于信号构造的条件变量。划分三等分组时，分位点用扩展窗口估计，以免引入前视偏差。
+#
+# **注意**：应避免用源自信号本身的变量划分市场状态。
 
 # %%
 spy_prices = prices_wide.select(["timestamp", "SPY"])
@@ -514,7 +533,7 @@ spy_vol = spy_prices.with_columns(
     (pl.col("SPY").pct_change().rolling_std(42) * np.sqrt(252)).alias("realized_vol")
 )
 
-# Expanding-window tercile thresholds
+# 用扩展窗口估计划分三等分组的阈值
 spy_vol = spy_vol.with_columns(
     pl.col("realized_vol")
     .rolling_quantile(0.33, window_size=100_000, min_samples=63)
@@ -533,13 +552,17 @@ spy_vol = spy_vol.with_columns(
     .alias("vol_regime")
 ).drop(["_q33", "_q67"])
 
+# 显示文字：各波动率状态的分布：
 print("Volatility Regime Distribution:")
 spy_vol.group_by("vol_regime").len().sort("vol_regime")
 
 
 # %% [markdown]
-# ### Compute Regime-Conditional IC
-# Split the IC series by volatility regime to check signal stability.
+# <a id="compute-regime-conditional-ic"></a>
+#
+# ### 计算不同市场状态下的 IC
+#
+# 按波动率状态拆分 IC 序列，检查信号的稳定性。
 
 
 # %%
@@ -550,6 +573,8 @@ def compute_regime_ic(
     lookback: int = 126,
     forward_horizon: int = 20,
 ) -> dict[str, dict]:
+    # 中文说明
+    # 按状态计算经 HAC 调整的 IC 统计量。
     """Compute HAC-adjusted IC statistics by regime."""
     momentum = prices_df.select(
         pl.col("timestamp"),
@@ -611,24 +636,27 @@ if spy_vol is not None:
     if len(regime_ic) > 1:
         ic_values = [r["mean_ic"] for r in regime_ic.values()]
         ic_range = max(ic_values) - min(ic_values)
+        # 显示文字：各状态间的 IC 极差：`{ic_range:.4f}`
         print(f"\nIC range across regimes: {ic_range:.4f}")
         if ic_range > REGIME_IC_RANGE_MIN:
+            # 显示文字：各状态间的 IC 极差高于 `{REGIME_IC_RANGE_MIN}`，有理由构造交互特征
             print(
                 f"IC range above {REGIME_IC_RANGE_MIN} across regimes; "
                 "interaction features are warranted"
             )
         else:
+            # 显示文字：各状态间的 IC 极差不超过 `{REGIME_IC_RANGE_MIN}`，没有足够的状态依赖性可供条件分析
             print(
                 f"IC range at or below {REGIME_IC_RANGE_MIN} across regimes; "
                 "no regime dependence to condition on"
             )
 
 # %% [markdown]
-# ### Conditional IC Distribution by Regime
+# <a id="conditional-ic-distribution-by-regime"></a>
 #
-# Box plots of the daily IC observations within each volatility tercile, with
-# the raw daily ICs overlaid, show how the distribution shifts across regimes -
-# not just the mean, but the spread and skew.
+# ### 不同市场状态下的条件 IC 分布
+#
+# 在每个波动率三等分组内绘制每日 IC 的箱线图，并叠加原始的每日 IC 观测值。由此可以观察不同市场状态下整个分布的变化，既看均值，也看离散程度和偏度。
 
 # %%
 if spy_vol is not None and regime_ic:
@@ -648,7 +676,7 @@ if spy_vol is not None and regime_ic:
         positions=positions,
         widths=0.5,
         patch_artist=True,
-        showfliers=False,  # every point is drawn by the jittered overlay below
+        showfliers=False,  # 下方叠加的抖动散点会绘出每个观测值
         medianprops=dict(color=COLORS["blue"], linewidth=1.5),
         whiskerprops=dict(color=COLORS["neutral"]),
         capprops=dict(color=COLORS["neutral"]),
@@ -662,15 +690,15 @@ if spy_vol is not None and regime_ic:
         jitter = np.random.default_rng(SEED).uniform(-0.12, 0.12, size=len(ics))
         ax.scatter(pos + jitter, ics, s=8, alpha=0.3, color=COLORS["neutral"], zorder=3)
 
-    # Add headroom above the data so the per-regime IC/t labels clear the
-    # whiskers (annotations must stay in this cell, else the matplotlib-inline
-    # backend auto-displays the un-annotated figure on cell exit).
+    # 在数据上方留出空间，让各状态的 IC/t 标签与箱须分开。注释必须在本单元中添加，否则 matplotlib-inline 后端会在单元结束时自动显示尚未添加注释的图。
     ymin, ymax = ax.get_ylim()
     ax.set_ylim(ymin, ymax * 1.22)
     label_y = ymax * 1.08
     for i, regime in enumerate(regime_order):
         if regime in regime_ic:
             r = regime_ic[regime]
+            # 显示文字：信息系数 IC = `{r['mean_ic']:+.3f}`
+            # （t = `{r['t_stat']:.1f}`）
             ax.text(
                 i + 1,
                 label_y,
@@ -684,8 +712,11 @@ if spy_vol is not None and regime_ic:
     ax.axhline(y=0, ls="--", color=COLORS["neutral"], lw=0.7)
     ax.set_xticks(positions)
     ax.set_xticklabels(regime_labels)
+    # 显示文字：信息系数（秩 IC）
     ax.set_ylabel("Information Coefficient (rank IC)")
+    # 显示文字：各波动率状态下的动量 IC
     ax.set_title("Momentum IC by volatility regime")
+    # 显示文字：126 天动量、20 天远期收益、42 天波动率窗口
     ax.text(
         0.5,
         -0.22,
@@ -697,6 +728,7 @@ if spy_vol is not None and regime_ic:
         color=COLORS["neutral"],
     )
 
+    # 显示文字：三幅并排的箱线图分别表示低、中、高波动率三组。纵轴为动量信号的信息系数，虚线标出零值。每个箱体叠加半透明抖动散点，每个点代表一个观测值，上方标出平均 IC 和 t 统计量。低波动率组的箱体位置最高，中位数位于零线上方。中等波动率组的箱体跨越零线，中位数略高于零。高波动率组的箱体最低，且在三组中最宽，中位数低于零。图下方的斜体图注列出计算动量、远期收益和波动率所用的窗口。
     show_with_alt(
         fig_mpl,
         (
@@ -713,26 +745,20 @@ if spy_vol is not None and regime_ic:
     )
 
 # %% [markdown]
-# The regime table above carries the reading the figure invites: mean IC is highest in the
-# low-volatility regime, smaller in the normal one, and negative in the high-volatility
-# one, and only the low-volatility estimate reaches significance on its own t-statistic.
-# Note what that does and does not license. Three regimes is three tests, the split points
-# are choices, and an IC that changes sign across them is a claim about this sample. The
-# printed IC range is the quantity the conditioning decision keys on, and it clears
-# `REGIME_IC_RANGE_MIN` here comfortably enough that the interaction features below are
-# worth building.
+# 上方的市场状态表印证了图中的读数：低波动率状态的平均 IC 最高，正常状态下较低，高波动率状态下为负。按各自的 t 统计量判断，只有低波动率状态下的估计达到显著水平。解读时要明确证据的范围。三个状态对应三次检验，分组切点由研究者选择，IC 在不同状态间变号的结论只针对本样本。是否按状态分析取决于打印出的 IC 极差。本例的极差明显超过 `REGIME_IC_RANGE_MIN`，值得继续构造下文的交互特征。
 
 # %% [markdown]
-# ## Signal and State Interaction Features
+# <a id="signal-and-state-interaction-features"></a>
 #
-# Three interaction templates, each demonstrated with momentum as the signal and realized
-# volatility as the state.
+# ## 信号与市场状态的交互特征
 #
-# | Template | Construction | What changes |
+# 下表列出三种交互方式。每种都以动量为信号、已实现波动率为状态进行演示。
+#
+# | 方式 | 构造方法 | 改变了什么 |
 # |---|---|---|
-# | **Gating** | Zero signal in high-vol regime | Active sample (turnover, capacity) |
-# | **Scaling** | Divide signal by volatility | Position size |
-# | **Conditional** | IC computed within each regime | Separate testable hypotheses |
+# | **门控** | 在高波动率状态下将信号置零 | 信号活跃的样本范围（影响换手率和策略容量） |
+# | **缩放** | 用信号除以波动率 | 仓位大小 |
+# | **条件分析** | 在每个状态内分别计算 IC | 得到可分别检验的假设 |
 
 # %%
 if spy_vol is not None and len(spy_vol) > 252:
@@ -751,19 +777,20 @@ if spy_vol is not None and len(spy_vol) > 252:
         .drop_nulls(["momentum", "fwd_return_5d", "realized_vol"])
     )
 
-    # Gating: zero momentum in high-vol regime
+    # 门控：在高波动率状态下将动量置零
     interact_df = interact_df.with_columns(
         (pl.col("momentum") * (pl.col("vol_regime") != pl.lit("high_vol")).cast(pl.Float64)).alias(
             "momentum_gated"
         )
     )
 
-    # Scaling: risk-adjusted momentum
+    # 缩放：经风险调整的动量
     interact_df = interact_df.with_columns(
         (pl.col("momentum") / pl.col("realized_vol").clip(0.01, None)).alias("momentum_scaled")
     )
 
-    # Compare IC: raw vs gated vs scaled
+    # 比较原始、门控和缩放三种信号的 IC
+    # 显示文字：信号与状态的交互方式：
     print("Signal × State Interaction Templates:\n")
     for col in ["momentum", "momentum_gated", "momentum_scaled"]:
         valid = interact_df.drop_nulls([col, "fwd_return_5d"])
@@ -771,22 +798,20 @@ if spy_vol is not None and len(spy_vol) > 252:
             corr = valid.select(pl.corr(col, "fwd_return_5d", method="spearman")).item()
             print(f"  {col:25s}: IC = {corr:+.4f}")
 
-    # Conditional IC by regime
+    # 按市场状态计算条件 IC
     print("\nConditional IC by Regime:")
     for regime in ["low_vol", "normal_vol", "high_vol"]:
         subset = interact_df.filter(pl.col("vol_regime") == regime)
         if len(subset) > 50:
             ic = subset.select(pl.corr("momentum", "fwd_return_5d", method="spearman")).item()
+            # 显示文字：`{regime:15s}`：信息系数 IC = `{ic:+.4f}`（n=`{len(subset):,}`）
             print(f"  {regime:15s}: IC = {ic:+.4f}  (n={len(subset):,})")
 
 # %% [markdown]
-# **Interpretation**: Gating suppresses the signal during high-volatility
-# episodes where momentum historically underperforms. Scaling normalizes by
-# recent volatility, producing a risk-adjusted signal. The conditional IC
-# reveals whether the signal works differently across regimes.
+# **解读**：在动量历来表现较差的高波动时期，门控会抑制信号。缩放则用近期的波动率归一化动量，得到经风险调整的信号。分状态的条件 IC 可以揭示信号的作用是否因市场状态而异。
 
 # %%
-# Rolling IC comparison: raw vs gated
+# 比较原始与门控动量的滚动 IC
 if spy_vol is not None and len(interact_df) > 252:
     ROLL_IC_WINDOW = 126
 
@@ -820,12 +845,16 @@ if spy_vol is not None and len(interact_df) > 252:
         )
     )
     fig.add_hline(y=0, line_dash="dash", line_color=COLORS["neutral"])
+    # 显示文字：126 天滚动 IC：原始动量与门控动量
+    # 显示文字：交易日
+    # 显示文字：Spearman 秩 IC
     fig.update_layout(
         title="Rolling 126-Day IC: Raw vs Gated Momentum",
         xaxis_title="Trading Days",
         yaxis_title="Spearman IC",
         height=400,
     )
+    # 显示文字：折线图以交易日为横轴，展示滚动秩信息系数，两条折线分别为深蓝色的原始动量和琥珀色的门控动量，虚线标出零值。在窗口的大部分时间里，两条线都低于零，大约在负二分之一与正四分之一之间波动。琥珀色折线随深蓝色折线起落，但大部分时间位于其上方，当深蓝色折线触及最深的谷底时差距最大。琥珀色折线在抵达图的右边缘之前结束，终点早于深蓝色折线。
     show_plotly_with_alt(
         fig,
         (
@@ -840,27 +869,18 @@ if spy_vol is not None and len(interact_df) > 252:
     )
 
 # %% [markdown]
-# The gated series sits above the raw one through most of the window, and it is furthest
-# above it at the raw series' deepest troughs, which is what gating is supposed to do: the
-# episodes it removes are the ones where the signal was working against you.
+# 在窗口的大部分时间里，门控序列位于原始序列上方，当原始序列跌至最深的谷底时，门控带来的抬升最为明显。这符合门控的目的：剔除的恰好是信号起反作用的时期。
 #
-# Notice the level before reading that as a win. Both lines spend most of the window below
-# zero. On this panel, over this span, the rolling rank IC of a momentum signal is
-# negative more often than not, so gating is lifting a negative number toward zero rather
-# than protecting a positive one. A reader who took "avoids the worst drawdowns" to imply
-# an otherwise profitable signal would have the sign wrong. What the comparison
-# establishes is the shape of the state dependence, not that the signal earns anything.
+# 先看两条曲线所处的水平，再判断能否把结果视为胜利。两条线在窗口的大部分时间里都低于零。在这张图所覆盖的时段，动量信号的滚动秩 IC 为负的时间更多，所以门控只是把负值推向零，谈不上守住一个正值。如果从“避开了最严重的回撤”推断该信号在其他时候能够盈利，就连符号都解读错了。这一比较说明了信号如何依赖市场状态，无法证明它赚到了钱。
 #
-# Gating also costs active days, so it trades breadth for that lift. Whether the trade is
-# worth making is a question for the modelling chapters, and it needs a number this figure
-# does not contain.
+# 门控也减少了信号活跃的天数，因此 IC 的抬升以覆盖面缩小为代价。这一取舍是否值得，要留待建模章节用另一项数值来回答，本图并未给出该数值。
 
 # %% [markdown]
-# ## Implementation Variants
+# <a id="implementation-variants"></a>
 #
-# Different implementation choices are hyperparameters. A robust signal
-# should not depend critically on one specific choice. We compare five
-# momentum variants with the same lookback (63 days).
+# ## 不同的实现方式
+#
+# 实现方式也是超参数。稳健的信号不应过度依赖某一种特定选择。这里固定回看期（63 天），比较五种动量实现方式。
 
 
 # %%
@@ -869,6 +889,8 @@ def _compute_variant_ic(
     fwd_long: pl.DataFrame,
     symbols: list[str],
 ) -> dict:
+    # 中文说明
+    # 计算一种信号实现方式经 HAC 调整的 IC。
     """Compute HAC-adjusted IC for a signal variant."""
     sig_long = signal_df.unpivot(
         index="timestamp", variable_name="symbol", value_name="signal"
@@ -905,14 +927,14 @@ fwd_long = forward_ret.unpivot(index="timestamp", variable_name="symbol", value_
 impl_results = {}
 
 # %%
-# Simple price momentum
+# 简单价格动量
 mom1 = prices_wide.select(
     pl.col("timestamp"),
     *[(pl.col(s) / pl.col(s).shift(LOOKBACK) - 1).alias(s) for s in symbols],
 )
 impl_results["Simple"] = _compute_variant_ic(mom1, fwd_long, symbols)
 
-# Risk-adjusted (divided by rolling vol)
+# 按风险调整（除以滚动波动率）
 vol = returns.select(
     pl.col("timestamp"), *[pl.col(s).rolling_std(LOOKBACK).alias(s) for s in symbols]
 )
@@ -922,21 +944,21 @@ for s in symbols:
 mom2 = mom2.select(["timestamp"] + symbols)
 impl_results["Risk-Adjusted"] = _compute_variant_ic(mom2, fwd_long, symbols)
 
-# Skip-month (skip most recent 21 days)
+# 跳过最近一个月（最近 21 天）
 mom3 = prices_wide.select(
     pl.col("timestamp"),
     *[(pl.col(s).shift(21) / pl.col(s).shift(LOOKBACK) - 1).alias(s) for s in symbols],
 )
 impl_results["Skip-1M"] = _compute_variant_ic(mom3, fwd_long, symbols)
 
-# Log returns
+# 对数收益
 mom4 = prices_wide.select(
     pl.col("timestamp"),
     *[(pl.col(s) / pl.col(s).shift(LOOKBACK)).log().alias(s) for s in symbols],
 )
 impl_results["Log"] = _compute_variant_ic(mom4, fwd_long, symbols)
 
-# EMA-smoothed
+# 以指数移动平均（EMA）平滑
 mom5_raw = prices_wide.select(
     pl.col("timestamp"),
     *[(pl.col(s) / pl.col(s).shift(LOOKBACK) - 1).alias(s) for s in symbols],
@@ -955,13 +977,17 @@ for name, r in sorted(impl_results.items(), key=lambda x: -x[1]["icir"]):
 icir_range = max(r["icir"] for r in impl_results.values()) - min(
     r["icir"] for r in impl_results.values()
 )
+# 显示文字：ICIR 极差：`{icir_range:.2f}`
 print(f"\nICIR range: {icir_range:.2f}")
+# 显示文字：不同实现间的 ICIR 极差：`{icir_range:.2f}`（跨实现稳定性阈值为 0.3）
 print(
     f"ICIR range across implementations: {icir_range:.2f} (threshold for cross-implementation stability: 0.3)"
 )
 
 # %% [markdown]
-# ## Robustness Summary
+# <a id="robustness-summary"></a>
+#
+# ## 稳健性分析汇总
 
 # %%
 print("\n" + "=" * 50)
@@ -971,36 +997,39 @@ print("=" * 50)
 print("\n1. PARAMETER ROBUSTNESS")
 if sweep_results and robustness:
     rr = robustness["robust_range"]
+    # 显示文字：最佳回看期：`{robustness['best_param']}` 天（ICIR = `{robustness['best_value']:.2f}`）
     print(f"   Best: {robustness['best_param']}d (ICIR = {robustness['best_value']:.2f})")
+    # 显示文字：稳健范围：`{rr[0]}`–`{rr[1]}` 天
+    # 显示文字：稳健范围：无
     print(f"   Robust range: {rr[0]}-{rr[1]}d" if rr else "   Robust range: None")
+    # 显示文字：接近最优的参数占比：`{robustness['robust_fraction']:.0%}`
     print(f"   Fraction near-optimal: {robustness['robust_fraction']:.0%}")
 
 print("\n2. REGIME ROBUSTNESS")
 if spy_vol is not None and regime_ic:
     ic_vals = [r["mean_ic"] for r in regime_ic.values()]
+    # 显示文字：各状态间的 IC 极差：`{max(ic_vals) - min(ic_vals):.4f}`
     print(f"   IC range across regimes: {max(ic_vals) - min(ic_vals):.4f}")
 
 print("\n3. IMPLEMENTATION ROBUSTNESS")
 if impl_results:
+    # 显示文字：ICIR 极差：`{icir_range:.2f}`
     print(f"   ICIR range: {icir_range:.2f}")
     best = max(impl_results.items(), key=lambda x: x[1]["icir"])
+    # 显示文字：表现最佳的实现方式：`{best[0]}`
     print(f"   Best variant: {best[0]}")
 
 print("=" * 50)
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Robustness is breadth, not a ratio**: the fraction of parameters reaching
-#    `ROBUST_THRESHOLD_PCT` of the peak, not a mean over a standard deviation
-# 2. **One knob at a time**: vary the lookback while holding everything else
-#    constant, then combine the per-knob choices afterward
-# 3. **Regime conditioning requires care**: Use pre-defined conditioning
-#    variables, never ones derived from the signal, and condition only when the IC
-#    range across regimes clears `REGIME_IC_RANGE_MIN`
-# 4. **Correct for snooping**: after sweeping N parameters, apply RAS to deflate the
-#    highest IC for data-mining bias
-# 5. **Interactions multiply search**: signal-by-state combinations must enter the
-#    searched-set accounting, because each one is another test
+# ## 要点回顾
 #
-# **Next**: `07_event_studies`, on event-based signal validation
+# 1. **用宽度衡量稳健性**：考察表现达到峰值 `ROBUST_THRESHOLD_PCT` 的参数比例，而非均值与标准差之比。
+# 2. **每次只调一个参数**：扫描回看期时固定其他选择，然后再组合各参数的选择结果。
+# 3. **谨慎地按市场状态分组**：使用预先定义的条件变量，绝不能用从信号本身推导的变量。仅当各状态间的 IC 极差超过 `REGIME_IC_RANGE_MIN` 时，才按状态进行条件分析。
+# 4. **修正搜索偏差**：扫描 N 个参数取值后，用 RAS 下调最高 IC，校正数据挖掘造成的偏差。
+# 5. **交互会增加搜索次数**：必须把信号与状态的各个组合计入搜索范围，因为每个组合都是一次额外检验。
+#
+# **下一篇**：`07_event_studies`，学习基于事件的信号验证。

@@ -14,39 +14,48 @@
 # ---
 
 # %% [markdown]
-# # Structural and Cross-Instrument Features
+# <a id="structural-and-cross-instrument-features"></a>
 #
-# **Chapter 8: Feature Engineering**
-# **Section Reference**: 8.3 - Structural and Cross-Instrument Features
-# **Docker image**: `ml4t`
+# # 结构性特征与跨品种特征
 #
-# ## Purpose
+# **第 8 章：特征工程**
+# **对应小节**：8.3，结构性特征与跨品种特征
+# **Docker 镜像**：`ml4t`
 #
-# This notebook demonstrates features that require **data beyond a single asset's
-# price series**: term structures, cross-instrument relationships, and
-# derivatives-implied quantities. These encode information invisible in any
-# individual price history.
+# <a id="purpose"></a>
 #
-# ## Learning Objectives
+# ## 目的
 #
-# 1. Compute carry (roll yield) from futures term structure data
-# 2. Build cross-asset beta and lead-lag correlation features
-# 3. Extract options-implied features: ATM IV, risk reversal, IV term structure, VRP
-# 4. Understand surface stability requirements for options features
+# 本笔记本演示需要**单一资产价格序列以外的数据**才能构建的特征：期限结构、跨品种关系及衍生品隐含指标。这些特征反映的信息无法从任何一条单独的价格历史中看出。
 #
-# ## Feature Families Covered
+# <a id="learning-objectives"></a>
 #
-# | Family | Representative Features | Data Source |
+# ## 学习目标
+#
+# 1. 用期货期限结构计算持有收益（展期收益率）。
+# 2. 构建跨资产贝塔及领先－滞后相关特征。
+# 3. 提取期权隐含特征：平值隐含波动率、风险逆转、隐含波动率期限结构和波动率风险溢价（VRP）。
+# 4. 理解期权特征对波动率曲面构建口径稳定性的要求。
+#
+# <a id="feature-families-covered"></a>
+#
+# ## 涵盖的特征族
+#
+# | 特征族 | 代表特征 | 数据来源 |
 # |--------|------------------------|-------------|
-# | **Carry & Term Structure** | Roll yield, curve slope/curvature | CME futures |
-# | **Cross-Asset Structure** | Rolling beta, lead-lag, relative value | ETFs |
-# | **Options-Implied** | ATM IV, risk reversal, VRP, term slope | S&P 500 options |
+# | **持有收益与期限结构** | 展期收益率、曲线斜率与曲率 | CME 期货 |
+# | **跨资产结构** | 滚动贝塔、领先滞后、相对价值 | ETF |
+# | **期权隐含特征** | 平值隐含波动率、风险逆转、VRP、期限斜率 | 标普 500 期权 |
 #
-# ## Data Policy
+# <a id="data-policy"></a>
 #
-# All examples use **real data**: CME futures, ETFs, and S&P 500 options.
+# ## 数据使用原则
+#
+# 全部示例均使用**真实数据**，包括 CME 期货、ETF 和标普 500 期权。
 
 # %%
+# 中文说明
+# 结构性与跨品种特征：持有收益、跨资产及期权隐含特征族。
 """Structural and Cross-Instrument Features: carry, cross-asset, and options-implied families."""
 
 from __future__ import annotations
@@ -61,9 +70,7 @@ from plotly.subplots import make_subplots
 
 from utils.paths import get_chapter_dir
 
-# Importing utils.style registers and activates the ML4T Plotly template
-# (house palette, fonts, gridlines) as the repo-wide default, so every Plotly
-# figure below inherits the book style; matplotlib is styled via matplotlibrc.
+# 导入 utils.style 会注册并激活 ML4T 的 Plotly 模板，将统一的配色、字体和网格线设为全仓默认。下方所有 Plotly 图都继承书中样式；Matplotlib 样式由 matplotlibrc 控制。
 from utils.style import COLORS, show_plotly_with_alt, show_with_alt
 
 # %% tags=["parameters"]
@@ -76,6 +83,8 @@ OPTIONS_START_DATE = "2019-01-01"
 
 # %%
 def ensure_df(df: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame:
+    # 中文说明
+    # 将加载器输出统一转换成即时求值的数据表，方便在笔记本中使用。
     """Normalize loader outputs to eager DataFrames for notebook use."""
     return cast(pl.DataFrame, df.collect() if isinstance(df, pl.LazyFrame) else df)
 
@@ -83,28 +92,31 @@ def ensure_df(df: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame:
 # %% [markdown]
 # ---
 #
-# # Part 1: Carry and Term Structure
+# <a id="part-1-carry-and-term-structure"></a>
 #
-# Carry features encode **risk compensation**: the return from holding a position
-# absent price change. Roll yield from futures is the canonical example.
+# # 第 1 部分：持有收益与期限结构
 #
-# Key formula, for the two listed contracts with the earliest expiries:
+# 持有收益特征反映**风险补偿**，即在价格不变时持有头寸所获得的收益。期货的展期收益率是典型例子。
+#
+# 对已挂牌合约中到期最早的两个合约，核心公式为：
 #
 # $$\text{carry}_{t,c} = \ln\frac{F_{t,c}^{\text{near}}}{F_{t,c}^{\text{far}}} \times \frac{12}{M_{t,c}}$$
 #
-# where $M_{t,c}$ is the number of months between the two contract months.
+# 其中 $M_{t,c}$ 表示两个合约月份之间相隔的月数。
 #
-# - Positive carry (backwardation): near > far, so a holder earns by rolling
-# - Negative carry (contango): near < far, so a holder pays to roll
+# - 正持有收益（近高远低，backwardation）：近月价高于远月，持有人展期有收益。
+# - 负持有收益（近低远高，contango）：近月价低于远月，持有人展期须付出成本。
 
 # %% [markdown]
-# ## Load Futures Data
+# <a id="load-futures-data"></a>
+#
+# ## 载入期货数据
 
 # %%
 from data import load_cme_futures
 from data.futures.contracts import annualized_carry, expiry_ordered_curve
 
-# Focus on 4 liquid products spanning asset classes
+# 选择横跨不同资产类别的 4 个流动期货品种。
 PRODUCTS = ["ES", "CL", "GC", "ZN"]
 
 futures = ensure_df(load_cme_futures(products=PRODUCTS, tenors=[0, 1, 2]))
@@ -114,23 +126,27 @@ if FUTURES_START_DATE:
         pl.col("session_date") >= datetime.strptime(FUTURES_START_DATE, "%Y-%m-%d")
     )
 
+# 显示文字：期货：`{len(futures):,}` 行
 print(f"Futures: {len(futures):,} rows")
 print(f"Products: {futures['product'].unique().sort().to_list()}")
 print(f"Tenors: {futures['tenor'].unique().sort().to_list()}")
+# 显示文字：日期范围：`{futures['session_date'].min()}` 至 `{futures['session_date'].max()}`
 print(f"Date range: {futures['session_date'].min()} to {futures['session_date'].max()}")
 
 # %% [markdown]
-# ## Roll Yield (Manual Implementation)
+# <a id="roll-yield-manual-implementation"></a>
 #
-# Roll yield is the annualized log price ratio of the near and far contracts. The panel's
-# `tenor` column ranks each session's contracts by volume, and in the days before an expiry
-# the expiring contract can still trade while the next one has already taken the volume, so
-# tenor 1 can expire before tenor 0. Ordering the contracts by `contract_month` gives the
-# curve.
+# ## 展期收益率（手工实现）
+#
+# 展期收益率是近月与远月合约价格之比取对数后年化。面板的 `tenor` 列按各交易日的成交量给合约排名；临近到期，旧合约仍有交易，但主要成交量可能已转到下一合约，因此 tenor 1 可能比 tenor 0 更早到期。要得到真正的期限曲线，须按 `contract_month` 排列合约。
 
 
 # %%
 def compute_roll_yield(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 对到期最早的两个合约计算年化展期收益率。
+    #
+    # 读取 ``raw_close``，不使用调整后的序列。期限结构比较的是当时不同合约的实际*价格水平*；比率调整的序列将各期限多年展期的累计影响纳入价格水平，无法还原当时的曲线。
     """Annualized roll yield between the two contracts with the earliest expiries.
 
     Reads ``raw_close`` rather than the adjusted series. Term structure is a ratio of
@@ -151,6 +167,7 @@ def compute_roll_yield(df: pl.DataFrame) -> pl.DataFrame:
 
 carry_df = compute_roll_yield(futures)
 
+# 显示文字：展期收益率（各品种最后几行）：
 print("Roll yield (last rows per product):")
 for product in PRODUCTS:
     row = carry_df.filter(pl.col("product") == product).tail(1)
@@ -159,23 +176,27 @@ for product in PRODUCTS:
         print(f"  {product}: {ry:+.4f} ({'backwardation' if ry > 0 else 'contango'})")
 
 # %% [markdown]
-# ## Term Structure Slope and Curvature
+# <a id="term-structure-slope-and-curvature"></a>
 #
-# With the three nearest expiries we can also extract slope and curvature:
+# ## 期限结构斜率与曲率
 #
-# - **Slope**: $(F_0 - F_2) / F_0$, the overall term structure direction
-# - **Curvature**: $F_0 - 2 \cdot F_1 + F_2$, the butterfly shape
+# 用最近三个到期合约还可提取斜率与曲率：
+#
+# - **斜率**：$(F_0 - F_2) / F_0$，表示期限结构的总体方向。
+# - **曲率**：$F_0 - 2 \cdot F_1 + F_2$，表示三档的蝶式形态。
 
 
 # %%
 def compute_term_structure_features(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 用最近三个到期合约的 raw_close 价格计算斜率和曲率。
     """Compute slope and curvature from the three nearest expiries (raw_close levels)."""
     ts = expiry_ordered_curve(df, time_col="session_date", points=3).drop_nulls("f2")
     return ts.with_columns(
         [
-            # Slope: normalized front-back spread
+            # 斜率：标准化的近远月价差。
             ((pl.col("f0") - pl.col("f2")) / pl.col("f0")).alias("ts_slope"),
-            # Curvature: butterfly (positive = humped)
+            # 曲率：蝶式价差，正值表示中部隆起。
             (pl.col("f0") - 2 * pl.col("f1") + pl.col("f2")).alias("ts_curvature"),
         ]
     )
@@ -183,14 +204,17 @@ def compute_term_structure_features(df: pl.DataFrame) -> pl.DataFrame:
 
 ts_df = compute_term_structure_features(futures)
 
+# 显示文字：期限结构特征：
 print("\nTerm structure features:")
 ts_df.select(["session_date", "product", "ts_slope", "ts_curvature"]).tail(8)
 
 # %% [markdown]
-# ## Visualize Carry Across Products
+# <a id="visualize-carry-across-products"></a>
+#
+# ## 绘图比较各品种的持有收益
 
 # %%
-# Smooth carry with 21-day EMA for visualization
+# 用 21 日指数移动平均平滑持有收益以便绘图。
 carry_smooth = carry_df.sort(["product", "session_date"]).with_columns(
     pl.col("roll_yield_ann")
     .ewm_mean(span=21, ignore_nulls=True)
@@ -221,9 +245,12 @@ for idx, product in enumerate(PRODUCTS):
     )
     fig.add_hline(y=0, line_dash="dash", line_color=COLORS["neutral"], row=row, col=col)
 
+# 显示文字：各期货品种的持有收益（展期收益率）
 fig.update_layout(height=500, title="Carry (Roll Yield) Across Products", showlegend=False)
+# 显示文字：展期收益率（年化）
 fig.update_yaxes(title_text="Roll Yield (ann.)", row=1, col=1)
 fig.update_yaxes(title_text="Roll Yield (ann.)", row=2, col=1)
+# 显示文字：四幅图按两行两列排列，各显示一个品种截至 2020 年代中期约十五年的年化展期收益率，并以虚线标出零值。各图纵轴独立且尺度差异很大，跨图只能比较在零线上方或下方。ES 在约 2017 年之前略高于零，2010 年代后段略低于零，2020 年出现向上尖峰，自 2022 年起持续位于零下区间。CL 大部分时间接近零，2010 年代中期有数次跌入负区间，2020 年有一次远超其他变动的孤立暴跌，单凭它就决定了此图的纵轴范围。GC 整段都在零下，早年接近零，自 2023 年起负值最深。ZN 在 2010 年代的大部分时间为正，最初几年最高，2019 年前后及 2023、2024 年有若干阶段略低于零。
 show_plotly_with_alt(
     fig,
     (
@@ -242,9 +269,7 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# The four panels carry very different magnitudes, so each has its own vertical scale and
-# only the sign is comparable across them. Count the signs rather than reading them off
-# the panel heights.
+# 四幅图的振幅差异很大，因此各有自己的纵轴，跨图可比较的是符号。应统计正负出现的频率，而非比较图形高度。
 
 # %%
 backwardation = (
@@ -259,48 +284,36 @@ backwardation = (
     )
     .sort("share_backwardated", descending=True)
 )
+# 显示文字：各品种处于近高远低（展期收益为正）的交易日占比：
 print("share of sessions in backwardation (positive roll yield), by product:")
 print(backwardation)
 
 # %% [markdown]
-# **Interpretation**: read the shares printed above rather than the panel heights, which
-# are on four different scales. Backwardation means the front contract trades above the
-# deferred one, so a holder who rolls earns the difference; contango is the reverse and
-# the holder pays. The table says how often each product sat on each side of that line
-# over this sample.
+# **解读**：请读上方输出的占比，四幅图高度所对应的刻度不同。近高远低时，近月高于远月，持有人展期赚取差额；近低远高时则相反，展期须付费。表格列出各品种在本样本中分别有多少交易日处于这两种状态。
 #
-# The received explanations are worth holding next to the numbers rather than in place of
-# them. Backwardation in an energy contract like CL is usually read as physical tightness,
-# a market paying up for a barrel today. Gold is the standard contango example, because
-# storage and financing dominate and there is no convenience yield to offset them. A
-# note like ZN carries the coupon against a financing rate, so its sign follows that
-# spread. ES sits on the cost-of-carry relation between dividends and financing. Whether
-# this sample agrees with each of those is what the table is for, and a sample this short
-# settles none of them.
+# 可将常见经济解释与数字对读。CL 等能源期货的近高远低通常被解读为现货紧张，市场愿为今天拿到的一桶油付出溢价。黄金是典型的近低远高品种，仓储和融资成本占主导，缺少足以抵消成本的便利收益。像 ZN 这样的国债期货，其持有收益取决于票息与融资利率之差。ES 则取决于股息与融资的持有成本关系。表可供核对本样本是否符合这些解释，一段较短的样本不足以验证普遍规律。
 #
-# **Crypto funding rates** operate on a distinct clock (8-hour settlements) with
-# much higher volatility. See the `crypto_perps_funding` case study for the
-# full treatment.
+# **加密资产资金费率**按另一种时钟运行，每 8 小时结算一次，波动大得多。完整处理见 `crypto_perps_funding` 案例。
 #
-# **Full pipeline**: The `cme_futures` case study applies these features to all
-# 30 CME products with proper roll handling and cross-sectional ranks.
+# **完整流程**：`cme_futures` 案例对全部 30 个 CME 品种应用这些特征，并正确处理换月和横截面排名。
 
 # %% [markdown]
-# ### Book Figure: Cross-Sectional Roll Yield Snapshot
+# <a id="book-figure-cross-sectional-roll-yield-snapshot"></a>
 #
-# Load all CME products and plot a single-date snapshot of annualized roll yield
-# sorted by magnitude, which is the canonical carry signal of this section.
+# ### 书中图：横截面展期收益率快照
+#
+# 载入全部 CME 品种，取同一日期的年化展期收益率，按大小排序绘制快照。这就是本节典型的持有收益信号。
 
 # %%
 import matplotlib.pyplot as plt
 
-# Load all products for the cross-section
+# 载入全部品种以构建横截面。
 all_futures = ensure_df(load_cme_futures(tenors=[0, 1, 2]))
 
-# Compute roll yield for all products
+# 计算所有品种的展期收益率。
 all_carry = compute_roll_yield(all_futures)
 
-# Pick a representative date with good coverage (latest date with most products)
+# 选择覆盖充分的代表性日期，即品种数最多的日期中最新的一天。
 date_counts = all_carry.group_by("session_date").len().sort("len", descending=True)
 len_max = date_counts["len"].max() if len(date_counts) > 0 else 0
 max_products = len_max if isinstance(len_max, int) else 0
@@ -314,11 +327,12 @@ snapshot = (
     .sort("roll_yield_ann")
 )
 
+# 显示文字：快照日期：`{snapshot_date}`
 print(f"Snapshot date: {snapshot_date}")
 print(f"Products: {len(snapshot)}")
 
 # %%
-# Sector mapping for fill patterns
+# 建立行业映射以设置填充图案。
 SECTORS = {
     "CL": "Energy",
     "HO": "Energy",
@@ -371,9 +385,7 @@ SECTOR_GRAYS = {
 }
 
 # %% [markdown]
-# The bars, the regime annotations and the sector legend are built in one cell because the
-# inline backend flushes a figure at the end of the cell that created it; splitting the
-# legend into a later cell would display the bars before it is attached.
+# 柱线、状态注释与行业图例在同一单元中绘制。内联后端会在建图单元结束时输出图像，若在后面的单元才添加图例，最先展示的柱图将缺少图例。
 
 # %%
 products = snapshot["product"].to_list()
@@ -385,16 +397,22 @@ ax.bar(range(len(products)), yields, color=colors, edgecolor="black", linewidth=
 ax.set_xticks(range(len(products)))
 ax.set_xticklabels(products, fontsize=7, rotation=45, ha="right")
 ax.axhline(y=0, color="black", linewidth=0.8)
+# 显示文字：年化展期收益率
 ax.set_ylabel("Annualized Roll Yield")
+# 显示文字：各 CME 品种的年化展期收益率（`{snapshot_date}`）
 ax.set_title(f"Annualized Roll Yield Across CME Products ({snapshot_date})")
 
-# Regime annotations
+# 标注期限结构状态。
 y_max, y_min = (max(yields), min(yields)) if yields else (0.1, -0.1)
 text_kw = dict(ha="center", va="center", fontsize=8, style="italic", color="0.3")
+# 显示文字：近高远低（backwardation）
+# 持有人取得展期收益
 ax.text(len(products) * 0.75, y_max * 0.7, "Backwardation\n(holder earns)", **text_kw)
+# 显示文字：近低远高（contango）
+# 持有人支付展期成本
 ax.text(len(products) * 0.25, y_min * 0.7, "Contango\n(holder pays)", **text_kw)
 
-# Compact sector legend for the grayscale fills
+# 为灰度填充添加紧凑的行业图例。
 unique_sectors = sorted(set(SECTORS.get(p, "Other") for p in products))
 legend_handles = [
     plt.Rectangle((0, 0), 1, 1, fc=SECTOR_GRAYS.get(s, "0.50"), ec="black", lw=0.5)
@@ -402,6 +420,7 @@ legend_handles = [
 ]
 ax.legend(legend_handles, unique_sectors, loc="upper left", fontsize=7, frameon=False, ncol=4)
 
+# 显示文字：柱状图展示单个快照日各 CME 品种的年化展期收益率，左边最负、右边最正，实线标出零。柱体使用不同灰阶，对应上方行业图例。多数品种密集于零上下较窄的区间。左尾有一个农产品合约明显低于其他品种，其后两根也为农产品；右尾由一个能源合约主导，柱高是第二高的数倍。斜体标注解释：零线上方是持有人获益的近高远低，线下则是持有人付费的近低远高。
 show_with_alt(
     fig_mpl,
     (
@@ -419,7 +438,7 @@ show_with_alt(
 )
 
 # %%
-# Persisted so the book figure script can re-render at print resolution.
+# 保存数据，使书稿绘图脚本能以印刷分辨率重新绘制。
 _FIG_8_4_ARTIFACT = (
     get_chapter_dir(8) / "output" / "book_figure_artifacts" / "figure_8_4_carry_roll_yield.parquet"
 )
@@ -429,15 +448,19 @@ snapshot.with_columns(pl.lit(snapshot_date).alias("snapshot_date")).write_parque
 # %% [markdown]
 # ---
 #
-# # Part 2: Cross-Asset Structure and Relative Value
+# <a id="part-2-cross-asset-structure-and-relative-value"></a>
 #
-# Cross-asset features model relationships *between* instruments:
-# - **Rolling beta**: Sensitivity to a common factor (market, sector)
-# - **Lead-lag**: Temporal structure across markets
-# - **Relative value**: Deviation from peer mean (z-scored)
+# # 第 2 部分：跨资产结构与相对价值
+#
+# 跨资产特征描述品种*之间*的关系：
+# - **滚动贝塔**：对共同因子（市场或行业）的敏感度。
+# - **领先－滞后**：不同市场间的时间关系。
+# - **相对价值**：相对同组均值的偏离，以 z 分数表示。
 
 # %% [markdown]
-# ## Load ETF Data
+# <a id="load-etf-data"></a>
+#
+# ## 载入 ETF 数据
 
 # %%
 from data import load_etfs
@@ -447,47 +470,46 @@ etfs = load_etfs().sort(["symbol", "timestamp"])
 if ETF_START_DATE:
     etfs = etfs.filter(pl.col("timestamp") >= datetime.strptime(ETF_START_DATE, "%Y-%m-%d"))
 
-# Use a subset for cross-asset analysis: market + sectors + bonds + gold
+# 选择市场、行业、债券及黄金 ETF 子集用于跨资产分析。
 CA_SYMBOLS = ["SPY", "QQQ", "XLF", "XLE", "XLK", "XLV", "TLT", "GLD"]
 ca_etfs = etfs.filter(pl.col("symbol").is_in(CA_SYMBOLS)).sort(["symbol", "timestamp"])
 
+# 显示文字：跨资产股票池：`{ca_etfs['symbol'].n_unique()}` 项资产，`{len(ca_etfs):,}` 行
 print(f"Cross-asset universe: {ca_etfs['symbol'].n_unique()} assets, {len(ca_etfs):,} rows")
 
 # %% [markdown]
-# ## Rolling Beta to Market
+# <a id="rolling-beta-to-market"></a>
 #
-# Rolling beta measures time-varying sensitivity to the market factor:
+# ## 相对市场的滚动贝塔
+#
+# 滚动贝塔衡量随时间变化的市场因子敏感度：
 #
 # $$\beta_{t,a} = \frac{\text{Cov}(r_a, r_m)_t}{\text{Var}(r_m)_t}$$
 #
-# The panel stacks eight ETFs in one frame, so the rolling window has to restart for each
-# one: computed over the stacked rows, the first windows of every ETF after the first would
-# reach back into the previous ETF's returns. `.over("symbol")` restarts it, after an
-# explicit sort, because a join does not promise to keep its input's row order. The window
-# reports a beta only once it holds all 63 sessions, so `beta_63d` always means what its
-# name says.
+# 面板将八只 ETF 堆叠在同一张表中，因此每只 ETF 的滚动窗口都要重新开始。如果直接沿所有行滚动，第二只及之后每只 ETF 的首批窗口就会纳入前一只 ETF 的收益。关联操作不保证保留输入行的次序，所以要先显式排序，再用 `.over("symbol")` 使窗口分组重启。只有收齐全部 63 个交易日才输出贝塔，以保证 `beta_63d` 名副其实。
 
 # %%
 from ml4t.engineer.features.cross_asset import beta_to_market
 
-# Compute returns
+# 计算收益率。
 ca_returns = ca_etfs.with_columns(pl.col("close").pct_change().over("symbol").alias("ret"))
 
-# Get SPY returns as market factor
+# 取 SPY 收益率作为市场因子。
 spy_ret = ca_returns.filter(pl.col("symbol") == "SPY").select(
     pl.col("timestamp"), pl.col("ret").alias("market_ret")
 )
 
-# Join market returns to all ETFs
+# 将市场收益率关联至所有 ETF。
 ca_with_market = ca_returns.join(spy_ret, on="timestamp", how="inner").sort(["symbol", "timestamp"])
 
-# Rolling 63-day beta, one window per ETF
+# 各 ETF 各用一个 63 日滚动贝塔窗口。
 beta_df = ca_with_market.with_columns(
     beta_to_market("ret", "market_ret", window=63, min_periods=63).over("symbol").alias("beta_63d")
 )
 
-# Show latest cross-section
+# 显示最新的横截面。
 latest = beta_df["timestamp"].max()
+# 显示文字：相对 SPY 的 63 日滚动贝塔（`{latest}`）：
 print(f"Rolling 63-day Beta to SPY ({latest}):")
 (
     beta_df.filter(pl.col("timestamp") == latest)
@@ -496,14 +518,16 @@ print(f"Rolling 63-day Beta to SPY ({latest}):")
 )
 
 # %% [markdown]
-# ## Beta-Adjusted Residual Momentum
+# <a id="beta-adjusted-residual-momentum"></a>
 #
-# Isolate stock-specific momentum by subtracting market contribution:
+# ## 经贝塔调整的残差动量
+#
+# 扣除市场贡献，以分离各证券特有的动量：
 #
 # $$r^{\text{resid}}_{t,a} = r_{t,a} - \beta_{t,a} \cdot r_{t,m}$$
 
 # %%
-# Compute residual returns and residual momentum
+# 计算残差收益率及残差动量。
 resid_mom_df = (
     beta_df.with_columns(
         (pl.col("ret") - pl.col("beta_63d") * pl.col("market_ret")).alias("resid_ret")
@@ -517,7 +541,8 @@ resid_mom_df = (
     )
 )
 
-# Compare raw vs residual momentum for the latest date
+# 比较最新日期的原始动量与残差动量。
+# 显示文字：21 日原始动量与残差动量（`{latest}`）：
 print(f"\nRaw vs Residual 21d Momentum ({latest}):")
 (
     resid_mom_df.filter(pl.col("timestamp") == latest)
@@ -526,17 +551,15 @@ print(f"\nRaw vs Residual 21d Momentum ({latest}):")
 )
 
 # %% [markdown]
-# **Interpretation**: High-beta ETFs (XLK, QQQ) often show strong raw momentum
-# that is largely market-driven. Residual momentum isolates the ETF-specific
-# component, which is what a rotation strategy wants.
+# **解读**：高贝塔 ETF（XLK、QQQ）的原始动量常常很强，却很大程度上由市场驱动。残差动量分离 ETF 的特有成分，正是轮动策略希望捕捉的部分。
 
 # %% [markdown]
-# ## Lead-Lag Correlations
+# <a id="lead-lag-correlations"></a>
+#
+# ## 领先－滞后相关
 
 # %% [markdown]
-# Does SPY lead the sector ETFs? The loop below correlates the SPY return at t with each
-# sector's return at t plus a lag, so a non-zero correlation at a positive lag is SPY
-# moving first.
+# SPY 是否领先行业 ETF？下面把 t 时刻 SPY 收益与 t 加滞后期的各行业收益配对。若正滞后处有非零相关，表示 SPY 先动。
 
 # %%
 sectors = ["XLF", "XLE", "XLK", "XLV"]
@@ -548,28 +571,28 @@ for sector in sectors:
     paired = spy_ret.join(sector_ret, on="timestamp", how="inner").drop_nulls()
 
     if len(paired) > 252:
-        # Lagged correlation: SPY_t vs Sector_{t+1}
+        # 滞后相关：SPY_t 与 Sector_{t+1}。
         corr_0 = paired.select(pl.corr("market_ret", "sector_ret")).item()
-        # Lag 1: shift sector returns
+        # 滞后 1 期：移动行业收益率序列。
         paired_lag = paired.with_columns(pl.col("sector_ret").shift(-1).alias("sector_ret_lag1"))
         corr_1 = paired_lag.drop_nulls().select(pl.corr("market_ret", "sector_ret_lag1")).item()
+        # 显示文字：SPY → `{sector}`：同期相关=`{corr_0:.3f}`，滞后 1 期相关=`{corr_1:.3f}`
         print(f"  SPY → {sector}: contemporaneous={corr_0:.3f}, lag-1={corr_1:.3f}")
 
 # %% [markdown]
-# **Interpretation**: If lag-1 correlation (SPY_t vs Sector_{t+1}) is meaningfully
-# positive, SPY may lead the sector -- a tradeable signal if the lead is genuine
-# and not a staleness artifact (e.g., less liquid sector ETFs closing before SPY).
-# Always verify that the leading instrument actually traded at the "lead" timestamp.
+# **解读**：若滞后 1 期的相关（SPY_t 与 Sector_{t+1}）显著为正，SPY 可能领先该行业。如果领先是真实的，而非陈旧报价造成的假象（例如流动性较差的行业 ETF 在 SPY 之前便发生最后一笔交易），它就可能成为可交易信号。必须核实所谓“领先”时刻，领先品种确有成交。
 
 # %% [markdown]
-# ## Deviation from Peer Mean (Relative Value Z-Score)
+# <a id="deviation-from-peer-mean-relative-value-z-score"></a>
 #
-# For each ETF, compute how far its return deviates from the cross-sectional mean:
+# ## 偏离同组均值（相对价值 z 分数）
+#
+# 对各只 ETF 计算其收益率偏离当期横截面均值有多远：
 #
 # $$z_{t,a} = \frac{r_{t,a} - \bar{r}_t}{\sigma_t}$$
 
 # %%
-# Cross-sectional z-score of 21-day momentum
+# 计算 21 日动量的横截面 z 分数。
 cs_mom = ca_returns.sort(["symbol", "timestamp"]).with_columns(
     pl.col("ret").rolling_sum(21).over("symbol").alias("mom_21d")
 )
@@ -581,6 +604,7 @@ cs_zscore = cs_mom.with_columns(
     ).alias("mom_21d_zscore")
 )
 
+# 显示文字：相对价值 z 分数（`{latest}`）：
 print(f"\nRelative value z-scores ({latest}):")
 (
     cs_zscore.filter(pl.col("timestamp") == latest)
@@ -589,33 +613,31 @@ print(f"\nRelative value z-scores ({latest}):")
 )
 
 # %% [markdown]
-# **Interpretation**: Relative-value z-scores identify assets that have diverged
-# from their peer group. A z-score of +2 means the asset's 21-day momentum is
-# two standard deviations above the cross-sectional mean -- a candidate for
-# mean-reversion or confirmation of breakout depending on the strategy.
+# **解读**：相对价值 z 分数可识别偏离同组走势的资产。+2 表示该资产 21 日动量比横截面均值高两个标准差；依策略不同，可视为均值回归候选，或用来确认价格突破。
 
 # %% [markdown]
-# **Full pipelines**: The `etfs` case study (`case_studies/etfs/03_financial_features`)
-# applies cross-asset features to the full 100-ETF universe. The `fx_pairs` case
-# study uses analogous relative value features for currency pairs.
+# **完整流程**：`etfs` 案例（`case_studies/etfs/03_financial_features`）对全部 100 只 ETF 应用跨资产特征。`fx_pairs` 案例则为货币对构建类似的相对价值特征。
 
 # %% [markdown]
 # ---
 #
-# # Part 3: Options-Implied Features
+# <a id="part-3-options-implied-features"></a>
 #
-# Options encode the market's probabilistic assessment of future outcomes.
-# Four key features capture distinct information:
+# # 第 3 部分：期权隐含特征
 #
-# | Feature | What It Measures | Role |
+# 期权价格包含市场对未来结果的概率判断。四种关键特征分别捕捉不同信息：
+#
+# | 特征 | 衡量什么 | 角色 |
 # |---------|-----------------|------|
-# | ATM IV | Expected future volatility | State |
-# | Risk reversal (25$\delta$ skew) | Directional fear/greed | State |
-# | IV term structure slope | Near-term vs long-term stress | State |
-# | VRP (IV minus RV) | Variance risk premium | Signal/state |
+# | ATM IV（平值隐含波动率） | 未来预期波动率 | 状态 |
+# | 风险逆转（25$\delta$ 偏斜） | 有方向的恐惧或贪婪 | 状态 |
+# | 隐含波动率期限结构斜率 | 近期相对远期的压力 | 状态 |
+# | VRP（IV 减 RV） | 方差风险溢价的代理 | 信号／状态 |
 
 # %% [markdown]
-# ## Load Options and Equity Data
+# <a id="load-options-and-equity-data"></a>
+#
+# ## 载入期权与股票数据
 
 # %%
 from data import load_sp500_daily_bars, load_sp500_options_eda
@@ -627,7 +649,7 @@ options: pl.DataFrame = ensure_df(
         include_greeks=True,
     )
 )
-# Quality filter: converged IV only
+# 质量筛选：只保留隐含波动率求解收敛的记录。
 options = options.filter(pl.col("iv_convergence") == "Converged")
 
 equities: pl.DataFrame = ensure_df(
@@ -637,21 +659,19 @@ equities: pl.DataFrame = ensure_df(
     )
 )
 
+# 显示文字：期权：`{len(options):,}` 行，`{options['symbol'].n_unique()}` 项资产
 print(f"Options: {len(options):,} rows, {options['symbol'].n_unique()} assets")
+# 显示文字：日期范围：`{options['timestamp'].min()}` 至 `{options['timestamp'].max()}`
 print(f"Date range: {options['timestamp'].min()} to {options['timestamp'].max()}")
+# 显示文字：股票：`{len(equities):,}` 行
 print(f"Equities: {len(equities):,} rows")
 
 # %% [markdown]
-# ## ATM Implied Volatility
+# <a id="atm-implied-volatility"></a>
 #
-# ATM IV is the market's expectation of future volatility over the option's life. The
-# selection below is on **moneyness**, not on delta: `compute_atm_iv` keeps calls whose
-# strike sits inside `moneyness_range` of the underlying and whose maturity sits inside
-# `dte_range`, then takes the strike closest to the money on each day. Near the money and
-# near a one-month maturity the closest-to-the-money call has a delta in the region of a
-# half, which is where "the fifty-delta" as a name for this contract comes from, but the
-# delta is never read and a contract is never selected by it. The defaults are in the
-# function signature below.
+# ## 平值隐含波动率
+#
+# 平值 IV 表示市场对期权存续期内未来波动率的预期。下方依据**价内外程度**选约：`compute_atm_iv` 保留执行价距标的不超过 `moneyness_range` 且期限落在 `dte_range` 内的看涨期权，再对每一天选最接近平值的执行价。接近平值、期限约一个月时，这样选出的看涨期权 Delta 通常接近二分之一，“50 Delta”这一称呼由此而来。但此处没有读取 Delta，也未依它选合约。默认参数见下方函数签名。
 
 
 # %%
@@ -660,6 +680,10 @@ def compute_atm_iv(
     dte_range: tuple[int, int] = (25, 35),
     moneyness_range: tuple[float, float] = (0.98, 1.02),
 ) -> pl.DataFrame:
+    # 中文说明
+    # 按证券和日期计算平值隐含波动率。
+    #
+    # 选择接近平值且距到期约 30 天的看涨期权。
     """
     Compute ATM implied volatility per symbol per day.
 
@@ -670,7 +694,7 @@ def compute_atm_iv(
         .filter(pl.col("moneyness").is_between(*moneyness_range))
         .filter(pl.col("days_to_maturity").is_between(*dte_range))
         .filter(pl.col("call_put") == "C")
-        # Pick strike closest to ATM per day/asset
+        # 按日期和资产选取最接近平值的执行价。
         .with_columns((pl.col("moneyness") - 1.0).abs().alias("atm_dist"))
         .sort(["timestamp", "symbol", "atm_dist"])
         .group_by(["timestamp", "symbol"])
@@ -682,18 +706,20 @@ def compute_atm_iv(
 
 
 atm_iv = compute_atm_iv(options)
+# 显示文字：平值 IV：`{len(atm_iv):,}` 行
 print(f"ATM IV: {len(atm_iv):,} rows")
 atm_iv.head(5)
 
 # %% [markdown]
-# ## Risk Reversal (25-Delta Skew)
+# <a id="risk-reversal-25-delta-skew"></a>
 #
-# The risk reversal measures directional skew: the price of downside protection
-# relative to upside:
+# ## 风险逆转（25 Delta 偏斜）
+#
+# 风险逆转衡量方向性偏斜，即下行保护相对上行敞口的价格：
 #
 # $$\mathrm{RR}_{25\delta} = IV_{25\delta,\,\mathrm{put}} - IV_{25\delta,\,\mathrm{call}}$$
 #
-# Positive values indicate puts are more expensive (crash fear).
+# 按此约定，正值表示看跌期权更昂贵，市场担忧暴跌。
 
 
 # %%
@@ -703,6 +729,10 @@ def compute_risk_reversal(
     otm_put_range: tuple[float, float] = (0.93, 0.97),
     otm_call_range: tuple[float, float] = (1.03, 1.07),
 ) -> pl.DataFrame:
+    # 中文说明
+    # 计算 25 Delta 风险逆转（看跌 IV 减看涨 IV）。
+    #
+    # 正值表示看跌期权较贵，反映看跌偏斜或对暴跌的担忧。
     """
     Compute 25-delta risk reversal (put IV - call IV).
 
@@ -712,14 +742,14 @@ def compute_risk_reversal(
         pl.col("days_to_maturity").is_between(*dte_range)
     )
 
-    # OTM puts
+    # 虚值看跌期权。
     otm_puts = (
         df.filter((pl.col("call_put") == "P") & pl.col("moneyness").is_between(*otm_put_range))
         .group_by(["timestamp", "symbol"])
         .agg(pl.col("implied_vol").mean().alias("iv_put_25d"))
     )
 
-    # OTM calls
+    # 虚值看涨期权。
     otm_calls = (
         df.filter((pl.col("call_put") == "C") & pl.col("moneyness").is_between(*otm_call_range))
         .group_by(["timestamp", "symbol"])
@@ -734,18 +764,21 @@ def compute_risk_reversal(
 
 
 rr_df = compute_risk_reversal(options)
+# 显示文字：风险逆转：`{len(rr_df):,}` 行
 print(f"Risk reversal: {len(rr_df):,} rows")
 rr_df.head(5)
 
 # %% [markdown]
-# ## IV Term Structure Slope
+# <a id="iv-term-structure-slope"></a>
 #
-# The ratio of short-dated to long-dated IV captures near-term stress:
+# ## 隐含波动率期限结构斜率
+#
+# 短期 IV 与长期 IV 的比值体现近期压力：
 #
 # $$\text{Term Slope} = \frac{IV_{\text{short}}}{IV_{\text{long}}}$$
 #
-# - $> 1$: Inverted (near-term stress, fear of imminent event)
-# - $< 1$: Normal contango (calm)
+# - $> 1$：期限结构倒挂，提示近期压力或对临近事件的担忧。
+# - $< 1$：正常的近低远高形态，市场较平静。
 
 
 # %%
@@ -755,6 +788,8 @@ def compute_iv_term_slope(
     long_dte: tuple[int, int] = (60, 180),
     moneyness_range: tuple[float, float] = (0.98, 1.02),
 ) -> pl.DataFrame:
+    # 中文说明
+    # 计算隐含波动率期限斜率，即短期平值 IV / 长期平值 IV。
     """
     Compute IV term structure slope = short-dated ATM IV / long-dated ATM IV.
     """
@@ -787,45 +822,26 @@ def compute_iv_term_slope(
 
 
 term_df = compute_iv_term_slope(options)
+# 显示文字：隐含波动率期限斜率：`{len(term_df):,}` 行
 print(f"IV term slope: {len(term_df):,} rows")
 term_df.head(5)
 
 # %% [markdown]
-# ## Variance Risk Premium (IV - RV)
+# <a id="variance-risk-premium-iv---rv"></a>
 #
-# The VRP as computed here is the difference between a forward-looking implied volatility
-# and a trailing realized volatility:
+# ## 方差风险溢价（IV − RV）
+#
+# 本例的 VRP 计算方式是前瞻隐含波动率减去回看的已实现波动率：
 #
 # $$\text{VRP}_t = IV_{30,\text{atm},t} - RV_{20,t}$$
 #
-# where $RV_{20,t}$ looks back over the twenty sessions ending at $t$. The realized leg is
-# built from split-adjusted closes; the note in `compute_vrp` says why that matters.
+# 其中 $RV_{20,t}$ 回看截至 $t$ 的二十个交易日。已实现波动率使用按拆股调整的收盘价计算，`compute_vrp` 中的注释解释了原因。
 #
-# Be precise about what this quantity is before reading anything off it. It subtracts a
-# **trailing** twenty-day realized volatility from a **forward-looking** thirty-day
-# implied volatility, so the two terms describe different and barely overlapping windows.
-# It is a spread between two volatility measurements taken on the same day, and it is not
-# a return: nothing here buys or sells an option, and no position is held to expiry. The
-# quantity a volatility seller actually earns compares the implied volatility quoted at t
-# with the realized volatility over the *following* thirty days, which this feature does
-# not compute.
+# 解读前应弄清这个量是什么。它从**前瞻**三十日隐含波动率中减去**过去**二十日的已实现波动率，两项覆盖不同且几乎不重叠的窗口。这只是同一天读取的两种波动率度量之差，并非投资收益：这里没有买卖期权，也没有持仓至到期。实际卖出波动率的收入要比较 t 时点的隐含波动率与*随后*三十天的已实现波动率，而本特征没有计算后者。
 #
-# With that established, the cell below describes the spread's distribution. Read the
-# share of days on which it is positive together with the median and the mean. A spread
-# that is positive on most days while its mean sits below its median is left-skewed: small
-# positive values most of the time, and occasional negative values large enough to move
-# the average on their own. The most positive and most negative values printed say how
-# lopsided, and the bottom panel of the figure further down shows the same thing for one
-# name: a series near zero whose vertical extent is set by a single deep excursion.
+# 理解这一点后，再看下方描述的分布。把差值为正的天数占比与中位数、均值结合阅读。如果多数日子为正而均值低于中位数，分布呈左偏：多数时候为小正值，偶尔出现足以单独拉动均值的大负值。输出的最大正值和最小负值可以说明不对称性有多大。后面最下方的图也以一只证券展示同一现象：序列平常接近零，纵向范围却由一次深跌决定。
 #
-# The skew is a property of the spread worth carrying forward, because it is what makes a
-# summary statistic misleading here: a mean and a median disagree about the sign, and
-# quoting either alone describes a different series. It also suggests treating a feature
-# built from this spread as a state variable rather than reading it as a signal at face
-# value. Whether selling volatility is profitable is a separate question that needs
-# the horizon-matched calculation above, not this table. Note too that the share of
-# positive days is not uniform across names: check whether every symbol is above a half
-# before treating "the spread is positive" as something to lean on.
+# 这种偏斜会使单个汇总统计量误导读者。若均值和中位数的符号不同，单独引用其中一个，读者会以为看的是不同的序列。这也提示应把基于差值的特征视作状态变量，不宜直接解读为收益信号。卖出波动率能否获利是另一个问题，需要上述期限匹配的计算。另外，差值为正的日子占比因股票而异。在依赖“差值为正”的断言前，应核对是否每只证券都超过半数。
 
 
 # %%
@@ -834,6 +850,13 @@ def compute_vrp(
     equity_df: pl.DataFrame,
     rv_window: int = 20,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 计算方差风险溢价代理，即平值 IV 减去已实现波动率。
+    #
+    # iv_df 需要 timestamp、symbol、iv_atm_30 列。
+    # equity_df 需要 timestamp、symbol、close、adj_factor 列。
+    #
+    # 收益率由拆股调整后的收盘价 ``close * adj_factor`` 计算，而非直接使用 ``close``。随附日线把当时实际成交价和累计拆股因子分列存放，除权日的原收盘价会按拆股比例跳降。例如 AAPL 在 2020-08-31 从 499.23 变为 129.04，若直接算收益率，会误读为下跌 74%，并抬高所有包含这一天的滚动窗口波动率。先乘以 ``adj_factor`` 即可还原连续序列，使这一天变回实际上涨 3%。
     """
     Compute variance risk premium = ATM IV - realized vol.
 
@@ -874,12 +897,13 @@ def compute_vrp(
 
 
 vrp_df = compute_vrp(atm_iv, equities)
+# 显示文字：VRP：`{len(vrp_df):,}` 行
 print(f"VRP: {len(vrp_df):,} rows")
 print(vrp_df.select(["timestamp", "symbol", "iv_atm_30", "rv_20", "vrp"]).tail(5))
 
-# The received claim is that this premium is usually positive. Check it on this sample
-# rather than repeating it.
+# 通常认为这个溢价多数时候为正。用本样本检验，而不直接沿用这一说法。
 print()
+# 显示文字：各证券的 VRP 符号：
 print("VRP sign, by symbol:")
 print(
     vrp_df.drop_nulls("vrp")
@@ -896,18 +920,23 @@ print(
     .sort("share_positive", descending=True)
 )
 _v = vrp_df.drop_nulls("vrp")["vrp"]
+# 显示文字：合并样本中为正的占比：`{(_v > 0).mean():.3f}`
 print(f"pooled share positive: {(_v > 0).mean():.3f}")
+# 显示文字：合并样本中位数 `{_v.median():+.4f}`，相对均值 `{_v.mean():+.4f}`
 print(f"pooled median {_v.median():+.4f} against a mean of {_v.mean():+.4f}")
+# 显示文字：最高正值 `{_v.max():+.3f}`，最低负值 `{_v.min():+.3f}`
 print(f"most positive {_v.max():+.3f}, most negative {_v.min():+.3f}")
 
 # %% [markdown]
-# ## Visualize Options Features
+# <a id="visualize-options-features"></a>
+#
+# ## 绘制期权特征
 
 # %%
-# Pick one symbol for visualization
+# 选择一只证券作示例。
 viz_symbol = "AAPL" if "AAPL" in OPT_SYMBOLS else OPT_SYMBOLS[0]
 
-# Combine features for the selected symbol
+# 合并所选证券的各项特征。
 viz_iv = atm_iv.filter(pl.col("symbol") == viz_symbol)
 viz_rr = rr_df.filter(pl.col("symbol") == viz_symbol).select(["timestamp", "risk_reversal_25d"])
 viz_term = term_df.filter(pl.col("symbol") == viz_symbol).select(["timestamp", "iv_term_slope"])
@@ -972,11 +1001,14 @@ fig.add_trace(
 )
 fig.add_hline(y=0, line_dash="dash", line_color=COLORS["neutral"], row=4, col=1)
 
+# 显示文字：`{viz_symbol}` 的期权隐含特征
 fig.update_layout(height=700, title=f"Options-implied features for {viz_symbol}", showlegend=False)
 fig.update_yaxes(title_text="IV", row=1, col=1)
 fig.update_yaxes(title_text="RR 25d", row=2, col=1)
+# 显示文字：短期／长期
 fig.update_yaxes(title_text="Short/Long", row=3, col=1)
 fig.update_yaxes(title_text="VRP", row=4, col=1)
+# 显示文字：四幅上下排列的图显示同一证券的期权隐含特征，共用 2019–2020 年日期轴。上图是平值隐含波动率：2019 年低位平稳，2020 年春季升至样本最高点，回落后在秋季再次出现较低的高峰。第二幅围绕零值虚线填充 25 Delta 风险逆转，2019 年大部分时间和 2020 年初为正，在 IV 达峰时见顶，2020 年夏末起持续为负，最深低谷在样本后段。第三幅显示短期与长期 IV 之比，在窗口内多次穿过一倍参考虚线。末幅显示隐含波动率减过去已实现波动率，围绕零线填色。2019 年大部分时候以及 2020 年秋季以后为正，若干短时段为负；2020 年春季曾深度下探，幅度是该图其他变动的数倍。
 show_plotly_with_alt(
     fig,
     (
@@ -999,62 +1031,58 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# **Interpretation**:
-# - ATM IV spikes during market stress (the COVID crash, for one), which makes it a state variable
-# - Positive risk reversal indicates elevated put demand (crash fear)
-# - Term slope > 1 = inverted term structure (near-term event risk)
-# - VRP > 0 is normal; extreme VRP signals attractive vol-selling opportunities
+# **解读**：
+# - 市场压力大时，平值 IV 往往飙升（如新冠疫情暴跌时期），因此适合作状态变量。
+# - 本例约定下，风险逆转为正提示看跌期权需求旺盛，市场担忧暴跌。
+# - 期限比值 > 1 表示结构倒挂，提示临近事件风险。
+# - VRP > 0 是常见情形。作者将极端 VRP 视作寻找卖出波动率机会的线索。
 #
-# **OI-based features** (dealer gamma, positioning) are conceptually valuable
-# but require granular open interest data not available in this dataset. The
-# aggregate Greeks approach in `22_sp500_equities_option_analytics_features`
-# provides a workable proxy.
+# **基于未平仓合约量（OI）的特征**，如做市商 Gamma、持仓分布，在概念上很有价值，但需要本数据集不提供的细粒度未平仓量。`22_sp500_equities_option_analytics_features` 中按总量计算 Greeks 的方法提供了可行的代理。
 #
-# **Surface stability**: If the quote selection policy (delta convention,
-# interpolation method, maturity mapping) changes mid-backtest, all
-# options-derived features become contaminated. Version your construction
-# choices alongside the features.
+# **曲面稳定性**：若回测中途改变报价选择规则，如 Delta 约定、插值方法或到期日映射，所有源于期权的特征都会受污染。应与特征一起对构建规则进行版本管理。
 
 # %% [markdown]
 # ---
 #
-# # Summary
+# <a id="summary"></a>
 #
-# ## Feature Families
+# # 小结
 #
-# | Family | Key Features | Data Required | Primary Role |
+# <a id="feature-families"></a>
+#
+# ## 特征族
+#
+# | 特征族 | 主要特征 | 所需数据 | 主要角色 |
 # |--------|-------------|---------------|-------------|
-# | **Carry** | Roll yield, funding rate | Multi-tenor futures, perps | Signal |
-# | **Term Structure** | Slope, curvature | 3+ tenors | Signal/state |
-# | **Cross-Asset** | Beta, lead-lag, relative value | Multi-asset prices | Signal |
-# | **Options-Implied** | ATM IV, skew, VRP, term slope | Options chain | State |
+# | **持有收益** | 展期收益率、资金费率 | 多期限期货、永续合约 | 信号 |
+# | **期限结构** | 斜率、曲率 | 3 个或更多期限 | 信号／状态 |
+# | **跨资产** | 贝塔、领先滞后、相对价值 | 多资产价格 | 信号 |
+# | **期权隐含特征** | 平值 IV、偏斜、VRP、期限斜率 | 期权链 | 状态 |
 #
-# ## Implementation Rules
+# <a id="implementation-rules"></a>
 #
-# 1. **Carry requires paired tenors**: Missing deferred contracts produce NaN carry
-# 2. **Beta window matters**: 21d for fast regime, 63d for stable estimate
-# 3. **Lead-lag can be spurious**: Validate that leads aren't staleness artifacts
-# 4. **Options features need surface policy**: Version construction choices
-# 5. **VRP is usually positive**: Negative VRP is extreme and informative
+# ## 实现规则
 #
-# ## Practical Takeaways
+# 1. **持有收益需要配对期限**：缺少远月合约会产生 NaN。
+# 2. **贝塔窗口的选择很重要**：可用 21 日捕捉快速变化的状态，63 日求较稳定的估计。
+# 3. **领先滞后可能是假象**：核实领先关系没有源自陈旧价格。
+# 4. **期权特征需要曲面构建规则**：对构建选择做版本管理。
+# 5. **VRP 通常为正**：负 VRP 较极端，可能提供信息。
 #
-# 1. **Carry varies by asset class**: in the snapshot above, CL trades closer to
-#    backwardation than GC does, which the printed shares either bear out on this sample
-#    or do not; read them rather than this sentence, and read them as one sample's
-#    behaviour rather than as the asset-class rule the received explanations describe
-# 2. **Residual momentum isolates idiosyncratic return**: subtracting
-#    $\beta_{t,a} r_{t,m}$ removes the market component from each ETF's return.
-#    Whether residual momentum has higher IC than raw momentum is evaluated in
-#    the `etfs` case study; this notebook demonstrates only the construction
-# 3. **Options-implied features are state, not signal**: use them to condition
-#    faster signals
-# 4. **Surface stability is non-negotiable**: changing quote conventions
-#    mid-backtest invalidates all options features
+# <a id="practical-takeaways"></a>
 #
-# ## Next Notebooks
+# ## 实务要点
 #
-# - `04_fundamentals_macro_calendar`: fundamentals, macro, calendar encodings
-# - `case_studies/cme_futures`: full 30-product futures pipeline
-# - `case_studies/sp500_equity_option_analytics`: full equity and options pipeline
-# - `case_studies/sp500_options`: options straddle strategy pipeline
+# 1. **持有收益因资产类别而异**：上方快照中，CL 比 GC 更接近近高远低。样本是否支持这一说法，要看实际打印的占比。它反映这段样本的行为，不足以确立常见经济解释所描述的资产类别规律。
+# 2. **残差动量分离特有收益**：从各 ETF 收益中减去 $\beta_{t,a} r_{t,m}$，可去除市场成分。残差动量的信息系数 IC 是否高于原始动量，由 `etfs` 案例评估；本例只展示构建方式。
+# 3. **期权隐含特征主要反映状态**：用它们给变化更快的信号设条件。
+# 4. **曲面稳定性不可忽视**：若在回测中途改变报价约定，所有期权特征都将失去可比性。
+#
+# <a id="next-notebooks"></a>
+#
+# ## 后续笔记本
+#
+# - `04_fundamentals_macro_calendar`：基本面、宏观及日历编码。
+# - `case_studies/cme_futures`：全套 30 个品种的期货研究管线。
+# - `case_studies/sp500_equity_option_analytics`：完整股票与期权管线。
+# - `case_studies/sp500_options`：期权跨式策略管线。

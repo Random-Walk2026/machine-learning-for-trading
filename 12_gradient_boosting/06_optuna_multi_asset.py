@@ -14,38 +14,47 @@
 # ---
 
 # %% [markdown]
-# # Multi-Objective HPO and Cross-Asset Transfer
+# <a id="multi-objective-hpo-and-cross-asset-transfer"></a>
 #
-# **Docker image**: `ml4t`
+# # 多目标超参数优化与跨资产迁移
 #
-# **Chapter 12, Section 12.4**: Advanced Hyperparameter Tuning with Optuna
+# **Docker 镜像**：`ml4t`
 #
-# ## Purpose
-# This notebook demonstrates two advanced HPO concepts:
+# **第 12 章 §12.4**：用 Optuna 进行高级超参数调优
 #
-# 1. **Multi-objective optimization** with NSGA-II - finding the Pareto frontier
-#    of IC vs turnover, where no single "best" solution exists
-# 2. **Cross-asset hyperparameter transfer** - testing whether ETF-tuned
-#    parameters generalize to crypto and futures
+# <a id="purpose"></a>
 #
-# ## Key Insight
-# In practice, we care about more than IC. High turnover means high transaction
-# costs. Multi-objective optimization reveals the trade-off frontier, letting
-# practitioners choose solutions that balance signal quality against
-# implementation costs.
+# ## 目的
+# 演示两种较高级的 HPO 方法：
 #
-# ## Cross-References
-# - **Section 12.4**: Multi-objective optimization, IC vs turnover
-# - **Related**: `04_optuna_tuning` (single-objective), `07_hpo_comparison` (grid vs Optuna)
+# 1. 用 NSGA-II 进行**多目标优化**，找出 IC 与换手率之间的帕累托前沿，此时不存在唯一“最佳”解。
+# 2. **跨资产迁移超参数**，检验在 ETF 上调好的参数能否泛化到加密资产和期货。
 #
-# ## References
-# - Deb et al. (2002). "A Fast and Elitist Multi-Objective GA: NSGA-II"
-# - Akiba et al. (2019). "Optuna: A Next-generation HPO Framework"
+# <a id="key-insight"></a>
+#
+# ## 核心认识
+# 实践中不能只关心 IC。高换手意味着高交易成本。多目标优化可揭示取舍的边界，让研究者选择兼顾信号质量与实施成本的配置。
+#
+# <a id="cross-references"></a>
+#
+# ## 交叉参考
+# - **§12.4**：多目标优化，IC 与换手率。
+# - **相关笔记本**：`04_optuna_tuning` 为单目标优化，`07_hpo_comparison` 比较网格搜索与 Optuna。
+#
+# <a id="references"></a>
+#
+# ## 参考资料
+# - Deb 等（2002），《A Fast and Elitist Multi-Objective GA: NSGA-II》。
+# - Akiba 等（2019），《Optuna: A Next-generation HPO Framework》。
 
 # %% [markdown]
-# ## 1. Setup
+# <a id="1-setup"></a>
+#
+# ## 1. 环境设置
 
 # %%
+# 中文说明
+# 多目标 HPO 与跨资产迁移：演示 NSGA-II 多目标调优与超参数迁移。
 """Multi-Objective HPO and Cross-Asset Transfer - demonstrate NSGA-II multi-objective tuning and hyperparameter transfer."""
 
 import warnings
@@ -56,9 +65,7 @@ import numpy as np
 import polars as pl
 from IPython.display import Markdown, display
 
-# LightGBM records synthetic feature names when fitted on an array with an eval_set,
-# and sklearn then warns at every predict on an array that has none to compare. One
-# message, not the category: the fit and the predictions are unaffected.
+# 在数组上拟合且指定 eval_set 时，LightGBM 会记录自动生成的特征名；sklearn 使用没有名称可供对比的数组预测时，每次均会警告。仅过滤这一条消息，不屏蔽该类别的其他警告；拟合与预测不受影响。
 warnings.filterwarnings(
     "ignore",
     message="X does not have valid feature names",
@@ -81,6 +88,8 @@ def cross_sectional_ic_mean(
     dates: np.ndarray,
     symbols: np.ndarray,
 ) -> float:
+    # 中文说明
+    # 在一折中逐日期求横截面 Spearman IC，然后取均值。
     """Mean cross-sectional Spearman IC across dates in a fold."""
     pred_df = pl.DataFrame({"timestamp": dates, "symbol": symbols, "prediction": y_pred})
     ret_df = pl.DataFrame({"timestamp": dates, "symbol": symbols, "forward_return": y_true})
@@ -114,7 +123,9 @@ ASSET_CONFIGS = [
 ]
 
 # %% [markdown]
-# ## 2. Load Features
+# <a id="2-load-features"></a>
+#
+# ## 2. 加载特征
 
 # %%
 datasets = {}
@@ -123,21 +134,26 @@ for cs_id, label in ASSET_CONFIGS:
     try:
         mds = load_modeling_dataset(cs_id, label)
         datasets[cs_id] = {"mds": mds, "feature_cols": mds.feature_names}
+        # 显示文字：`{cs_id:30s}`：`{len(mds.dataset):>9,}` 行，`{len(mds.feature_names):>3}` 个特征
         print(f"{cs_id:30s}  {len(mds.dataset):>9,} rows  {len(mds.feature_names):>3} features")
     except Exception as e:
         print(f"{cs_id:30s}  SKIPPED: {e}")
 
 
 # %% [markdown]
-# ## 3. Evaluation Metrics
+# <a id="3-evaluation-metrics"></a>
 #
-# Two objectives:
-# 1. **IC (Information Coefficient)**: Spearman correlation of predictions with returns
-# 2. **Turnover**: Mean absolute change in predictions (proxy for trading costs)
+# ## 3. 评估指标
+#
+# 两个目标：
+# 1. **IC（信息系数）**：预测值与收益率之间的 Spearman 相关。
+# 2. **换手率**：预测值绝对变化量的均值，用作交易成本的代理。
 
 
 # %%
 def compute_turnover(predictions: np.ndarray) -> float:
+    # 中文说明
+    # 预测值绝对变化量的平均数（作为交易成本代理）。
     """Average absolute change in predictions (proxy for trading costs)."""
     if len(predictions) < 2:
         return 0.0
@@ -149,10 +165,11 @@ def compute_turnover(predictions: np.ndarray) -> float:
 
 
 # %% [markdown]
-# ## 4. Prepare Primary Dataset
+# <a id="4-prepare-primary-dataset"></a>
 #
-# ETF is the primary optimization target. Other datasets are used
-# for cross-asset transfer analysis.
+# ## 4. 准备主要数据集
+#
+# 主要在 ETF 上优化；其他数据集用于分析跨资产迁移。
 
 # %%
 ASSET_CLASSES = list(datasets.keys())
@@ -177,25 +194,30 @@ y_val = df.loc[val_mask, mds.label_col].values
 dates_val = df.loc[val_mask, date_col].values
 symbols_val = df.loc[val_mask, primary_entity_col].values
 
-# Drop NaN labels
+# 删除标签为 NaN 的行
 valid = np.isfinite(y_train)
 X_train, y_train = X_train[valid], y_train[valid]
 valid = np.isfinite(y_val)
 X_val, y_val = X_val[valid], y_val[valid]
 dates_val, symbols_val = dates_val[valid], symbols_val[valid]
 
+# 显示文字：主要资产：`{primary_asset}`
 print(f"Primary asset: {primary_asset}")
+# 显示文字：训练 `{len(X_train):,}` 行，验证 `{len(X_val):,}` 行，`{len(feature_cols)}` 个特征
 print(f"Train: {len(X_train):,}, Val: {len(X_val):,}, Features: {len(feature_cols)}")
 
 # %% [markdown]
-# ## 5. Single-Objective Optimization (Baseline)
+# <a id="5-single-objective-optimization-baseline"></a>
 #
-# Standard IC-only optimization provides a reference point for the
-# multi-objective analysis.
+# ## 5. 单目标优化（基准）
+#
+# 仅以 IC 为目标的常规优化，为多目标分析提供参照。
 
 
 # %%
 def single_objective(trial: optuna.Trial) -> float:
+    # 中文说明
+    # 仅优化 IC。
     """Optimize for IC only."""
     params = {
         "n_estimators": trial.suggest_int("n_estimators", 50, 200),
@@ -219,24 +241,28 @@ def single_objective(trial: optuna.Trial) -> float:
 single_study = optuna.create_study(direction="maximize", sampler=TPESampler(seed=SEED))
 single_study.optimize(single_objective, n_trials=N_TRIALS, show_progress_bar=True)
 
-# Compute turnover for best single-objective solution
+# 计算最优单目标配置的换手率
 best_single_params = {**single_study.best_params, "random_state": SEED, "verbose": -1}
 best_single_model = lgb.LGBMRegressor(**best_single_params)
 best_single_model.fit(X_train, y_train)
 best_single_pred = best_single_model.predict(X_val)
 best_single_turnover = compute_turnover(best_single_pred)
 
+# 显示文字：最佳 IC：`{single_study.best_value:.4f}`，该 IC 对应的换手率：`{best_single_turnover:.4f}`
 print(f"Best IC: {single_study.best_value:.4f}, Turnover at best IC: {best_single_turnover:.4f}")
 
 # %% [markdown]
-# ## 6. Multi-Objective Optimization with NSGA-II
+# <a id="6-multi-objective-optimization-with-nsga-ii"></a>
 #
-# NSGA-II finds the Pareto frontier - the set of non-dominated solutions where
-# improving one objective necessarily harms the other.
+# ## 6. 使用 NSGA-II 进行多目标优化
+#
+# NSGA-II 寻找帕累托前沿，即非支配解的集合。在这一前沿，若改善一个目标，就必然牺牲另一个。
 
 
 # %%
 def multi_objective(trial: optuna.Trial) -> tuple[float, float]:
+    # 中文说明
+    # 同时优化 IC（最大化）与换手率（最小化）。
     """Optimize for IC (maximize) and Turnover (minimize)."""
     params = {
         "n_estimators": trial.suggest_int("n_estimators", 50, 200),
@@ -264,13 +290,15 @@ multi_study = optuna.create_study(
 )
 multi_study.optimize(multi_objective, n_trials=N_TRIALS, show_progress_bar=True)
 
+# 显示文字：找到 `{len(multi_study.best_trials)}` 个帕累托最优解
 print(f"Found {len(multi_study.best_trials)} Pareto-optimal solutions")
 
 # %% [markdown]
-# ## 7. Pareto Frontier Visualization
+# <a id="7-pareto-frontier-visualization"></a>
 #
-# Points on the frontier are non-dominated: no other solution is better
-# on both objectives simultaneously.
+# ## 7. 绘制帕累托前沿
+#
+# 前沿上的点是非支配解：不存在另一个解能在两个目标上同时胜过它。
 
 # %%
 trials_df = multi_study.trials_dataframe()
@@ -286,7 +314,7 @@ pareto_df = trials_df[trials_df["pareto"]].sort_values("turnover")
 # %%
 fig, ax = plt.subplots(figsize=(9, 6))
 
-# Dominated solutions
+# 被支配的解
 ax.scatter(
     non_pareto["turnover"],
     non_pareto["ic"],
@@ -297,7 +325,7 @@ ax.scatter(
     zorder=2,
 )
 
-# Pareto frontier
+# 帕累托前沿
 ax.plot(
     pareto_df["turnover"],
     pareto_df["ic"],
@@ -309,7 +337,8 @@ ax.plot(
     zorder=3,
 )
 
-# Single-objective best
+# 最优单目标解
+# 显示文字：单目标最佳
 ax.scatter(
     [best_single_turnover],
     [single_study.best_value],
@@ -320,10 +349,14 @@ ax.scatter(
     zorder=4,
 )
 
+# 显示文字：换手率（经归一化的预测绝对变化均值，越低越好）
 ax.set_xlabel("Turnover (normalized mean |Δ prediction|, lower is better)")
+# 显示文字：验证 IC（Spearman，越高越好）
 ax.set_ylabel("Validation IC (Spearman, higher is better)")
+# 显示文字：验证 IC 与换手率的关系及帕累托前沿
 ax.set_title("Validation IC against turnover, with the Pareto frontier")
 ax.legend(loc="lower right")
+# 显示文字：验证 IC 对换手率的散点图，每次试验一个点，将非支配点连成前沿，用星形标出最优单目标解。
 show_with_alt(
     fig,
     "Scatter of validation IC against turnover, one point per trial, with the "
@@ -332,14 +365,12 @@ show_with_alt(
 )
 
 # %% [markdown]
-# **Interpretation**: The Pareto frontier quantifies the IC–turnover trade-off.
-# Configurations below and to the right are dominated. The frontier's curvature
-# shows where marginal IC gains come at rapidly increasing turnover cost.
-# The single-objective best (star) may not lie on the frontier if it trades
-# off too much turnover for its IC level.
+# **解读**：帕累托前沿量化 IC 与换手率之间的取舍。右下方的配置受到其他解支配。前沿的弯曲程度显示，从哪里开始，小幅增加 IC 就需要迅速增大的换手代价。若单目标最佳解（星形）为其 IC 牺牲了过多换手率，它可能不在此处的前沿上。
 
 # %% [markdown]
-# ## 8. Pareto Frontier Analysis
+# <a id="8-pareto-frontier-analysis"></a>
+#
+# ## 8. 帕累托前沿分析
 
 # %%
 min_turnover_trial = pareto_df.loc[pareto_df["turnover"].idxmin()]
@@ -363,11 +394,11 @@ extremes_df = pl.DataFrame(
 extremes_df
 
 # %% [markdown]
-# ## 9. Cross-Asset Hyperparameter Transfer
+# <a id="9-cross-asset-hyperparameter-transfer"></a>
 #
-# Do ETF-tuned hyperparameters generalize to other asset classes? We take the
-# highest-scoring ETF configuration and score it on crypto and futures data, using the
-# features the three share.
+# ## 9. 跨资产迁移超参数
+#
+# 在 ETF 上调好的超参数是否适用于其他资产类别？取 ETF 上得分最高的配置，使用三者共同具备的特征，在加密资产和期货数据上评分。
 
 # %%
 best_params = {**single_study.best_params, "random_state": SEED, "verbose": -1}
@@ -379,6 +410,7 @@ for asset_class, data in datasets.items():
 
     common_features = [f for f in feature_cols_asset if f in feature_cols]
     if len(common_features) < 5:
+        # 显示文字：`{asset_class}`：跳过（只有 `{len(common_features)}` 个共同特征）
         print(f"{asset_class}: Skipping (only {len(common_features)} common features)")
         continue
 
@@ -409,6 +441,7 @@ for asset_class, data in datasets.items():
     dates_val_asset, symbols_val_asset = dates_val_asset[v], symbols_val_asset[v]
 
     if len(X_train_asset) < 100:
+        # 显示文字：`{asset_class}`：跳过（只有 `{len(X_train_asset)}` 行训练数据）
         print(f"{asset_class}: Skipping (only {len(X_train_asset)} train rows)")
         continue
 
@@ -425,18 +458,22 @@ for asset_class, data in datasets.items():
 # %%
 for asset_class in transfer_results:
     r = transfer_results[asset_class]
+    # 显示文字：`{asset_class}`：IC=`{r['ic']:.4f}`（`{r['n_features']}` 个共同特征）
     print(f"{asset_class}: IC={r['ic']:.4f} ({r['n_features']} common features)")
 
 # %% [markdown]
-# ## 10. Asset-Specific Tuning Comparison
+# <a id="10-asset-specific-tuning-comparison"></a>
 #
-# Tune specifically for each non-primary asset and compare against
-# transferred ETF parameters.
+# ## 10. 各资产单独调优的对照
+#
+# 分别为每一种非主要资产单独调参，与从 ETF 迁移来的参数对照。
 
 
 # %%
-# Factory to avoid closure-over-loop-variable issue
+# 用工厂函数避免闭包引用循环变量时发生绑定错误
 def make_asset_objective(X_tr_, y_tr_, X_va_, y_va_, dates_va_, symbols_va_):
+    # 中文说明
+    # 创建 Optuna 目标函数，为特定资产调节 LightGBM。
     """Create an Optuna objective function for asset-specific LightGBM tuning."""
 
     def _objective(trial: optuna.Trial) -> float:
@@ -457,7 +494,7 @@ def make_asset_objective(X_tr_, y_tr_, X_va_, y_va_, dates_va_, symbols_va_):
 
 
 # %%
-# Tune each non-primary asset and compare against transferred parameters
+# 逐一对非主要资产调参，并与迁移参数比较
 asset_specific_results = {
     primary_asset: {"ic": single_study.best_value, "turnover": best_single_turnover}
 }
@@ -492,6 +529,7 @@ for asset_class, data in datasets.items():
     X_va, y_va = X_va[v], y_va[v]
     dates_va, symbols_va = dates_va[v], symbols_va[v]
 
+    # 显示文字：正在为 `{asset_class}` 调参……
     print(f"Tuning for {asset_class}...")
     asset_study = optuna.create_study(direction="maximize", sampler=TPESampler(seed=SEED))
     asset_study.optimize(
@@ -506,10 +544,13 @@ for asset_class, data in datasets.items():
         "ic": asset_study.best_value,
         "turnover": compute_turnover(best_model.predict(X_va)),
     }
+    # 显示文字：该资产单独调优的 IC：`{asset_study.best_value:.4f}`
     print(f"  Asset-specific IC: {asset_study.best_value:.4f}")
 
 # %% [markdown]
-# ## 11. Transfer Analysis Summary
+# <a id="11-transfer-analysis-summary"></a>
+#
+# ## 11. 迁移分析汇总
 
 # %%
 transfer_rows = []
@@ -533,25 +574,18 @@ transfer_summary = pl.DataFrame(transfer_rows)
 transfer_summary
 
 # %% [markdown]
-# **Interpretation**: the table above is the transfer gap. Two things about how to
-# read it. The ETF row is a tautology: applying the ETF-tuned configuration to ETFs is
-# the asset-specific case, so its efficiency is one hundred percent by construction and
-# carries no information. And efficiency is a ratio of two small numbers, so it
-# magnifies whatever the denominator does; where the transferred IC crosses zero the
-# ratio changes sign, which is a fact about the ratio rather than about the
-# configuration.
+# **解读**：上表量化迁移差距。读表有两点需要留意。ETF 那一行必然相等：把 ETF 上调好的配置应用回 ETF，按定义就是该资产单独调优的情形，效率自然是百分之百，没有额外信息。其次，“效率”是两个很小的数的比值，会放大分母的任何变化；迁移 IC 越过零时比值就变号，这首先反映比值本身的性质，不能直接归因于配置。
 #
-# What the row that is not a tautology says is that a configuration tuned on one asset
-# class does not carry its validation IC to another. Feature distributions and
-# signal-to-noise differ across classes, and the hyperparameters that suit one are
-# fitted to that. Where the transfer costs more than it saves is a compute question
-# with a different answer per desk, and this table is not the place it gets settled.
+# 有实际比较意义的行说明，在一个资产类别上调优的配置，并不会将原来的验证 IC 原封不动带到另一类资产上。不同类别的特征分布和信噪比有差异，调好的超参数适应的是原资产的环境。迁移究竟从什么时候起得不偿失，取决于各交易团队的计算预算，无法由本表决定。
 
 # %% [markdown]
-# ## 12. Transfer Visualization
+# <a id="12-transfer-visualization"></a>
+#
+# ## 12. 迁移结果可视化
 
 # %%
 if len(transfer_rows) < 2:
+    # 显示文字：**未绘制迁移图**：至少需要两个资产类别既完成迁移评估、又完成自身搜索；本次满足条件的不到两个。加载表列出可用案例，上面两节的跳过消息说明哪些案例因共同特征过少或训练行数不足而被排除。
     display(
         Markdown(
             "**No transfer chart**: it needs at least two asset classes that finished "
@@ -572,27 +606,33 @@ else:
     x = np.arange(len(asset_names))
     width = 0.35
 
-    # Left: IC comparison
+    # 左图：IC 比较
     ax1 = axes[0]
+    # 显示文字：ETF 参数（迁移）
     ax1.bar(
         x - width / 2, transfer_ics, width, label="ETF Params (Transfer)", color=COLORS["slate"]
     )
     ax1.bar(x + width / 2, specific_ics, width, label="Asset-Specific", color=COLORS["amber"])
     ax1.set_xticks(x)
     ax1.set_xticklabels(asset_names, rotation=15, ha="right")
+    # 显示文字：验证 IC（Spearman）
     ax1.set_ylabel("Validation IC (Spearman)")
+    # 显示文字：使用迁移参数和各资产单独调优参数的验证 IC
     ax1.set_title("Validation IC with transferred and asset-specific parameters")
     ax1.legend(fontsize=9)
 
-    # Right: transfer efficiency
+    # 右图：迁移效率
     ax2 = axes[1]
     ax2.bar(x, efficiencies, color=COLORS["positive"])
     ax2.axhline(100, linestyle="--", color="gray", linewidth=0.8)
     ax2.set_xticks(x)
     ax2.set_xticklabels(asset_names, rotation=15, ha="right")
+    # 显示文字：迁移 IC 占各资产单独调优 IC 的百分比
     ax2.set_ylabel("Transfer IC as % of asset-specific IC")
+    # 显示文字：迁移 IC 与各资产单独调优 IC 之比
     ax2.set_title("Transferred IC as a share of the asset-specific IC")
 
+    # 显示文字：两幅子图共用资产类别横轴。左图比较验证 IC，每类资产有一对柱，一根采用 ETF 调优参数，另一根采用本资产调优参数。右图以前者占后者的百分比作图，虚线为百分之百，ETF 柱按定义就在该线上。
     show_with_alt(
         fig,
         "Two panels sharing an asset-class axis. Left: paired bars of validation IC, one "
@@ -602,31 +642,13 @@ else:
     )
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Multi-objective HPO reveals hidden trade-offs**: Single-objective
-#    optimization produces one "best" solution that hides the IC–turnover
-#    trade-off. NSGA-II exposes the Pareto frontier, letting practitioners
-#    choose solutions matched to their transaction cost tolerance.
+# ## 要点
 #
-# 2. **Cross-asset transfer is fragile here**: ETF-tuned hyperparameters
-#    collapse to a near-zero (slightly negative) validation IC on CME
-#    futures, versus a clearly positive asset-specific IC (see the transfer
-#    table). Crypto is excluded outright: only 3 features overlap because the
-#    ETF and crypto pipelines run different feature engineering. The lesson is
-#    the converse of "tune once, deploy everywhere": when feature
-#    distributions differ across asset classes, asset-specific tuning is
-#    mandatory, not optional.
+# 1. **多目标 HPO 揭示被单目标掩盖的取舍。** 单目标优化只给一个“最佳”解，看不到 IC 与换手率的权衡。NSGA-II 展示帕累托前沿，实践者可按自身能承受的交易成本选择配置。
+# 2. **本例的跨资产迁移很脆弱。** 在 CME 期货上，ETF 调出的超参数使验证 IC 降至接近零且略为负，而期货单独调优时明显为正，详见迁移表。加密资产则被直接排除，因为 ETF 和加密资产采用不同特征工程，只有 3 项特征重合。结论与“一次调参、处处部署”相反：资产类别的特征分布不同时，需要对各资产分别调优。
+# 3. **IC 的边际提升对应递增的换手成本。** 帕累托前沿的弯曲表明，最后几个基点的 IC 提升需要不成比例的换手增加，扣除交易成本后可能不再盈利。
+# 4. **调优强度越大，过拟合风险越高。** 增加试验次数和目标数量都会提高对验证集过拟合的风险。滚动向前 HPO 通过按时间留出的样本外折进行评估，缓解这项问题（见 `04_optuna_tuning`）。
 #
-# 3. **Marginal IC has increasing turnover cost**: The Pareto frontier's
-#    curvature shows that the last few basis points of IC improvement
-#    require disproportionate increases in turnover, making them
-#    unprofitable after transaction costs.
-#
-# 4. **Overfitting risk grows with tuning intensity**: More trials and
-#    objectives increase the risk of validation overfitting. Walk-forward
-#    HPO (see `04_optuna_tuning`) mitigates this by evaluating on temporal
-#    out-of-sample folds.
-#
-# **Next**: See `04_optuna_tuning` for the full single-objective workflow with
-# walk-forward HPO, or `07_hpo_comparison` for grid vs Optuna efficiency.
+# **接下来**：`04_optuna_tuning` 给出含滚动向前 HPO 的完整单目标流程，`07_hpo_comparison` 比较网格搜索与 Optuna 的效率。

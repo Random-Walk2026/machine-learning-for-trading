@@ -1,47 +1,35 @@
-# The Run Log
+<a id="the-run-log"></a>
 
-Every model training run, prediction set, causal-effect estimate, and backtest in
-the case studies is recorded in a per-case-study **run log**. The run log is a
-fully-deterministic experiment archive: each entry is content-addressed by a hash
-of its complete configuration, every artifact it points to is reproducible from
-that configuration, and nothing is anonymous or re-derivable only by re-running
-the pipeline.
+# 实验运行日志
 
-The run log lives at `case_studies/{case_study}/run_log/` and consists of three
-things:
+案例研究中每一次模型训练、每一组预测、每一个因果效应估计和每一次回测，都会记入该案例自己的**运行日志**。这是一份完全确定性的实验档案。每条记录都用完整配置的哈希值寻址。记录指向的每项产物都可以凭这份配置复现。每项结果都有来历，查询已有结果也不必从头重跑整套流程。
 
-1. A SQLite index (`registry.db`) that catalogs every run.
-2. Filesystem subdirectories holding the artifacts each run produced
-   (`training/`, `predictions/`, `backtest/`).
-3. A consistent identity scheme — three layers of SHA-256 hashes — that ties
-   the index rows to the artifacts and to one another.
+运行日志位于 `case_studies/{case_study}/run_log/`，由三部分组成。
 
-Chapter 6 motivates the run log as the centerpiece of disciplined trading
-research. Without an experiment archive, walk-forward results cannot be audited,
-hyperparameter searches cannot be compared apples-to-apples, and the chain from
-model spec to portfolio P&L cannot be reconstructed. This chapter operationalizes
-that idea for the nine case studies.
+1. 一个 SQLite 索引（`registry.db`），登记每一次运行。
+2. 一组文件系统子目录，存放各次运行产生的文件（`training/`、`predictions/`、`backtest/`）。
+3. 一套统一的标识机制，通过三层 SHA-256 哈希，把索引中的记录与产物联系起来，也建立各记录之间的关联。
 
-## What's in this document
+第 6 章解释了为什么规范的交易研究需要以运行日志为核心。没有实验档案，就无法审计滚动前推验证的结果，无法在同等条件下比较不同超参数搜索的结果，也无法从模型规格一路追溯到投资组合的损益。本篇说明九个案例研究如何落实这套做法。
 
-- The configuration flow from a case study definition down to a single
-  hyperparameter set, and how that flow becomes a hash.
-- What goes into an identity, what is deliberately left out, and what follows
-  from that when you re-run a notebook or change a configuration.
-- The three-level entity model (training run → prediction set → backtest run)
-  and the causal-runs side table.
-- The filesystem layout under `run_log/`.
-- The SQL schema of the eight tables a reader queries directly.
-- How to query the run log from a notebook.
-- How a model notebook writes to the run log, and how to run configurations of
-  your own into a copy of it.
-- How precomputed run logs are distributed as release artifacts so readers can
-  run downstream analysis without retraining.
+<a id="whats-in-this-document"></a>
 
-## Configuration flow
+## 本文内容
 
-Configuration flows from the broadest scope (a case study) to the narrowest
-(one trained model with specific hyperparameters):
+- 从案例研究的定义逐层细化到一组具体的超参数，以及如何根据这些配置生成哈希。
+- 哪些信息参与标识的计算、哪些被有意排除，以及重跑笔记本或更改配置时会发生什么。
+- 三层实体模型（训练运行 → 预测集 → 回测运行），以及单独记录因果估计的附表。
+- `run_log/`下的文件目录结构。
+- 读者会直接查询的八张表的 SQL 结构。
+- 如何在笔记本里查询运行日志。
+- 模型笔记本如何向运行日志写入记录，以及如何在它的副本里运行自己的配置。
+- 如何通过发布附件分发预先计算好的运行日志，使读者可以直接做下游分析，省去重新训练的时间。
+
+<a id="configuration-flow"></a>
+
+## 配置如何逐层传递
+
+配置从范围最广的案例研究逐层细化，最终确定一个使用特定超参数训练的模型。
 
 ```
 config/setup.yaml                       Case study: universe, cadence, costs,
@@ -64,20 +52,36 @@ request.resolve()                       Resolver: binds the preset to the label
 SHA-256(canonical_json(identity))[:12]  Content-addressed hash → registry row
 ```
 
-### Layer 1: case study setup (`config/setup.yaml`)
+<!-- ml4t-zh-fence:309fdaf20c88704c -->
+**围栏内容（中文对照）**
 
-Each case study has a single `setup.yaml` that defines the trading problem. It is
-the source of truth for the universe, decision cadence, execution defaults, cost
-model, primary and secondary labels, walk-forward parameters, the Ch16–19 sweep
-grid, and (where applicable) the causal estimand. Notebooks read it at runtime
-rather than carrying their own copies of these values, and that is the intent
-rather than an invariant the code enforces. Known exceptions: several training
-stages keep hardcoded constants that override the preset they just loaded; the
-shared GBM runner substitutes the seed on CPU; and in `sp500_options`, the
-`12_backtest.py` and `13_portfolio_management.py` stages prefilter with a
-hardcoded `LIQUID_QUANTILE = 0.20` ahead of the configured sweep value. See
-[`docs/running-notebooks.md`](../docs/running-notebooks.md) for the full list and
-what wins in each case.
+```text
+config/setup.yaml                       案例设置：资产范围、决策频率、交易成本，
+                                        以及标签和评估方式
+    │
+    ▼
+config/training/{label}.yaml            训练菜单：指定哪些模型配置
+                                        用于训练这个标签
+    │
+    ▼
+case_studies/config/{model_type}/...    预设 YAML 文件：列明
+                                        各个具名配置的超参数
+    │
+    ▼
+request.resolve()                       解析器：将预设与实际标签文件、
+                                        磁盘上的特征文件、各折日期，
+                                        以及本次拟合需要预测的行对应起来
+    │
+    ▼
+SHA-256(canonical_json(identity))[:12]  按内容寻址的哈希值 → 登记表中的记录
+```
+<!-- /ml4t-zh-fence -->
+
+<a id="layer-1-case-study-setup-configsetupyaml"></a>
+
+### 第 1 层：案例研究设置（`config/setup.yaml`）
+
+每个案例研究用一份`setup.yaml`定义交易问题。资产范围、决策频率、默认执行方式、成本模型、主标签和次要标签、滚动前推验证参数、第 16–19 章的参数搜索网格，以及适用时要估计的因果量，都以这份文件为准。设计上，各笔记本应在运行时读取这些值，避免各自保存副本，但代码并未强制执行这条约定。已知的例外有几处：部分训练阶段用写死的常量覆盖刚加载的预设值；共享的 GBM 运行器在 CPU 上会替换随机种子；在`sp500_options`中，`12_backtest.py`和`13_portfolio_management.py`两个阶段会先按写死的`LIQUID_QUANTILE = 0.20`筛选，然后才应用参数搜索所配置的值。完整清单以及每种情况下究竟哪项设置生效，见[`docs/running-notebooks.md`](../docs/running-notebooks.md)。
 
 ```yaml
 # case_studies/etfs/config/setup.yaml (excerpt)
@@ -119,16 +123,20 @@ causal:
   confounders: [vol_21d, vol_126d, regime, yield_curve_slope]
 ```
 
-The `costs` block is market-specific: ETFs and NASDAQ minute bars declare a
-per-share-plus-spread model, futures declare commission per contract and spread
-ticks, crypto declares a maker/taker fee schedule, and the equity panels declare
-a per-leg basis-point range. Read the case study's own file rather than assuming
-the shape.
+<!-- ml4t-zh-fence:6e7060e12abf131d -->
+**代码注释（中文对照）**
 
-### Layer 2: training menus (`config/training/{label}.yaml`)
+- 第 1 行：case_studies/etfs/config/setup.yaml 节选
+- 第 23 行：每个标签须显式列出一项，系统不会自动推断
+<!-- /ml4t-zh-fence -->
 
-Each label has a YAML file that lists, by family, the named configs to train.
-This is the entry point for adding or removing models from a sweep:
+`costs`配置块的结构因市场而异。ETF 和纳斯达克分钟行情使用按股收费并计入买卖价差的模型；期货按合约收取佣金，并以最小价格变动单位表示价差；加密资产区分挂单和吃单费率；股票面板则给出每条交易腿的基点成本区间。具体字段应以对应案例自身的配置文件为准。
+
+<a id="layer-2-training-menus-configtraininglabelyaml"></a>
+
+### 第 2 层：训练菜单（`config/training/{label}.yaml`）
+
+每个标签对应一份 YAML 文件，按模型族列出要训练的具名配置。要在一次参数搜索中加入或移除模型，就从这里改起。
 
 ```yaml
 # case_studies/etfs/config/training/fwd_ret_21d.yaml
@@ -159,14 +167,13 @@ causal_dml:
   - dml
 ```
 
-Each entry is a **config name** that resolves to a preset YAML in the shared
-preset directory.
+每个条目都是一个**配置名称**，它对应共享预设目录中的一份 YAML 文件。
 
-### Layer 3: preset YAMLs (`case_studies/config/{model_type}/`)
+<a id="layer-3-preset-yamls-case_studiesconfigmodel_type"></a>
 
-Preset YAMLs hold the hyperparameters for one named configuration. They live in
-a shared directory organized by model type, so a single `ridge_a0.1` preset can
-be reused by every case study that lists it in its training menu:
+### 第 3 层：预设 YAML 文件（`case_studies/config/{model_type}/`）
+
+每份预设 YAML 文件保存一个具名配置的超参数。共享目录按模型类型组织，因此，只要在训练菜单里列出了同一份`ridge_a0.1`预设，不同案例就能复用它。
 
 ```
 case_studies/config/
@@ -191,8 +198,34 @@ case_studies/config/
 └── dml/dml.yaml
 ```
 
-A preset contains hyperparameters only. Metadata such as `family` and `library`
-are derived from the directory name at load time.
+<!-- ml4t-zh-fence:aa2dc069ab467862 -->
+**围栏内容（中文对照）**
+
+```text
+case_studies/config/
+├── ols/ols.yaml
+├── ridge/ridge_a0.001.yaml      # 岭回归的 12 个 alpha 值
+├── ridge/ridge_a0.01.yaml
+├── lasso/lasso_a0.01.yaml
+├── elastic_net/enet_a0.01.yaml
+├── logistic/logistic_l2_C1.0.yaml
+├── lgb/default_huber.yaml       # 15 组 LightGBM 配置
+├── lgb/leaves_15_huber.yaml
+├── lstm/lstm_h64.yaml
+├── tcn/tcn.yaml
+├── tsmixer/tsmixer.yaml
+├── nlinear/nlinear.yaml
+├── tabm/tabm_s.yaml             # TabM 的小型、中型和大型配置
+├── pca/pca.yaml
+├── ipca/ipca.yaml
+├── cae/cae.yaml
+├── sae/sae.yaml
+├── sdf/sdf.yaml
+└── dml/dml.yaml
+```
+<!-- /ml4t-zh-fence -->
+
+预设只保存超参数。`family`和`library`等元数据在加载时根据目录名推导。
 
 ```yaml
 # case_studies/config/lgb/leaves_15_huber.yaml
@@ -211,13 +244,11 @@ params:
   seed: 42
 ```
 
-### Resolving the three layers
+<a id="resolving-the-three-layers"></a>
 
-The three configuration layers describe a computation; they do not yet determine
-one. `ridge_a1.0` names an estimator and a penalty, but says nothing about which
-feature columns exist today, where the walk-forward folds fall, or which
-symbol-date pairs have both a feature row and a label. **Resolving** a request is
-the step that goes and finds all of that:
+### 如何解析三层配置
+
+这三层配置描述了要做什么计算，但仍缺少实际执行所需的信息。例如，`ridge_a1.0`指定了估计器和惩罚项，却没有指明当前有哪些特征列、滚动前推验证的各折如何划分，或哪些证券与日期组合同时具有特征记录和标签。**解析**请求，就是把这些信息逐一确定下来。
 
 ```python
 from case_studies.research import load_model_configs, model_requests, open_study
@@ -228,135 +259,93 @@ requests = model_requests(study, configs)
 resolved = tuple(request.resolve() for request in requests)
 ```
 
-`load_model_configs` walks the menu, loads each preset, and returns the declared
-population as a Polars frame. `model_requests` turns each row into a request.
-`resolve()` reads the label and feature files, computes the fold boundaries from
-the case study's walk-forward parameters, works out the rows the fit is expected
-to predict, and substitutes any hyperparameter that is defined relative to the
-data - a penalty expressed as a fraction of a fold-specific quantity becomes the
-actual number used on each fold. The result is a **resolved specification**: a
-complete, self-contained description of one computation, with nothing left to
-look up.
+`load_model_configs`遍历菜单，加载每份预设，以 Polars 数据框返回配置中列出的全部模型。`model_requests`将每一行转成一个请求。`resolve()`读取标签与特征文件，依据案例的滚动前推验证参数计算各折边界，确定本次拟合应对哪些行生成预测，再把依赖数据的超参数换算为实际值。例如，若惩罚系数写为某个折内统计量的一定比例，解析时就会算出每一折实际使用的数值。得到的**已解析规格**独立、完整地描述了一次计算，所需信息都已就位。
 
-Resolving is a read of the inputs and costs seconds. Nothing is fitted and
-nothing is written, so a notebook can resolve its whole population and show the
-reader what each member will do before any of it runs.
+解析只需读取输入，耗时数秒。这个过程无需拟合模型或写入文件，因此笔记本可以先解析整个候选集合，在正式运行前向读者展示每个成员将执行的计算。
 
-## Identity
+<a id="identity"></a>
 
-The hash of a resolved specification's canonical JSON is the run's identity.
-`canonical_json` sorts keys and strips whitespace, so two specifications that
-describe the same computation hash identically regardless of how they were
-built.
+## 运行标识
 
-### What the identity is computed from
+将已解析规格序列化为规范 JSON，再取哈希值，就得到了本次运行的标识。`canonical_json`会将键排序并去除多余的空白。因此，两份规格只要描述同一次计算，无论通过何种方式构造，得到的哈希都相同。
 
-Everything that can change the numbers:
+<a id="what-the-identity-is-computed-from"></a>
 
-| In the identity | Why it belongs there |
+### 哪些内容参与标识计算
+
+凡是可能改变计算结果的因素，都要纳入标识。
+
+| 纳入标识的内容 | 原因 |
 |---|---|
-| Label name and the content digest of the label file | Relabeling the same symbols changes what the model is fitting |
-| Feature file digests and the exact list of feature columns | Adding, dropping or rebuilding a feature changes the design matrix |
-| Task type and, for classification, the class values | The same features and label can be fitted as regression or as classification |
-| Every fold's train and validation start and end date | Two runs on different windows are different experiments |
-| Estimator class and the parameters it was constructed with, per fold | A data-dependent penalty resolves to a different number on each fold, and each of those numbers is recorded |
-| Preprocessing: the imputer and the scaler, with their settings | Median imputation and mean imputation give different fits |
-| Checkpoint schedule | A GBM registering predictions every 50 trees produces a different set of results from one registering only the last |
-| A digest of the exact (symbol, timestamp, fold) rows the run must predict, with the row and fold counts | This is the eligibility manifest, and it is what makes coverage part of identity rather than an afterthought |
-| Random seed | Two seeds are two experiments |
-| What the family's runner computes - a declared version for linear and GBM, a content digest of the source files for the other four - plus the versions of the numerical libraries it calls | Fitting code and library versions change results |
-| Whether the run is canonical or a preview, and every reduction a preview applies | A run on a fifth of the symbols is not the same result as a full one |
+| 标签名和标签文件的内容摘要 | 即便证券相同，重新定义标签也会改变模型的拟合目标 |
+| 特征文件的摘要以及完整、准确的特征列清单 | 新增、删除或重新构造一个特征，都会改变设计矩阵 |
+| 任务类型；对于分类任务，还包括类别的取值 | 相同的特征与标签，既可以按回归问题拟合，也可以按分类问题拟合 |
+| 每一折训练集和验证集的起止日期 | 使用不同的时间窗口，就是两个不同的实验 |
+| 每一折的估计器类及其构造参数 | 依赖数据的惩罚系数在不同折上会解析成不同的数值，每个值都要记录 |
+| 预处理所用的缺失值填补器、缩放器及其设置 | 用中位数和用均值填补缺失值，会产生不同的拟合结果 |
+| 检查点的设置 | GBM 每训练 50 棵树便登记一次预测，得到的结果集合与只登记最后一次预测不同 |
+| 必须生成预测的全部行（证券、时间戳、折编号）的摘要，以及行数和折数 | 这份清单规定哪些观测符合预测条件，使覆盖范围在确定运行标识时就被固定下来 |
+| 随机种子 | 两个不同的种子对应两次不同的实验 |
+| 各模型族运行器所执行的计算，以及调用的数值库版本；线性模型和 GBM 使用声明的版本号，其余四类使用源文件的内容摘要 | 拟合代码或数值库的版本会改变结果 |
+| 运行属于正式运行还是预览运行，以及预览中应用的每一项缩减 | 只用五分之一的证券运行，得到的结果与使用全部证券不同 |
 
-### What it deliberately leaves out
+<a id="what-it-deliberately-leaves-out"></a>
 
-Which notebook launched the run, the git commit of the repository at the time,
-when the row was written, and how long the fit took. These are stored beside the
-row as provenance and are visible in the registry, but they are not hashed. Two
-runs that differ only in these are the same result, and the run log should say so
-rather than accumulate a second copy every time a notebook is re-run from a new
-commit.
+### 哪些信息有意排除在标识之外
 
-### What follows from it
+是哪个笔记本发起了运行、当时仓库对应哪次 Git 提交、记录何时写入、拟合花了多长时间，这些信息都会作为来源信息随记录保存，在登记表中可见，但不参与哈希计算。如果两次运行仅在这些方面有差异，运行日志就应将它们视为同一个结果。否则，每次从新提交重跑笔记本，都会积累一份重复记录。
 
-**Re-running a notebook is cheap.** Every identity is re-derived from the inputs,
-the registry already holds those rows, and the runner returns the stored result
-instead of fitting again. An interrupted sweep resumes where it stopped, and the
-cost of an interruption is the one configuration that was in flight. This is also
-true one level down: a fit that completed folds 0 through 4 before failing
-reuses those five folds and fits only the rest.
+<a id="what-follows-from-it"></a>
 
-**Changing a configuration adds a result, it does not replace one.** Edit a
-preset, add a feature, move a fold boundary, and the affected runs resolve to new
-identities and register as new rows. The old rows stay exactly where they were,
-still complete and still queryable, so an experiment accumulates alongside the
-published results rather than overwriting them.
+### 这套标识机制意味着什么
 
-**Every model family declares the implementation versions that enter its
-identity.** `LINEAR_RUNNER_VERSION`,
-`GBM_RUNNER_VERSION`, `FOLD_PREPARATION_VERSION` for the shared fold preparation,
-and `PREPROCESSING_ID` / `GBM_PREPROCESSING_ID` for the cast applied to a fold are
-what enter the identity. A comment, a log line or a refactoring that moves code
-without changing what it computes therefore leaves every registered result valid,
-and only incrementing a relevant version refits the family. The increment is the decision about
-compute, and it is required whenever the change would move the numbers, because a
-cache that survived such a change would be lying. What holds the declaration
-honest is `tests/test_linear_identity.py`, `tests/test_gbm_identity.py` and
-`tests/test_folds.py`: each pins the quantities its version claims to describe and
-fails when they move without a bump.
+**重新运行笔记本的成本很低。** 运行器会根据输入重新推导每个标识。登记表中若已有相应记录，就直接返回保存的结果，省去再次拟合。中断的参数搜索可以从中断处恢复，损失仅限于中断时正在处理的那一组配置。这个原则也适用于配置内部：一次拟合若在完成第 0 至第 4 折后失败，恢复时会复用这五折，只拟合剩余的折。
 
-Tabular deep learning, sequence models, latent factors and causal inference use
-the following scoped declarations:
+**更改配置会追加一个结果，原来的结果仍可查询。** 编辑预设、添加特征或移动分折边界，都会让受影响的运行解析出新标识，并登记为新行。旧记录留在原处，仍然完整可查，因此新实验可以与已发布结果并存。
 
-| Family | Implementation identity |
+**每个模型族都声明哪些实现版本参与自身的标识计算。** 参与计算的有`LINEAR_RUNNER_VERSION`、`GBM_RUNNER_VERSION`、共享分折准备流程的`FOLD_PREPARATION_VERSION`，以及将每一折的数据转换为相应类型所用的`PREPROCESSING_ID` / `GBM_PREPROCESSING_ID`。修改注释、调整日志文字，或者只移动代码而保持计算等价，都不会使已登记的结果失效。只有递增相关版本号，才会触发该模型族重新拟合。是否递增版本号，直接决定是否重算。只要改动可能改变数值，就必须递增版本号，否则缓存会将旧结果当作新结果返回。`tests/test_linear_identity.py`、`tests/test_gbm_identity.py`和`tests/test_folds.py`负责核验这项约定：每个测试固定其版本号所代表的计算量，数值改变而版本未更新时，测试就会失败。
+
+表格深度学习、序列模型、潜在因子和因果推断采用以下分范围的版本声明。
+
+| 模型族 | 用于标识实现的信息 |
 |---|---|
-| Tabular DL | runner and persisted-state versions in `case_studies/utils/tabular_dl.py` |
-| Sequence models | runner, preparation, state, backend and architecture versions in `case_studies/utils/deep_learning.py` |
-| Latent factors | shared adapter and per-model versions in `case_studies/utils/latent_factors/adapter.py` |
-| Causal | runner version in `case_studies/utils/causal.py` |
+| 表格深度学习 | `case_studies/utils/tabular_dl.py`中声明的运行器版本和持久化状态版本 |
+| 序列模型 | `case_studies/utils/deep_learning.py`中声明的运行器、数据准备、状态、后端和架构版本 |
+| 潜在因子 | `case_studies/utils/latent_factors/adapter.py`中声明的共享适配器版本和各模型版本 |
+| 因果推断 | `case_studies/utils/causal.py`中声明的运行器版本 |
 
-Increment only the declaration whose computation changed. For example, a TCN-only
-change increments the TCN architecture version without invalidating LSTM results.
-`tests/test_model_source_identity_versions.py` pins the declared scopes and proves
-that changing a declaration changes the training identity; the model adapter tests
-cover their result-affecting behavior.
+只需递增计算发生改变的那一项声明。例如，只涉及 TCN 的改动只增加 TCN 架构版本，LSTM 的既有结果依然有效。`tests/test_model_source_identity_versions.py`固定各项声明的适用范围，并验证改变声明会导致训练标识改变。模型适配器测试则覆盖那些会影响结果的具体行为。
 
-The two identities downstream of a training run are built from it rather than
-from scratch; the next section gives their exact composition.
+训练运行下游还有两种标识，均由训练标识派生。下一节列出它们的确切组成。
 
-## The three-level entity model
+<a id="the-three-level-entity-model"></a>
 
-Every supervised model run flows through three levels, each identified by a
-12-character SHA-256 hash:
+## 三层实体模型
+
+每一次监督模型运行都经过以下三个层级，每一层都用一个 12 个字符的 SHA-256 哈希值标识。
 
 ```
 training_run ─────► prediction_set ─────► backtest_run
    spec                predictions          daily_returns
 ```
 
-| Level             | Identity input                                    | Key artifact                       |
-|-------------------|---------------------------------------------------|------------------------------------|
-| `training_run`    | `canonical_json(spec)`                            | `training/{hash}/spec.json`        |
-| `prediction_set`  | `training_hash + checkpoint + split`              | `predictions/{hash}/predictions.parquet` |
-| `backtest_run`    | `prediction_hash + canonical_json(strategy_spec)` | `backtest/{hash}/...`              |
+| 层级 | 计算标识所用的输入 | 关键产物 |
+|---|---|---|
+| `training_run` | `canonical_json(spec)` | `training/{hash}/spec.json` |
+| `prediction_set` | `training_hash + checkpoint + split` | `predictions/{hash}/predictions.parquet` |
+| `backtest_run` | `prediction_hash + canonical_json(strategy_spec)` | `backtest/{hash}/...` |
 
-The training-to-prediction relationship is **one-to-many**. A single training
-run can produce multiple prediction sets, one per `(checkpoint, split)`
-combination:
+训练与预测之间是**一对多**的关系。同一次训练运行可以产生多组预测，每一种`(checkpoint, split)`组合各对应一组。
 
-- **Different splits**: the same trained model is scored on the validation
-  walk-forward and on the held-out tail.
-- **Different checkpoints**: GBM and DL models register predictions at multiple
-  intermediate states (every 50 trees, every 5 epochs) so a single fit produces
-  a learning curve.
-- **Different recompute passes**: re-evaluating predictions on the same model
-  (e.g., to add a new metric) does not require retraining.
+- **不同的数据划分**：同一个训练好的模型既用于滚动前推验证区间的评分，也用于在尾部留出样本上评分。
+- **不同的检查点**：GBM 和深度学习模型会在多个中间状态登记预测，例如每 50 棵树或每 5 个训练轮次登记一次。这样，一次拟合就能得到一条学习曲线。
+- **不同的重算轮次**：对同一模型的预测重新进行评估（例如加入一种新指标），无需重新训练。
 
-The prediction-to-backtest relationship is also one-to-many. A single set of
-walk-forward predictions feeds multiple strategy variants — different top-K
-selections, allocation methods, cost regimes, or risk overlays — each producing
-its own backtest run.
+预测与回测之间同样是一对多的关系。同一组滚动前推预测可以用于多个策略变体，例如调整排名前 K 的资产选择规则、配置方法、成本设定或风险控制层；每个变体各自产生一次回测运行。
 
-### Hash computation in detail
+<a id="hash-computation-in-detail"></a>
+
+### 哈希的具体计算方法
 
 ```python
 training_hash   = SHA256(canonical_json(training_identity))[:12]
@@ -369,29 +358,21 @@ backtest_hash   = SHA256(canonical_json({
 }))[:12]
 ```
 
-`identity_version` is part of every hash, so a change to what an identity is
-computed from is itself versioned: results registered under an earlier scheme
-stay readable and stay distinguishable from results registered under the current
-one, instead of silently colliding with them.
+`identity_version`参与每一种哈希的计算。因此，若改变生成标识所依据的内容，标识方案本身也会有新的版本。按早期方案登记的结果依然可读，也可以与当前方案的结果区分开，避免在没有提示的情况下出现标识冲突。
 
-The hash space is 12 hex characters (48 bits, ≈ 2.8 × 10¹⁴ values), well above
-the working set in any single case study. Collisions are not a practical concern
-at this scale.
+哈希使用 12 个十六进制字符（48 位，约有 2.8 × 10¹⁴ 个可能的值），远多于任一案例实际用到的标识数量。在这个规模下，哈希碰撞在实践中无需担心。
 
-## The causal side table
+<a id="the-causal-side-table"></a>
 
-Causal DML estimates do not fit the supervised flow above. They produce a single
-treatment-effect estimate per `(case_study, label, treatment, confounders)`
-configuration with no per-asset prediction set and no downstream backtest. They
-live in their own table — `causal_runs` — keyed by a `causal_hash` derived from
-the same content-addressed scheme.
+## 因果估计附表
 
-A causal run records the estimated treatment effect, its HAC standard error and
-p-value, a naive (uncontrolled) comparison effect, the implied confounding bias
-percentage, and a refutation-test p-value. Chapter 15 reads from this table
-directly.
+双重机器学习（DML）的因果估计采用不同于上述监督学习的流程。每一组`(case_study, label, treatment, confounders)`配置产生一个处理效应估计值；它不产生逐资产预测集，也没有下游回测。此类结果存放于独立的`causal_runs`表，以`causal_hash`为键，其生成方式遵循同一套按内容寻址的规则。
 
-## Filesystem layout
+一次因果估计会记录处理效应的估计值、相应的 HAC 标准误与 p 值、用于对照的朴素效应估计（未控制混杂因素）、由此推算的混杂偏差百分比，以及反驳检验的 p 值。第 15 章直接从这张表中读取结果。
+
+<a id="filesystem-layout"></a>
+
+## 文件系统布局
 
 ```
 case_studies/{case_study}/
@@ -416,180 +397,187 @@ case_studies/{case_study}/
         └── portfolio_state.parquet       Snapshots of position / cash / margin
 ```
 
-`registry.db` is the catalog. The `training/`, `predictions/`, and `backtest/`
-subdirectories hold the heavy artifacts each run produced. The catalog is small
-(a few megabytes per case study); the artifacts are large (gigabytes for case
-studies with high-cardinality intraday or panel data).
+<!-- ml4t-zh-fence:f7d1c22fe9345883 -->
+**围栏内容（中文对照）**
 
-The shapes that matter most to readers:
+```text
+case_studies/{case_study}/
+├── config/
+│   ├── setup.yaml                        案例研究的定义
+│   ├── training/{label}.yaml             各标签对应的训练菜单
+│   └── cv/cv_config.json                 滚动前推验证参数
+└── run_log/
+    ├── registry.db                       SQLite 索引
+    ├── training/{training_hash}/
+    │   ├── spec.json                     用于计算标识的规范训练规格
+    │   └── coefficients.parquet | model.pt | ...   各模型族专用的权重
+    ├── predictions/{prediction_hash}/
+    │   └── predictions.parquet           timestamp、symbol、fold、y_true、y_score 分别表示时间戳、证券代码、折编号、实测标签和预测分数
+    └── backtest/{backtest_hash}/
+        ├── spec.json                     规范化的策略规格
+        ├── daily_returns.parquet         策略的每日净收益率，是计算绩效的唯一权威来源
+        ├── equity.parquet                累计净值
+        ├── weights.parquet               每次再平衡时各资产所占的权重
+        ├── trades.parquet                交易清单
+        ├── fills.parquet                 已执行的成交明细及成本归因
+        └── portfolio_state.parquet       持仓、现金和保证金快照
+```
+<!-- /ml4t-zh-fence -->
 
-- `predictions.parquet` is in long format — one row per `(timestamp, symbol,
-  fold)` — with columns `y_true` (the realized continuous label) and `y_score`
-  (the model's prediction). This format is consumed directly by Chapter 16's
-  `Engine` to drive a backtest.
-- `daily_returns.parquet` is the canonical strategy P&L: one row per trading
-  day with the net (post-cost) return. It is the SSOT for every Sharpe, drawdown,
-  and equity curve in Chapters 16-20.
+`registry.db`是目录索引。`training/`、`predictions/`和`backtest/`子目录存放每次运行产生的较大文件。目录索引很小，每个案例只有几兆字节；产物则较大，涉及大量不同取值的日内或面板数据时，一个案例的产物可达数吉字节。
 
-## Database schema
+对读者来说，尤其值得留意以下两种数据的形状。
 
-The eight tables below are the ones a reader queries: the runs, the predictions
-they produced, and the metrics computed from them. `registry.db` holds fourteen
-more that the interface maintains on the notebook's behalf - the official
-populations, the per-attempt execution ledger that makes an interrupted fit
-resumable, the candidate sets and decision artifacts Chapters 16 to 19 write, and
-the lock that permits the holdout to be scored once. All nine case studies share
-an identical schema, with one intentional exception noted below.
+- `predictions.parquet`采用长格式，每个`(timestamp, symbol,
+  fold)`组合占一行。`y_true`列是实际观测到的连续标签，`y_score`列是模型的预测值。第 16 章的`Engine`可以直接使用这种格式驱动回测。
+- `daily_returns.parquet`保存正式采用的策略损益记录，每个交易日一行，给出扣除成本后的净收益率。第 16–20 章中的每个夏普比率、回撤和净值曲线，都以这份文件为唯一权威来源。
+
+<a id="database-schema"></a>
+
+## 数据库表结构
+
+以下八张表是读者直接查询的表，覆盖各次运行、产生的预测以及据此计算出的指标。`registry.db`还包含十四张表，接口会代表笔记本维护它们。其中包括正式候选集合、按执行尝试登记且可用于恢复中断拟合的台账、第 16 至 19 章写入的候选集合与决策产物，以及确保只能在留出集上评分一次的锁。九个案例共用同一种表结构，只有一处有意保留的例外，下文会说明。
 
 ### `training_runs`
 
-One row per supervised training run.
+每次监督学习训练各占一行。
 
-| Column          | Type | Description                                                   |
-|-----------------|------|---------------------------------------------------------------|
-| `training_hash` | TEXT | 12-char SHA-256 of the spec (primary key)                     |
-| `family`        | TEXT | `linear`, `gbm`, `tabular_dl`, `deep_learning`, `latent_factors` |
-| `label`         | TEXT | Target variable, e.g. `fwd_ret_21d`                           |
-| `config_name`   | TEXT | Preset name, e.g. `leaves_15_huber`                           |
-| `spec_json`     | TEXT | Full canonical-JSON spec                                      |
-| `created_at`    | TEXT | ISO 8601 UTC timestamp of registration                        |
-| `git_commit`    | TEXT | Short commit hash of the producing code                       |
-| `entry_point`   | TEXT | Notebook that produced this run                               |
-| `started_at`    | TEXT | ISO 8601 UTC timestamp of training start                      |
-| `elapsed_s`     | REAL | Wall-clock training time in seconds                           |
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `training_hash` | TEXT | 规格的 12 字符 SHA-256 哈希（主键） |
+| `family` | TEXT | `linear`、`gbm`、`tabular_dl`、`deep_learning`、`latent_factors` |
+| `label` | TEXT | 目标变量，例如`fwd_ret_21d` |
+| `config_name` | TEXT | 预设名称，例如`leaves_15_huber` |
+| `spec_json` | TEXT | 以规范 JSON 表示的完整规格 |
+| `created_at` | TEXT | 登记时间（ISO 8601 格式的 UTC 时间戳） |
+| `git_commit` | TEXT | 生成这条记录的代码所对应的 Git 提交短哈希 |
+| `entry_point` | TEXT | 发起本次运行的笔记本 |
+| `started_at` | TEXT | 训练开始时间（ISO 8601 格式的 UTC 时间戳） |
+| `elapsed_s` | REAL | 训练的实际耗时，单位为秒 |
 
 ### `prediction_sets`
 
-One row per prediction set produced from a training run.
+一次训练运行所生成的每组预测各占一行。
 
-| Column             | Type    | Description                                                |
-|--------------------|---------|------------------------------------------------------------|
-| `prediction_hash`  | TEXT    | 12-char SHA-256 (primary key)                              |
-| `training_hash`    | TEXT    | Foreign key to `training_runs`                             |
-| `checkpoint_value` | INTEGER | Trees, epochs, or NULL for `final`                         |
-| `checkpoint_kind`  | TEXT    | `tree_limit`, `epoch`, or `final`                          |
-| `split`            | TEXT    | `validation` or `holdout`                                  |
-| `created_at`       | TEXT    | ISO 8601 UTC timestamp                                     |
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `prediction_hash` | TEXT | 12 字符的 SHA-256 哈希（主键） |
+| `training_hash` | TEXT | 指向`training_runs`的外键 |
+| `checkpoint_value` | INTEGER | 树的数量或训练轮数；`final`取 NULL |
+| `checkpoint_kind` | TEXT | `tree_limit`、`epoch`或`final` |
+| `split` | TEXT | `validation`或`holdout` |
+| `created_at` | TEXT | ISO 8601 格式的 UTC 时间戳 |
 
 ### `prediction_metrics`
 
-Headline metrics aggregated across walk-forward folds, one row per prediction set.
+这张表汇总滚动前推验证各折的主要指标，每组预测占一行。
 
-| Column               | Type | Description                                                |
-|----------------------|------|------------------------------------------------------------|
-| `prediction_hash`    | TEXT | Primary key, foreign to `prediction_sets`                  |
-| `computed_at`        | TEXT | ISO 8601 UTC timestamp                                     |
-| `ic_mean`            | REAL | Mean cross-sectional Spearman IC over the folds with a defined IC |
-| `ic_std`             | REAL | Std-dev of fold-level IC (0.0 when fewer than two folds define one) |
-| `ic_t`               | REAL | Diagnostic fold-level t, `ic_mean / (ic_std / √n_folds_ic)`. **NULL when undefined** — fewer than two folds with an IC, or no dispersion across them. Read `ic_t_hac` for inference: it is the HAC t on the daily IC series and comes with `ic_ci_lo` / `ic_ci_hi` |
-| `n_folds`            | REAL | Number of folds present in the prediction set              |
-| `n_folds_ic`         | REAL | Number of those folds that produced a defined IC. Below `n_folds` means partial coverage: some fold scored constant and contributes to no IC statistic |
-| `ic_n_days`          | REAL | Number of validation **dates** that produced a defined cross-sectional IC, the same coverage question at daily resolution. Below the maximum across a population means the row's `ic_mean` is averaged over a smaller and self-selected set of dates, and is not comparable to a full-coverage one. Written alongside the daily-IC uncertainty columns (`ic_se_hac`, `ic_ci_lo`, `ic_ci_hi`, `ic_t_hac`) when at least three dates define an IC |
-| `pct_positive`       | REAL | Fraction of the folds with a defined IC whose IC > 0       |
-| `task_type`          | TEXT | `'regression'` or `'classification'`                       |
-| `accuracy`           | REAL | Classification: accuracy at threshold (NULL for regression) |
-| `balanced_accuracy`  | REAL | Classification: balanced accuracy                          |
-| `auc_roc`            | REAL | Classification: ROC AUC                                    |
-| `auc_pr`             | REAL | Classification: precision-recall AUC                       |
-| `log_loss`           | REAL | Classification: log loss (NULL when scores aren't probabilities) |
-| `brier_score`        | REAL | Classification: Brier score (NULL when scores aren't probabilities) |
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `prediction_hash` | TEXT | 主键，同时也是指向`prediction_sets`的外键 |
+| `computed_at` | TEXT | ISO 8601 格式的 UTC 时间戳 |
+| `ic_mean` | REAL | 在能计算 IC 的各折上，对截面 Spearman 信息系数（IC）取均值 |
+| `ic_std` | REAL | 各折 IC 的标准差；能计算 IC 的折少于两个时取 0.0 |
+| `ic_t` | REAL | 用于诊断的折级 t 统计量，计算式为`ic_mean / (ic_std / √n_folds_ic)`。**无定义时为 NULL**：例如能计算 IC 的折不足两个，或这些折的 IC 没有离散度。做统计推断应查阅`ic_t_hac`，它是根据每日 IC 序列计算的 HAC t 统计量，并附有`ic_ci_lo` / `ic_ci_hi` |
+| `n_folds` | REAL | 预测集包含的折数 |
+| `n_folds_ic` | REAL | 其中能计算出 IC 的折数。小于`n_folds`说明覆盖不完整：某些折的预测分数为常数，无法计入任何 IC 统计量 |
+| `ic_n_days` | REAL | 能计算截面 IC 的验证**日期**数，即按日衡量的覆盖范围。如果低于候选集合中的最大值，该行的`ic_mean`就只在较少且由其自身筛选出来的日期上取平均，不能和全覆盖的结果直接比较。至少有三个日期能计算 IC 时，本列会与每日 IC 的不确定性指标（`ic_se_hac`、`ic_ci_lo`、`ic_ci_hi`、`ic_t_hac`）一并写入 |
+| `pct_positive` | REAL | 在能计算 IC 的折中，IC > 0 的折所占的比例 |
+| `task_type` | TEXT | `'regression'`或`'classification'` |
+| `accuracy` | REAL | 分类：按指定阈值计算的准确率（回归任务取 NULL） |
+| `balanced_accuracy` | REAL | 分类：平衡准确率 |
+| `auc_roc` | REAL | 分类：ROC 曲线下面积（ROC AUC） |
+| `auc_pr` | REAL | 分类：精确率–召回率曲线下面积 |
+| `log_loss` | REAL | 分类：对数损失（分数并非概率时取 NULL） |
+| `brier_score` | REAL | 分类：Brier 分数（分数并非概率时取 NULL） |
 
-IC is computed against the continuous return — `y_true` in
-`predictions.parquet` is always the continuous label, even on classification
-prediction sets. This makes IC comparable across regression and classification
-models trained on the same target horizon. AUC, log loss, and the accuracy
-family are computed against the binary or three-class label that the model was
-trained on.
+IC 始终相对于连续收益率计算。即便是分类预测集，`predictions.parquet`中的`y_true`也始终是连续标签。因此，同一预测期限上训练的回归模型与分类模型，其 IC 可以直接比较。AUC、对数损失及各类准确率则使用训练时的二分类或三分类标签计算。
 
 ### `fold_metrics`
 
-Per-fold breakdown of `prediction_metrics`.
+这张表给出`prediction_metrics`按折拆分的明细。
 
-| Column            | Type | Description                                                |
-|-------------------|------|------------------------------------------------------------|
-| `prediction_hash` | TEXT | Foreign to `prediction_sets`                               |
-| `fold_id`         | INTEGER | Fold index (0-based)                                    |
-| `computed_at`     | TEXT | ISO 8601 UTC timestamp                                     |
-| `ic`              | REAL | Cross-sectional Spearman IC for this fold                  |
-| `ic_std`          | REAL | Within-fold IC dispersion across rebalance dates           |
-| `n_entities`      | REAL | Distinct entities (symbols) in this fold                   |
-| `rmse`, `mae`     | REAL | Regression metrics                                         |
-| `accuracy`, `balanced_accuracy`, `auc_roc`, `auc_pr`, `log_loss`, `brier_score` | REAL | Classification metrics |
-| `auc_class_-1`, `auc_class_0`, `auc_class_1` | REAL | One-vs-rest AUC for three-class direction labels |
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `prediction_hash` | TEXT | 指向`prediction_sets`的外键 |
+| `fold_id` | INTEGER | 折编号（从 0 开始） |
+| `computed_at` | TEXT | ISO 8601 格式的 UTC 时间戳 |
+| `ic` | REAL | 该折的截面 Spearman IC |
+| `ic_std` | REAL | 该折内各再平衡日期的 IC 离散度 |
+| `n_entities` | REAL | 该折中不同实体（证券代码）的数量 |
+| `rmse`、`mae` | REAL | 回归指标 |
+| `accuracy`、`balanced_accuracy`、`auc_roc`、`auc_pr`、`log_loss`、`brier_score` | REAL | 分类指标 |
+| `auc_class_-1`、`auc_class_0`、`auc_class_1` | REAL | 三分类方向标签按“一类对其余类”计算的 AUC |
 
-Primary key: `(prediction_hash, fold_id)`.
+主键为`(prediction_hash, fold_id)`。
 
 ### `causal_runs`
 
-One row per causal-effect estimate.
+每个因果效应估计值占一行。
 
-| Column                 | Type    | Description                                            |
-|------------------------|---------|--------------------------------------------------------|
-| `causal_hash`          | TEXT    | 12-char SHA-256 (primary key)                          |
-| `label`                | TEXT    | Target variable                                        |
-| `treatment`            | TEXT    | Treatment variable name                                |
-| `confounders_json`     | TEXT    | Sorted JSON list of confounders                        |
-| `embargo`              | INTEGER | Embargo periods between train and evaluation           |
-| `n_folds`, `n_obs`     | INTEGER | Cross-fitting folds, total observations                |
-| `dml_effect`           | REAL    | Estimated treatment effect (DML)                       |
-| `dml_se_hac`           | REAL    | HAC standard error of the DML estimate                 |
-| `p_value_hac`          | REAL    | HAC p-value                                            |
-| `naive_effect`         | REAL    | Effect from a controls-free regression                 |
-| `confounding_bias_pct` | REAL    | Implied confounding bias as a percentage of naive      |
-| `refutation_p`         | REAL    | Refutation-test p-value                                |
-| `spec_json`            | TEXT    | Canonical-JSON causal spec                             |
-| `notebook`             | TEXT    | Notebook that produced this run                        |
-| `started_at`           | TEXT    | ISO 8601 UTC timestamp of estimation start             |
-| `elapsed_s`            | REAL    | Wall-clock estimation time in seconds                  |
-| `git_commit`           | TEXT    | Short commit hash                                      |
-| `created_at`           | TEXT    | ISO 8601 UTC timestamp of registration                 |
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `causal_hash` | TEXT | 12 字符的 SHA-256 哈希（主键） |
+| `label` | TEXT | 目标变量 |
+| `treatment` | TEXT | 处理变量名称 |
+| `confounders_json` | TEXT | 混杂变量的 JSON 列表，已排序 |
+| `embargo` | INTEGER | 训练与评估之间的隔离期数 |
+| `n_folds`、`n_obs` | INTEGER | 交叉拟合的折数、观测总数 |
+| `dml_effect` | REAL | 估计的处理效应（DML） |
+| `dml_se_hac` | REAL | DML 估计值的 HAC 标准误 |
+| `p_value_hac` | REAL | HAC p 值 |
+| `naive_effect` | REAL | 不含控制变量的回归所估计的效应 |
+| `confounding_bias_pct` | REAL | 推算的混杂偏差，以其占朴素估计值的百分比表示 |
+| `refutation_p` | REAL | 反驳检验的 p 值 |
+| `spec_json` | TEXT | 以规范 JSON 表示的因果估计规格 |
+| `notebook` | TEXT | 发起本次运行的笔记本 |
+| `started_at` | TEXT | 估计开始时间（ISO 8601 格式的 UTC 时间戳） |
+| `elapsed_s` | REAL | 估计的实际耗时，单位为秒 |
+| `git_commit` | TEXT | Git 提交短哈希 |
+| `created_at` | TEXT | 登记时间（ISO 8601 格式的 UTC 时间戳） |
 
 ### `backtest_runs`
 
-One row per `(prediction_set, strategy_spec)` pair.
+每个`(prediction_set, strategy_spec)`组合占一行。
 
-| Column            | Type | Description                                                |
-|-------------------|------|------------------------------------------------------------|
-| `backtest_hash`   | TEXT | 12-char SHA-256 (primary key)                              |
-| `prediction_hash` | TEXT | Foreign to `prediction_sets`                               |
-| `spec_json`       | TEXT | Canonical-JSON strategy spec                               |
-| `stage`           | TEXT | `signal`, `allocation`, `cost_sensitivity`, or `risk_overlay` |
-| `created_at`      | TEXT | ISO 8601 UTC timestamp                                     |
-| `git_commit`      | TEXT | Short commit hash                                          |
-| `started_at`      | TEXT | ISO 8601 UTC timestamp of backtest start                   |
-| `elapsed_s`       | REAL | Wall-clock backtest time in seconds                        |
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `backtest_hash` | TEXT | 12 字符的 SHA-256 哈希（主键） |
+| `prediction_hash` | TEXT | 指向`prediction_sets`的外键 |
+| `spec_json` | TEXT | 以规范 JSON 表示的策略规格 |
+| `stage` | TEXT | `signal`、`allocation`、`cost_sensitivity`或`risk_overlay` |
+| `created_at` | TEXT | ISO 8601 格式的 UTC 时间戳 |
+| `git_commit` | TEXT | Git 提交短哈希 |
+| `started_at` | TEXT | 回测开始时间（ISO 8601 格式的 UTC 时间戳） |
+| `elapsed_s` | REAL | 回测的实际耗时，单位为秒 |
 
-The `stage` column tags which book chapter produced the backtest:
+`stage`列标明产生这次回测的是书中的哪一章。
 
-- `signal` — Chapter 16: equal-weight top-K from the prediction signal.
-- `allocation` — Chapter 17: portfolio-construction overlays
-  (mean-variance, hierarchical risk parity, inverse volatility, RL).
-- `cost_sensitivity` — Chapter 18: backtests run across a grid of cost
-  parameters to map the cost-frontier.
-- `risk_overlay` — Chapter 19: backtests with volatility targeting,
-  drawdown control, or other risk-management overlays.
+- `signal`——第 16 章：根据预测信号选取排名前 K 的资产，等权配置。
+- `allocation`——第 17 章：在信号上叠加投资组合构建方法（均值–方差、层次风险平价、波动率倒数加权、强化学习）。
+- `cost_sensitivity`——第 18 章：在一组成本参数构成的网格上分别回测，以描绘成本前沿。
+- `risk_overlay`——第 19 章：使用波动率目标、回撤控制或其他风险管理措施的回测。
 
-### `backtest_metrics` and `backtest_fold_metrics`
+<a id="backtest_metrics-and-backtest_fold_metrics"></a>
 
-Standard backtest performance metrics aggregated across the full sample
-(`backtest_metrics`) and broken down per walk-forward fold
-(`backtest_fold_metrics`):
+### `backtest_metrics`与`backtest_fold_metrics`
 
-`sharpe`, `sortino`, `total_return`, `max_drawdown`, `cagr`, `volatility`,
-`calmar`, `omega`, `stability`, `tail_ratio`, `win_rate`, `kurtosis`,
-`skewness`, `var_95`, `cvar_95`, `n_periods` (or `n_days` per-fold),
-`num_trades`, `total_commission`, `total_slippage`, `avg_turnover`.
+这两张表记录标准回测绩效指标，分别汇总全样本结果（`backtest_metrics`）和滚动前推验证的逐折结果（`backtest_fold_metrics`）。
 
-The `sp500_options` case study extends `backtest_metrics` with seven options-
-specific cohort-accounting columns (`mean_daily_return`, `cumulative_entry_cost`,
-`cumulative_exit_cost`, `cumulative_hedge_cost`, `avg_cohorts_open`,
-`cohort_days_open`, `n_rebalance_dates`) because its hold-to-maturity short
-straddle strategy uses overlapping daily mark-to-market cohorts.
+`sharpe`、`sortino`、`total_return`、`max_drawdown`、`cagr`、`volatility`、
+`calmar`、`omega`、`stability`、`tail_ratio`、`win_rate`、`kurtosis`、
+`skewness`、`var_95`、`cvar_95`、`n_periods`（逐折时为`n_days`）、
+`num_trades`、`total_commission`、`total_slippage`、`avg_turnover`。
 
-## Querying the run log
+`sp500_options`案例在`backtest_metrics`里增加了七个用于按批次核算期权持仓的专用列（`mean_daily_return`、`cumulative_entry_cost`、
+`cumulative_exit_cost`、`cumulative_hedge_cost`、`avg_cohorts_open`、
+`cohort_days_open`、`n_rebalance_dates`）。因为这个案例将卖出的跨式组合持有至到期，不同日期建立的持仓批次会重叠，每一批都需要逐日盯市。
 
-The Python API in `case_studies.utils.registry` is the canonical way to read
-the run log:
+<a id="querying-the-run-log"></a>
+
+## 如何查询运行日志
+
+读取运行日志的标准方式是使用`case_studies.utils.registry`中的 Python API。
 
 ```python
 from case_studies.utils.registry import (
@@ -617,7 +605,17 @@ predictions = read_predictions("etfs", "3fd4fec94687")
 returns = read_backtest_returns("etfs", backtest_hash="9c1f7d40bea2")
 ```
 
-The higher-level analytics module wraps common queries:
+<!-- ml4t-zh-fence:ebb5874d9ea952e1 -->
+**代码注释（中文对照）**
+
+- 第 10 行：ETF 案例的全部 GBM 训练运行
+- 第 13 行：一组预测的主要指标
+- 第 16 行：从磁盘读取完整规格
+- 第 19 行：直接读取保存预测结果的 Parquet 文件
+- 第 22 行：取得某次回测的每日收益率
+<!-- /ml4t-zh-fence -->
+
+更高层的分析模块封装了常用查询。
 
 ```python
 from case_studies.utils.analytics import (
@@ -633,10 +631,18 @@ ic_df = load_model_ic(case_studies=["etfs"], split="validation")
 cls_df = load_classification_metrics(case_studies=["etfs"], split="validation")
 ```
 
-## How a model notebook writes to the run log
+<!-- ml4t-zh-fence:4f9d5ad696d56fcf -->
+**代码注释（中文对照）**
 
-Every notebook that fits a declared model population uses the same five calls,
-whatever the family:
+- 第 7 行：查询某个案例中所有线性模型、GBM、深度学习和潜在因子运行的验证集 IC
+- 第 10 行：仅保留分类任务的记录
+<!-- /ml4t-zh-fence -->
+
+<a id="how-a-model-notebook-writes-to-the-run-log"></a>
+
+## 模型笔记本如何写入运行日志
+
+对于要拟合一个已声明候选集合的笔记本，无论使用哪个模型族，都调用相同的五个接口。
 
 ```python
 from case_studies.research import (
@@ -654,110 +660,80 @@ execution, population = run_model_population(
 )
 ```
 
-`run_model_population` fits each resolved request in turn. For one request it
-fits every fold, concatenates the fold predictions, writes a `training_runs` row
-and the fitted coefficients or weights under `training/{hash}/`, writes a
-`prediction_sets` row and `predictions/{hash}/predictions.parquet`, and computes
-the metrics that go into `prediction_metrics` and `fold_metrics`. It does this
-per configuration, not once at the end, so an interrupted run keeps everything
-that had already finished.
+<!-- ml4t-zh-fence:9240abff77f01db5 -->
+**代码注释（中文对照）**
 
-`execution.catalog_rows` returns those registry rows as a Polars frame, which is
-what the notebook displays. `execution.diagnostics` says, per configuration,
-whether it was fitted or served from the registry, and which folds were reused.
+- 第 6 行：指定写入哪个副本
+- 第 9 行：与实际数据、各折及预测行建立对应关系
+- 第 10 行：在运行之前检查解析结果
+<!-- /ml4t-zh-fence -->
 
-### Populations
+`run_model_population`依次拟合每个已解析的请求。对于一个请求，它会逐折拟合，拼接各折的预测结果，写入一条`training_runs`记录，将拟合得到的系数或权重存入`training/{hash}/`，再写入一条`prediction_sets`记录和`predictions/{hash}/predictions.parquet`，同时计算写入`prediction_metrics`和`fold_metrics`的指标。这些操作在每组配置完成时就会执行，因此运行即使中断，此前已经完成的结果也能保留下来。
 
-A **population** is a named, immutable list of prediction identities. The
-identities can be computed from the resolved specifications alone, so
-`run_model_population` writes the whole list down *before* the first fit, and
-checks afterwards that exactly those predictions exist and are complete.
+`execution.catalog_rows`将这些登记记录以 Polars 数据框的形式返回，供笔记本展示。`execution.diagnostics`则逐项说明每组配置是本次新拟合的还是直接从登记表中读取的，以及哪些折复用了已有结果。
 
-That check is what makes a downstream comparison well defined. Chapter 16
-backtests a population, not "whatever predictions happen to be in the registry",
-so a sweep that half-finished cannot be silently compared against one that ran to
-completion. If a configuration raises, the call raises: nothing is published
-under the population name, the configurations that did finish stay registered,
-and re-running fits only what is missing.
+<a id="populations"></a>
 
-A population name refers to one set of members forever. Running a different set
-of configurations under a name that already exists raises rather than redefining
-what the name means.
+### 候选集合
 
-## Running your own configurations
+一个**候选集合**是一份有名称且不可变的预测标识清单。仅凭已解析的规格就能计算出这些标识，因此`run_model_population`会在*第一次拟合之前*写下完整清单，并在拟合结束后核对：清单列出的预测必须一项不差，而且每一项都已完成。
 
-The installed run log is read-only. To add runs, write to a copy: a workspace
-holds its own `registry.db` and its own artifacts, reads the same labels and
-features, and cannot touch the published copy.
+有了这一步，下游比较的对象才明确。第 16 章对已声明的候选集合做回测；登记表中碰巧出现的其他预测不会被纳入。这样就不会在毫无提示的情况下，把只完成一半的参数搜索与完整的搜索放在一起比较。如果某个配置抛出异常，调用也会抛出异常。该集合名下不会发布任何结果，已经完成的配置仍保留登记记录，再次运行时只需拟合缺失项。
+
+一个候选集合名称始终对应同一批成员。如果用已有的名称运行另一组配置，程序会抛出异常，从而保留原名称的含义。
+
+<a id="running-your-own-configurations"></a>
+
+## 如何运行自己的配置
+
+安装好的运行日志是只读的。要追加运行，请写入副本。工作区使用自己的`registry.db`和产物，读取同一批标签与特征，无法改动已发布的副本。
 
 ```python
 study = open_study("etfs", workspace="~/ml4t-experiments")
 ```
 
-From there, four changes, in increasing order of how much they change:
+接下来有四种做法，按改动范围从小到大排列。
 
-1. **Fit a subset of what is already declared.** Pass
-   `config_names=["ols", "ridge_a1.0"]` to `load_model_configs`. A name the
-   label's training menu does not declare raises, rather than quietly fitting a
-   smaller population than you asked for.
-2. **Add a configuration.** Write a preset at
-   `case_studies/config/{model_type}/{name}.yaml` holding the hyperparameters,
-   and add `{name}` to the family's list in
-   `case_studies/{case_study}/config/training/{label}.yaml`. `family` and
-   `library` come from the directory, so a file in `config/lgb/` is a LightGBM
-   configuration by construction.
-3. **Change an existing configuration.** Edit its preset. The resolved
-   specification changes, so the result registers under a new hash beside the old
-   one.
-4. **Fit a different label.** Each label has its own training menu; a label with
-   no menu file has no declared population for any family.
+1. **只拟合已声明配置中的一部分。** 将`config_names=["ols", "ridge_a1.0"]`传给`load_model_configs`。如果指定的名称未在该标签的训练菜单中声明，程序就会抛出异常，以免悄无声息地将候选集合缩小。
+2. **新增配置。** 在`case_studies/config/{model_type}/{name}.yaml`编写保存超参数的预设，并在`case_studies/{case_study}/config/training/{label}.yaml`相应模型族的列表中加入`{name}`。`family`和`library`由所在目录决定，因此放进`config/lgb/`的文件自然就是 LightGBM 配置。
+3. **更改已有配置。** 编辑相应的预设。已解析规格随之改变，新结果会以新的哈希值登记，与旧结果并存。
+4. **换一个标签拟合。** 每个标签都有自己的训练菜单。如果某个标签没有菜单文件，那它就没有为任何模型族声明候选集合。
 
-Give your run its own `population_name`. Everything downstream reads the
-registry rather than the notebook, so predictions produced this way participate
-in the same selection and backtesting as the published ones, inside your
-workspace.
+请为自己的运行指定单独的`population_name`。所有下游环节都从登记表读取，因此在你的工作区内，这样生成的预测和已发布的预测可以参加同样的筛选与回测。
 
-For a cheap rehearsal, open the study with `execution_tier="preview"` and declare
-what makes it cheap - `preview_reductions={"max_symbols": 20,
-"train_sample_frac": 0.25}`. A preview writes under `.preview/` in the workspace
-and is barred from populations, so a reduced run cannot be mistaken for a full
-one.
+要先以较低成本试跑一次，可用`execution_tier="preview"`打开案例，并通过`preview_reductions={"max_symbols": 20,
+"train_sample_frac": 0.25}`明确哪些设置降低了成本。预览会写入工作区里的`.preview/`，并被排除在正式候选集合之外，避免将缩减规模的运行当成完整结果。
 
-The command-line route to the same thing, including how to produce the
-`features/` and `labels/` a model stage needs, is
-[Experimenting Without Changing the Release Baseline](../docs/running-notebooks.md#experimenting-without-changing-the-release-baseline).
+同样的操作也可以从命令行完成，包括如何生成模型阶段所需的`features/`和`labels/`，详见[在保留发布基准的前提下开展实验](../docs/running-notebooks.md#experimenting-without-changing-the-release-baseline)。
 
-## Scale
+<a id="scale"></a>
 
-Across the nine case studies, the run log currently catalogs roughly:
+## 运行日志的规模
 
-- 880 training runs
-- 1,070 prediction sets
-- 22 causal-effect estimates
-- 15,140 backtest runs (across the four stages)
-- 7,400 fold-level prediction-metric rows
-- 110,900 fold-level backtest-metric rows
+九个案例的运行日志合计约有以下记录。
 
-Each case study's `registry.db` is a few megabytes; the on-disk artifacts under
-`training/`, `predictions/`, and `backtest/` are gigabytes for high-cardinality
-case studies (intraday NASDAQ-100, daily US equity panel) and hundreds of
-megabytes for the smaller ones.
+- 880 次训练运行
+- 1,070 组预测
+- 22 项因果效应估计
+- 15,140 次回测运行（覆盖四个阶段）
+- 7,400 行按折记录的预测指标
+- 110,900 行按折记录的回测指标
 
-## Distribution as release artifacts
+每个案例的`registry.db`只有几兆字节。对于包含大量不同证券或时间点的案例（纳斯达克 100 的日内数据、美国股票日频面板），`training/`、`predictions/`和`backtest/`下的磁盘产物合计可达数吉字节；规模较小的案例约为数百兆字节。
 
-Most readers will not retrain every model from scratch. Each release bundle contains the accepted
-registry plus every registered training, prediction, and backtest artifact for that case study. This
-lets Chapters 11-20 consume the same stored inputs without mixing registry vintages.
+<a id="distribution-as-release-artifacts"></a>
 
-After installing the repo, run:
+## 以发布附件分发
+
+大多数读者无需从头训练每个模型。每个发布包都包含该案例经确认的登记表，以及已登记的全部训练、预测和回测产物。因此，第 11–20 章可以读取同一批已保存的输入，避免将不同批次的登记表混用。
+
+安装仓库后，执行以下命令。
 
 ```bash
 uv run python scripts/download_artifacts.py
 ```
 
-The downloader verifies the archive checksum, every internal artifact checksum, SQLite integrity,
-and foreign keys before installing `case_studies/{case_study}/run_log/`. It installs the run log as a
-read-only baseline. Create a writable experiment before adding runs:
+下载器会核对归档文件的校验和、每项内部产物的校验和、SQLite 数据库的完整性以及外键，然后才安装`case_studies/{case_study}/run_log/`。安装后的运行日志是只读基准。要添加运行，先创建可写的实验副本。
 
 ```bash
 uv run python scripts/create_experiment.py \
@@ -765,11 +741,10 @@ uv run python scripts/create_experiment.py \
   --output /tmp/ml4t-etf-experiment
 ```
 
-To download artifacts for a single case study:
+只下载单个案例的产物，可执行以下命令。
 
 ```bash
 uv run python scripts/download_artifacts.py --cs etfs
 ```
 
-The full installation and experiment procedures are documented in
-[`docs/running-notebooks.md`](../docs/running-notebooks.md).
+完整的安装与实验步骤见[`docs/running-notebooks.md`](../docs/running-notebooks.md)。

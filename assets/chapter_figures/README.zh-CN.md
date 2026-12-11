@@ -1,4 +1,4 @@
-# 全书流程图与章节插图的中文对照
+# 全书流程图、章节插图与公式标注的中文对照
 
 下列图中文字按原图的位置和阅读顺序译出。点击各节的原图链接可放大查看。
 
@@ -85,3 +85,75 @@
 | 2013 年 · 静态词嵌入 | Word2Vec、GloVe | 每个词只有一种表示，无法区分一词多义 |
 | 2015–2017 年 · 序列模型 | LSTM、RNN | 必须按顺序处理，形成计算瓶颈 |
 | 2017 年至今 · Transformer | BERT、FinBERT | 能根据上下文生成不同的表示 |
+
+## 公式中的英文标注
+
+公式沿用原作者的记号。下表按章节顺序列出其中的英文短语，以及它们在相应公式中的含义。
+
+| 章节 | 公式中的标注 | 中文读法 |
+| --- | --- | --- |
+| 2 | such that | 使得后面的等式成立 |
+| 2 | Impact Bid | 按指定名义金额向买盘卖出时可实现的平均成交价（冲击买价） |
+| 2 | Price Index | 标的资产的价格指数 |
+| 2 | Impact Ask | 按指定名义金额从卖盘买入时需支付的平均成交价（冲击卖价） |
+| 2 | Premium Index | 溢价指数 |
+| 3 | bid adds | 买盘新增委托量 |
+| 3 | bid removes | 从买盘移除的委托量 |
+| 3 | ask adds | 卖盘新增委托量 |
+| 3 | ask removes | 从卖盘移除的委托量 |
+| 3 | close when | 满足后续条件时结束当前行情柱 |
+| 6 | Training End | 训练期结束日期 |
+| 6 | Validation Start | 验证期开始日期 |
+| 7 | auto rule | 自动选择滞后阶数的规则在此给出的取值 |
+| 7 | HAC inflation | 采用异方差与自相关一致（HAC）估计后，标准误放大的倍数 |
+| 7 | False Positives | 错误拒绝原假设的数量（假阳性数） |
+| 7 | All Discoveries | 全部被判为显著的结果数 |
+| 8 | Skip-1 Momentum | 跳过最近一个交易日计算的动量 |
+| 8 | MA Distance | 价格偏离移动平均线的距离，以平均真实波幅（ATR）为单位 |
+| 8 | dist-to-ma-atr | 价格与均线之差除以 ATR |
+| 8 | Dollar Volume | 美元成交额 |
+| 8 | Relative Volume | 当前成交量相对其近期均值的倍数 |
+| 8 | VWAP Distance | 价格相对成交量加权平均价（VWAP）的偏离幅度 |
+| 8 | Vol-Scaled Mom | 按波动率缩放的动量 |
+| 8 | Term Slope | 隐含波动率的期限结构指标，本例取短期隐含波动率除以长期隐含波动率 |
+| 9 | burn-in | 用于建立初始估计的样本预热期 |
+| 9 | observations up to | 截至指定时点可得的全部观测 |
+| 9 | all observations | 全部观测，包括该时点之后的数据 |
+| 12 | Relative Exposure | 相对风险敞口 |
+| 12 | Interval Width | 预测区间宽度 |
+| 15 | premium z-score | 溢价的标准分数（z 分数） |
+| 15 | subject to | 须满足后面列出的约束条件 |
+| 16 | reference-price P&L | 按参考价格计算的盈亏 |
+| 16 | reference-price gross P&L | 按参考价格计算、未扣除成本的毛盈亏 |
+| 16 | net P&L | 扣除成本后的净盈亏 |
+| 16 | slippage cost | 相对参考价格成交所产生的滑点成本 |
+| 16 | total one-way reference notional | 各笔单向交易按参考价格计量的名义金额总和 |
+| 16 | annual drag | 交易费用对年度收益的拖累 |
+| 16 | annual turnover | 年度换手率 |
+| 16 | fee per leg | 每一交易方向收取的费率 |
+| 16 | break-even | 盈亏平衡点；用于成本下标时，指恰好使净盈亏为零的成本水平 |
+| 18 | annual traded-notional turnover | 以实际成交名义金额计量的年度换手率 |
+| 18 | one-way cost in bps | 以基点计量的单向交易成本 |
+| 18 | Trade Size | 该时段应执行的交易量 |
+| 18 | Total Order | 整笔订单的总数量 |
+| 18 | Number of Intervals | 执行窗口划分出的时段数 |
+| 18 | Expected Volume | 该时段预计的市场成交量 |
+| 18 | Total Expected Volume | 整个执行窗口预计的市场总成交量 |
+| 18 | interval volume | 该时段的市场成交量 |
+| 18 | time remaining | 执行窗口的剩余时间 |
+| 18 | inventory remaining | 尚待执行的剩余头寸数量 |
+| 18 | execution cost | 执行成本 |
+| 18 | exposure proxy | 衡量剩余头寸风险敞口的近似指标 |
+| 18 | terminal shortfall | 执行期结束时尚未完成的数量所对应的惩罚项 |
+| 18 | Break-even Alpha | 恰好足以覆盖交易成本的超额收益 |
+| 18 | Annual One-way Turnover | 按单边口径计量的年度换手率 |
+| 18 | Round-trip Cost | 完成一次买入与卖出的往返交易成本 |
+| 19 | risk budget | 该笔头寸容许承担的风险金额 |
+| 21 | quote centre | 买卖报价的中心 |
+| 21 | reservation price | 做市商根据库存风险调整后的保留价格 |
+| 21 | hedge gains | 对冲交易产生的收益 |
+| 21 | transaction costs | 交易成本 |
+| 21 | option payoff | 期权到期支付额 |
+| 26 | training run | 一次训练运行 |
+| 26 | prediction set | 一组已生成的预测 |
+| 26 | backtest run | 一次回测运行 |

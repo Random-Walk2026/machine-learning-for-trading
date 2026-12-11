@@ -78,7 +78,7 @@ from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, add_message_title, show_plotly_with_alt, show_with_alt
 
 # %% tags=["parameters"]
-# 正式运行的默认值；持续集成测试由 Papermill 覆盖
+# 正式运行使用的默认值。进行持续集成测试时，Papermill 会覆盖这些值。
 START_DATE = "2010-01-01"
 SEED = 42
 
@@ -521,12 +521,14 @@ def trace_bisection(cov: np.ndarray, sorted_idx: list[int], columns, levels: int
             alpha = 1 - left_var / (left_var + right_var)
             # 显示文字：在深度 `{depth}` 处切分：
             print(f"  split at depth {depth}:")
-            # 显示文字：`{[columns[i] for i in left]}` 的年化簇方差为 `{left_var * 252:.4f}`，占该分支的 `{alpha:.1%}`
+            # 显示文字：`{[columns[i] for i in left]}`
+            #       年化簇方差为 `{left_var * 252:.4f}`，因此该组分得本分支资金的 `{alpha:.1%}`
             print(
                 f"    {[columns[i] for i in left]}\n"
                 f"      annualized cluster variance {left_var * 252:.4f} -> {alpha:.1%} of the branch"
             )
-            # 显示文字：`{[columns[i] for i in right]}` 的年化簇方差为 `{right_var * 252:.4f}`，占该分支的 `{1 - alpha:.1%}`
+            # 显示文字：`{[columns[i] for i in right]}`
+            #       年化簇方差为 `{right_var * 252:.4f}`，因此该组分得本分支资金的 `{1 - alpha:.1%}`
             print(
                 f"    {[columns[i] for i in right]}\n"
                 f"      annualized cluster variance {right_var * 252:.4f} -> {1 - alpha:.1%} of the branch"
@@ -1312,7 +1314,7 @@ hrp_tear_sheet_path = output_dir / "hrp_tear_sheet.html"
 hrp_tear_sheet.save_html(hrp_tear_sheet_path, include_plotlyjs="cdn")
 # 显示文字：HRP 业绩分析报告已保存至：`{output_dir.name}`/`{hrp_tear_sheet_path.name}`
 print(f"HRP tear sheet saved: {output_dir.name}/{hrp_tear_sheet_path.name}")
-# 显示文字：已嵌入图形数：`{list(hrp_tear_sheet.figures.keys())}`
+# 显示文字：已嵌入的图形：`{list(hrp_tear_sheet.figures.keys())}`
 print(f"  Figures embedded: {list(hrp_tear_sheet.figures.keys())}")
 
 # %% [markdown]

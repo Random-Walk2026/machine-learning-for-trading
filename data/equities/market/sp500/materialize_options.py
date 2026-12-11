@@ -1,3 +1,24 @@
+# 中文说明
+# 将标普500成分股期权数据按日汇总并保存。
+#
+# 标普500成分股期权原始数据 = 347M 行 / 磁盘占用 11GB / 内存占用 ~30GB。
+# 笔记本在运行数据管道时从不需要原始期权链，只需要按日、
+# 按股票代码汇总的数据。本脚本将汇总结果写入两个文件：
+#
+# 1. options_surface_daily.parquet — 隐含波动率曲面摘要（3 个期限的平值隐含波动率、
+#    25-delta 波动率偏斜、期限结构和质量指标）。该文件用于
+#    sp500_equity_option_analytics 案例研究。
+#
+# 2. options_straddles_daily.parquet — 30D 平值跨式组合筛选结果（看涨期权腿和看跌期权腿、
+#    跨式组合指标及希腊字母指标）。该文件用于 sp500_options 案例研究。
+#
+# 两个文件各含 ~500 个股票代码 × 1250 天 ≈ 600K 行。
+#
+# 从仓库根目录运行：
+#     uv run python data/equities/market/sp500/materialize_options.py
+#
+# 生成文件后，在笔记本中使用：
+#     from data import load_sp500_options_surface, load_sp500_options_straddles
 """Materialize SP500 options data into daily summaries.
 
 Raw SP500 options = 347M rows / 11GB on disk / ~30GB in RAM.
@@ -33,9 +54,16 @@ from utils.downloading import resolve_data_dir
 
 
 # ---------------------------------------------------------------------------
-# Paths
+# 路径
 # ---------------------------------------------------------------------------
 def sp500_data_dir(data_path: Path | None = None) -> Path:
+    # 中文说明
+    # 加载器读取此数据集的目录。
+    #
+    # 该目录不是 ``Path(__file__).parent``。转换器将数据写入 ``$ML4T_DATA_PATH`` 下，
+    # 而读者可以将该变量指向仓库之外。如果构建脚本以自身所在目录
+    # 为基准，就会在错误的位置查找数据，并将输出写入
+    # 加载器从不读取的位置。
     """Where the loaders read this dataset from.
 
     Not ``Path(__file__).parent``: the converter writes under ``$ML4T_DATA_PATH``,
@@ -49,12 +77,12 @@ def sp500_data_dir(data_path: Path | None = None) -> Path:
 YEARS = [2017, 2018, 2019, 2020, 2021]
 
 # ---------------------------------------------------------------------------
-# Surface summary parameters (from sp500_equity_option_analytics/03_features)
+# 波动率曲面汇总参数（来自 sp500_equity_option_analytics/03_features）
 # ---------------------------------------------------------------------------
 DTE_BUCKETS = {"7d": (5, 10), "30d": (25, 35), "90d": (80, 110)}
 DELTA_TARGETS = {"atm": 0.50, "25d": 0.25}
 
-# Straddle parameters (matches sp500_options case study selection criteria)
+# 跨式组合参数（与 sp500_options 案例研究的筛选条件一致）
 STRADDLE_DTE_WINDOW = (25, 35)
 STRADDLE_TARGET_DELTA = 0.50
 STRADDLE_DELTA_TOL = 0.15
@@ -63,7 +91,7 @@ STRADDLE_MAX_REL_SPREAD = 0.30
 
 
 # ===================================================================
-# Surface summary extraction
+# 提取波动率曲面摘要
 # ===================================================================
 def _select_surface_point(
     df: pl.DataFrame,
@@ -71,13 +99,15 @@ def _select_surface_point(
     delta_target: float,
     call_put: str | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 在指定的剩余到期天数区间内，选择 delta 绝对值最接近目标 delta 的合约。
     """Select contract closest to target delta within DTE bucket."""
-    # The vendor writes -1 where the implied-volatility solve did not converge, so a
-    # contract whose solve failed is not a candidate for the surface point: without
-    # this the nearest-delta contract can win the rank carrying a placeholder, and
-    # every average, difference and ratio taken from it inherits one. Rows already
-    # written with a placeholder are normalised on the way in by
-    # ``data/equities/loader.py::_null_unsolved_iv``.
+    # 当隐含波动率求解未收敛时，数据供应商会写入 -1，因此
+    # 求解失败的合约不能作为该曲面点的候选。若不加以筛除，
+    # 带有占位值的合约可能因 delta 最接近目标而排名第一，
+    # 由此计算的每个均值、差值和比值都会受到该占位值的影响。对于已经
+    # 写入占位值的行，加载时会调用
+    # ``data/equities/loader.py::_null_unsolved_iv`` 将占位值转为空值。
     filtered = df.filter(
         (pl.col("days_to_maturity").is_between(dte_bucket[0], dte_bucket[1]))
         & pl.col("delta").is_not_null()
@@ -112,12 +142,17 @@ def _select_surface_point(
 
 
 def compute_surface_summary(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 按股票代码计算每日波动率曲面摘要。
+    #
+    # 提取 iv_7_atm、iv_30_atm、iv_90_atm、25-delta 波动率偏斜、期限结构、
+    # 买卖价差和质量指标。
     """Compute daily surface summary per symbol.
 
     Extracts: iv_7_atm, iv_30_atm, iv_90_atm, 25-delta skew, term structure,
     spread, and quality metrics.
     """
-    # ATM IV at 30D (average of call and put)
+    # 30D 平值隐含波动率（看涨与看跌期权隐含波动率的均值）
     atm_30_call = _select_surface_point(df, DTE_BUCKETS["30d"], DELTA_TARGETS["atm"], "C")
     atm_30_put = _select_surface_point(df, DTE_BUCKETS["30d"], DELTA_TARGETS["atm"], "P")
 
@@ -140,7 +175,7 @@ def compute_surface_summary(df: pl.DataFrame) -> pl.DataFrame:
         .select(["date", "symbol", "iv_30_atm"])
     )
 
-    # ATM IV at 7D and 90D for term structure
+    # 用于计算期限结构的 7D 和 90D 平值隐含波动率
     atm_7 = _select_surface_point(df, DTE_BUCKETS["7d"], DELTA_TARGETS["atm"])
     atm_90 = _select_surface_point(df, DTE_BUCKETS["90d"], DELTA_TARGETS["atm"])
 
@@ -155,7 +190,7 @@ def compute_surface_summary(df: pl.DataFrame) -> pl.DataFrame:
         )
     )
 
-    # 25-delta skew (put vs call at 30D)
+    # 25-delta 波动率偏斜（30D 看跌期权隐含波动率减去同期限看涨期权隐含波动率）
     put_25d = _select_surface_point(df, DTE_BUCKETS["30d"], DELTA_TARGETS["25d"], "P")
     call_25d = _select_surface_point(df, DTE_BUCKETS["30d"], DELTA_TARGETS["25d"], "C")
 
@@ -173,14 +208,14 @@ def compute_surface_summary(df: pl.DataFrame) -> pl.DataFrame:
         .with_columns((pl.col("iv_30_put_25d") - pl.col("iv_30_call_25d")).alias("skew_rr_30_25d"))
     )
 
-    # Quality: relative bid-ask spread for ATM 30D
+    # 质量指标：30D 平值期权的相对买卖价差
     atm_30_quality = atm_30_call.with_columns(
         ((pl.col("ask") - pl.col("bid")) / pl.col("mid_price").clip(lower_bound=0.01)).alias(
             "spread_atm_30"
         )
     ).select(["date", "symbol", "spread_atm_30"])
 
-    # Convergence quality share
+    # 隐含波动率求解收敛的合约占比
     qc_call = atm_30_call.select(
         [
             "date",
@@ -201,7 +236,7 @@ def compute_surface_summary(df: pl.DataFrame) -> pl.DataFrame:
         .agg(pl.col("_converged").mean().alias("qc_converged_share"))
     )
 
-    # Term structure measures
+    # 期限结构指标
     surface = (
         iv_30_atm.join(iv_term, on=["date", "symbol"], how="full", coalesce=True)
         .join(iv_skew, on=["date", "symbol"], how="full", coalesce=True)
@@ -223,9 +258,18 @@ def compute_surface_summary(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # ===================================================================
-# Straddle extraction
+# 提取跨式组合
 # ===================================================================
 def compute_straddles(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 从原始期权链中提取行权价相同的 30D 平值跨式组合。
+    #
+    # 按 (date, symbol, strike, expiration) 连接看涨期权和看跌期权，使两条腿
+    # 的合约要素一致。按接近 delta 中性的程度为每对匹配的期权评分
+    # （|call_delta + put_delta| → 0），并为每个 (symbol, date) 选出最佳配对。
+    #
+    # 每个 (symbol, date) 返回一行，包含看涨期权腿和看跌期权腿的明细，
+    # 以及跨式组合的汇总指标。
     """Extract 30D ATM matched-strike straddles from raw option chains.
 
     Joins calls and puts on (date, symbol, strike, expiration) so both legs
@@ -235,7 +279,7 @@ def compute_straddles(df: pl.DataFrame) -> pl.DataFrame:
     Returns one row per (symbol, date) with call/put leg details and
     straddle aggregate metrics.
     """
-    # Pre-filter to ATM-ish, liquid, converged options in the DTE window
+    # 在指定的剩余到期天数区间内，预先筛出接近平值、流动性良好且隐含波动率求解已收敛的期权
     opts = df.with_columns(
         pl.col("delta").abs().alias("abs_delta"),
         ((pl.col("ask") - pl.col("bid")) / pl.col("mid_price").clip(lower_bound=0.01)).alias(
@@ -256,7 +300,7 @@ def compute_straddles(df: pl.DataFrame) -> pl.DataFrame:
         )
     )
 
-    # Separate calls and puts, rename to avoid collisions on join
+    # 将看涨期权与看跌期权分开，并重命名列以避免连接时发生列名冲突
     calls = filtered.filter(pl.col("call_put") == "C").select(
         [
             "date",
@@ -299,15 +343,15 @@ def compute_straddles(df: pl.DataFrame) -> pl.DataFrame:
         ]
     )
 
-    # Matched-strike join: same (date, symbol, strike, expiration) for both legs
+    # 按相同行权价匹配连接：两条腿的 (date, symbol, strike, expiration) 均相同
     pairs = calls.join(puts, on=["date", "symbol", "strike", "expiration"], how="inner")
 
-    # Score by delta-neutrality: |call_delta + put_delta| → 0 is best
+    # 按接近 delta 中性的程度评分：|call_delta + put_delta| → 0 时最佳
     pairs = pairs.with_columns(
         (pl.col("call_delta") + pl.col("put_delta")).abs().alias("_pair_delta_imbalance")
     )
 
-    # Select best pair per (date, symbol) — most delta-neutral
+    # 为每个 (date, symbol) 选出最佳配对，即最接近 delta 中性的配对
     straddles = (
         pairs.with_columns(
             pl.col("_pair_delta_imbalance").rank("ordinal").over(["date", "symbol"]).alias("_rank")
@@ -316,14 +360,14 @@ def compute_straddles(df: pl.DataFrame) -> pl.DataFrame:
         .drop(["_rank", "_pair_delta_imbalance"])
     )
 
-    # Add put_strike / put_expiration aliases for backward compatibility
-    # (they're identical to strike/expiration since we matched)
+    # 添加 put_strike / put_expiration 别名以保持向后兼容
+    # （由于已按行权价和到期日匹配，两列的值分别与 strike/expiration 相同）
     straddles = straddles.with_columns(
         pl.col("strike").alias("put_strike"),
         pl.col("expiration").alias("put_expiration"),
     )
 
-    # Straddle aggregate metrics
+    # 跨式组合汇总指标
     straddles = straddles.with_columns(
         pl.lit("straddle_30d_atm").alias("instrument_id"),
         (pl.col("call_mid") + pl.col("put_mid")).alias("instr_mid"),
@@ -353,7 +397,7 @@ def compute_straddles(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # ===================================================================
-# Main: year-by-year processing
+# 主程序：逐年处理
 # ===================================================================
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -372,8 +416,11 @@ def main():
     base.mkdir(parents=True, exist_ok=True)
 
     print("=" * 60)
+    # 显示文字：标普500成分股期权数据物化
     print("SP500 Options Materialization")
+    # 显示文字：原始数据：`{RAW_DIR}`
     print(f"Raw data: {RAW_DIR}")
+    # 显示文字：年份：`{YEARS}`
     print(f"Years: {YEARS}")
     print("=" * 60)
 
@@ -388,49 +435,59 @@ def main():
         pattern = f"year={year}/*.parquet"
         files = list(RAW_DIR.glob(pattern))
         if not files:
+            # 显示文字：[`{year}`] 未找到与模式 `{pattern}` 匹配的文件，跳过该年
             print(f"\n[{year}] No files found for pattern {pattern}, skipping")
             continue
 
         print(f"\n[{year}] Loading {len(files)} partitions...")
 
-        # Load one year at a time
+        # 每次加载一年的数据
         df = pl.read_parquet(
             RAW_DIR / pattern,
             hive_partitioning=True,
         )
         n_raw = len(df)
+        # 显示文字：原始数据：`{n_raw:,}` 行，`{df['symbol'].n_unique()}` 个股票代码
         print(f"  Raw: {n_raw:,} rows, {df['symbol'].n_unique()} symbols")
 
-        # Surface summary
+        # 波动率曲面摘要
         surface = compute_surface_summary(df)
+        # 显示文字：波动率曲面：`{len(surface):,}` 个股票代码与日期组合
         print(f"  Surface: {len(surface):,} symbol-days")
         surface_parts.append(surface)
 
-        # Straddles
+        # 跨式组合
         straddles = compute_straddles(df)
+        # 显示文字：跨式组合：`{len(straddles):,}` 个股票代码与日期组合
         print(f"  Straddles: {len(straddles):,} symbol-days")
         straddle_parts.append(straddles)
 
         del df
         gc.collect()
         elapsed = time.time() - t0
+        # 显示文字：已完成，耗时 `{elapsed:.0f}`s
         print(f"  Done in {elapsed:.0f}s")
 
-    # Combine and save
+    # 合并并保存
     if surface_parts:
         surface_all = pl.concat(surface_parts).sort(["date", "symbol"])
         surface_all.write_parquet(SURFACE_OUT, compression="zstd", compression_level=22)
+        # 显示文字：波动率曲面摘要：`{SURFACE_OUT}`
         print(f"\nSurface summary: {SURFACE_OUT}")
+        # 显示文字：`{len(surface_all):,}` 行，`{surface_all['symbol'].n_unique()}` 个股票代码
         print(f"  {len(surface_all):,} rows, {surface_all['symbol'].n_unique()} symbols")
         print(f"  Columns: {surface_all.columns}")
+        # 显示文字：文件大小：`{SURFACE_OUT.stat().st_size / 1024 / 1024:.1f}` MB
         print(f"  File size: {SURFACE_OUT.stat().st_size / 1024 / 1024:.1f} MB")
 
     if straddle_parts:
         straddles_all = pl.concat(straddle_parts).sort(["symbol", "date"])
         straddles_all.write_parquet(STRADDLES_OUT, compression="zstd", compression_level=22)
         print(f"\nStraddles: {STRADDLES_OUT}")
+        # 显示文字：`{len(straddles_all):,}` 行，`{straddles_all['symbol'].n_unique()}` 个股票代码
         print(f"  {len(straddles_all):,} rows, {straddles_all['symbol'].n_unique()} symbols")
         print(f"  Columns: {straddles_all.columns}")
+        # 显示文字：文件大小：`{STRADDLES_OUT.stat().st_size / 1024 / 1024:.1f}` MB
         print(f"  File size: {STRADDLES_OUT.stat().st_size / 1024 / 1024:.1f} MB")
 
     print("\nDone.")

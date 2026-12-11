@@ -1,3 +1,13 @@
+# 中文说明
+# 公司特征数据压缩包处理逻辑的单元测试。
+#
+# ``extract_zip`` 会去掉 Chen-Pelger-Zhu 发布的压缩包的外层目录。这些压缩包将
+# 全部内容放在单个顶层 ``data/`` 或 ``datasets/`` 目录下，
+# 在 macOS 上打包时还会附带 ``__MACOSX`` 资源分支和 ``.DS_Store`` 文件。
+# 如果解压逻辑与这一结构不匹配，``.npz`` 文件就会在没有提示的情况下落入错误的目录层级，
+# 随后被 ``verify_files`` 报告为“缺失”。这正是公司特征数据端到端修复中
+# 解决的问题。这些测试使用人工构造的 zip 文件来确保去除外层目录的规则保持不变，
+# 无需下载大小为 ~1.5 GB 的真实数据集。
 """Unit tests for the firm-characteristics archive handling.
 
 ``extract_zip`` flattens the published Chen-Pelger-Zhu archives, which wrap
@@ -33,6 +43,8 @@ def _make_zip(zip_path: Path, entries: dict[str, bytes]) -> None:
 
 
 def test_extract_zip_strips_datasets_wrapper(tmp_path):
+    # 中文说明
+    # 去掉外层 ``datasets/`` 目录，使其中的内容直接解压到目标目录下。
     """A ``datasets/`` wrapper is stripped so files land directly under the dir."""
     zip_path = tmp_path / "datasets.zip"
     _make_zip(
@@ -50,11 +62,13 @@ def test_extract_zip_strips_datasets_wrapper(tmp_path):
     assert (extract_dir / "RetChar.csv").exists()
     assert (extract_dir / "char" / "Char_train.npz").exists()
     assert (extract_dir / "macro" / "macro_test.npz").exists()
-    # wrapper directory itself must NOT survive
+    # 绝不能保留外层目录本身
     assert not (extract_dir / "datasets").exists()
 
 
 def test_extract_zip_strips_data_wrapper(tmp_path):
+    # 中文说明
+    # 另一种外层目录 ``data/`` 也按同样的方式去除。
     """The alternate ``data/`` wrapper is stripped identically."""
     zip_path = tmp_path / "data.zip"
     _make_zip(zip_path, {"data/char/Char_valid.npz": b"x"})
@@ -67,6 +81,8 @@ def test_extract_zip_strips_data_wrapper(tmp_path):
 
 
 def test_extract_zip_skips_macos_cruft(tmp_path):
+    # 中文说明
+    # 解压时丢弃 ``__MACOSX`` 资源分支和 ``.DS_Store`` 文件。
     """``__MACOSX`` resource forks and ``.DS_Store`` files are dropped."""
     zip_path = tmp_path / "datasets.zip"
     _make_zip(
@@ -84,11 +100,13 @@ def test_extract_zip_skips_macos_cruft(tmp_path):
     assert (extract_dir / "RetChar.csv").exists()
     assert not (extract_dir / ".DS_Store").exists()
     assert not (extract_dir / "__MACOSX").exists()
-    # the resource-fork file must not have leaked in under any name
+    # 资源分支文件不能以任何名称混入解压结果
     assert not any(p.name == "._RetChar.csv" for p in extract_dir.rglob("*"))
 
 
 def test_extract_zip_cleans_temp_dir(tmp_path):
+    # 中文说明
+    # 解压完成后删除中间使用的临时目录 ``_temp_extract``。
     """The intermediate ``_temp_extract`` scratch dir is removed."""
     zip_path = tmp_path / "datasets.zip"
     _make_zip(zip_path, {"datasets/RetChar.csv": b"data"})
@@ -100,6 +118,8 @@ def test_extract_zip_cleans_temp_dir(tmp_path):
 
 
 def test_extract_zip_returns_false_on_bad_archive(tmp_path):
+    # 中文说明
+    # 压缩包损坏时，解压过程会妥善处理失败（返回 False，不抛出异常）。
     """A corrupt archive fails gracefully (returns False, no raise)."""
     bad = tmp_path / "broken.zip"
     bad.write_bytes(b"not a real zip")
@@ -109,11 +129,13 @@ def test_extract_zip_returns_false_on_bad_archive(tmp_path):
 
 
 def test_expected_files_manifest_is_sane():
+    # 中文说明
+    # 发布的数据集共含 11 个文件，分布在 RetChar/Macro/char/macro/RF 中。
     """The published dataset ships 11 files across RetChar/Macro/char/macro/RF."""
     assert len(EXPECTED_FILES) == 11
     assert "RetChar.csv" in EXPECTED_FILES
     assert all(size > 0 for size in EXPECTED_FILES.values())
-    # the three split families each contribute a train/valid/test triple
+    # 按数据集划分的三类文件各含一组训练、验证和测试文件
     for prefix in ("char/", "macro/", "RF/"):
         assert sum(1 for k in EXPECTED_FILES if k.startswith(prefix)) == 3
 
@@ -123,6 +145,8 @@ def _write_characteristic_npz(
     dates: list[int],
     returns: list[list[float]],
 ) -> None:
+    # 中文说明
+    # 写入供转换器测试使用的最小张量，保留 CPZ 单个数据划分的实际结构。
     """Write the smallest faithful CPZ split tensor used by converter tests."""
     ret = np.asarray(returns, dtype=np.float64)
     data = np.stack([ret, ret * 10], axis=2)
@@ -135,6 +159,8 @@ def _write_characteristic_npz(
 
 
 def test_convert_to_parquet_recovers_persistent_anonymous_symbols(tmp_path, monkeypatch):
+    # 中文说明
+    # 公司由张量中公司轴上的固定索引标识，而非由逐月变化的行号标识。
     """The fixed tensor axis, not a shifting monthly row number, identifies firms."""
     source = tmp_path / "equities" / "firm_characteristics" / "dl_asset_pricing" / "char"
     source.mkdir(parents=True)
@@ -168,11 +194,11 @@ def test_convert_to_parquet_recovers_persistent_anonymous_symbols(tmp_path, monk
     ]
 
     test_df = pl.read_parquet(output / "firm_characteristics_test.parquet")
-    # Firm-axis 2 survives both months while the compact row position changes.
+    # 公司轴上索引为 2 的公司在两个月中都保留下来，但压紧后的行位置发生了变化。
     persistent = test_df.filter(pl.col("ret").is_in([0.08, 0.09]))
     assert persistent["symbol"].n_unique() == 1
-    # Split-specific axes are deliberately namespaced because the archive does
-    # not publish a mapping between its train, validation, and test tensors.
+    # 各数据划分的公司轴索引刻意使用独立的命名空间，因为压缩包没有提供
+    # 训练、验证和测试张量之间的映射关系。
     symbols_by_split = all_df.group_by("split").agg(pl.col("symbol").min()).sort("split")
     assert symbols_by_split["symbol"].to_list() == [2_000_000, 0, 1_000_000]
 

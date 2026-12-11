@@ -1,3 +1,15 @@
+# 中文说明
+# 每个案例研究都可以声明存储特征矩阵以及用该矩阵拟合模型时采用的精度。
+#
+# ``nasdaq100_microstructure`` 有 16,098,877 行、88 个特征。采用双精度时，
+# 建模数据集占用 10.9 GB，梯度提升模型在一个交叉验证折上的峰值内存为 58.9 GB。采用单精度时，
+# 两者分别为 5.6 GB 和 36.6 GB。无论输入精度如何，LightGBM 都会将数据分箱为 uint8，线性模型族
+# 则使用标准化后的列进行拟合，因此之前为额外的尾数位付出了内存开销，最终却没有用到它们。
+#
+# 精度按案例研究单独声明，而非全局设置：其余八个案例使用双精度拟合都绰绰有余，
+# 降低精度只会改变数值结果，没有任何收益。这些测试确保只有相应案例会降低精度，
+# 也确保缓存能识别所存数据的精度。如果用一种精度写入一组交叉验证折，
+# 再按另一种精度读回，拟合就会使用无人声明的精度，而且没有任何提示。
 """A case study declares the precision it stores and fits its feature matrices in.
 
 ``nasdaq100_microstructure`` is 16,098,877 rows by 88 features. In double precision that is a
@@ -48,6 +60,8 @@ class TestTheDeclarationIsReadFromTheCaseStudy:
 
 
 class TestThePrecisionIsPartOfTheFoldAddress:
+    # 中文说明
+    # 以一种精度写入的一组交叉验证折，不能提供给要求另一种精度的运行。
     """A fold set written in one precision must not be served to a run that wants the other."""
 
     @staticmethod
@@ -77,6 +91,8 @@ class TestThePrecisionIsPartOfTheFoldAddress:
 
 
 class _Dataset:
+    # 中文说明
+    # 手工构造准备交叉验证折所需的最小数据集，无需使用产物文件。
     """The minimum a fold preparation needs, built by hand so no artifact is required."""
 
     def __init__(self, feature_dtype: str):
@@ -134,6 +150,13 @@ class TestTheDesignMatrixIsBuiltInTheDeclaredPrecision:
 
 
 class TestThePrecisionIsPartOfTheTrainingIdentity:
+    # 中文说明
+    # 除了交叉验证折缓存，精度切换在其他地方也可能不被察觉。
+    #
+    # 精度声明不会改变案例研究读取的产物，因此，如果训练标识中缺少
+    # 所声明的类型，双精度和单精度拟合的结果就会指向同一条记录：
+    # 即便训练配置要求另一种精度，注册表仍会返回旧的拟合结果，
+    # 笔记本输出的数值也就无法通过重新运行来复现。
     """The fold cache is not the only place a precision switch could go unnoticed.
 
     The artifacts a case study reads are unchanged by a precision declaration, so if the
@@ -173,11 +196,25 @@ class TestThePrecisionIsPartOfTheTrainingIdentity:
         assert self._lineage("float32")["feature_dtype"] == "float32"
 
     def test_the_default_is_absent_from_the_payload_rather_than_written_as_float64(self):
+        # 中文说明
+        # 无条件写入这个键，会使八个未声明精度的案例研究都得到新的哈希值。
         """A key written unconditionally rehashes the eight case studies that declared nothing."""
         assert "feature_dtype" not in self._lineage("float64")
 
 
 class TestTheKnobDidNotInvalidateTheCaseStudiesThatDeclaredNothing:
+    # 中文说明
+    # 使用双精度的案例研究必须生成与以往相同的指纹。
+    #
+    # ``PRE_PRECISION_FINGERPRINT`` 并非通过重新实现载荷的构造逻辑计算得出。它是
+    # 提交 719c9c14 中的 ``build_modeling_input_lineage`` 对下方 ``FIXTURE`` 的返回值，
+    # 这是引入精度设置前的最后一次提交。所有已登记的训练运行都早于这项改动，因此一旦这个值
+    # 发生变化，注册表就再也找不到其中任何一次运行，每个案例研究都得从头拟合。
+    # 这项改动的初版无条件写入了这个键，结果正是如此。
+    #
+    # 提高载荷中的 ``schema_version`` 也会改变指纹，但这是有意让旧指纹失效，
+    # 并非本测试类名称所指的回归。请在提高版本号的同一次提交中更新这个常量的基准值，
+    # 否则测试失败会让人误以为出现了实际并不存在的缺陷。
     """The fingerprint a double-precision case study produces must be the one it always produced.
 
     ``PRE_PRECISION_FINGERPRINT`` was not computed from a reimplementation of the payload. It is
@@ -246,6 +283,8 @@ class TestTheKnobDidNotInvalidateTheCaseStudiesThatDeclaredNothing:
 
 
 class TestTheFoldAddressIsPreservedForTheSameReason:
+    # 中文说明
+    # 准备交叉验证折是两个环节中开销较大的一个，其缓存也采用相同的寻址方式。
     """Fold preparation is the expensive half, and its cache is addressed the same way."""
 
     KEY = {
@@ -276,6 +315,11 @@ class TestTheFoldAddressIsPreservedForTheSameReason:
     """
 
     def test_the_default_addresses_the_cache_the_eight_already_wrote(self):
+        # 中文说明
+        # 与提交 719c9c14 生成的结果比较，而非与再次调用当前代码的结果比较。
+        #
+        # 如果只比较默认设置和显式指定的 ``float64``，无论是否有条件地写入这个键，测试都会通过，
+        # 因为两者走的是同一条分支。只有与记录下来的基准值比较，测试才可能失败。
         """Against what 719c9c14 produced, not against another call into the same code.
 
         Comparing the default with an explicit ``float64`` passes whether or not the key is

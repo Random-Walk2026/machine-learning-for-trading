@@ -22,6 +22,24 @@ from utils.downloading import (
 
 
 def undo_splits(panel: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 将按拆股复权的面板数据还原为当时的实际成交价和成交股数。
+    #
+    # 在 ``d`` 日发生的拆股会调整 ``d`` 日之前的所有价格，因此要还原 ``t`` 时的价格，
+    # 所用因子等于 ``t`` 之后所有拆股比例的乘积。拆股当天的价格已经是拆股后的价格，
+    # 仍包含此后各次拆股对它的调整。在没有发生拆股的日期，Yahoo 会在拆股列
+    # 填入 ``0``。
+    #
+    # 这一换算不改变成交额：价格乘以一个因子，成交量则除以同一因子。
+    # 因此，拆股调整会使按股计收的佣金失真，但不会影响按美元成交额
+    # 进行的筛选。
+    #
+    # 参数:
+    #     panel: 包含 ``timestamp``、``symbol``、``close``、``volume``、``split``，
+    #         每个证券代码的数据均按时间戳排序。
+    #
+    # 返回值:
+    #     ``timestamp``、``symbol``、``close``、``volume``，已撤销拆股调整。
     """Restate a split-adjusted panel as the price and share count that reached the tape.
 
     A split on date ``d`` restates every price strictly before ``d``, so the factor that
@@ -63,6 +81,28 @@ def undo_splits(panel: pl.DataFrame) -> pl.DataFrame:
 
 
 def write_unadjusted(manager) -> Path:
+    # 中文说明
+    # 下载每股的实际成交价和实际成交股数。
+    #
+    # `etf_universe.parquet` 中的全部数据都经过拆股和分红复权。计算收益率需要使用复权数据，
+    # 计算美元金额则不能使用。复权收盘价是将实际成交价依次除以后续每次分红的调整因子所得，
+    # 因此在这里的首个交易日，SPY 的复权收盘价为 $87.23，
+    # 而基金的实际成交价为 $126.70。凡是以美元或股数为单位的计算，
+    # 例如按成交额筛选或按股计收佣金，都会因这一因子而产生偏差，
+    # 而且回溯得越远，偏差就越大。
+    #
+    # 需要撤销两种调整，Yahoo 只替你撤销了其中一种。
+    # ``auto_adjust=False`` 返回的收盘价仍包含历次**拆股**调整：IVW 在
+    # 2020 年按 4:1 拆股后，此前的全部历史价格都变成了实际成交价的四分之一，而 OIH
+    # 按 1:20 合股后，此前的价格则变成了实际成交价的二十倍。拆股不影响成交额，
+    # 因为股数按相反方向调整，价格与股数的乘积不变，但按股计收的佣金会因拆股因子而失真。
+    # 因此，这里将价格乘以后续拆股的累计因子，并将成交股数除以同一因子。
+    # 这样得到的两列数据分别表示当天行情记录中的实际成交价
+    # 和当天的实际成交股数。
+    #
+    # 拆股记录要一直读到今天，不能只读到样本期末，因为拆股会调整此前的历史价格：
+    # VUG 在 2026 年 4 月按 6:1 拆股，PPLT 在 2026 年 5 月按 10:1 拆股，
+    # 这两次拆股都改变了各自基金在该样本窗口内的所有价格。
     """Download the price a share actually traded at, and the number of shares that traded.
 
     `etf_universe.parquet` is split- and dividend-adjusted throughout, which is what a
@@ -90,8 +130,8 @@ def write_unadjusted(manager) -> Path:
     symbols = sorted(manager.config.get_all_symbols())
     frames: list[pl.DataFrame] = []
 
-    # Read to today, not to the configured end: a split after the sample still restates
-    # every price inside it, so the factor is only complete if the window reaches it.
+    # 一直读取到今天，不能只读到配置的截止日期：样本期结束后的拆股仍会调整样本内的所有价格，
+    # 因此只有读取窗口覆盖到拆股日，才能得到完整的调整因子。
     today = (date.today() + timedelta(days=1)).isoformat()
     sample_end = date.fromisoformat(str(manager.config.end))
 
@@ -117,9 +157,9 @@ def write_unadjusted(manager) -> Path:
                     f"yfinance returned a 1-D {field} for {len(chunk)} symbols; "
                     "expected one column per ticker"
                 )
-            # yfinance names the column axis "Ticker" and leaves the index unnamed once a
-            # field is selected out of the multi-index, so name both here rather than
-            # depending on what reset_index() invents.
+            # 从多级索引中选出一个字段后，yfinance 将列轴命名为 "Ticker"，行索引则没有名称，
+            # 因此这里显式设置两个轴的名称，避免依赖
+            # reset_index() 自动生成的名称。
             tidy = panel.rename_axis(index="timestamp", columns=None).reset_index()
             long = pl.from_pandas(tidy).unpivot(
                 index="timestamp", variable_name="symbol", value_name=name
@@ -189,14 +229,14 @@ def main() -> None:
     from ml4t.data.etfs import ETFDataManager
 
     data_root = resolve_data_dir(args.data_path)
-    config_path = args.config.expanduser()  # honor --config ~/... like other helpers
+    config_path = args.config.expanduser()  # 与其他辅助函数一样，支持 --config ~/... 的写法
     manager = ETFDataManager.from_config(config_path)
-    # ETFDataManager.from_config() absolutizes storage_path against the repo
-    # directory, which ignores ML4T_DATA_PATH; passing that absolute path back
-    # through resolve_storage_path is a no-op (it preserves absolute paths). Read
-    # the raw (relative) config value and re-resolve under the selected data root
-    # so ETF data lands alongside every other dataset — $ML4T_DATA_PATH/etfs/market
-    # — the same pattern the crypto/fx downloaders use.
+    # ETFDataManager.from_config() 以仓库目录为基准，将 storage_path 转换为绝对路径，
+    # 因此会忽略 ML4T_DATA_PATH。再将这个绝对路径传给
+    # resolve_storage_path 也不会有任何效果（它会原样保留绝对路径）。
+    # 读取配置中的原始值（相对路径），以选定的数据根目录为基准重新解析，
+    # 这样 ETF 数据就会与其他数据集存放在同一根目录下，具体路径为 $ML4T_DATA_PATH/etfs/market
+    # ——加密货币和外汇下载器也采用这一做法。
     configured_storage = load_section(config_path, "etfs").get("storage_path")
     manager.config.storage_path = resolve_storage_path(data_root, configured_storage, "etfs")
 
@@ -213,6 +253,7 @@ def main() -> None:
     print_section("ETF DATA DOWNLOAD (Yahoo Finance)")
     print(f"Config: {args.config}")
     print(f"Output: {output_path}")
+    # 显示文字：日期范围：`{manager.config.start}` 至 `{manager.config.end}`
     print(f"Date range: {manager.config.start} to {manager.config.end}")
     print(f"Symbols: {len(manager.config.get_all_symbols())}")
 
@@ -231,6 +272,7 @@ def main() -> None:
     manager.config.storage_path.mkdir(parents=True, exist_ok=True)
 
     if args.unadjusted_only:
+        # 显示文字：实际收盘价和成交量（未复权），用于以美元或股数为单位的筛选：
         print("Traded (unadjusted) close and volume, for dollar- and share-denominated screens:")
         unadjusted_path = write_unadjusted(manager)
         print(f"Written: {unadjusted_path}")

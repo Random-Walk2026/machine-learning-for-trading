@@ -14,41 +14,30 @@
 # ---
 
 # %% [markdown]
-# # NASDAQ-100 Microstructure: Portfolio: Allocator Sweep
+# <a id="nasdaq-100-microstructure-portfolio-allocator-sweep"></a>
 #
-# **Chapter 17 — Portfolio Construction**
+# # NASDAQ-100 微观结构：投资组合：配置方法遍历比较
 #
-# This notebook sweeps **top predictions × TOP_K concentration × allocators** on
-# the **full universe** to ask a focused question: can portfolio construction
-# rescue the every-bar strategy that Chapter 16 (Act 1) showed is cost-defeated?
-# Each combination re-sizes the top baseline-stage predictions with `equal_weight`,
-# `score_weighted`, or `inverse_vol`, rebalancing every 15-minute bar across all
-# 113 names.
+# **第 17 章 — 投资组合构建**
 #
-# The answer, established below, is that it cannot: every allocator lands deep in
-# negative territory. Allocator choice and concentration are **second-order** to
-# the turnover problem — the binding constraint is how often the strategy trades,
-# not how it weights what it holds. The cost-feasible carrier (Chapter 16,
-# Section 4) addresses turnover at the *signal* stage through the slot mechanism,
-# which is itself the position-sizing rule and so does not pass through this
-# allocator sweep. This notebook therefore documents why standard allocation is
-# the wrong lever here, motivating the cost-feasibility screen and the cadence
-# analysis in Chapter 18.
+# 本笔记本在**全股票池**上遍历**排名靠前的预测 × TOP_K 集中度 × 配置方法**的组合，探讨一个具体问题：第 16 章（第一幕）已经表明，每根 K 线都调仓的策略无法抵消交易成本，投资组合构建能挽救它吗？每种组合都针对基线阶段排名靠前的预测，用 `equal_weight`、`score_weighted` 或 `inverse_vol` 重新确定头寸大小，每根 15 分钟 K 线都在全部 113 只股票中重新调仓。
 #
-# Sections 1–2 generate the full-universe allocation backtests (write to
-# registry). Section 3 queries the registry via `BacktestExplorer` and can be
-# re-run independently.
+# 下文的结果表明，答案是否定的：每种配置方法的夏普比率都远低于零。与换手问题相比，配置方法和持仓集中度的影响都是**次要的**。真正制约策略的是交易频率，而非持仓权重的分配方式。成本可行的策略载体（第 16 章第 4 节）在*信号*阶段通过持仓槽位机制控制换手。该机制本身就是确定头寸大小的规则，因此不参与本次配置方法比较。本笔记本由此说明常规配置方法为何无法解决这里的问题，并引出第 18 章的成本可行性筛选和调仓频率分析。
 #
-# **Learning Objectives:**
-# 1. Sweep top baseline-stage predictions × concentration levels × allocation methods
-# 2. Compare equal-weight, score-weighted, and inverse-vol sizing under intraday costs
-# 3. Show that allocator choice is second-order to trade frequency at 15-minute cadence
+# 第 1–2 节生成全股票池的配置回测结果（写入注册表）。第 3 节通过 `BacktestExplorer` 查询注册表，可独立重跑。
 #
-# **Book Reference:** Chapter 17, Sections 17.2–17.8
+# **学习目标：**
+# 1. 遍历基线阶段排名靠前的预测 × 集中度水平 × 配置方法的组合
+# 2. 在计入日内交易成本的条件下，比较等权、得分加权和波动率倒数加权三种头寸配置方法
+# 3. 说明在 15 分钟的调仓间隔下，配置方法的影响小于交易频率的影响
 #
-# **Prerequisites:** Completed Ch16 backtest with results in `registry.db`.
+# **对应书中章节：** 第 17 章，第 17.2–17.8 节
+#
+# **前提条件：** 已完成第 16 章的回测，并已将结果存入 `registry.db`。
 
 # %%
+# 中文说明
+# NASDAQ-100 微观结构：投资组合：配置方法遍历比较。
 """NASDAQ-100 Microstructure: Portfolio: Allocator Sweep."""
 
 import time
@@ -80,24 +69,19 @@ from utils.paths import get_case_study_dir
 CASE_STUDY_ID = "nasdaq100_microstructure"
 LABEL = ""
 MAX_SYMBOLS = 0
-# Default value comes from setup.yaml::backtest.sweep.expensive_allocators_skip
-# after CASE_STUDY_ID is set; papermill can still override at injection time.
+# 设置 CASE_STUDY_ID 后，从 setup.yaml::backtest.sweep.expensive_allocators_skip 读取默认值。
+# papermill 仍可在注入参数时覆盖该值。
 SKIP_EXPENSIVE_ALLOC = None
 TOP_N_PREDICTIONS = None
-# Both names stay bound here although nothing below reads them: that is what makes the harness
-# force preview and supply a workspace - `_declares_tier_and_workspace` in `tests/pm_helpers.py`
-# looks for exactly this pair. Without them the canonical branch regenerates in place, which
-# needs generated-artifact symlinks a CI checkout does not have.
+# 这两个变量都要在这里绑定，尽管下文不会读取它们。测试框架据此强制使用预览模式并提供工作区，
+# 因为 `tests/pm_helpers.py` 中的 `_declares_tier_and_workspace` 查找的正是这对变量。
+# 缺少它们时，正式运行分支会在原处重新生成产物，
+# 而这需要指向生成产物的符号链接，CI 检出的代码中没有这些链接。
 EXECUTION_TIER = "canonical"
 WORKSPACE: str = ""
 
 # %% [markdown]
-# The study is opened before anything resolves a path or reads the registry. Opening it
-# activates a root and rewrites `ML4T_OUTPUT_DIR` process-wide, and every later
-# `get_case_study_dir`, prediction read and registry write resolves against that variable. A
-# `CASE_DIR` bound before this line points at the released registry while this notebook writes
-# to the workspace, and the two never meet: the sweep finds nothing registered and every reader
-# scoped to hashes from the other root comes back empty.
+# 先打开本案例，再解析任何路径或读取注册表。打开案例会启用一个根目录，并在整个进程内重设 `ML4T_OUTPUT_DIR`。此后，所有 `get_case_study_dir` 调用、预测读取和注册表写入都根据该变量解析路径。如果在这一行之前绑定 `CASE_DIR`，它会指向已发布的注册表，而本笔记本却写入工作区，读写路径始终对不上。这样一来，遍历时查不到任何已登记的结果，凡是按另一个根目录中的哈希值读取数据，也都会得到空结果。
 
 # %%
 study = open_study(CASE_STUDY_ID, execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
@@ -112,62 +96,37 @@ if SKIP_EXPENSIVE_ALLOC is None:
 if not LABEL:
     LABEL = bt_config.primary_label
 
+# 显示文字：案例：`{CASE_STUDY_ID}`，标签：`{LABEL}`
 print(f"Case study: {CASE_STUDY_ID}, label: {LABEL}")
 if excluded_families(CASE_STUDY_ID):
+    # 显示文字：启用模型筛选：暂时排除 `{', '.join(sorted(excluded_families(CASE_STUDY_ID)))}`，等待修正后重跑
     print(
         "Active-model filter: excluding "
         f"{', '.join(sorted(excluded_families(CASE_STUDY_ID)))} pending corrected reruns"
     )
 
 # %% [markdown]
-# ## 1. Load Top Predictions from the Baseline Stage
+# <a id="1-load-top-predictions-from-the-baseline-stage"></a>
 #
-# The ranking has to name a universe, because the baseline stage holds two.
-# `backtest.sweep.signal_passes` scores every admissible prediction on the
-# cost-feasible universe in pass 1, then re-runs the highest-scoring
-# `mechanism_top_n` of them on the full universe in pass 2. A ranking that names
-# neither takes `MAX(sharpe)` over all of a prediction's backtests, so it would
-# rank most predictions on their cost-feasible number and a handful on whichever
-# of their two scored higher - a ranking in which no two rows are necessarily the
-# same measurement.
+# ## 1. 加载基线阶段排名靠前的预测
 #
-# It names the cost-feasible universe, which is the one `backtest.sweep.
-# universe_filter` declares canonical and the one `17_costs` and
-# `20_strategy_analysis` pin to. The alternative is the pass-2 rows, and they are
-# the narrower question rather than the safer one: pass 2 covers
-# `mechanism_top_n` predictions, so the ranking would be over eight of them after
-# a pre-filter that ran on the cost-feasible universe anyway. The cost-feasible
-# ranking inherits the same pre-filter and ranks the whole population.
+# 排名必须指定股票池，因为基线阶段包含两个股票池。`backtest.sweep.signal_passes` 在第 1 轮中，对每个符合条件的预测在成本可行股票池上评分，再在第 2 轮中，将得分最高的 `mechanism_top_n` 个预测放到全股票池上重跑。如果排名不指定股票池，就会对每个预测的所有回测结果取 `MAX(sharpe)`。这样，大多数预测按成本可行股票池上的得分排名，少数预测则按两个股票池中较高的得分排名，任取两行都未必是同一口径的度量。
 #
-# **So selection and sweep sit on different universes here, deliberately.** The
-# predictions are the ones that rank highest where this case study trades; the
-# allocator sweep then runs them on the full universe, which is the setting the
-# chapter's question is about. What is avoided is not the crossing - it is
-# ranking one prediction's full-universe result against another's cost-feasible
-# one inside a single ordering.
+# 这里指定成本可行股票池。`backtest.sweep.
+# universe_filter` 将其指定为正式股票池，`17_costs` 和 `20_strategy_analysis` 也固定使用它。另一种做法是使用第 2 轮的结果，但这样只是缩小了问题的范围，并没有让比较更可靠。第 2 轮只涵盖 `mechanism_top_n` 个预测，因此排名只涉及八个预测，而且预筛选本来就是在成本可行股票池上进行的。在成本可行股票池上排名沿用同样的预筛选条件，并对所有符合条件的预测排序。
 #
-# The allocation sweep re-runs these predictions with `equal_weight_top_k`
-# selection rebalancing every bar, deliberately stripping out the slot
-# mechanism's turnover control so the allocator comparison is run on the naive
-# every-bar baseline.
+# **因此，这里有意用不同的股票池筛选预测和比较配置方法。** 先在本案例实际交易的股票池中选出排名最高的预测，再用这些预测在全股票池上遍历配置方法，因为本章研究的正是全股票池情形。这样做允许两个步骤使用不同的股票池，同时避免在同一排名中，把一个预测的全股票池结果与另一个预测的成本可行股票池结果相比较。
 #
-# That stripping is what makes this notebook answer a question rather than repeat
-# one. The slot mechanism allocates a fixed weight per slot and holds it for a
-# swept `hold_bars`, so in the sweep configuration's own words the slots ARE the
-# allocation: the mechanism decides what is held, how much of it, and for how
-# long, in one rule. Feeding it through an allocator sweep would vary the
-# weighting on top of a turnover control already doing that work, and any
-# difference between allocators would be read against a baseline that had
-# already addressed the problem. Running the sweep on the naive every-bar
-# baseline instead isolates the weighting decision, which is the only decision
-# an allocator makes.
+# 遍历配置方法时，使用 `equal_weight_top_k` 选股，每根 K 线都调仓，并重新回测这些预测。这里有意去掉槽位机制的换手控制，以便在朴素的逐 K 线调仓基线上比较配置方法。
+#
+# 去掉这项控制，本笔记本才能回答一个新问题。槽位机制为每个槽位分配固定权重，并按遍历参数 `hold_bars` 指定的时长持有。因此，用遍历配置本身的话说，槽位本身就是配置：同一条规则决定持有什么、持有多少以及持有多久。如果再对它遍历配置方法，就相当于在已经兼管权重的换手控制机制上再调整权重，解释各配置方法的差异时，所用基线也已经处理了换手问题。改在朴素的逐 K 线调仓基线上比较，就能单独考察权重分配，而这正是配置方法所做的唯一决策。
 
 # %%
-# The universe the ranking is taken on, read from the same declaration `17_costs`
-# and `20_strategy_analysis` pin to rather than typed here, so the three cannot
-# drift apart. It is NOT the universe this notebook's own backtests trade:
-# `build_backtest_spec` below is handed no `universe_filter`, so every row it
-# registers is a full-universe result. The markdown above says why the two differ.
+# 排名所用的股票池从 `17_costs` 和 `20_strategy_analysis` 共用的声明中读取，
+# 无需在此手动填写，从而确保三处一致。本笔记本自身回测时交易的是另一个股票池：
+# 下方的 `build_backtest_spec` 没有收到 `universe_filter` 参数，
+# 因此它登记的每一行都是全股票池的结果。
+# 上方的 Markdown 说明了两者不同的原因。
 SELECTION_UNIVERSE = get_universe_filters_for(CASE_STUDY_ID)[0]
 
 top_preds = resolve_best_predictions(
@@ -188,6 +147,7 @@ if top_preds.is_empty():
         "registers these rows; re-run 14_backtest."
     )
     raise RuntimeError(msg)
+# 显示文字：在 `{SELECTION_UNIVERSE or 'full'}` 股票池上，按等权基线夏普比率排名前 `{len(top_preds)}` 的预测来源：
 print(
     f"Top {len(top_preds)} prediction sources by equal-weight baseline Sharpe on the "
     f"{SELECTION_UNIVERSE or 'full'} universe:"
@@ -203,24 +163,25 @@ prices = load_backtest_prices_for(
     max_symbols=MAX_SYMBOLS,
 )
 n_assets = prices["symbol"].n_unique()
+# 显示文字：价格数据：`{len(prices):,}` 行，`{n_assets}` 项资产
 print(f"Prices: {len(prices):,} rows, {n_assets} assets")
 
-# `MAX_SYMBOLS` reduces the price panel, and until the run says so in its own specification
-# that reduction did not reach `backtest_hash`: a reduced run and the full run over the same
-# predictions hashed alike, so the second was served the first's result and the reduction
-# bought nothing. Declaring it here, before anything is hashed,
-# gives a reduced run an identity of its own; `run_backtest` checks the panel against the
-# declaration and narrows the predictions to it, so the sweep ranks the cross-section this
-# says it ranks and `n_assets` above describes that same set. A full run declares nothing and
-# is byte-identical to before.
-# A reduced run is a preview run. Refused on the canonical tier so a narrowed result can
-# never land in the registry the book's numbers come from, and so the two can never sit in
-# one registry to be ranked against each other: `resolve_best_predictions` takes MAX(sharpe)
-# over every backtest of a prediction, and a Sharpe earned over a handful of names would
-# advance a configuration ahead of one earned over the whole panel. `us_equities_panel` 16
-# through 19 already refuse the parameter this way, and `canonically_refused_parameters`
-# reads the refusal out of the source, so the canonical fixture path drops the name rather
-# than handing the notebook something its first cell raises on.
+# `MAX_SYMBOLS` 会缩小价格面板。此前，运行规格未声明这一变化，因此 `backtest_hash` 也没有反映它：
+# 对同一组预测，缩小面板和使用完整面板得到的运行哈希相同，
+# 后一次运行就会直接拿到前一次的结果，缩小面板也就失去了作用。
+# 现在，在计算任何哈希之前先声明交易范围，缩小面板的运行就有了独立标识。
+# `run_backtest` 根据声明核对价格面板，并将预测限制在该面板内，
+# 因此遍历时实际排名的横截面与声明一致，
+# 上方的 `n_assets` 描述的也是同一组资产。完整运行不作这项声明，
+# 与此前逐字节一致。
+# 缩小面板的运行属于预览运行。正式运行层级拒绝这种运行，以免缩小范围的结果进入本书数据所用的注册表，
+# 也避免两种结果进入同一注册表后被放在一起排名。
+# `resolve_best_predictions` 对一个预测的所有回测取 MAX(sharpe)，
+# 只用少数股票得到的夏普比率可能会让某个配置排在用完整面板评估的配置之前。
+# `us_equities_panel` 的第 16 至 19 个笔记本已经以这种方式拒绝该参数。
+# `canonically_refused_parameters` 从源码中识别这一限制，
+# 因此正式运行的测试夹具会移除这个参数，
+# 以免将一个会在首个单元格触发异常的参数传入笔记本。
 if EXECUTION_TIER == "canonical" and MAX_SYMBOLS:
     raise ValueError(
         "MAX_SYMBOLS narrows the universe this run trades, which makes it a different "
@@ -232,94 +193,36 @@ TRADED_UNIVERSE = traded_universe_declaration(prices) if MAX_SYMBOLS else None
 
 
 # %% [markdown]
-# ## 2. Allocation Sweep
+# <a id="2-allocation-sweep"></a>
 #
-# For each (prediction × TOP_K × allocator), call `run_backtest()` with the
-# allocation config added to the strategy spec. The spec hash automatically
-# differentiates these from baseline-stage backtests.
+# ## 2. 遍历配置方法
 #
-# **The book is long-short, and that shapes every allocator below.**
-# `get_backtest_config("nasdaq100_microstructure").long_short` is `True`, and the
-# notebook passes it into both the signal and the allocation spec. So each
-# decision time selects **two** sets of `TOP_K` names - the top of the ranking
-# long and the bottom short - and every allocator here normalises the two legs
-# **separately**: the long weights sum to +1 and the short weights to -1. A
-# statement below about "the selection" is a statement about one leg.
+# 对每个（预测 × TOP_K × 配置方法）组合，将资产配置参数加入策略规格，再调用 `run_backtest()`。规格哈希会自动将这些回测与基线阶段的回测区分开来。
 #
-# **The three allocators swept here, and what each one decides.** All three are
-# handed the same two ranked tails and differ only in the weight they put on each
-# name:
+# **本组合同时持有多头和空头头寸，这决定了下述每种配置方法的运作方式。**
+# `get_backtest_config("nasdaq100_microstructure").long_short` 的值为 `True`，笔记本将它同时传入信号规格和配置规格。因此，每个决策时点都会选出**两组**股票，每组 `TOP_K` 只：做多排名最高的一组，做空排名最低的一组。这里的每种配置方法都对多空两侧**分别**归一化：多头权重之和为 +1，空头权重之和为 -1。下文所说的“入选股票”均指其中一侧。
 #
-# - **`equal_weight`** is a pass-through: the allocation branch returns the
-#   weights it was handed, unchanged. The equal sizing it is named for was
-#   already done one stage earlier, by the `equal_weight_top_k` selection this
-#   sweep re-runs the predictions under, which gives every name in a leg the same
-#   share of that leg. So this arm is the null hypothesis in the literal sense -
-#   it is the book with no allocator applied to it, and the name ranked first and
-#   the name ranked `TOP_K`-th are held in the same size.
-# - **`score_weighted`** sizes each name in proportion to the magnitude of its
-#   predicted score, so the ranking becomes a magnitude rather than an order.
-#   That is a stronger claim about the model than `equal_weight` makes - it
-#   asserts the predicted values are calibrated well enough that twice the score
-#   deserves twice the capital, not merely that the order is right. Weights are
-#   absolute scores normalised within each leg, with an equal-weight fallback
-#   applied per leg at any decision time where that leg's scores sum to zero.
-# - **`inverse_vol`** sizes each name in inverse proportion to its own recent
-#   realized volatility, so a quiet name carries more capital than a volatile
-#   one. It uses no property of the prediction at all beyond membership; the
-#   quantity it reads is a property of the price series. `allocator_lookback` in
-#   `config/setup.yaml` sets the window that volatility is estimated over, and it
-#   is counted in rows of the price frame rather than in decision bars: the frame
-#   is one-minute, and the allocator rolls over its rows without resampling, so
-#   520 is **520 minutes - about 1.3 sessions**, not the month a
-#   fifteen-minute reading of it would give. It is the one setting that decides
-#   how quickly a name's size responds to its own volatility, and at 1.3 sessions
-#   it responds fast.
+# **本次比较的三种配置方法及其各自的决策。** 三种方法接收的都是排名两端相同的两组股票，区别仅在于为每只股票分配的权重：
 #
-# The three therefore span a real axis: one uses none of the signal's magnitude,
-# one uses all of it, and one substitutes a price property for it.
+# - **`equal_weight`** 直接传递权重：配置分支原样返回收到的权重。该方法名称所指的等权配置在前一阶段就已完成。本次遍历采用 `equal_weight_top_k` 选股规则重新回测预测，该规则将每一侧的权重平均分给该侧的各只股票。因此，这一组对应的就是字面意义上的原假设：组合未经任何配置方法调整，排名第一和排名第 `TOP_K` 的股票头寸一样大。
+# - **`score_weighted`** 按预测得分的绝对值成比例地确定每只股票的头寸大小，因此起作用的除了得分顺序，还有得分大小。这比 `equal_weight` 对模型提出了更强的要求：除了排序正确，预测值还须校准得足够好，使两倍的得分值得投入两倍的资金。取各只股票得分的绝对值，在多空各侧内分别归一化，得到权重。如果某一决策时点某侧的得分绝对值之和为零，该侧就回退到等权配置。
+# - **`inverse_vol`** 按每只股票自身近期已实现波动率的倒数确定头寸大小，因此波动较小的股票比波动较大的股票分得更多资金。除了股票是否入选，这种方法不使用预测的任何信息，读取的量来自价格序列。`config/setup.yaml` 中的 `allocator_lookback` 设置估计波动率的窗口，其单位是价格数据表的行数，而非用于决策的 K 线根数。价格表每分钟一行，配置方法直接按行滚动计算，不做重采样，因此 520 表示 **520 分钟，约 1.3 个交易日**，而按十五分钟一根 K 线来理解则会误以为是一个月。这是唯一决定个股头寸对其自身波动率反应速度的设置；取 1.3 个交易日时，反应很快。
 #
-# Two further allocators exist and need something the three above do not: a full
-# covariance or correlation matrix between the held names, rather than a per-name
-# quantity. `mvo_ledoit_wolf` estimates one under Ledoit-Wolf shrinkage and `hrp`
-# clusters on a rolling correlation window. Estimated from the same short-horizon
-# returns being traded, that matrix has far more entries to fill than the return
-# series has independent observations to fill them from, so it is noisy in a way
-# a per-name volatility is not, and it is expensive to recompute over the full
-# history.
+# 因此，这三种方法在信息使用上确有区别：一种完全不使用信号的大小，一种充分利用信号的大小，还有一种以价格序列的特征取而代之。
 #
-# `risk_parity` is grouped with them by name and does not belong there:
-# `compute_risk_parity_weights` weights by inverse volatility raised to 1.5 and
-# reads no covariance at all, using that exponent as a proxy for the empirical
-# relation between volatility and correlation. It is a per-name quantity like
-# `inverse_vol`, and cheap for the same reason. For both reasons this case study does not
-# declare them at all - `backtest.sweep.allocators` in `config/setup.yaml` names
-# the three above and nothing else - so `SKIP_EXPENSIVE_ALLOC` below filters a
-# list they are already absent from. It is there for the case studies that do
-# declare them, and it is a no-op here.
+# 另有两种配置方法需要上述三种方法都不需要的信息：它们需要持仓股票之间完整的协方差矩阵或相关矩阵，仅有各只股票自身的指标并不足够。`mvo_ledoit_wolf` 用 Ledoit-Wolf 收缩法估计矩阵，`hrp` 则利用滚动窗口内的相关性进行聚类。估计矩阵所用的正是策略交易的短周期收益率，而待估计的矩阵元素远多于收益率序列所提供的独立观测值。因此，这类矩阵估计存在个股波动率估计所没有的噪声，而且在完整历史区间内反复计算的开销很大。
 #
-# **`TOP_K` is the other axis, and it decides concentration rather than
-# weighting.** It is a count per leg, so the book holds at most `2 * TOP_K` names.
-# A small `TOP_K` bets each leg on the extreme of the ranking, where the model is
-# most confident and least diversified; a large one walks both legs in towards
-# the middle of the cross-section, where the ranking barely separates names.
+# `risk_parity` 因名称而被归入这组，实际上并不属于这一类。`compute_risk_parity_weights` 按波动率倒数的 1.5 次幂加权，完全不读取协方差，而是用该指数近似反映波动率与相关性之间的经验关系。它与 `inverse_vol` 一样，只使用个股层面的量，因此计算成本也很低。基于上述两点，本案例没有声明这些额外的方法。`config/setup.yaml` 中的 `backtest.sweep.allocators` 只列出了前述三种方法，因此下方的 `SKIP_EXPENSIVE_ALLOC` 所筛选的列表本来就不含这些额外方法。这项筛选供确实声明了相应方法的案例使用，在这里不起作用。
 #
-# It is swept alongside the allocators because the two interact, though not in a
-# direction that can be asserted in advance. `score_weighted` differs from
-# `equal_weight` by however much the selected scores are dispersed **within a
-# leg**, and that is not a function of how many names the leg holds: five names
-# on nearly equal scores are weighted nearly equally, and widening to twenty by
-# admitting lower-scored names spreads them out. Which way `TOP_K` moves the gap
-# is a question for the results below.
+# **`TOP_K` 是另一个比较维度，它决定集中度，而非加权方式。** 它表示每一侧的股票数量，因此组合最多持有 `2 * TOP_K` 只股票。`TOP_K` 较小时，多空两侧都集中于排名的极端位置，此时模型最有把握，持仓也最不分散。取值较大时，两侧都向横截面的中部延伸，到了那里，排名已很难区分各只股票。
 #
-# The comparison to draw from this grid is between allocators under one trading
-# rule, not between allocators and anything else. Every configuration here
-# rebalances at every decision time across the whole universe, so they all carry
-# the same turnover, and a weighting scheme redistributes capital across
-# positions without changing how often those positions turn over.
+# 将这一参数与配置方法一起遍历，是因为两者存在交互作用，但作用方向无法预先断定。`score_weighted` 与 `equal_weight` 的差异取决于**同一侧内**入选股票的得分有多分散，仅凭该侧的持股数量无法确定：五只得分接近的股票获得的权重也接近，而纳入较低分股票、将持股数扩大到二十只后，得分就更分散了。`TOP_K` 会扩大还是缩小两种方法的差距，要看下文的结果。
+#
+# 这个参数网格比较的是同一交易规则下的不同配置方法，比较范围仅限于此。这里的每种配置都在每个决策时点对全股票池重新调仓，因此它们都承担相同的换手。加权方案会在头寸之间重新分配资金，但不会改变这些头寸的换手频率。
 
 # %%
 TOP_K_VALUES = get_top_k_values_for(CASE_STUDY_ID, LABEL, n_assets)
+# 显示文字：TOP_K 参数网格：`{TOP_K_VALUES}`（股票池：`{n_assets}` 项资产）
 print(f"TOP_K grid: {TOP_K_VALUES} (universe: {n_assets} assets)")
 
 _ALL_ALLOC_CONFIGS = get_allocators(CASE_STUDY_ID)
@@ -327,6 +230,7 @@ _ALL_ALLOC_CONFIGS = get_allocators(CASE_STUDY_ID)
 _EXPENSIVE = {"mvo_ledoit_wolf", "hrp"}
 if SKIP_EXPENSIVE_ALLOC:
     ALLOC_CONFIGS = [a for a in _ALL_ALLOC_CONFIGS if a["method"] not in _EXPENSIVE]
+    # 显示文字：跳过计算开销大的配置方法（`{', '.join(_EXPENSIVE)}`）：基于 `{len(prices):,}` 行价格数据（`{n_assets}` 只股票）估计协方差，计算成本过高
     print(
         f"Skipping expensive allocators ({', '.join(_EXPENSIVE)}): covariance "
         f"estimation over {len(prices):,} price rows ({n_assets} symbols) is prohibitive"
@@ -335,20 +239,24 @@ else:
     ALLOC_CONFIGS = _ALL_ALLOC_CONFIGS
 
 n_total = len(top_preds) * len(TOP_K_VALUES) * len(ALLOC_CONFIGS)
+# 显示文字：回测总数：`{len(top_preds)}` 组预测 × `{len(TOP_K_VALUES)}` 个 top_k 取值 × `{len(ALLOC_CONFIGS)}` 种配置方法 = `{n_total}`
 print(
     f"Total backtests: {len(top_preds)} preds × {len(TOP_K_VALUES)} top_k × "
     f"{len(ALLOC_CONFIGS)} allocs = {n_total}"
 )
 
 # %% [markdown]
-# ### Run allocation backtest for a single configuration
+# <a id="run-allocation-backtest-for-a-single-configuration"></a>
 #
-# Helper that builds a backtest spec and runs it. Returns (sharpe, elapsed)
-# on success, or None on failure. Tracks MVO budget to drop slow allocators.
+# ### 对单个配置运行资产配置回测
+#
+# 辅助函数负责构建回测规格并运行回测。成功时返回 (sharpe, elapsed)，失败时返回 None。跟踪 MVO 的时间预算，以便跳过运行缓慢的配置方法。
 
 
 # %%
 def run_alloc_backtest(pred_hash, source, top_k, alloc, predictions, state):
+    # 中文说明
+    # 运行一次资产配置回测，并更新记录遍历状态的计数器。
     """Run one allocation backtest and update sweep state counters."""
     alloc_name = alloc["method"]
     if state["skip_mvo"] and alloc_name in ("mvo", "mvo_ledoit_wolf"):
@@ -391,13 +299,16 @@ def run_alloc_backtest(pred_hash, source, top_k, alloc, predictions, state):
                 len(top_preds) * len(TOP_K_VALUES) - 1
             )
             if projected > BUDGET_SECONDS:
+                # 显示文字：>> 跳过后续 MVO 回测 — 预计耗时 `{projected / 60:.0f}` 分钟，超出预算
                 print(f"    >> Dropping MVO — projected {projected / 60:.0f}m exceeds budget")
                 state["skip_mvo"] = True
 
         sharpe = result.metrics.get("sharpe", 0)
+        # 显示文字：[`{n_done}`/`{n_total}`] k=`{top_k}` `{source}` × `{alloc_name}`：夏普比率=`{sharpe:.3f}`
         print(f"  [{n_done}/{n_total}] k={top_k} {source} × {alloc_name}: Sharpe={sharpe:.3f}")
     except Exception as e:
         state["n_failed"] += 1
+        # 显示文字：[`{n_done}`/`{n_total}`] k=`{top_k}` `{source}` × `{alloc_name}`：失败 — `{e}`
         print(f"  [{n_done}/{n_total}] k={top_k} {source} × {alloc_name}: FAILED — {e}")
 
 
@@ -415,21 +326,19 @@ for top_k in TOP_K_VALUES:
             run_alloc_backtest(pred_hash, source, top_k, alloc, predictions, state)
 
 elapsed_min = (time.monotonic() - state["sweep_start"]) / 60
+# 显示文字：遍历完成，耗时 `{elapsed_min:.1f}` 分钟（已执行 `{state['n_done']}` 次，失败 `{state['n_failed']}` 次）
 print(
     f"\nSweep completed in {elapsed_min:.1f} minutes ({state['n_done']} done, {state['n_failed']} failed)"
 )
 
 # %% [markdown]
-# ## 3. Allocation Analysis
+# <a id="3-allocation-analysis"></a>
 #
-# This section is **read-only** — it queries the registry via `BacktestExplorer`
-# and can be re-run independently without re-running the sweep.
+# ## 3. 配置分析
 #
-# Key question: does allocator choice change the outcome on the full universe,
-# or do all allocators share the same fate? For high-turnover intraday strategies
-# the holding period dominates the weighting scheme, so the spread between
-# allocators is small relative to the gap between every-bar rebalancing and the
-# slot mechanism — a point the cost notebook makes quantitative.
+# 本节为**只读**操作，通过 `BacktestExplorer` 查询注册表，可独立重跑，无需重新遍历。
+#
+# 核心问题是：在全股票池上，配置方法的选择能否改变结果，还是所有方法都会面临同样的结局？对于高换手的日内策略，持有期的影响远大于加权方案。因此，与逐 K 线调仓和槽位机制之间的差距相比，各配置方法之间的差异很小。成本分析笔记本会量化这一点。
 
 # %%
 from case_studies.utils.backtest_explorer import BacktestExplorer
@@ -437,13 +346,11 @@ from case_studies.utils.backtest_explorer import BacktestExplorer
 explorer = BacktestExplorer(CASE_STUDY_ID)
 
 # %% [markdown]
-# ### Allocator Comparison
+# <a id="allocator-comparison"></a>
 #
-# Mean Sharpe by allocator across all TOP_K values and predictions. Every bar is
-# deep in negative territory; the bars differ in degree, not sign. The ordering
-# (score-weighted least bad, inverse-vol worst) is second-order to the shared
-# cause — every-bar turnover across the full universe — confirming that
-# allocation cannot rescue a cost-defeated trading frequency.
+# ### 配置方法比较
+#
+# 下图给出每种配置方法在所有 TOP_K 取值和所有预测上的平均夏普比率。每个条形都远在零值左侧，区别仅在于负值的大小。这些方法的排序（得分加权相对最好，波动率倒数加权最差）影响有限，主因是它们都在全股票池上逐 K 线换手。这证实，一旦某个交易频率下的成本已高到策略无法抵消，调整配置方法也无济于事。
 
 # %%
 alloc_comparison = explorer.compare_allocators()
@@ -457,18 +364,21 @@ from utils.style import show_with_alt
 if not alloc_comparison.is_empty():
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.barh(alloc_comparison["allocator"].to_list(), alloc_comparison["avg_sharpe"].to_list())
+    # 显示文字：平均夏普比率
     ax.set_xlabel("Average Sharpe")
+    # 显示文字：`{CASE_STUDY_ID}`：各配置方法的平均夏普比率
     ax.set_title(f"{CASE_STUDY_ID}: Mean Sharpe by Allocator")
-    # No `tight_layout()`: `utils/style` and `matplotlibrc` both set
-    # `figure.constrained_layout.use`, so calling it warns and fights the layout engine that
-    # is already running. `show_with_alt` rather than `fig.show()`, which on a non-interactive
-    # backend warns that the canvas cannot be shown and publishes a figure with no alt text.
-    # Both are what the six notebooks of this case study already at `done` do.
+    # 不调用 `tight_layout()`：`utils/style` 和 `matplotlibrc` 都已设置
+    # `figure.constrained_layout.use`，调用该函数会触发警告，并与正在运行的布局引擎冲突。
+    # 使用 `show_with_alt` 代替 `fig.show()`，因为后者在非交互式后端上
+    # 会警告无法显示画布，而且发布的图没有替代文本。
+    # 本案例中已标记为 `done` 的六个笔记本都采用这两项做法。
     #
-    # The alt text names the structure and not the ranking. Which allocator leads is a
-    # registry result that a rebuild can reverse, and an alt string is prose that no rebuild
-    # revisits - so a described ordering here would go stale silently, on the one surface a
-    # reader who cannot see the chart depends on.
+    # 替代文本描述图表结构，不写具体排名。哪种配置方法领先取决于注册表中的结果，
+    # 重建注册表可能使排名逆转，而重建过程不会更新替代文本。
+    # 如果在这里写明排序，它可能悄然过时，
+    # 而无法看到图表的读者恰恰只能依靠这段文字。
+    # 显示文字：各配置方法平均夏普比率的水平条形图。纵轴列出配置方法，每种方法对应一个条形。条形长度表示该方法在所有采用它的配置中的平均夏普比率，数值从横轴读取。零值左侧的条形表示该方法的平均夏普比率为负。
     show_with_alt(
         fig,
         "Horizontal bar chart of mean Sharpe by allocator. One bar per allocator named on "
@@ -478,43 +388,27 @@ if not alloc_comparison.is_empty():
     )
 
 # %% [markdown]
-# ### The strongest allocation combinations
+# <a id="the-strongest-allocation-combinations"></a>
 #
-# The highest-scoring combinations of prediction, position count and allocator.
-# They pass to the cost notebook as the input surface for the rebalancing-cadence
-# sweep, which varies how often the same ordering is traded. Nothing is selected
-# here.
+# ### 表现最好的配置组合
+#
+# 以下是得分最高的预测、持仓数量和配置方法组合。成本分析笔记本将以这些组合作为输入，遍历不同的调仓间隔，考察按同一排名以不同频率交易的结果。本节不做选择。
 
 # %%
 top10 = explorer.best(stage="allocation", top_n=10)
 print(top10.select("source", "sharpe", "cagr", "max_drawdown"))
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **An allocator decides sizes, not turnover.** Every configuration in this
-#    grid rebalances at the same times, so the differences between them are
-#    differences in how capital is spread across positions. When the cost of
-#    turning positions over dominates, redistributing weight across them cannot
-#    recover it, and the allocator comparison is measuring a second-order effect.
+# ## 要点总结
 #
-# 2. **Covariance-based allocation needs an estimate the data may not support.**
-#    Mean-variance and hierarchical risk parity require a correlation matrix
-#    between assets. Estimated from short-horizon returns, that matrix is noisy,
-#    and a weighting scheme built on a noisy correlation is not more principled
-#    than an equal weighting - it is differently wrong and more expensive.
+# 1. **配置方法决定头寸大小，不决定换手频率。** 网格中的所有配置都在相同的时点调仓，因此它们的差别在于资金如何分配到各个头寸。当换手成本主导结果时，重新分配头寸权重无法弥补这项成本，比较配置方法所衡量的只是次要影响。
 #
-# 3. **Position count is a concentration decision.** Holding more names spreads
-#    the same capital more thinly, which reduces the contribution of any single
-#    position, correct or not, and increases the number of positions paying
-#    costs. It moves the outcome without addressing what drives it.
+# 2. **基于协方差的配置依赖矩阵估计，而数据未必足以支撑这种估计。** 均值–方差方法和层次风险平价方法都需要资产之间的相关矩阵。用短周期收益率估计的矩阵噪声很大。基于这种相关性估计来加权，并不比等权更有依据，只是误差的形式不同，计算开销也更大。
 #
-# 4. **Allocation sits downstream of the cost problem.** Position sizing can only
-#    distribute whatever the signal and the trading rule leave behind. The lever
-#    that acts on the cost itself is how often the strategy trades, which is what
-#    the cost notebook sweeps.
+# 3. **持仓数量决定集中度。** 持有更多股票，会将同样的资金摊薄。无论对某个头寸的判断是否正确，该头寸对组合的影响都会减小，同时产生交易成本的头寸数量也会增加。持仓数量会改变结果，却没有解决主导结果的问题。
 #
-# **Known limitations**: Every result here is computed on the whole universe at
-# one rebalancing frequency, so it describes allocation under those conditions
-# only. Covariance-based allocators are excluded by default and their inclusion
-# is a configuration change, not a change to the comparison being made.
+# 4. **配置决策位于成本问题的下游。** 确定头寸大小只能分配信号和交易规则留下的部分。直接影响成本的是策略的交易频率，成本分析笔记本遍历的正是这一变量。
+#
+# **已知局限**：这里的所有结果都基于全股票池和同一个调仓频率计算，因此只能说明这些条件下的配置效果。默认排除基于协方差的配置方法；将其纳入只需更改配置，所比较的问题仍然相同。

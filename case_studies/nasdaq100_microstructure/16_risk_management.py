@@ -14,49 +14,32 @@
 # ---
 
 # %% [markdown]
-# # NASDAQ-100 Microstructure: Risk Controls
+# <a id="nasdaq-100-microstructure-risk-controls"></a>
 #
-# **Chapter 19 — Risk Management**
+# # 纳斯达克 100 微观结构：风险控制
 #
-# This notebook tests **position-level risk controls** on the top
-# allocation-stage combos via the ml4t-backtest engine. Three rule families are
-# swept: stop-loss, trailing stop (including MAE-calibrated variants), and
-# time-exit. Each rule exits an individual position without halting the rest of
-# the book, so the strategy continues trading after a single name's exit.
+# **第 19 章：风险管理**
 #
-# **Two clocks run here, and every threshold below is stated in the faster one.**
-# The strategy *decides* every fifteen minutes - `decision.cadence_by_label` in
-# `config/setup.yaml`, which is the horizon `fwd_ret_15m` measures. The engine
-# *watches* every minute: `config/backtest/base.yaml` declares
-# `calendar.data_frequency: 1m`, and the broker advances a position's `bars_held`
-# once per price bar it processes. A risk rule is evaluated on the watch clock,
-# not the decision clock, and that is the whole reason these controls can express
-# anything the signal does not already say. A stop that could only fire at the
-# next rebalance would fire exactly when the strategy was going to reconsider the
-# position anyway.
+# 本笔记本通过 ml4t-backtest 引擎，在资产配置阶段排名靠前的组合上检验**仓位层面的风险控制**。扫描三类规则：固定止损、跟踪止损（含按最大不利变动 MAE 校准的变体）和定时退出。每项规则都只平掉单个仓位，不叫停组合的其余部分；某只股票退出后，策略继续交易。
 #
-# Portfolio-level kill switches (max-drawdown breaker, daily-loss limit) are
-# treated as governance instruments in Ch19 §19.8 and are NOT swept as
-# selectable hyperparameters here. Their permanent-halt semantics produce
-# zero-std Sharpe artifacts in ranking — see the engine library's
-# `MaxDrawdownLimit` / `DailyLossLimit` classes (still available for
-# governance use) and the §19.8 demo notebook.
+# **这里有两种时钟，下列所有阈值都按较快的时钟判断。** 策略每十五分钟*作一次决策*，即 `config/setup.yaml` 中的 `decision.cadence_by_label`，也是 `fwd_ret_15m` 所衡量的期限。引擎却每分钟*观察一次*：`config/backtest/base.yaml` 声明 `calendar.data_frequency: 1m`，经纪商模拟器每处理一根价格柱，就将仓位的 `bars_held` 推进一步。风险规则按观察时钟触发，正因如此，它能表达信号本身没有表达的动作。若止损只能在下一次再平衡时触发，那恰好也是策略本就要重新审视仓位的时刻。
 #
-# Sections 1–2 generate risk-overlay backtests (write to registry).
-# Section 3 queries the registry via `BacktestExplorer` for analysis.
+# 组合级紧急停止开关，包括最大回撤熔断与每日亏损限额，在第 19 章 §19.8 中作为治理工具处理，这里不把它们当作可选超参数扫描。它们一旦触发就永久停交易，可能在排名中产生由零标准差引起的夏普异常值。参见引擎库的 `MaxDrawdownLimit`、`DailyLossLimit` 类（依然可用于治理）和 §19.8 的演示笔记本。
 #
-# **Learning Objectives:**
-# 1. Apply position-level controls (stop-loss, trailing stop, time exit) in
-#    the engine backtest context
-# 2. Measure how each overlay modifies the equity curve and drawdown profile
-# 3. Identify threshold values that improve risk-adjusted returns without
-#    excessively reducing time in market
+# 第 1–2 节生成风险叠加回测并写入登记表。第 3 节通过 `BacktestExplorer` 查询登记表进行分析。
 #
-# **Book Reference:** Chapter 19, Sections 19.3–19.6
+# **学习目标**
+# 1. 在引擎回测中应用仓位层面的止损、跟踪止损和定时退出。
+# 2. 衡量各叠加规则如何改变净值曲线与回撤形态。
+# 3. 识别能改善风险调整后收益、又不会使在场时间过度缩短的阈值。
 #
-# **Prerequisites:** Completed Ch17 allocation sweep with results in `registry.db`.
+# **书中位置**：第 19 章，第 19.3–19.6 节
+#
+# **先修条件**：已完成第 17 章资产配置扫描，且结果已存入 `registry.db`。
 
 # %%
+# 中文说明
+# 纳斯达克 100 微观结构：风险控制。
 """NASDAQ-100 Microstructure: Risk Controls."""
 
 import json
@@ -90,24 +73,15 @@ from utils.paths import get_case_study_dir
 CASE_STUDY_ID = "nasdaq100_microstructure"
 LABEL = ""
 MAX_SYMBOLS = 0
-# Zero means all controls; a positive value limits position and portfolio
-# controls each.
+# 零表示使用所有控制规则；正值分别限制仓位级与组合级规则的数量。
 MAX_RISK_VARIANTS = 0
 TOP_N_COMBOS = None
-# Both names stay bound here although nothing below reads them: that is what makes the harness
-# force preview and supply a workspace - `_declares_tier_and_workspace` in `tests/pm_helpers.py`
-# looks for exactly this pair. Without them the canonical branch regenerates in place, which
-# needs generated-artifact symlinks a CI checkout does not have.
+# 后续虽然不读取这两个名称，但必须保留绑定，测试框架才能强制预览并提供工作区；`tests/pm_helpers.py` 中的 `_declares_tier_and_workspace` 恰好查找这两个参数。缺少它们会使正式分支在原处重新生成结果，而持续集成的检出目录没有生成文件所需的符号链接。
 EXECUTION_TIER = "canonical"
 WORKSPACE: str = ""
 
 # %% [markdown]
-# The study is opened before anything resolves a path or reads the registry. Opening it
-# activates a root and rewrites `ML4T_OUTPUT_DIR` process-wide, and every later
-# `get_case_study_dir`, prediction read and registry write resolves against that variable. A
-# `CASE_DIR` bound before this line points at the released registry while this notebook writes
-# to the workspace, and the two never meet: the sweep finds nothing registered and every reader
-# scoped to hashes from the other root comes back empty.
+# 开始解析路径或读取登记表之前，先打开研究对象。打开操作会激活某个根目录，改写整个进程的 `ML4T_OUTPUT_DIR`，此后所有 `get_case_study_dir`、预测读取和登记写入都会按该变量定位。如果在这行代码之前就绑定 `CASE_DIR`，它会指向已发布登记表，而本笔记本却写入工作区。两者互不相通，扫描找不到已登记的内容，从另一根目录读取哈希的查询都会返回空。
 
 # %%
 study = open_study(CASE_STUDY_ID, execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
@@ -123,33 +97,25 @@ from case_studies.utils.backtest_loaders import VECTORIZED_CASE_STUDIES
 
 IS_VECTORIZED = CASE_STUDY_ID in VECTORIZED_CASE_STUDIES
 MODE_LABEL = "vectorized" if IS_VECTORIZED else "engine"
+# 显示文字：案例研究：`{CASE_STUDY_ID}`，标签：`{LABEL}`，模式：`{MODE_LABEL}`
 print(f"Case study: {CASE_STUDY_ID}, label: {LABEL}, mode: {MODE_LABEL}")
 if excluded_families(CASE_STUDY_ID):
+    # 显示文字：当前模型过滤：排除 `{', '.join(sorted(excluded_families(CASE_STUDY_ID)))}`，等待修正后重跑
     print(
         "Active-model filter: excluding "
         f"{', '.join(sorted(excluded_families(CASE_STUDY_ID)))} pending corrected reruns"
     )
 
 # %% [markdown]
-# ## 1. Load the allocation-stage combinations
+# <a id="1-load-the-allocation-stage-combinations"></a>
 #
-# The overlays below are applied to the highest-scoring backtests from the
-# allocation stage. Those serve as a fixed base so the overlay is the only thing
-# that varies between rows.
+# ## 1. 加载资产配置阶段的组合
 #
-# What that base is, stated rather than assumed: `15_portfolio_management` is the
-# only producer at this stage, and every row it registers rebalances at every
-# decision time under `equal_weight_top_k` on the full universe. It is NOT the slot
-# mechanism - that notebook strips the slots deliberately, so that the allocator
-# comparison runs on the naive every-bar baseline. So a risk rule is measured here
-# against the highest-turnover configuration the case study builds, which is the
-# one an early exit costs the most and protects the most.
+# 以下风险规则应用于资产配置阶段评分最高的回测。它们是固定的对照基础，保证各行间变化的只有叠加规则。
 #
-# What this notebook establishes is the mechanics of position-level overlays -
-# how a stop-loss, a trailing stop and a time-based exit each reshape the
-# distribution of outcomes. It does not select a configuration, and the level of
-# the underlying results is not the subject: two overlays are compared against
-# each other on one base, not against the rest of the pipeline.
+# 这个基础具体是什么？`15_portfolio_management` 是该阶段唯一生成程序，它登记的每行都在完整投资范围内，按 `equal_weight_top_k` 在每个决策时点再平衡。这里没有采用持仓槽位机制：该笔记本有意移除槽位，使配置器比较都基于简单的逐柱再平衡基准。因此，这里是在本案例换手最高的配置上衡量风险规则，提前退出在这类配置上的费用最高，可能提供的保护也最大。
+#
+# 本笔记本考察仓位叠加的运作方式，即固定止损、跟踪止损和定时退出分别如何改变结果分布。这里不作配置选择，基础策略的绝对成绩也不是研究重点；只在同一基准上比较两项叠加规则，不与流程中的其他运行混比。
 
 # %%
 top_combos = resolve_best_backtest_runs(
@@ -163,6 +129,7 @@ if top_combos.is_empty():
 for row in top_combos.iter_rows(named=True):
     spec = json.loads(row["spec_json"])
     alloc = strategy_view(spec).get("allocation", {}).get("method", "equal_weight")
+    # 显示文字：夏普=`{row['sharpe']:.3f}`，配置器=`{alloc}`，bt_hash=`{row['backtest_hash'][:8]}`
     print(f"  Sharpe={row['sharpe']:.3f}  alloc={alloc}  bt_hash={row['backtest_hash'][:8]}")
 
 # %%
@@ -174,18 +141,7 @@ prices = load_backtest_prices_for(
     max_symbols=MAX_SYMBOLS,
 )
 
-# `MAX_SYMBOLS` reduces the price panel and reaches `backtest_hash` through nothing, so a
-# reduced run and a full run over the same predictions hash alike and the second is served the
-# first's result. `14_backtest` and `15_portfolio_management` give a
-# reduced run an identity of its own by declaring the traded universe into the spec they BUILD;
-# this notebook carries each surviving configuration's spec forward through
-# `ensure_backtest_spec`, which has no such parameter, so there is no identity to give one
-# here. Refusal on the canonical tier is what keeps a narrowed sweep out of the registry the
-# book's numbers come from: this notebook registers with `register=True`, and
-# `resolve_best_backtest_runs` takes the top Sharpe over every backtest at a stage, so a Sharpe
-# earned over twelve names would outrank one earned over the whole panel. CI reaches this
-# notebook on the preview tier with a workspace, which the parameters cell above is what
-# arranges, so the reduced job is unaffected.
+# `MAX_SYMBOLS` 会缩小价格面板，却没有传递到 `backtest_hash`，因此以同一组预测执行的缩减运行和完整运行会生成相同哈希，第二次只能拿到第一次的结果。`14_backtest` 和 `15_portfolio_management` 通过在所*构造*的规格中声明实际交易范围，赋予缩减运行独立标识。本笔记本却经由 `ensure_backtest_spec` 延用晋级配置的规格，而此接口没有对应参数，无法在这一步补上标识。因此正式层级必须拒绝缩减，防止局部扫描混入本书数字所据的登记表。本笔记本以 `register=True` 登记，而 `resolve_best_backtest_runs` 会在同阶段所有回测中取最高夏普，仅对十二只股票测出的夏普可能排在整个面板上的结果之前。持续集成使用带工作区的预览层级运行本笔记本，上方参数单元已对此安排，因此不影响缩减测试任务。
 if EXECUTION_TIER == "canonical" and MAX_SYMBOLS:
     raise ValueError(
         "MAX_SYMBOLS narrows the universe this run trades, which makes it a different "
@@ -195,30 +151,17 @@ if EXECUTION_TIER == "canonical" and MAX_SYMBOLS:
     )
 
 # %% [markdown]
-# ### MAE-Calibrated Trailing Stops
+# <a id="mae-calibrated-trailing-stops"></a>
 #
-# The thresholds declared in `setup.yaml` are round numbers, chosen before
-# anything was measured. The quantity that would justify one is a property of the
-# price paths themselves: the **maximum adverse excursion** is the worst drawdown
-# reached over a holding horizon. A stop placed inside the body of that
-# distribution cuts positions that would have recovered; one placed outside its
-# tail never fires at all.
+# ### 按最大不利变动校准跟踪止损
 #
-# `calibrate_trailing_stops` converts MAE percentiles - the 10th and the 25th, at
-# 10-, 20- and 40-bar horizons - into thresholds named `trailing_mae_p10_h20` and
-# so on, and the cell below **adds** them to the declared grid rather than
-# replacing it. Both are then swept, which is what lets the round numbers and the
-# calibrated ones be compared on the same base instead of one being asserted to
-# be better.
+# `setup.yaml` 声明的是在任何测量之前先选下的整数阈值。要为某个阈值寻找依据，还要考察价格路径本身：**最大不利变动**是持有期限内曾达到的最深亏损或回撤。将止损放在这一分布的主体内，会砍掉许多原本可以恢复的仓位；放在分布尾部之外则几乎永不触发。
 #
-# Maximum favorable excursion is the mirror quantity - the best unrealized gain
-# over the same horizon - and it is worth knowing about because it is what a
-# take-profit would be calibrated from. It does not enter this notebook: the
-# calibration reads the adverse side only.
+# `calibrate_trailing_stops` 将 MAE 的分位数（10、20 和 40 根行情柱期限上的第 10 和第 25 百分位）转换为以 `trailing_mae_p10_h20` 等方式命名的阈值。下方单元将它们**追加**到声明的网格，两种阈值都作扫描，这样才能在同一基础上比较整数阈值与实测校准值，而不是直接宣称某一类更好。
 #
-# It is skipped for the vectorized path and wherever the loaded frame carries no
-# `close` column, because an excursion is a statement about the path a position
-# took between entry and exit and neither of those can see the path.
+# 镜像指标是最大有利变动，即同一期限内最好的未实现收益。若设计止盈规则，可以据此校准。本笔记本只读取不利一侧，不将最大有利变动纳入校准。
+#
+# 对向量化执行路径和价格表缺少 `close` 列的情形，都跳过此步骤。最大不利变动描述仓位在建仓到平仓之间经历的路径，而这两种情形都看不到完整路径。
 
 # %%
 _position_grid = get_position_risk_controls(CASE_STUDY_ID)
@@ -228,75 +171,51 @@ if not IS_VECTORIZED and "close" in prices.columns:
         existing_thresholds = {rc.get("threshold", 0) for rc in _position_grid}
         new_calibrated = [c for c in calibrated if c["threshold"] not in existing_thresholds]
         position_controls = _position_grid + new_calibrated
+        # 显示文字：MAE/MFE 校准新增 `{len(new_calibrated)}` 个阈值
         print(f"MAE/MFE calibration added {len(new_calibrated)} thresholds")
     else:
         position_controls = _position_grid
+        # 显示文字：MAE/MFE 校准没有返回结果，使用标准网格
         print("MAE/MFE calibration returned no results; using standard grid")
 else:
     position_controls = _position_grid
+    # 显示文字：跳过 MAE/MFE 校准（价格表中没有 close 列）
     print("Skipping MAE/MFE calibration (no close column in prices)")
 
 portfolio_controls = get_portfolio_risk_controls(CASE_STUDY_ID)
 if MAX_RISK_VARIANTS > 0:
     position_controls = position_controls[:MAX_RISK_VARIANTS]
     portfolio_controls = portfolio_controls[:MAX_RISK_VARIANTS]
+    # 显示文字：每类风险变体限制为 `{MAX_RISK_VARIANTS}` 个
     print(f"Risk variants limited to {MAX_RISK_VARIANTS} each")
 
 # %% [markdown]
-# ## 2. Risk Overlay Sweep
+# <a id="2-risk-overlay-sweep"></a>
 #
-# For each top combo, run one baseline (no risk rules) then one backtest
-# per position-level risk control variant:
+# ## 2. 扫描风险叠加规则
 #
-# The book is long-short - `get_backtest_config("nasdaq100_microstructure").long_short`
-# is `True` - so each rule below has two sides, and the engine implements both.
+# 对每个领先组合，先运行一项不带风险规则的基准，再对每个仓位风险规则变体分别执行回测：
 #
-# - **Stop-loss** — places a level a fixed percentage away from the position's
-#   base price on the losing side and exits when the bar's range touches it:
-#   below the base and triggered by the bar's low for a long, above it and
-#   triggered by the bar's high for a short. The base is the fill price by
-#   default and the signal price where `stop_level_basis` says so, and the
-#   trigger is intrabar rather than on the close, so a bar that pierces the level
-#   and recovers still exits. It is a statement about absolute loss against that
-#   base and it does not care what the position did before: a long that rose four
-#   percent and gave it all back is not down against its base, and a stop-loss
-#   does not see it.
-# - **Trailing stop** — exits when price retreats by the threshold from the best
-#   level reached *since entry*: the highest price for a long, the lowest for a
-#   short. It is the same instrument measured against a moving reference, so it
-#   converts an unrealized gain into a floor and it does see the long that gave
-#   four percent back. The water mark is the previous bar's by default, which is
-#   what `TrailStopTiming` selects. The declared grid runs 1% to 20%,
-#   wider than the stop-loss grid's 3% to 15%, because the quantity it measures
-#   is a retreat from a high-water mark rather than a drawdown from entry and the
-#   two are not on the same scale.
-# - **Time exit** — closes a position after a fixed number of watch bars, which
-#   on this case study's one-minute feed means minutes. The declared grid is 10,
-#   20 and 40 of them, and it straddles the decision cadence deliberately. A time
-#   exit is a CAP on holding duration and never an extension: the strategy goes
-#   on rebalancing, and a name dropped from the targets is closed whether or not
-#   its cap has been reached. So `time_exit_10` is the only one of the three that
-#   binds on every position it is applied to - it closes five minutes before the
-#   fifteen-minute outcome the position was entered on has even resolved. The
-#   other two bind only on a position the signal would otherwise have carried
-#   through one further decision, or through several.
+# 组合同时做多做空，`get_backtest_config("nasdaq100_microstructure").long_short` 为 `True`。因此下面每条规则均有多头和空头两种情形，引擎均已实现。
 #
-# Each rule exits one position at a time; the strategy continues holding
-# everything else and re-enters fresh names on the next rebalance. Every
-# triggered exit is a round trip the signal did not ask for, so it is paid for
-# in spread and impact whether or not the loss it avoided was real. That is the
-# trade every row of the sweep is making, and it is why a rule that cuts
-# drawdown can still cost Sharpe.
+# - **固定止损**：在仓位基准价格的不利方向设定固定百分比的触发价位，行情柱区间一触及便退出。多头止损设在基准以下，由最低价触发；空头设在基准以上，由最高价触发。基准通常为成交价，在 `stop_level_basis` 规定的情况下改用信号价。触发按柱内价格判断，因此即使价格穿过阈值后在收盘前恢复，仍会退出。此规则只关心相对基准的绝对亏损，不管仓位先前怎样波动。若多头先涨百分之四又全部回吐，相对基准没有亏损，固定止损就不会触发。
+# - **跟踪止损**：价格相对*建仓以来*最有利水平回撤达到阈值时退出。多头参考最高价，空头参考最低价。由于基准会随有利价格移动，跟踪止损能为未实现收益设一道下限，也能识别多头回吐百分之四的情形。默认采用上一根柱的水位，`TrailStopTiming` 选择的就是这一模式。声明的网格为 1% 到 20%，比固定止损的 3% 到 15% 更宽，因为相对峰值的回落与相对入场价的亏损不在同一尺度。
+# - **定时退出**：经过固定根数的观察柱后平仓，本案例行情为一分钟一根，即以分钟计。网格设为 10、20 和 40，刻意跨越决策周期。它为持有时间设定*上限*，却不会延长持仓；策略仍会照常再平衡，股票一旦跌出目标组合，无论是否达到上限都会平仓。因此三个阈值中只有 `time_exit_10` 在它作用的每个仓位上都会构成约束：它在入场所依据的十五分钟结果尚差五分钟才能兑现时便已退出。另两个上限仅在信号原本会将仓位带过下一个、甚至数个后续决策时点时才起作用。
+#
+# 每条规则一次退出一个仓位，其他持仓继续保留，下次再平衡时可以重新买入新标的。每一次触发退出，都增加了一次原信号本不要求的往返交易。无论所避免的亏损最终是否真的会出现，价差与市场冲击都得支付。这就是网格各行作出的权衡，也解释了为什么回撤减小，夏普却可能变差。
 
 # %% [markdown]
-# ### Run a single risk-overlay backtest
+# <a id="run-a-single-risk-overlay-backtest"></a>
 #
-# Helper that applies a position-level risk rule (stop-loss, trailing stop,
-# or time exit) to a base spec and runs the backtest.
+# ### 运行单项风险叠加回测
+#
+# 辅助函数在基础规格上应用一种仓位风险规则（固定止损、跟踪止损或定时退出），并执行回测。
 
 
 # %%
 def run_risk_backtest(rc, base_spec, pred_hash, predictions, combo_weights, level="position"):
+    # 中文说明
+    # 运行一项风险叠加回测，成功时返回 True。
     """Run one risk-overlay backtest. Returns True on success."""
     spec_risk = clone_backtest_spec(base_spec)
     spec_risk["chapter"] = "ch19"
@@ -326,6 +245,7 @@ def run_risk_backtest(rc, base_spec, pred_hash, predictions, combo_weights, leve
             calendar=bt_config.calendar,
             precomputed_weights=combo_weights,
         )
+        # 显示文字：`{rc['name']}`：夏普=`{result.metrics.get('sharpe', 0):.3f}`，最大回撤=`{result.metrics.get('max_drawdown', 0):.2%}`
         print(
             f"    {rc['name']}: Sharpe={result.metrics.get('sharpe', 0):.3f}, "
             f"MaxDD={result.metrics.get('max_drawdown', 0):.2%}"
@@ -356,6 +276,7 @@ for combo_idx, combo_row in enumerate(top_combos.iter_rows(named=True)):
     combo_weights = precompute_weights(
         predictions, base_spec, prices, label=LABEL, case_study=CASE_STUDY_ID
     )
+    # 显示文字：组合 `{combo_idx + 1}`/`{len(top_combos)}`：`{alloc_method}`；权重预计算耗时 `{time.time() - t0:.0f}` 秒
     print(
         f"  Combo {combo_idx + 1}/{len(top_combos)}: {alloc_method} — "
         f"weights precomputed in {time.time() - t0:.0f}s"
@@ -372,33 +293,21 @@ for combo_idx, combo_row in enumerate(top_combos.iter_rows(named=True)):
             rc, base_spec, pred_hash, predictions, combo_weights, "portfolio"
         )
 
+# 显示文字：风险扫描结束：`{n_done}` 项回测
 print(f"\nRisk sweep complete: {n_done} backtests")
 
 # %% [markdown]
-# ## 3. Risk Impact Analysis
+# <a id="3-risk-impact-analysis"></a>
 #
-# This section is **read-only** — queries the registry for risk overlay
-# results and computes impact relative to the allocation-stage baseline.
+# ## 3. 分析风险控制的影响
 #
-# The key metric is `sharpe_delta`: the change in Sharpe from adding the overlay,
-# measured against the no-overlay Sharpe of the allocation the overlay was applied
-# to, matched on prediction and allocator. That baseline is what makes it a delta
-# rather than a ranking - each combination carries its own allocation method and
-# its own signal, and comparing an overlaid run against another combination's
-# baseline would attribute the difference between two strategies to the risk rule.
+# 本节**只读**：查询登记表中风险叠加的结果，并相对资产配置阶段的基准计算影响。
 #
-# Two columns move in opposite directions and both are reported. `max_drawdown`
-# is what the overlay is for, and a rule that does not reduce it is not doing its
-# job. `sharpe` is what it costs, through the round trips the exits add and
-# through the time out of the market between an exit and the next decision. For
-# an intraday strategy the second term is the one that bites: a tight threshold
-# on a one-minute watch clock can trigger on ordinary fifteen-minute fluctuation,
-# and each trigger buys a small reduction in drawdown at the price of a full
-# round trip.
+# 主要指标 `sharpe_delta` 是添加叠加规则后夏普的变化；参照值是它所作用的资产配置在无叠加时的夏普，按预测与配置器严格匹配。有了对应基准才算差值：每个组合有自身的配置方法与信号，若拿另一组合的无叠加基准作比较，就会把两项策略本身的差异错误归于风控规则。
 #
-# What transfers to another strategy is the gradient across thresholds - whether
-# the trade-off improves monotonically, turns at some threshold, or never
-# improves at all. The level of any single row does not.
+# 两列记录权衡中的两个方向，必须一起报告。`max_drawdown` 是叠加规则想要降低的量，规则若不能降低它，就没起到应有作用。`sharpe` 体现所付代价，来自额外退出带来的往返交易和退出后直到下一决策时点的离场时间。对日内策略，后一环节尤其显著：一分钟观察频率下阈值若太紧，普通的十五分钟价格起伏也会触发，每次都付出一次完整往返的代价，换取小幅回撤改善。
+#
+# 能推广到其他策略的是阈值之间的变化趋势，例如权衡是否单调改善、是否在某个阈值反转，还是从未改善。单独一行的表现水平没有同样的可推广性。
 
 # %%
 from case_studies.utils.backtest_explorer import BacktestExplorer
@@ -409,12 +318,14 @@ explorer = BacktestExplorer(CASE_STUDY_ID)
 risk_df = explorer.risk_impact()
 
 if not risk_df.is_empty():
-    # Best by risk type
+    # 各风险类型的最佳结果
     for risk_type in risk_df["risk_type"].unique().sort().to_list():
         subset = risk_df.filter(pl.col("risk_type") == risk_type).sort("sharpe", descending=True)
         best = subset.head(1)
+        # 显示文字：最佳 `{risk_type}`：`{best['risk_name'][0]}` → 夏普=`{best['sharpe'][0]:.3f}`
         print(f"  Best {risk_type}: {best['risk_name'][0]} → Sharpe={best['sharpe'][0]:.3f}")
 
+    # 显示文字：全部风险叠加（`{len(risk_df)}` 项）：
     print(f"\nAll risk overlays ({len(risk_df)}):")
     print(
         risk_df.select("risk_name", "risk_type", "sharpe", "max_drawdown", "sharpe_delta")
@@ -422,30 +333,18 @@ if not risk_df.is_empty():
         .head(15)
     )
 else:
+    # 显示文字：登记表中没有风险叠加数据
     print("No risk overlay data in registry")
 
 # %% [markdown]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# Each position-level overlay exits a position on a condition other than the
-# signal: a stop-loss on a loss threshold, a trailing stop on a retreat from the
-# best level reached, a time exit after a fixed holding period. Every one of them
-# buys a tighter loss distribution by trading more, because each triggered exit
-# is a round trip that the signal did not ask for.
+# ## 要点回顾
 #
-# That makes the threshold the whole of the design. A tight threshold triggers
-# often, so it pays for its protection frequently, and at a short rebalancing
-# interval it can trigger on ordinary fluctuation rather than on the loss it was
-# meant to catch. A loose threshold rarely triggers, costs little and protects
-# little. The gradient across thresholds is what transfers to another strategy;
-# the level of any single row does not.
+# 各仓位叠加规则都按信号以外的条件退出：固定止损看亏损阈值，跟踪止损看相对最有利价位的回撤，定时退出看持有时长。每种规则都以更多交易换取较窄的亏损分布，因为每次触发都增加了原本信号并未要求的往返交易。
 #
-# Portfolio-level kill switches - a maximum drawdown limit, a daily loss limit -
-# are deliberately not swept here. They halt trading permanently once breached,
-# so every configuration that trips one produces a truncated return series whose
-# summary statistics are not comparable with those of a configuration that ran
-# to the end. They remain available through the engine's `MaxDrawdownLimit` and
-# `DailyLossLimit` classes as governance instruments rather than as parameters
-# to optimise.
+# 阈值因而是设计的核心。阈值紧会频繁触发、频繁付出保护费；再平衡间隔短时，可能因正常波动而退出，并没等到原本想防的亏损。阈值松则很少触发，便宜但保护也有限。能推广到别的策略的是跨阈值的趋势，不能照搬某一行的绝对水平。
 #
-# **Next**: Ch20 synthesis aggregates results from Ch16–19 across all case studies.
+# 有意不扫描最大回撤与单日亏损等组合级紧急停止开关。它们一旦触发便永久停止交易，使相应配置只产生截断的收益序列，汇总统计无法与运行到样本末尾的配置相比。需要治理措施时，引擎仍提供 `MaxDrawdownLimit` 和 `DailyLossLimit` 类；它们不宜作为待优化参数。
+#
+# **下一步**：第 20 章的综合分析汇总全部案例在第 16–19 章的结果。

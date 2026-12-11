@@ -1,4 +1,12 @@
 #!/usr/bin/env python3
+# 中文说明
+# 实际加载模块后，按生产代码的真实导入路径进行一次多线程 LightGBM 拟合。
+#
+#     python .github/scripts/smoke_lightgbm_openmp.py
+#
+# `check_openmp_import_order.py` 只读取源码，因此检查是否有效，取决于它列出的哪些导入操作会加载 scikit-learn。本脚本直接走真实流程：先导入每个案例的 GBM 阶段都会导入的 `case_studies.utils.gbm`，该模块会带入 `ml4t.diagnostic`，进而加载 scikit-learn。随后，要求 LightGBM 使用多个线程拟合。这正是曾在 macOS ARM64 上导致读者的内核退出的执行顺序（R2P 问题 #7 和 #10）。
+#
+# 在 macOS ARM64 运行器上，这一缺陷复发会触发段错误，步骤直接失败却不给出解释。因此检查不依赖实际崩溃来判断：它记录哪一个自带 OpenMP 运行时的库最先导入，如果最先导入的是 scikit-learn，就给出清晰的失败消息。Linux 上同一个判断也成立，虽然那里的拟合本身能顺利结束。这也解释了为何持续集成显示成功时，读者仍可能遇到此类缺陷。
 """Fit a multithreaded LightGBM on the real import path, after a real module load.
 
     python .github/scripts/smoke_lightgbm_openmp.py
@@ -33,23 +41,26 @@ _order: list[str] = []
 
 
 class _Recorder(importlib.abc.MetaPathFinder):
+    # 中文说明
+    # 记录各个自带 OpenMP 运行时的包首次导入的顺序。
     """Record the order in which OpenMP-owning packages are first imported."""
 
     def find_spec(self, fullname, path=None, target=None):  # noqa: D102, ANN001
         top = fullname.split(".")[0]
         if top in OWNS_OPENMP and top not in _order:
             _order.append(top)
-        return None  # never claims the import; only observes it
+        return None  # 仅观察导入过程，不接管导入操作
 
 
 def main() -> int:
     sys.meta_path.insert(0, _Recorder())
     sys.path.insert(0, str(REPO))
 
-    # The production import path, not a synthetic one.
+    # 使用生产代码的真实导入路径。
     importlib.import_module("case_studies.utils.gbm")
 
     if not _order:
+        # 显示文字：未导入任何自带 OpenMP 运行时的库，这项检查未触及待测行为
         print("no OpenMP-owning library was imported - the check is not exercising anything")
         return 1
 
@@ -65,8 +76,7 @@ def main() -> int:
         )
         return 1
 
-    # Multithreaded on purpose: the single-threaded path does not touch the
-    # suspend/resume machinery that dies.
+    # 这里刻意使用多线程，因为单线程执行不会触及会发生故障的线程挂起和恢复机制。
     import lightgbm as lgb
     import numpy as np
 
@@ -75,6 +85,7 @@ def main() -> int:
     y = rng.standard_normal(512)
     lgb.LGBMRegressor(n_estimators=20, n_jobs=4, verbose=-1).fit(X, y)
 
+    # 显示文字：OpenMP 运行时正常：`{first}` 最先初始化（导入顺序为 `{_order}`），使用 4 个线程的 LightGBM 拟合已完成。
     print(
         f"OpenMP runtime ok: {first} initialized first (import order: {_order}); "
         "4-thread LightGBM fit completed."

@@ -1,4 +1,52 @@
 #!/usr/bin/env python3
+# 中文说明
+# 从 SEC EDGAR 下载 13F 机构持仓数据。
+#
+# 两种模式共用一个命令行接口，输出数据的字段结构相同：
+#
+#   --mode per-cik（默认）
+#       通过 SEC 的 JSON 申报 API 逐一查询选定的大型机构投资者
+#       （Berkshire、Bridgewater、Renaissance、Two Sigma、DE Shaw、
+#       AQR、Citadel、Millennium、Point72、Tiger Global），
+#       获取每份 13F-HR 申报的 XML 信息表，汇总为跨季度持仓面板数据。
+#       第 22 章的笔记本 07 以及第 23 章有关图和 RAG 的笔记本
+#       使用此模式。
+#
+#   --mode bulk
+#       下载 SEC 预先汇总的季度批量数据集（一个 80 MB 的 zip 文件，
+#       包含 3 个月窗口内的全部 13F 申报），解析 INFOTABLE +
+#       COVERPAGE + SUBMISSION，并统一为相同的字段结构。
+#       第 4 章的笔记本 05 使用此模式演示如何在全样本范围内使用这一批量数据源
+#       （每季度 ~5K 个申报机构、~3M 条持仓记录）。
+#
+# `$ML4T_DATA_PATH/equities/positioning/13f/` 下的输出布局：
+#
+#     (per-cik)
+#       institutional_holdings.parquet    原始持仓：cik, accession_no,
+#                                         issuer, cusip, value_thousands,
+#                                         shares, put_call, report_date,
+#                                         filing_date, company_name
+#       institution_stock_edges.parquet   机构 → 股票的边列表
+#       stock_features.parquet            个股特征
+#       coownership_matrix.npy            股票 × 股票相似度
+#       coownership_stocks.txt            行和列对应的 CUSIP 代码
+#
+#     (bulk，按季度)
+#       bulk/<YYYYQN>/institutional_holdings.parquet   统一字段结构，
+#                                                      ~3M 行
+#       bulk/<YYYYQN>/bulk_13f.zip                     缓存的原始 zip 文件
+#
+# 用法：
+#     # per-cik — 默认模式
+#     python data/equities/positioning/13f_download.py
+#     python data/equities/positioning/13f_download.py --num-filings 8
+#     python data/equities/positioning/13f_download.py --max-institutions 3
+#
+#     # bulk — 一个或多个季度（申报窗口，使用 SEC 自定的标签）
+#     python data/equities/positioning/13f_download.py --mode bulk --quarters 2024Q3
+#     python data/equities/positioning/13f_download.py --mode bulk --quarters 2024Q2,2024Q3
+#
+# 请求已限速，以遵守 SEC 每秒最多 10 次请求的规定。
 """Download 13F institutional holdings from SEC EDGAR.
 
 Two modes share one CLI and produce the same canonical schema:
@@ -86,6 +134,8 @@ INSTITUTIONS: list[tuple[str, str]] = [
 
 
 def get_recent_13f_filings(cik: str, num_filings: int) -> list[dict]:
+    # 中文说明
+    # 从 SEC EDGAR 获取近期 13F-HR 申报的元数据。
     """Fetch recent 13F-HR filing metadata from SEC EDGAR."""
     url = f"https://data.sec.gov/submissions/CIK{cik}.json"
     try:
@@ -93,6 +143,7 @@ def get_recent_13f_filings(cik: str, num_filings: int) -> list[dict]:
         resp.raise_for_status()
         data = resp.json()
     except Exception as e:
+        # 显示文字：获取 `{cik}` 时出错：`{e}`
         print(f"  Error fetching {cik}: {e}")
         return []
 
@@ -113,6 +164,8 @@ def get_recent_13f_filings(cik: str, num_filings: int) -> list[dict]:
 
 
 def fetch_13f_xml_root(cik: str, accession: str) -> ET.Element | None:
+    # 中文说明
+    # 获取并解析一份 13F 申报的 XML 信息表。
     """Fetch and parse the XML information table for one 13F filing."""
     acc_clean = accession.replace("-", "")
     base_url = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc_clean}/"
@@ -140,6 +193,8 @@ def fetch_13f_xml_root(cik: str, accession: str) -> ET.Element | None:
 
 
 def parse_13f_holdings(cik: str, accession: str) -> list[dict]:
+    # 中文说明
+    # 从 13F 信息表的 XML 文件中解析各条持仓记录。
     """Parse holdings rows from a 13F information table XML."""
     root = fetch_13f_xml_root(cik, accession)
     if root is None:
@@ -169,6 +224,18 @@ def parse_13f_holdings(cik: str, accession: str) -> list[dict]:
 
 
 def _complete_report_dates(holdings_df: pl.DataFrame, expected_ciks: set[str]) -> list[date]:
+    # 中文说明
+    # 返回所有预期机构均已申报的报告期末日期，按从新到旧的顺序排列。
+    #
+    # 13F 申报的截止日期为季末后 45 天，因此在此期间下载数据，
+    # 最新季度只能看到较早申报的机构。如果据此构图，就会遗漏较晚申报的机构，
+    # 在计算持仓环比变化时，把这些机构的缺席误判为大批机构清仓。
+    # 因此，构图所用的季度和用作比较的季度都从该列表中选取，
+    # 确保比较的双方都不会包含只有部分机构完成申报的季度。
+    #
+    # 统计申报覆盖情况时会计入每一条披露记录，而不只看股票多头头寸：
+    # 即使投资管理机构只披露了期权头寸，也已经完成申报。
+    # 将其视为缺报会导致无端回退一个季度。
     """Return report dates every expected institution filed for, newest first.
 
     13F filings are due 45 days after quarter end, so a download run inside that
@@ -199,6 +266,7 @@ def _complete_report_dates(holdings_df: pl.DataFrame, expected_ciks: set[str]) -
     newest = holdings_df["report_date"].max()
     if dates[0] != newest:
         filed = set(holdings_df.filter(pl.col("report_date") == newest)["cik"].unique().to_list())
+        # 显示文字：报告期末日期为 `{newest}` 的申报仅有 `{len(filed)}` 家机构提交，预期共 `{len(expected_ciks)}` 家；改用 `{dates[0]}` 的数据构图。尚待申报：`{', '.join(sorted(expected_ciks - filed))}`
         print(
             f"Report date {newest} has only {len(filed)} of {len(expected_ciks)} "
             f"institutions filed; building the graph from {dates[0]} instead. "
@@ -208,6 +276,13 @@ def _complete_report_dates(holdings_df: pl.DataFrame, expected_ciks: set[str]) -
 
 
 def _reject_pre_2023_reporting_units(equity: pl.DataFrame) -> None:
+    # 中文说明
+    # 拒绝以千美元而非美元为单位申报市值的文件。
+    #
+    # SEC 于 2023-01-03 将 13F 市值的申报单位从千美元改为整美元。
+    # 生成数据时沿用旧列名 `value_thousands`，但发布的衍生特征使用
+    # `*_usd` 命名，这一单位仅适用于变更后的申报。
+    # 混用两种单位会造成 1,000 倍的误差，且不会报错。
     """Refuse filings that report value in thousands rather than dollars.
 
     The SEC switched 13F market value from thousands to whole dollars on
@@ -230,6 +305,14 @@ def build_features_and_matrix(
     holdings_df: pl.DataFrame,
     expected_ciks: Iterable[str] | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame, np.ndarray, list[str]]:
+    # 中文说明
+    # 用市值为正的股票多头头寸构建最新持股关系图，并生成该时点可得的特征。
+    #
+    # 参数：
+    #     holdings_df：采用统一字段结构的 13F 持仓数据，包含 `put_call` 和 `report_date`。
+    #     expected_ciks：调用方指定的机构列表，用于在这些机构尚未全部完成某一季度的申报时，
+    #         回退到已全部申报的季度。若未提供列表，就无法区分尚未申报的机构与
+    #         已退出样本范围的机构，因此直接使用数据中最新的季度。
     """Build the latest positive-equity graph and its point-in-time features.
 
     Args:
@@ -256,12 +339,12 @@ def build_features_and_matrix(
     latest_rows = equity.filter(pl.col("report_date") == latest_report_date)
     if latest_rows.is_empty():
         raise ValueError("The latest 13F report date has no positive long-equity positions.")
-    # Availability is taken over every disclosure for the selected quarter, not only the
-    # long-equity ones the graph is built from. A manager that files later with options
-    # only makes the quarter complete - `_complete_report_dates` counts any disclosed row
-    # as evidence it filed - without advancing a timestamp read off `latest_rows`, so the
-    # graph would claim to have been available before that filing was public. That is
-    # lookahead: the quarter was not usable until the last of its filings landed.
+    # 确定数据可用时间时，要看所选季度的全部披露记录，而不只看
+    # 构图所用的股票多头记录。如果最后申报的机构只披露了期权，该季度的申报也就齐了，
+    # 因为 `_complete_report_dates` 将任何一条披露记录都视为该机构已申报的证据。
+    # 但从 `latest_rows` 读取的时间戳不会随之推后，持股关系图就会显示
+    # 它在该份申报公开前已经可用。这会引入前视偏差：只有在最后一份申报提交后，
+    # 该季度的数据才可使用。
     latest_timestamp = holdings_df.filter(pl.col("report_date") == latest_report_date)[
         "filing_date"
     ].max()
@@ -332,9 +415,9 @@ def build_features_and_matrix(
         .agg(pl.col("value_thousands").cast(pl.Float64).sum().alias("reported_value_usd"))
         .filter(pl.col("reported_value_usd") > 0)
     )
-    # Compare the graph's quarter against another quarter every institution filed
-    # for. A partially filed quarter on either side would read as mass entries or
-    # exits rather than as real ownership change.
+    # 将构图所用季度与另一个所有机构均已申报的季度进行比较。
+    # 如果任一季度只有部分机构申报，就会出现大批机构建仓或清仓的假象，
+    # 无法反映真实的持股变化。
     eligible = (
         position_panel["report_date"].unique().to_list()
         if complete_dates is None
@@ -376,16 +459,16 @@ def build_features_and_matrix(
             pl.col("inst_value_change_usd").fill_null(0)
         )
     else:
-        # Keep the artifact schema fixed. With a single quarter there is nothing
-        # to compare against, so the change is zero dollars and an undefined rate
-        # rather than a missing column that consumers would have to test for.
+        # 保持输出文件的字段结构固定。只有一个季度时，没有可供比较的季度，
+        # 因此将变动金额记为零美元，变动率记为未定义，
+        # 这样下游使用者就无需检查是否缺列。
         stock_features = stock_features.with_columns(
             pl.lit(0.0, dtype=pl.Float64).alias("inst_value_change_usd"),
             pl.lit(None, dtype=pl.Float64).alias("inst_pct_change"),
         )
     stock_features = stock_features.sort("cusip")
 
-    # Co-ownership similarity matrix
+    # 共同持股相似度矩阵
     stocks = sorted(latest["cusip"].unique().to_list())
     institutions = sorted(latest["cik"].unique().to_list())
     stock_idx = {s: i for i, s in enumerate(stocks)}
@@ -404,10 +487,15 @@ def build_features_and_matrix(
     return stock_features, edge_list, similarity, stocks
 
 
-# --- Bulk mode (SEC quarterly data sets) ---
+# --- 批量模式（SEC 季度数据集）---
 
 
 def _bulk_zip_url(quarter: str) -> str:
+    # 中文说明
+    # 将 '2024Q3' 这样的申报窗口标签映射到 SEC 批量 zip 文件的 URL。
+    #
+    # SEC 按申报日期所在的窗口标记 13F 数据集，而非按报告季度标记：
+    #   Q1 = 3月–5月，Q2 = 6月–8月，Q3 = 9月–11月，Q4 = 12月 (year) – 2月 (year+1)。
     """Map a filing-window label like '2024Q3' to the SEC bulk zip URL.
 
     SEC labels 13F data sets by filing-date window, not report quarter:
@@ -423,15 +511,18 @@ def _bulk_zip_url(quarter: str) -> str:
         window = f"01jun{year}-31aug{year}"
     elif q == 3:
         window = f"01sep{year}-30nov{year}"
-    else:  # Q4 straddles the year boundary
+    else:  # Q4 的申报窗口跨年
         feb_last = 29 if calendar.isleap(year + 1) else 28
         window = f"01dec{year}-{feb_last:02d}feb{year + 1}"
     return f"https://www.sec.gov/files/structureddata/data/form-13f-data-sets/{window}_form13f.zip"
 
 
 def _download_bulk_zip(quarter: str, target: Path) -> Path:
+    # 中文说明
+    # 下载一个季度的 13F 批量 zip 文件；若已缓存则跳过下载。
     """Download the bulk 13F zip for one quarter, skipping if cached."""
     if target.exists():
+        # 显示文字：使用缓存的 zip 文件：`{target}` (`{target.stat().st_size / 1000000.0:.1f}` MB)
         print(f"  Using cached zip: {target} ({target.stat().st_size / 1e6:.1f} MB)")
         return target
     url = _bulk_zip_url(quarter)
@@ -440,6 +531,7 @@ def _download_bulk_zip(quarter: str, target: Path) -> Path:
     resp.raise_for_status()
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(resp.content)
+    # 显示文字：已下载 `{len(resp.content) / 1000000.0:.1f}` MB → `{target}`
     print(f"  Downloaded {len(resp.content) / 1e6:.1f} MB → {target}")
     return target
 
@@ -447,6 +539,8 @@ def _download_bulk_zip(quarter: str, target: Path) -> Path:
 def _read_bulk_tsv(
     archive: zipfile.ZipFile, name: str, overrides: dict | None = None
 ) -> pl.DataFrame:
+    # 中文说明
+    # 将批量 zip 文件中的一个 TSV 文件读入 Polars DataFrame。
     """Read one TSV inside the bulk zip as a Polars DataFrame."""
     with archive.open(name) as f:
         buf = io.BytesIO(f.read())
@@ -463,13 +557,18 @@ def _normalize_bulk_to_canonical(
     coverpage: pl.DataFrame,
     submission: pl.DataFrame,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 连接批量数据集中的三张表，生成与 per-cik 模式字段结构一致的数据表。
+    #
+    # 输出列：cik, accession_no, issuer, cusip, value_thousands,
+    # shares, put_call, report_date, filing_date, company_name。
     """Join the three bulk tables into the canonical per-cik schema.
 
     Output columns: cik, accession_no, issuer, cusip, value_thousands,
     shares, put_call, report_date, filing_date, company_name.
     """
-    # SEC SUBMISSION.FILING_DATE is "DD-MON-YYYY" uppercase (e.g. "31-OCT-2024").
-    # Parse to a Date so downstream filter by start_date/end_date works.
+    # SEC 的 SUBMISSION.FILING_DATE 采用 "DD-MON-YYYY" 格式，月份使用大写字母（如 "31-OCT-2024"）。
+    # 将其解析为 Date 类型，以便下游按 start_date/end_date 筛选。
     submission = submission.filter(pl.col("SUBMISSIONTYPE") == "13F-HR").select(
         [
             pl.col("ACCESSION_NUMBER"),
@@ -486,7 +585,7 @@ def _normalize_bulk_to_canonical(
             pl.col("FILINGMANAGER_NAME").alias("company_name"),
         ]
     )
-    # INFOTABLE is the big table — keep only what the canonical schema needs.
+    # INFOTABLE 是一张大表，只保留统一字段结构所需的列。
     put_call = (
         pl.col("PUTCALL")
         .cast(pl.Utf8)
@@ -509,7 +608,7 @@ def _normalize_bulk_to_canonical(
         ]
     )
 
-    # Inner-joins drop any holdings whose submission type isn't 13F-HR.
+    # 内连接会排除所有申报类型不是 13F-HR 的持仓记录。
     return (
         holdings.join(submission, on="ACCESSION_NUMBER", how="inner")
         .join(coverpage, on="ACCESSION_NUMBER", how="inner")
@@ -531,6 +630,8 @@ def _normalize_bulk_to_canonical(
 
 
 def _run_bulk(quarters: list[str], bulk_root: Path) -> int:
+    # 中文说明
+    # 下载一个或多个季度的批量数据集，并统一其字段结构。
     """Download + normalize one or more quarterly bulk sets."""
     for quarter in quarters:
         q_dir = bulk_root / quarter
@@ -545,6 +646,7 @@ def _run_bulk(quarters: list[str], bulk_root: Path) -> int:
             required = {"INFOTABLE.tsv", "COVERPAGE.tsv", "SUBMISSION.tsv"}
             missing = required - members
             if missing:
+                # 显示文字：错误：zip 文件缺少必需的表：`{sorted(missing)}`
                 print(f"  ERROR: zip missing required tables: {sorted(missing)}")
                 return 1
 
@@ -556,6 +658,7 @@ def _run_bulk(quarters: list[str], bulk_root: Path) -> int:
             coverpage = _read_bulk_tsv(archive, "COVERPAGE.tsv")
             submission = _read_bulk_tsv(archive, "SUBMISSION.tsv")
 
+        # 显示文字：已解析 `{len(infotable):,}` 条持仓记录  `{len(coverpage):,}` 张封面页  `{len(submission):,}` 份申报
         print(
             f"  Parsed {len(infotable):,} holdings  "
             f"{len(coverpage):,} coverpages  "
@@ -568,6 +671,7 @@ def _run_bulk(quarters: list[str], bulk_root: Path) -> int:
         n_cik = canonical["cik"].n_unique()
         n_issuers = canonical["issuer"].n_unique()
         total_value = canonical["value_thousands"].sum() / 1e12
+        # 显示文字：已写入 `{out_path.name}`  （`{len(canonical):,}` 行，`{n_cik:,}` 家投资管理机构，`{n_issuers:,}` 家不同的发行人，总市值 $`{total_value:.1f}`T）
         print(
             f"  Wrote {out_path.name}  "
             f"({len(canonical):,} rows, {n_cik:,} managers, "
@@ -576,7 +680,7 @@ def _run_bulk(quarters: list[str], bulk_root: Path) -> int:
     return 0
 
 
-# --- Per-CIK mode (curated institutions via JSON submissions API) ---
+# --- 按 CIK 模式（通过 JSON 申报 API 获取选定机构的数据）---
 
 
 def _run_per_cik(
@@ -586,7 +690,9 @@ def _run_per_cik(
 ) -> int:
     institutions = INSTITUTIONS[:max_institutions] if max_institutions else INSTITUTIONS
 
+    # 显示文字：正在将 13F 数据下载到：`{output_dir}`
     print(f"Downloading 13F data to: {output_dir}")
+    # 显示文字：机构数：`{len(institutions)}`  每家机构的申报份数：`{num_filings}`
     print(f"Institutions: {len(institutions)}  Filings each: {num_filings}")
 
     all_filings: list[dict] = []
@@ -597,6 +703,7 @@ def _run_per_cik(
         time.sleep(RATE_LIMIT_SECONDS)
 
     if not all_filings:
+        # 显示文字：未获取到任何申报文件。
         print("No filings retrieved.")
         return 1
     filings_df = pl.DataFrame(all_filings)
@@ -615,6 +722,7 @@ def _run_per_cik(
         time.sleep(RATE_LIMIT_SECONDS)
 
     if not all_holdings:
+        # 显示文字：未解析出任何持仓记录。
         print("No holdings parsed.")
         return 1
 
@@ -639,8 +747,11 @@ def _run_per_cik(
     stocks_path.write_text("\n".join(stocks))
 
     print("")
+    # 显示文字：已写入 `{holdings_path.name}`   （`{len(holdings_df):,}` 行）
     print(f"Wrote {holdings_path.name}   ({len(holdings_df):,} rows)")
+    # 显示文字：已写入 `{edges_path.name}`      （`{len(edge_list):,}` 行）
     print(f"Wrote {edges_path.name}      ({len(edge_list):,} rows)")
+    # 显示文字：已写入 `{features_path.name}`   （`{len(stock_features):,}` 只股票）
     print(f"Wrote {features_path.name}   ({len(stock_features):,} stocks)")
     print(f"Wrote {matrix_path.name}     ({coown_matrix.shape})")
     print(f"Wrote {stocks_path.name}")
@@ -662,7 +773,7 @@ def main() -> int:
         default=None,
         help="Override output root (default: $ML4T_DATA_PATH)",
     )
-    # Per-CIK args
+    # 按 CIK 模式的参数
     parser.add_argument(
         "--num-filings",
         type=int,
@@ -675,7 +786,7 @@ def main() -> int:
         default=0,
         help="[per-cik] Limit to first N institutions (0 = all)",
     )
-    # Bulk args
+    # 批量模式的参数
     parser.add_argument(
         "--quarters",
         type=str,
@@ -693,7 +804,7 @@ def main() -> int:
         if not args.quarters:
             parser.error("--mode bulk requires --quarters (e.g. --quarters 2024Q3)")
         quarters = [q.strip() for q in args.quarters.split(",") if q.strip()]
-        # Validate early so a bad label doesn't surface only after a long download.
+        # 提前校验标签，以免耗时下载后才发现标签无效。
         for q in quarters:
             _bulk_zip_url(q)
         return _run_bulk(quarters, root / "bulk")

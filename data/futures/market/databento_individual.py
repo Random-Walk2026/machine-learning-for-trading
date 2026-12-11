@@ -1,4 +1,37 @@
 #!/usr/bin/env python3
+# 中文说明
+# 从 Databento 下载 CME 各个期货合约的数据。
+#
+#     uv run python data/futures/market/databento_individual.py --estimate
+#     uv run python data/futures/market/databento_individual.py --product ES
+#     uv run python data/futures/market/databento_individual.py --definitions
+#
+# `download.py` 获取的是*连续*合约（如 `ES.v.0`）：每个期限对应一条
+# 已经换月的合成序列。用这些序列无法演示换月过程，
+# 因为生成序列时就已经完成了换月。因此，
+# `06_futures_continuous` 从各个合约的数据出发重建换月过程，
+# 而这些数据就由本脚本获取。
+#
+# 请求使用父代码（`ES.FUT`，`stype_in="parent"`），返回该品种的
+# 所有挂牌合约，包括单腿合约和跨期价差合约。
+# 这里有意保留了价差合约：笔记本会根据价格将它们滤除，
+# 而观察这一筛选如何影响结果，也是课程内容的一部分。
+# 这就是文件中的 `close` 可能为负值的原因。
+#
+# 每个品种对应一个文件，位于 `futures/market/individual/{PRODUCT}/data.parquet`，
+# `data/futures/loader.py` 会在此路径查找文件。
+#
+# `--definitions` 改为获取合约定义，包括合约代码、到期日、
+# 合约乘数、最小价格变动单位和计量单位。每个单腿合约占一行，保存在
+# `futures/market/contract_definitions.parquet` 中。Databento 每个交易日都会发布
+# 各挂牌合约的定义，因此每年取一次快照就能覆盖所有提前一年以上
+# 挂牌的合约，ES 和 CL 合约都属于这种情况。CME 合约代码
+# 只用一位数字表示年份，因此 2016 年 3 月和 2026 年 3 月的合约都叫 `ESH6`。
+# 合约要由代码和到期日共同标识。
+#
+# 费用：按默认时间窗口获取 ES 和 CL 的日频数据需几美元，
+# 获取其合约定义需几美分。显示预估费用并得到确认后才会开始下载。
+# `--estimate` 打印预估费用后即停止。
 """Download individual CME futures contracts from Databento.
 
     uv run python data/futures/market/databento_individual.py --estimate
@@ -54,8 +87,8 @@ from utils.downloading import (
     resolve_data_dir,
 )
 
-# Databento's `rtype` for each OHLCV schema, recorded in the output so a reader
-# can tell the resolution of a file from the file itself.
+# 将 Databento 各种 OHLCV 数据模式对应的 `rtype` 写入输出文件，
+# 读者便可从文件本身判断数据的时间粒度。
 RTYPE_BY_SCHEMA = {
     "ohlcv-1s": 32,
     "ohlcv-1m": 33,
@@ -66,6 +99,8 @@ RTYPE_BY_SCHEMA = {
 
 @dataclass
 class IndividualConfig:
+    # 中文说明
+    # config.yaml 中的 `individual:` 配置块。
     """The `individual:` block of config.yaml."""
 
     dataset: str
@@ -112,11 +147,20 @@ def output_path(data_dir: Path, config: IndividualConfig, product: str) -> Path:
 
 
 def definitions_path(data_dir: Path) -> Path:
+    # 中文说明
+    # 06_futures_continuous 读取合约定义的路径。
     """Where 06_futures_continuous reads the contract definitions."""
     return data_dir / "futures" / "market" / "contract_definitions.parquet"
 
 
 def snapshot_dates(config: IndividualConfig) -> list[str]:
+    # 中文说明
+    # 每年取一次快照，从配置的时间窗口起点开始覆盖整个窗口。
+    #
+    # 每年使用 ml4t-data 时间表中为该年指定的日期；如果当年未指定日期，
+    # 则使用该年的第一周。窗口的首份快照采用窗口开始时有效的快照：
+    # 如果当年的快照日期不晚于窗口起始日，就使用该快照；否则使用起始日
+    # （但如果当年快照在起始日之后一周内，则使用该快照）。
     """One snapshot a year, covering the configured window from its start.
 
     Each year uses its day in ml4t-data's schedule, or its first week when the
@@ -141,11 +185,15 @@ def snapshot_dates(config: IndividualConfig) -> list[str]:
 
 
 def parent_symbol(product: str) -> str:
+    # 中文说明
+    # Databento 用来表示某个期货品种全部合约的父代码。
     """Databento's parent symbol for a futures product's full contract set."""
     return f"{product}.FUT"
 
 
 def estimate_cost(client, config: IndividualConfig, products: list[str]) -> float:
+    # 中文说明
+    # 汇总 Databento 对各个请求品种给出的预估费用。
     """Sum Databento's own cost estimate over the requested products."""
     total = 0.0
     for product in products:
@@ -159,13 +207,21 @@ def estimate_cost(client, config: IndividualConfig, products: list[str]) -> floa
                 stype_in=config.stype_in,
             )
         except Exception as e:  # noqa: BLE001 - a failed estimate must not read as $0
+            # 显示文字：警告：无法估算 `{product}` 的费用：`{e}`
             print(f"  WARNING: cost estimate failed for {product}: {e}")
+            # 显示文字：该品种的费用按未知处理，不按零计。
             print("  Treating this product's cost as unknown, not as zero.")
             return float("nan")
     return total
 
 
 def _snapshot_window(day: str) -> tuple[str, str]:
+    # 中文说明
+    # 对预定快照日只请求一个交易日的数据，其他日期则从当天起请求一周的数据。
+    #
+    # 时间表中的日期都是交易日。窗口起始日可能恰逢周末
+    # 或节假日，因此请求一周的数据，以涵盖下一个交易日。
+    # 无论一个合约在多少个交易日挂牌，`reduce_definitions` 都只为它保留一行。
     """One session for a scheduled snapshot day, a week from any other day.
 
     The schedule's days are trading days. A window's own start may be a weekend
@@ -177,6 +233,8 @@ def _snapshot_window(day: str) -> tuple[str, str]:
 
 
 def estimate_definitions_cost(client, config: IndividualConfig, products: list[str]) -> float:
+    # 中文说明
+    # 汇总 Databento 对各品种历年合约定义快照给出的预估费用。
     """Sum Databento's cost estimate over every product's yearly definition snapshots."""
     total = 0.0
     for product in products:
@@ -192,13 +250,23 @@ def estimate_definitions_cost(client, config: IndividualConfig, products: list[s
                     stype_in="parent",
                 )
             except Exception as e:  # noqa: BLE001 - a failed estimate must not read as $0
+                # 显示文字：警告：无法估算 `{product}` 在 `{day}` 的费用：`{e}`
                 print(f"  WARNING: cost estimate failed for {product} on {day}: {e}")
+                # 显示文字：合约定义的费用按未知处理，不按零计。
                 print("  Treating the definitions' cost as unknown, not as zero.")
                 return float("nan")
     return total
 
 
 def reduce_definitions(raw: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 每个单腿合约占一行，以合约代码和到期日为键。
+    #
+    # `raw` 包含来自多份快照的 Databento 合约定义记录，以及请求这些记录时使用的
+    # `product` 和 `snapshot_date`。跨期价差合约
+    # （`instrument_class` 为 "S"）会被剔除。如果一个合约出现在多份快照中，
+    # 就保留最新一份快照中的定义。合约代码不能单独作为键，
+    # 因为一位数的年份代码每十年就会重复。
     """One row per outright contract, keyed by symbol and expiration.
 
     `raw` is Databento definition records from several snapshots, with the
@@ -224,6 +292,8 @@ def reduce_definitions(raw: pl.DataFrame) -> pl.DataFrame:
 
 
 def download_definitions(client, config: IndividualConfig, products: list[str]) -> pl.DataFrame:
+    # 中文说明
+    # 获取各品种历年的合约定义快照，并整理为每个单腿合约一条记录。
     """Fetch every product's yearly definition snapshots and reduce them."""
     snapshots = []
     for product in products:
@@ -263,6 +333,8 @@ def download_definitions(client, config: IndividualConfig, products: list[str]) 
 
 
 def download_product(client, config: IndividualConfig, product: str, path: Path) -> int:
+    # 中文说明
+    # 获取一个品种的各合约数据并写入 Parquet 文件。返回行数。
     """Fetch one product's contracts and write the parquet. Returns row count."""
     data = client.timeseries.get_range(
         dataset=config.dataset,
@@ -275,14 +347,14 @@ def download_product(client, config: IndividualConfig, product: str, path: Path)
 
     df = pl.from_pandas(data.to_df().reset_index())
 
-    # to_df() names the index ts_event; the loader and the notebooks expect
-    # `timestamp`.
+    # to_df() 将索引命名为 ts_event，而加载器和笔记本要求索引名为
+    # `timestamp`。
     if "ts_event" in df.columns:
         df = df.rename({"ts_event": "timestamp"})
 
-    # `symbol` is per-contract and varies in width; instrument_id is what the
-    # notebook groups on. Keep the columns the shipped artifact carries, in its
-    # order, so a re-download is comparable to what students already have.
+    # 每个合约都有自己的 `symbol`，长度各异。笔记本使用 instrument_id
+    # 分组。保留随附数据文件中的各列及其原有顺序，
+    # 以便将重新下载的数据与学生手头的数据进行比较。
     keep = [
         "timestamp",
         "rtype",
@@ -352,6 +424,7 @@ def main() -> int:
 
     config_path = args.config or get_config_path()
     if not config_path.exists():
+        # 显示文字：错误：找不到配置文件：`{config_path}`
         print(f"ERROR: config not found: {config_path}")
         return 1
 
@@ -361,12 +434,14 @@ def main() -> int:
     if args.end_date:
         config.end = args.end_date
     if config.start > config.end:
+        # 显示文字：错误：时间窗口的起始日晚于结束日：`{config.start}` 至 `{config.end}`
         print(f"ERROR: the window starts after it ends: {config.start} to {config.end}")
         return 1
 
     products = args.products or list(config.products)
     unknown = [p for p in products if p not in config.products]
     if unknown:
+        # 显示文字：错误：以下品种未列入配置文件的单合约下载品种列表：`{unknown}`
         print(f"ERROR: not in the config's individual products: {unknown}")
         print(f"Available: {list(config.products)}")
         return 1
@@ -382,12 +457,16 @@ def main() -> int:
             else [p for p in products if p in set(existing["product"])]
         )
         for product in have:
+            # 显示文字：`{product}`：`{defs_path}` 中已有合约定义（使用 --force 可重新下载）
             print(f"  {product}: definitions already in {defs_path} (--force to redo)")
         todo = [p for p in products if p not in have]
         if not todo:
+            # 显示文字：无需执行任何操作。
             print("\nNothing to do.")
             return 0
+        # 显示文字：待下载：`{', '.join(todo)}` 的合约定义
         print(f"\nTo download: contract definitions for {', '.join(todo)}")
+        # 显示文字：快照日期：`{', '.join(snapshot_dates(config))}`
         print(f"  snapshots on {', '.join(snapshot_dates(config))}")
     else:
         todo, have = [], []
@@ -397,12 +476,14 @@ def main() -> int:
 
         for product in have:
             path = output_path(data_dir, config, product)
+            # 显示文字：`{product}`：文件已存在于 `{path}`（使用 --force 可重新下载）
             print(f"  {product}: already at {path} (--force to redo)")
 
         if not todo:
             print("\nNothing to do.")
             return 0
 
+        # 显示文字：待下载：`{', '.join(todo)}`
         print(f"\nTo download: {', '.join(todo)}")
         for product in todo:
             print(
@@ -411,10 +492,12 @@ def main() -> int:
             )
 
     if args.dry_run:
+        # 显示文字：--dry-run：在发出任何请求前停止。
         print("\n--dry-run: stopping before any request.")
         return 0
 
     if not os.environ.get("DATABENTO_API_KEY"):
+        # 显示文字：错误：尚未设置 DATABENTO_API_KEY。请在 .env 文件或环境变量中设置它。
         print("\nERROR: DATABENTO_API_KEY is not set. Put it in .env or the environment.")
         return 1
 
@@ -424,12 +507,14 @@ def main() -> int:
         patch_databento_symbology()
         client = db.Historical()
     except Exception as e:  # noqa: BLE001
+        # 显示文字：错误：无法初始化 Databento 客户端：`{e}`
         print(f"ERROR: could not initialize the Databento client: {e}")
         return 1
 
     estimate = estimate_definitions_cost if args.definitions else estimate_cost
     cost = estimate(client, config, todo)
-    if cost != cost:  # NaN: at least one estimate failed
+    if cost != cost:  # NaN：至少有一次费用估算失败
+        # 显示文字：缺少费用估算，拒绝下载。
         print("\nRefusing to download without a cost estimate.")
         return 1
 
@@ -438,7 +523,9 @@ def main() -> int:
         return 0
 
     if args.max_cost is not None and cost > args.max_cost:
+        # 显示文字：预估费用 $`{cost:.2f}` 超过 --max-cost 设定的上限 $`{args.max_cost:.2f}`。不执行下载。
         print(f"\nEstimated ${cost:.2f} exceeds --max-cost ${args.max_cost:.2f}. Not downloading.")
+        # 显示文字：请提高 --max-cost，或使用 --product / --start-date / --end-date 缩小下载范围。
         print("Raise --max-cost, or narrow it with --product / --start-date / --end-date.")
         return 1
 
@@ -447,11 +534,13 @@ def main() -> int:
         return 0
 
     if args.definitions:
+        # 显示文字：正在下载合约定义 ...
         print("\nDownloading contract definitions ...")
         definitions = download_definitions(client, config, todo)
+        # 显示文字：`{', '.join(todo)}` 共计 `{definitions.height:,}` 个合约
         print(f"  {definitions.height:,} contracts for {', '.join(todo)}")
         if existing is not None:
-            # Other products' definitions stay; the downloaded products' rows are replaced.
+            # 保留其他品种的合约定义，替换本次下载品种对应的数据行。
             kept = existing.filter(~pl.col("product").is_in(todo))
             definitions = pl.concat(
                 [kept, definitions.select(kept.columns)], how="vertical_relaxed"

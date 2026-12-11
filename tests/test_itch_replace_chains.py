@@ -1,3 +1,14 @@
+# 中文说明
+# 无论替换链有多长，替换后的订单都继承链首订单的属性。
+#
+# `05_itch_trading_activity` 沿 ITCH 的
+# `U`（替换）消息回溯到链首的新增订单消息，据此确定每笔成交所属的股票和买卖方向。在一个完整交易日内，
+# 最长的链约有一万跳，因为做市商会在整个交易时段反复修改同一笔报价。
+# 因此，解析时每扫描一遍，能够回溯的深度就必须翻倍，
+# 不能每回溯一跳就扫描一遍。
+#
+# CI 测试夹具中的链只有一跳，因此这里用足够深的链来测试该函数，
+# 以区分这两种计算开销。
 """A replaced order inherits its chain root's attributes, however long the chain.
 
 `05_itch_trading_activity` attributes executions to a stock and a side by walking ITCH
@@ -25,6 +36,8 @@ NOTEBOOK = REPO_ROOT / "03_market_microstructure" / "05_itch_trading_activity.py
 
 @pytest.fixture(scope="module")
 def apply_replacements() -> Any:
+    # 中文说明
+    # 从笔记本随附的源码中提取并编译其自身的 `_apply_replacements` 函数。
     """The notebook's own `_apply_replacements`, compiled out of the source it ships."""
     tree = ast.parse(NOTEBOOK.read_text(encoding="utf-8"))
     wanted = [
@@ -45,6 +58,8 @@ def apply_replacements() -> Any:
 
 
 def _write_u(tmp_path: Path, rows: list[tuple[int, int, float]]) -> Path:
+    # 中文说明
+    # 创建消息目录，其中只存放给定的 U 消息。
     """Lay out a message directory holding just the U messages given."""
     originals, news, prices = zip(*rows) if rows else ((), (), ())
     u_dir = tmp_path / "U"
@@ -61,7 +76,7 @@ def _write_u(tmp_path: Path, rows: list[tuple[int, int, float]]) -> Path:
 
 def _adds(refs_sides_stocks: list[tuple[int, str, str]]) -> pl.DataFrame:
     refs, sides, stocks = zip(*refs_sides_stocks)
-    # Column order matches `_build_order_attrs`, which the resolved rows are stacked onto.
+    # 列顺序与 `_build_order_attrs` 的结果一致，解析出的行将追加到该结果中。
     return pl.DataFrame(
         {
             "order_reference_number": pl.Series(refs, dtype=pl.UInt64),
@@ -79,6 +94,8 @@ def _attrs_of(frame: pl.DataFrame, ref: int) -> dict[str, Any]:
 
 
 def test_a_deep_chain_resolves_to_the_add_that_started_it(apply_replacements, tmp_path) -> None:
+    # 中文说明
+    # 一笔新增订单被修改一千次，模拟报价策略在整个交易时段反复改价的做法。
     """One add, rewritten a thousand times, as a quoting strategy does all session."""
     depth = 1000
     rows = [(1000 + i, 1001 + i, 20.0 + i) for i in range(depth)]
@@ -86,7 +103,7 @@ def test_a_deep_chain_resolves_to_the_add_that_started_it(apply_replacements, tm
 
     assert resolved.height == 1 + depth
     last = _attrs_of(resolved, 1000 + depth)
-    # Side and ticker come from the add; the price is the one the replacement quotes.
+    # 买卖方向和股票代码取自新增订单消息，价格取自替换消息中的报价。
     assert last["buy_sell_indicator"] == "B"
     assert last["stock"] == "AAPL"
     assert last["price"] == pytest.approx(20.0 + depth - 1)
@@ -94,9 +111,11 @@ def test_a_deep_chain_resolves_to_the_add_that_started_it(apply_replacements, tm
 
 
 def test_order_references_stay_unique(apply_replacements, tmp_path) -> None:
+    # 中文说明
+    # 调用方在补充属性前会断言订单引用号唯一，因此解析过程必须保持其唯一性。
     """The caller asserts uniqueness before enriching, so the resolution must preserve it."""
     rows = [(1000 + i, 1001 + i, 20.0) for i in range(50)]
-    rows.append((1000, 1001, 99.0))  # the same new reference issued a second time
+    rows.append((1000, 1001, 99.0))  # 同一个新订单引用号被再次分配
     resolved = apply_replacements(_write_u(tmp_path, rows), _adds([(1000, "S", "NVDA")]))
 
     assert resolved["order_reference_number"].n_unique() == resolved.height
@@ -115,6 +134,8 @@ def test_two_chains_do_not_cross(apply_replacements, tmp_path) -> None:
 
 
 def test_a_chain_with_no_add_is_reported_not_attributed(apply_replacements, tmp_path) -> None:
+    # 中文说明
+    # 如果父订单在样本之外，整条链都保留为未解析状态，不猜测其归属。
     """A parent outside the sample leaves its whole chain unresolved rather than guessed."""
     rows = [(10, 11, 1.0), (11, 12, 2.0), (900, 901, 3.0), (901, 902, 4.0)]
     resolved = apply_replacements(_write_u(tmp_path, rows), _adds([(10, "B", "AAPL")]))
@@ -124,6 +145,8 @@ def test_a_chain_with_no_add_is_reported_not_attributed(apply_replacements, tmp_
 
 
 def test_a_cycle_terminates(apply_replacements, tmp_path) -> None:
+    # 中文说明
+    # 订单引用链出现环路时，倍增回溯不能陷入死循环。
     """A reference chain that loops must not spin the doubling forever."""
     rows = [(10, 11, 1.0), (11, 12, 2.0), (12, 10, 3.0)]
     resolved = apply_replacements(_write_u(tmp_path, rows), _adds([(99, "B", "AAPL")]))

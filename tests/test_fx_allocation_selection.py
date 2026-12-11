@@ -1,3 +1,5 @@
+# 中文说明
+# 筛选外汇配置方案时，每个模型配置保留一个基准结果。
 """FX allocation selection keeps one baseline result per model configuration."""
 
 from __future__ import annotations
@@ -77,6 +79,8 @@ def test_a_scoped_preview_can_read_the_canonical_baseline() -> None:
 
 
 def test_a_scoped_run_iterates_only_the_labels_its_catalog_holds() -> None:
+    # 中文说明
+    # 标准基准包含所有标签，缩小范围后的运行只包含一个标签。
     """The canonical baseline carries every label; a narrowed run holds one."""
     scope = _selection_functions()["_scope_baseline_labels"]
     every = ["fwd_ret_1d", "fwd_ret_5d", "fwd_ret_21d"]
@@ -85,6 +89,10 @@ def test_a_scoped_run_iterates_only_the_labels_its_catalog_holds() -> None:
 
 
 def test_an_unscoped_run_is_never_narrowed() -> None:
+    # 中文说明
+    # 缩小标准执行路径的范围，会掩盖其校验本应报告的标签不一致问题。
+    #
+    # 在此函数运行之前，调用方会检查基准标签与目录标签是否完全一致，发现差异时必须由这项检查报错。如果在这里悄悄取交集，本来因覆盖不全而应当失败的运行就会缩小范围并通过检查。
     """Narrowing the canonical path would hide the disagreement its guard reports.
 
     The caller checks baseline labels against catalog labels for equality before this
@@ -98,6 +106,8 @@ def test_an_unscoped_run_is_never_narrowed() -> None:
 
 
 def test_a_scoped_run_sharing_no_label_with_the_baseline_is_refused() -> None:
+    # 中文说明
+    # 返回空列表会让配置循环不执行任何操作，也不给出提示。
     """Returning an empty list would make the allocation loop silently do nothing."""
     scope = _selection_functions()["_scope_baseline_labels"]
 
@@ -106,6 +116,10 @@ def test_a_scoped_run_sharing_no_label_with_the_baseline_is_refused() -> None:
 
 
 def test_a_worktree_path_does_not_make_an_allocation_differ_from_its_baseline() -> None:
+    # 中文说明
+    # `preset_path` 是本机的绝对路径，绝不能参与比较。
+    #
+    # 正因如此，`_HASH_EXCLUDED_METADATA` 将它排除在标识哈希的计算之外。如果比较这个路径，只要注册基准与运行配置方案使用的是不同的检出目录，笔记本就会拒绝本应配对的结果。两个笔记本分别从两个工作树运行时，通常就属于这种情况。
     """`preset_path` is an absolute machine path and must never be compared.
 
     It is excluded from the identity hash by `_HASH_EXCLUDED_METADATA` for exactly
@@ -128,6 +142,8 @@ def test_a_worktree_path_does_not_make_an_allocation_differ_from_its_baseline() 
 
 
 def test_the_projection_still_sees_a_real_strategy_change() -> None:
+    # 中文说明
+    # 排除来源信息后，检查仍须能在策略确有变化时报告失败。
     """Dropping provenance must not make the check unable to fail."""
     project = _selection_functions()["_non_allocation_projection"]
 
@@ -142,6 +158,10 @@ def test_the_projection_still_sees_a_real_strategy_change() -> None:
 
 @pytest.mark.skipif(EngineBacktestConfig is None, reason="ml4t.backtest is not installed")
 def test_an_engine_version_does_not_make_an_allocation_differ_from_its_baseline() -> None:
+    # 中文说明
+    # 数据模式将字段显式列出，不应被判定为策略发生了变化。
+    #
+    # `ml4t-backtest` 从 0.1.3 到 0.1.6 新增了 `account.lock_notional_update_mode` 和 `position_sizing.share_rounding`，两者此前都是隐式默认设置。所有 fx_pairs 信号记录都早于这两个字段，因此在没有往返转换时，2026-09-12 之后计算出的每条配置记录都会拒绝自身的基准，并在提示中列出这两个字段。
     """A field the schema made explicit must not read as a strategy change.
 
     `ml4t-backtest` 0.1.3 to 0.1.6 added `account.lock_notional_update_mode` and
@@ -169,6 +189,10 @@ def test_an_engine_version_does_not_make_an_allocation_differ_from_its_baseline(
 
 @pytest.mark.skipif(EngineBacktestConfig is None, reason="ml4t.backtest is not installed")
 def test_the_projection_still_sees_a_moved_account_setting() -> None:
+    # 中文说明
+    # 用同一套字段表示双方时，仍须能识别账户设置的差异。
+    #
+    # 往返转换允许某个字段只在一侧缺失。这项检查要发现的是双方都有同一字段、取值却不同的情况，而这里要检查的字段与允许缺失的两个字段位于同一配置块中。
     """Stating both sides in one vocabulary must not make the account unreadable.
 
     The round-trip forgives a field that is absent on one side. A field that is present

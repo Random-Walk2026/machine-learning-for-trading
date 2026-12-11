@@ -1,3 +1,5 @@
+# 中文说明
+# 跨案例研究分析中各项诊断的行为测试。
 """Behavioral tests for cross-case-study insight diagnostics."""
 
 from __future__ import annotations
@@ -40,6 +42,8 @@ def test_compare_ic_uses_only_shared_intraday_timestamps() -> None:
 def _write_prediction_panel(
     prediction_dir, residuals: dict[str, list[float]], *, fold_ids: list[int] | None = None
 ):
+    # 中文说明
+    # 每个（日期，证券代码）组合占一行，`y_true - y_score` 的值恰好等于 `residuals` 指定的残差。
     """One row per (day, symbol), with `y_true - y_score` exactly as `residuals` says."""
     lengths = {len(values) for values in residuals.values()}
     assert len(lengths) == 1
@@ -80,6 +84,13 @@ _FOUR_FOLD_SPEC = {"computation": {"expected_prediction_keys": {"n_folds": 4}}}
 def test_selected_prediction_conformal_coverage_measures_the_sizing_widths(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 本章报告的是 `conformal_weighted` 分配仓位时所用估计器的覆盖率。
+    #
+    # 测试在同一产物上用 `walk_forward_conformal_coverage` 的结果作对照，
+    # 以确保两处衡量的是同一个量。过去，本章会另行运行一个估计器，
+    # 将各证券的数据合并，固定使用最早一折做校准，也不设隔离期，
+    # 然后将它的覆盖率作为策略的覆盖率输出。
     """The chapter reports the estimator `conformal_weighted` allocates with.
 
     Asserted against `walk_forward_conformal_coverage` on the same artifact, because what this
@@ -113,6 +124,9 @@ def test_selected_prediction_conformal_coverage_measures_the_sizing_widths(
 def test_selected_prediction_conformal_coverage_defaults_to_the_reviewed_horizon(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 隔离期由该行自身的标签决定，因此图中结果与区间宽度所采用的残差时间跨度必然一致。
+    # 正因如此，必须能从所选行中取得 `label`。
     """The row's own label decides the embargo, so the figure and the widths cannot disagree
     about how far a residual reaches. `label` is required of the selected row for that reason.
     """
@@ -130,9 +144,9 @@ def test_selected_prediction_conformal_coverage_defaults_to_the_reviewed_horizon
     )
     assert defaulted.equals(explicit)
 
-    # A row with no `label` falls back to the training spec, which names the same one.
-    # `us_equities_panel/15_model_analysis` builds exactly that row: it attaches the label to
-    # the frame this returns rather than to the dict it passes in.
+    # 如果行中没有 `label`，就从训练规格读取，那里指定的是同一个标签。
+    # `us_equities_panel/15_model_analysis` 构造的正是这样的行：它将标签添加到
+    # 此函数返回的数据框中，而传入的字典中没有标签。
     unlabelled = {key: value for key, value in row.items() if key != "label"}
     unlabelled["spec_json"] = json.dumps({**_TWO_FOLD_SPEC, "label": "fwd_ret_5d"})
     assert insight_chapter.conformal_coverage_for_selected_prediction(
@@ -148,6 +162,13 @@ def test_selected_prediction_conformal_coverage_defaults_to_the_reviewed_horizon
 def test_selected_prediction_conformal_coverage_takes_a_non_contiguous_geometry(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 一次运行可以任意为各折编号，实际使用的一组参数扫描就采用了非连续编号。
+    #
+    # ``us_equities_panel/deep_learning/fwd_ret_5d`` 声明了四折，写入的编号为 0、5、10
+    # 和 15。检查的条件是声明的每一折都出现，不要求编号从零开始连续递增。
+    # 过去，与 ``range(n_folds)`` 对比会直接拒绝这份产物，
+    # 正是这一点导致第 13 章执行中止。
     """A run may number its folds any way it likes, and one live sweep does.
 
     ``us_equities_panel/deep_learning/fwd_ret_5d`` declares four folds and writes 0, 5, 10
@@ -175,6 +196,8 @@ def test_selected_prediction_conformal_coverage_takes_a_non_contiguous_geometry(
 def test_selected_prediction_conformal_coverage_still_refuses_a_missing_fold(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 声明了四折，实际只有三折，编号不连续。检查失败的原因是缺了一折。
     """Three of the four declared folds, non-contiguous. A missing fold is the failure."""
     case_dir = tmp_path / "case_studies" / "probe"
     prediction_dir = case_dir / "run_log" / "predictions" / "prediction-a"
@@ -241,6 +264,15 @@ def test_selected_prediction_conformal_coverage_rejects_non_finite_rows(
 def test_selected_prediction_conformal_coverage_reads_the_legacy_spec_shape(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 两种规格结构都在使用，而且目前仍会写入旧结构。
+    #
+    # `build_training_spec` 将 `n_folds` 放在顶层，完全不生成 `computation`
+    # 键。`run_dl_cv` 仍在使用它，LEGACY_IDENTITY_VERSION 也仍然
+    # 受支持。过去只读取 identity-v3 中的位置，对每一条这样的记录都得出 0，
+    # 以至于一条声明了五折的记录会触发“至少需要声明两折”的错误。
+    # 12_case_study_insights 只容许“少于 30 行”这一种情况，因此整章执行中止，
+    # 未能降级运行。
     """Two spec shapes are live, and the older one is still written.
 
     `build_training_spec` puts `n_folds` at the top level and emits no `computation`
@@ -268,6 +300,8 @@ def test_selected_prediction_conformal_coverage_reads_the_legacy_spec_shape(
 def test_selected_prediction_conformal_coverage_still_rejects_a_single_fold(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 回退逻辑仍须拒绝确实只有一折的情况，不能让它通过。
     """The fallback must not turn the real one-fold refusal into a pass."""
     case_dir = tmp_path / "case_studies" / "probe"
     (case_dir / "run_log" / "predictions" / "prediction-one").mkdir(parents=True)
@@ -282,6 +316,14 @@ def test_selected_prediction_conformal_coverage_still_rejects_a_single_fold(
 
 
 def _write_booster(booster_dir, *, fold: int) -> None:
+    # 中文说明
+    # 使用真实的双特征 LightGBM 提升模型，让加载器解析与流水线实际写入的相同的模型格式。
+    #
+    # `weak` 虽弱，模型却确实用它做了分裂：它在两折上的增益分别为 287 和 160，而 `strong` 分别为 9,125 和
+    # 7,312。过去，`weak` 的系数为 0.1，模型训练五轮，
+    # 其增益恰好为零，因此下面的排序断言实际上包含了一个提升模型
+    # 从未用过的特征。现在 `top_features_by_gain` 会剔除这类特征，
+    # 这才使原来的断言失败。
     """A real two-feature LightGBM booster, so the loader parses what the pipeline writes.
 
     `weak` is weak but genuinely split on - 287 and 160 gain against `strong`'s 9,125 and
@@ -305,6 +347,12 @@ def _write_booster(booster_dir, *, fold: int) -> None:
 def test_gbm_feature_importance_reads_the_boosters_the_training_stage_writes(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 提升模型保存在每次运行自己的 `models` 目录下。
+    #
+    # 过去，加载器只在该目录的同级和再上一级查找，因此每个案例研究
+    # 都返回空数据框，依赖这些数据框的各节没有发布任何内容，
+    # 但所有检查仍然通过。
     """Boosters live under the run's own `models` directory.
 
     The loader used to look only beside it and one level up, so every case study
@@ -330,6 +378,8 @@ def test_gbm_feature_importance_reads_the_boosters_the_training_stage_writes(
 
 
 def test_gbm_feature_importance_still_reads_the_older_layouts(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 提升模型更改存放位置之前写入的运行日志仍可使用。
     """Run logs written before boosters moved keep working."""
     case_dir = tmp_path / "case_studies" / "probe"
     _write_booster(case_dir / "run_log" / "training" / "hash-b" / "boosters", fold=0)
@@ -343,6 +393,12 @@ def test_gbm_feature_importance_still_reads_the_older_layouts(tmp_path, monkeypa
 def test_gbm_feature_importance_measures_only_the_selected_checkpoint(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 特征重要性应对应选中的模型，不能一概按所有已保存的轮次计算。
+    #
+    # 训练会保存所有提升轮次，而一个配置是在这条训练轨迹上的某个检查点
+    # 被选中的。这里拟合的提升模型在最初几轮使用
+    # `early` 分裂，后续轮次才使用 `late`，因此两种计算方式会得到不同结果。
     """Importance belongs to the model the selection chose, not to every saved round.
 
     Training saves all boosting rounds; a configuration is selected at one checkpoint
@@ -355,8 +411,8 @@ def test_gbm_feature_importance_measures_only_the_selected_checkpoint(
     rng = np.random.default_rng(0)
     early = rng.normal(size=400)
     late = rng.normal(size=400)
-    # `early` alone explains the signal; `late` only explains what is left after the
-    # first rounds have fitted it, so it enters the booster late.
+    # 单靠 `early` 就能解释信号。`late` 只能解释最初几轮拟合信号后
+    # 剩余的部分，因此到后期才被提升模型采用。
     y = 5.0 * early + 0.05 * late
     model = lgb.LGBMRegressor(
         n_estimators=200, learning_rate=0.5, num_leaves=4, min_child_samples=5, verbose=-1
@@ -379,9 +435,9 @@ def test_gbm_feature_importance_measures_only_the_selected_checkpoint(
     first_three = gain(3)
     everything = gain(None)
 
-    # At three rounds no tree has split on `late` at all, so it carries zero gain and is
-    # not a ranked feature; over the whole booster it is. That is the same disagreement
-    # this test was written for, stated at its sharpest.
+    # 到第三轮为止，没有一棵树使用 `late` 做过分裂，因此它的增益为零，
+    # 不会进入特征排名。若计入整个提升模型，它就会入榜。
+    # 这最清楚地体现了本测试要检验的差异。
     assert "late" not in first_three
     assert everything["late"] > 0
     assert insight_chapter.load_gbm_feature_importance(

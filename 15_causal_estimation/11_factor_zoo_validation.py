@@ -291,7 +291,7 @@ naive_table
 # %%
 def fit_lasso_selector(target: np.ndarray, pca_inputs: np.ndarray) -> dict:
     # 中文说明
-    # 在各折内部完成 PCA–LASSO 流水线调优，返回其在全样本上选中的变量集合。
+    # 通过交叉验证对 PCA–LASSO 流水线调参，各折仅用本折训练数据拟合变换，最后返回使用选定参数在全样本上拟合后选中的变量集合。
     """Tune a fold-local PCA-LASSO pipeline and return its full-sample support."""
     alpha_grid = np.geomspace(1e-8, 1e-2, N_ALPHAS)
     pipeline = make_pipeline(

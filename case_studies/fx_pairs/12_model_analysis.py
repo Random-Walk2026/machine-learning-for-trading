@@ -14,26 +14,26 @@
 # ---
 
 # %% [markdown]
-# # Model Analysis - FX Pairs
+# <a id="model-analysis---fx-pairs"></a>
 #
-# This notebook reads the complete registered validation-prediction population. It compares model
-# families, checkpoints, fold stability, prediction agreement, and uncertainty without choosing a
-# model for deployment. Every exact model configuration continues to the equal-weight backtest;
-# validation backtest Sharpe performs selection later.
+# # 模型分析：外汇货币对
 #
-# **Learning objectives**
+# 本笔记本读取全部已登记的验证预测，比较模型族、检查点、各折稳定性、预测一致性与不确定性。这里不挑选用于部署的模型。每个精确模型配置都会进入等权回测，后续才根据验证回测夏普比率作出选择。
 #
-# - Audit the complete prediction population by label, family, configuration, and checkpoint.
-# - Compare predictive diagnostics without using them as selection criteria.
-# - Evaluate stability and chronological conformal coverage from canonical prediction artifacts.
-# - Keep causal estimates separate from predictive-family evidence.
+# **学习目标**
 #
-# **Book reference**: Chapters 11-15
+# - 按标签、模型族、配置和检查点审计完整预测总体。
+# - 比较预测诊断，不用这些指标来选模。
+# - 通过正式预测文件评估稳定性和依时间顺序校准的保形覆盖率。
+# - 区分因果估计与预测模型族的证据。
 #
-# **Prerequisites**: `06_linear`, `07_gbm`, `08_tabular_dl`, `09_dl_tcn`,
-# `10_dl_nlinear`, and `11_causal_dml`.
+# **书中位置**：第 11–15 章
+#
+# **先修条件**：`06_linear`、`07_gbm`、`08_tabular_dl`、`09_dl_tcn`、`10_dl_nlinear` 和 `11_causal_dml`。
 
 # %%
+# 中文说明
+# 分析完整的外汇验证预测总体。
 """Analyze the complete FX validation-prediction population."""
 
 import plotly.express as px
@@ -55,20 +55,16 @@ from utils.paths import get_case_study_dir
 # %% tags=["parameters"]
 CASE_STUDY = "fx_pairs"
 N_BUCKETS = 5
-# This notebook reads; it fits nothing and registers nothing, so it has no preview form - a
-# preview population is not the thing whose assembly it checks. It still takes the pair,
-# because WORKSPACE is what lets a run read an isolated registry instead of the published one.
-# Study.open(CASE_STUDY) resolved through the repo case directory, which holds a registry only
-# where a maintainer worktree has linked one there; anywhere else it read nothing at all.
+# 本笔记本只读取，不拟合也不登记，因此不设预览版：要核查的是完整总体的构成，不是预览总体。不过仍接收这两个参数，因为 WORKSPACE 能让运行读取独立登记表，而非已发布的登记表。此前 Study.open(CASE_STUDY) 从仓库的案例目录解析，只有维护者在工作树的那个位置链接了登记表时才有数据；在其他环境中什么都读不到。
 EXECUTION_TIER = "canonical"
 WORKSPACE: str | None = None
 
 # %% [markdown]
-# ## Load the canonical population
+# <a id="load-the-canonical-population"></a>
 #
-# A downstream-selectable row must use the current identity schema, carry exact coverage and fold
-# metrics, and have its prediction artifact available. Causal DML is deliberately absent because it
-# estimates a treatment effect rather than a cross-sectional score.
+# ## 加载正式的预测总体
+#
+# 能被下游选择的行必须使用当前标识模式、记录精确的覆盖信息与各折指标，并有可读取的预测文件。有意排除因果 DML，因为它估计处理效应，不产生横截面评分。
 
 # %%
 case_dir = get_case_study_dir(CASE_STUDY)
@@ -81,13 +77,7 @@ catalog = study.predictions.table().filter(
     & (pl.col("execution_tier") == "canonical")
     & (pl.col("split") == "validation")
 )
-# `identity_status` names the schema version a row was written under. It says nothing about
-# which generation the row's producer still publishes: a model notebook that refits leaves the
-# generation it replaced in the registry, complete and current under that column, so the filter
-# above carries retired prediction sets into the analysis. The lineage is what answers it, and
-# `superseded_members` reads that - the same exclusion `13_backtest` applies before it freezes
-# the baseline population, so the analysed catalog and the backtested one describe one set of
-# models rather than two.
+# `identity_status` 说明行写入时采用的模式版本，无法说明生成者当前仍发布哪个批次。模型重训后，被替代的批次仍以完整、当前有效的状态保存在登记表中，所以只用上面的条件会把退役预测集也纳入分析。来源链才能回答这个问题，`superseded_members` 会读取它，与 `13_backtest` 冻结基准总体前的排除规则一致，确保此处分析的目录和参与回测的目录对应同一组模型。
 retired = superseded_members(study, member_kind="prediction")
 if retired:
     catalog = catalog.filter(~pl.col("prediction_hash").is_in(list(retired)))
@@ -114,21 +104,13 @@ if catalog.select(identity_columns).n_unique() != catalog.height:
     raise RuntimeError("prediction rows do not retain one complete model identity")
 
 # %% [markdown]
-# ## Compare the assembled population against the configured menu
+# <a id="compare-the-assembled-population-against-the-configured-menu"></a>
 #
-# Each notebook checks that it produced what it requested. Nothing checks that the requests covered
-# what the case study configures, and a population that is internally consistent but short a
-# configured model reads exactly like a complete one. This compares the assembled population to the
-# menu itself.
+# ## 将收集到的总体与配置声明逐项对照
 #
-# `deep_learning` is the one family split across several notebooks - `09_dl_tcn`,
-# `10_dl_nlinear` and `10a_dl_lstm` - so a configured architecture outside that set would have
-# no notebook to produce it. Such members are excluded by name and reason rather than passing
-# unnoticed, and the exclusions are derived from the menu per label rather than listed, so a
-# label that never declares a member does not gain a phantom exclusion for it. The set is empty
-# today: `lstm_h64` was the one configured architecture nothing fitted, and `10a_dl_lstm` closed
-# it. The derivation stays because a menu that grows again should say so here rather than
-# silently publish a population short of what it declares.
+# 每本笔记本都会检查是否生成了自己所请求的内容，却没有检查这些请求加起来是否覆盖案例配置。一组内部完全一致的结果，即使少了一个已声明的模型，看起来也会与完整总体无异。因此这里直接将汇总后的总体与配置清单比较。
+#
+# `deep_learning` 是唯一分散在多份笔记本中的模型族，涉及 `09_dl_tcn`、`10_dl_nlinear` 和 `10a_dl_lstm`。若配置里还有这些文件均不支持的架构，就没有对应笔记本能生成它。应按名称和原因明确列出这类排除项，并逐标签从配置清单推导，避免给从未声明某个架构的标签凭空增加排除记录。目前排除集为空：此前只有 `lstm_h64` 虽被配置却没有任何拟合，`10a_dl_lstm` 已补上。保留推导过程，是为了将来清单扩充时能在这里发现，而不会悄然发布少于声明内容的总体。
 
 # %% tags=["results"]
 SEQUENCE_NOTEBOOK_ARCHITECTURES = {"tcn", "nlinear", "lstm_h64"}
@@ -149,6 +131,7 @@ expected_members = configured_members - excluded_members
 present_members = set(catalog.select("label", "family", "config_name").unique().iter_rows())
 
 if excluded_members:
+    # 显示文字：声明的排除项（`{EXCLUSION_REASON}`）：
     print(f"Declared exclusions ({EXCLUSION_REASON}):")
     for member in sorted(excluded_members):
         print(f"  {member[0]} / {member[1]} / {member[2]}")
@@ -177,11 +160,11 @@ population_summary = (
 population_summary
 
 # %% [markdown]
-# ## Compare predictive diagnostics
+# <a id="compare-predictive-diagnostics"></a>
 #
-# Rank correlation is computed across pairs at each decision date and then averaged through time.
-# The rows shown below are descriptive representatives for plots. They do not filter the official
-# prediction population and do not choose checkpoints for backtesting.
+# ## 比较预测诊断
+#
+# 在每个决策日跨货币对计算秩相关，再沿时间取平均。下方列出用于作图的代表性结果，只供描述；它们不会筛选正式预测总体，也不决定用哪个检查点回测。
 
 # %% tags=["results"]
 diagnosed = catalog.filter(pl.col("ic_mean").is_not_null())
@@ -207,12 +190,12 @@ representatives.select(
 )
 
 # %% tags=["results"]
-# Families whose checkpoint is `final` carry no numeric checkpoint position, so they have no x
-# coordinate on this axis and plotly would drop them without saying so. They are excluded here by
-# name rather than silently, and the count is stated in the title.
+# 检查点为 `final` 的模型族没有数值型检查点位置，在此坐标轴上没有横坐标，Plotly 会默默丢掉这些行。此处显式按名称排除，并在标题中列出排除数量。
 numbered = diagnosed.filter(pl.col("checkpoint_value").is_not_null())
 unnumbered = diagnosed.filter(pl.col("checkpoint_value").is_null())
 excluded_families = sorted(set(unnumbered.get_column("family"))) if unnumbered.height else []
+# 显示文字：编号模型检查点对应的验证秩相关
+# 显示文字：（排除 `{', '.join(excluded_families)}` 的 `{unnumbered.height}` 行，其检查点为 `final`，没有数值位置）
 figure = px.scatter(
     numbered,
     x="checkpoint_value",
@@ -234,10 +217,11 @@ figure = px.scatter(
 figure.show()
 
 # %% [markdown]
-# ## Load canonical prediction columns
+# <a id="load-canonical-prediction-columns"></a>
 #
-# Producers use `symbol`, `timestamp`, `fold`, `prediction`, and `actual`. Adding the full catalog
-# identity to each frame keeps two checkpoints from collapsing into one plot label or fold count.
+# ## 加载正式预测列
+#
+# 各生成程序采用 `symbol`、`timestamp`、`fold`、`prediction` 和 `actual`。给每个数据框附加完整目录标识，能避免两个检查点在图例或折数统计中被合并为同一项。
 
 # %%
 prediction_frames = []
@@ -265,28 +249,17 @@ for row in representatives.iter_rows(named=True):
 representative_predictions = pl.concat(prediction_frames, how="diagonal_relaxed")
 
 # %% [markdown]
-# ## Fold stability
+# <a id="fold-stability"></a>
 #
-# Fold identifiers are labels, not dates. The table orders validation windows by their earliest
-# timestamp and retains checkpoint identity in every row.
+# ## 各折之间的稳定性
 #
-# **What the spread across folds is telling you.** An average IC computed over five validation
-# windows can be produced two ways that mean opposite things. A configuration that scores a
-# similar small positive number in every window has found something that persisted across five
-# different market regimes. A configuration that scores strongly in one window and around zero or
-# negative in the rest can reach the same average, and what it has found is one period.
+# 折标识是标签而非日期。下表按各验证窗口最早的时间戳排序，每一行都保留检查点标识。
 #
-# The second is the more common outcome and the easier one to mistake for the first, because the
-# summary row is identical. It is also the one a walk-forward protocol is specifically designed to
-# expose: each window is fitted on its own past, so a configuration that only works when a
-# particular regime is in the training data reveals itself as soon as a window arrives where it
-# is not.
+# **不同折之间的差异说明什么？** 五个验证窗口的平均 IC 可以由含义相反的两种结果产生。一项配置如果在每个窗口都取得相近、略为正的数值，说明它捕捉到了在五种不同市场状态下都持续存在的关系。另一项配置若只在一个窗口表现强，其余接近零或为负，也可能得到相同均值，但它找到的只是一段时期的现象。
 #
-# For currencies this matters more than it would elsewhere, because the regimes are long. Carry
-# and momentum in FX go through multi-year stretches of working and multi-year stretches of not,
-# and five validation windows drawn from a single decade can easily contain only one turn between
-# them. A configuration that is stable across these five folds has cleared a lower bar than the
-# phrase suggests, and one that is not stable across them has failed a very low one.
+# 第二种结果更常见，也更容易被误读为第一种，因为摘要行完全一样。这恰是步进验证专门要揭示的：每个窗口只用自己的过去拟合，所以如果某配置必须在训练集中看到特定市场状态才奏效，一旦出现未包含该状态的窗口，弱点就会暴露。
+#
+# 对外汇来说，这一点尤其重要，因为市场状态持续很久。套息和动量都可能连续数年有效，又连续数年失效；从一个十年期内抽取五个验证窗口，期间很可能只经历一次状态转折。在这五折中稳定，门槛比字面上听来要低；连五折都不稳定，则说明一项很低的门槛也没能跨过。
 
 # %% tags=["results"]
 fold_rows = []
@@ -332,37 +305,23 @@ fold_figure = px.box(
 fold_figure.show()
 
 # %% [markdown]
-# ## Prediction agreement and ranking shape
+# <a id="prediction-agreement-and-ranking-shape"></a>
 #
-# Correlation between model scores shows whether families rank pairs similarly. One correlation
-# matrix covers one label: scores fitted against different targets are not comparable ranks of the
-# same quantity, so the pivot takes the primary label the menu declares rather than all three.
-# Return buckets and conformal coverage carry no such restriction and run over every label.
+# ## 预测的一致性与排名形状
 #
-# **Why ask whether the families agree.** The sweep fits a linear model, gradient boosting, and
-# three sequence architectures, and the implicit promise of doing that is that they bring
-# different views of the same data. This is where that promise is checked rather than assumed.
+# 模型得分之间的相关性表明，不同模型族对货币对的排名是否相似。一张相关矩阵只对应一个标签。针对不同目标拟合的分数不是对同一量的可比排名，因此透视表使用清单声明的主标签，不把全部三个标签混用。收益分组与保形覆盖率无此限制，按每个标签计算。
 #
-# If the score correlations come back near one, the families are reproducing each other's
-# rankings and the breadth of the sweep is nominal: the effective number of independent attempts
-# is far smaller than the row count, whichever one wins the backtest wins by a margin that is
-# mostly noise, and there is nothing for an ensemble to average away. If they come back low or
-# mixed, the families are disagreeing about which pairs to hold, and the choice between them is a
-# real one with real consequences for the backtest.
+# **为什么要问模型族是否一致？** 本次扫描拟合了线性模型、梯度提升和三种序列模型架构。投入这些复杂度的隐含前提是，它们能从同一份数据中提供不同看法。这里用数据检验这一前提。
 #
-# It also bears on how the eventual winner should be read. Selecting the best of five
-# near-identical configurations is close to selecting at random among them, and the deflated
-# Sharpe machinery downstream exists precisely because the number of things tried inflates the
-# best result. That correction divides by a count of trials, and this section is where a reader
-# can see whether that count is measuring independent attempts or the same attempt five times.
+# 如果得分相关性接近一，各模型族其实在复制彼此的排序，大规模扫描只是名义上的广泛。独立尝试的有效数量远低于行数；最后哪个模型赢得回测，其领先幅度大多来自噪声，集成也没有多少独立误差可供平均。若相关性较低或有高有低，说明各模型族确实对该持有哪些货币对看法不同，在它们之间作出选择就会实际影响回测结果。
+#
+# 这也影响如何解读最后的赢家。从五项近于相同的配置中选“最好”的，接近在五者之间随机选择。下游采用折减夏普，正是因为尝试越多，最佳结果越会被抬高。该修正要除以试验次数，读者在这里可以判断，这个数指的是独立尝试，还是同一次尝试重复了五遍。
 
 # %% tags=["results"]
 primary = representative_predictions.filter(pl.col("label") == primary_label)
+# 显示文字：得分一致性在清单声明的主标签 `{primary_label}` 上计算
 print(f"Score agreement is computed on {primary_label}, the primary label in the menu")
-# The pivot index is the canonical eligibility key alone. `actual` is the same realized return for
-# every model at a given key, but the families do not agree on its float representation, so including
-# it split the rows into disjoint groups - each score column populated on a different half - and every
-# correlation, including the diagonal, came out NaN.
+# 透视表只用正式资格键作索引。在同一键上，`actual` 对所有模型都是同一实现收益，但不同模型族存储该值的浮点表示略有差异。如果把它也纳入索引，就会把各行分成互不重叠的组，每个得分列只在不同的部分有值，最后连对角线在内的所有相关系数都成了 NaN。
 wide = primary.pivot(
     on="prediction_hash",
     index=["symbol", "timestamp", "fold"],
@@ -409,41 +368,24 @@ bucket_summary = (
     .agg(pl.col("actual").mean().alias("mean_realized_return"))
     .sort("label", "family", "bucket")
 )
-# Three labels sort as 1d, 21d, 5d, so the default row window hides the middle one entirely and
-# a reader would see the same two-thirds coverage this section exists to remove.
+# 三个标签按 1d、21d、5d 排序，默认可见行数会将中间那个完全藏起来，读者仍然只能看见三分之二的内容，恰好违背了本节补全覆盖的目的。
 with pl.Config(tbl_rows=bucket_summary.height):
     display(bucket_summary)
 
 # %% [markdown]
-# ## Coverage of the widths that size positions
+# <a id="coverage-of-the-widths-that-size-positions"></a>
 #
-# **What a conformal width is, and why a portfolio wants one.** A point prediction says where a
-# return is likely to land and says nothing about how confident that is. Two pairs can carry the
-# same predicted return with entirely different dispersion around it, and a portfolio that sizes
-# both the same is taking more risk in one than in the other without having decided to.
+# ## 检查用于确定仓位的区间宽度能否覆盖实际收益
 #
-# Split conformal produces the missing quantity without assuming a distribution. Residuals from
-# data the model was not fitted on are collected, and the width is a quantile of their absolute
-# values: the interval is as wide as the model has recently been wrong. Nothing is assumed to be
-# Gaussian and nothing is estimated from the evaluation window.
+# **什么是保形宽度，组合为什么需要它？** 点预测说明收益可能落在哪里，却未说明这一预测有多大把握。两个货币对可以有相同的预测收益，但周围的离散程度截然不同。如果给它们同样的仓位，组合就在未作明确选择的情况下对其中一个承担了更多风险。
 #
-# The allocator downstream does not use it as an interval at all. It reads the width as a
-# per-symbol volatility estimate and sizes inversely to it, so a pair the model has lately been
-# wrong about gets a smaller position. That is why coverage is checked here even though no
-# decision reads a coverage level: the width is only a sensible risk proxy if it tracks the
-# dispersion it claims to, and a width that systematically under-covers is a position size that
-# is systematically too large.
+# 分割保形方法无需假定具体分布就能补上这个量。先在模型未用来拟合的数据上收集残差，取其绝对值的一个分位数作为宽度：模型近期偏离实际多远，区间就相应有多宽。既不假定高斯分布，也不使用评估窗口估计宽度。
 #
-# The width reported here is the one `conformal_weighted` allocates with: calibrated per symbol on
-# every residual known at `t - h`, where `h` is the label's horizon in data steps, with a pooled
-# quantile where a symbol has too few of its own. A decision is covered when its absolute residual
-# falls inside that half-width.
+# 下游配置器并不直接使用预测区间，而把宽度当作各货币对的波动率估计，按宽度倒数配仓，因此模型近期误差较大的货币对持仓较小。这解释了为什么没有决策直接使用覆盖概率，仍需在这里检查覆盖率：只有宽度能追踪它所代表的离散程度，才适合作风险代理；若持续覆盖不足，仓位就会持续偏大。
 #
-# Read it as a diagnostic of residual dispersion, not as a guarantee. Split conformal's
-# finite-sample coverage needs the calibration and evaluation residuals to be exchangeable, and
-# currency returns are heteroskedastic and regime-dependent. Nothing in the allocation path reads
-# an interval or a coverage level - the width stands in for a volatility estimate, and `n_test`
-# counts the decisions a width could be calibrated for.
+# 这里报告的正是 `conformal_weighted` 用于配置的宽度。对每个证券，使用在 `t - h` 时已知的全部残差进行校准，其中 `h` 为以数据步数表示的标签期限。某证券自身残差太少时，改用合并样本的分位数。若该次决策对应的残差绝对值不大于半宽度，则记为覆盖。
+#
+# 应将其视作残差离散程度的诊断。分割保形法的有限样本覆盖性质要求校准期与评估期残差具有可交换性，而外汇收益存在异方差且依赖市场状态。配置过程没有读取区间或覆盖率；宽度代替波动率估计，`n_test` 统计有足够数据校准宽度的决策数。
 
 # %% tags=["results"]
 conformal_rows = []
@@ -467,12 +409,11 @@ with pl.Config(tbl_rows=conformal.height, tbl_cols=conformal.width, tbl_width_ch
     display(conformal)
 
 # %% [markdown]
-# ## Causal evidence remains separate
+# <a id="causal-evidence-remains-separate"></a>
 #
-# A causal result answers whether the configured momentum treatment has an estimated effect after
-# adjustment for its declared confounders. It does not count as predictive-family coverage and does
-# not enter the model or backtest population. `11_causal_dml` registers one estimate per label the
-# menu declares, so naming a single label here would leave the rest of them unreported.
+# ## 单独看待因果证据
+#
+# 因果结果回答的是：在对声明的混杂因素进行调整后，预设动量处理是否仍有估计效应。它不计入预测模型族的覆盖，也不进入模型或回测总体。`11_causal_dml` 会为清单声明的每个标签登记一项估计，因此如果这里只点名一个标签，其他结果就会漏报。
 
 # %% tags=["results"]
 causal_rows = []
@@ -497,11 +438,11 @@ causal_summary = (
 causal_summary
 
 # %% [markdown]
-# ## Handoff to the equal-weight backtest
+# <a id="handoff-to-the-equal-weight-backtest"></a>
 #
-# Every complete catalog row, including every checkpoint, advances to `13_backtest`. The backtest
-# receives these rows directly and records one result per row. Neither this notebook's descriptive
-# representatives nor any IC or causal statistic changes that population.
+# ## 向等权回测交接
+#
+# 每个完整目录行都进入 `13_backtest`，包括所有检查点。回测直接接收这些行，逐行登记一项结果。本笔记本选作描述性示例的行、任何 IC 或因果统计量，都不会改变该总体。
 
 # %%
 handoff = catalog.select([*identity_columns, "cv_identity", "complete"]).sort(
@@ -510,9 +451,11 @@ handoff = catalog.select([*identity_columns, "cv_identity", "complete"]).sort(
 handoff
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# - Model identity includes label, family, configuration, checkpoint, and validation protocol.
-# - Daily rank correlation, fold stability, bucket shape, and conformal coverage are diagnostics.
-# - The equal-weight validation backtest receives the complete prediction population.
-# - Causal estimates remain a separate form of evidence.
+# ## 要点回顾
+#
+# - 模型标识包括标签、模型族、配置、检查点和验证方案。
+# - 日度秩相关、各折稳定性、分组形状和保形覆盖率均为诊断指标。
+# - 等权验证回测接收完整的预测总体。
+# - 因果估计是独立的一种证据。

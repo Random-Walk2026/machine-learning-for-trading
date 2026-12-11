@@ -1711,6 +1711,13 @@ print(f"\nCalibrated rules: SL={abs(stop_val):.2%}, TP={target_val:.2%}, max 30 
 #
 #         # Entry logic here...
 # ```
+#
+# <!-- ml4t-zh-fence:659f0906ba3a92ea -->
+# **代码注释（中文对照）**
+#
+# - 第 13 行：检查已有头寸是否触发退出信号。
+# - 第 27 行：在此编写开仓逻辑……
+# <!-- /ml4t-zh-fence -->
 
 # %% [markdown]
 # <a id="rule-selection-guide"></a>

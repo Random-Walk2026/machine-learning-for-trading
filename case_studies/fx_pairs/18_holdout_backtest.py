@@ -14,30 +14,27 @@
 # ---
 
 # %% [markdown]
-# # Holdout Backtest - FX Pairs
+# <a id="holdout-backtest---fx-pairs"></a>
 #
-# This notebook runs the selected configuration's own backtest specification against the holdout
-# predictions `17_holdout_predictions` registered. It changes nothing about the strategy: signal,
-# allocation, risk controls, rebalance rule, costs and account configuration are the selected
-# configuration's registered specification. What does change is what the specification points at -
-# the prediction set, and the price frame identity, which names the holdout frame the run actually
-# reads.
+# # 留出期回测：外汇货币对
 #
-# Keeping this separate from the refit is what makes the holdout diagnosable. While the two ran
-# as one transaction, a failure in the backtest half discarded the model half with it, and the
-# retrain needed to investigate was the exact thing the transaction forbade.
+# 本笔记本使用入选配置自身的回测规格，对 `17_holdout_predictions` 登记的留出预测执行回测。信号、资产配置、风险控制、再平衡规则、成本和账户配置都沿用入选配置的登记规格。改变的是规格指向的输入：预测集，以及价格数据框的标识。后者应指向本次运行实际读取的留出价格表。
 #
-# **Learning objectives**
+# 把回测与重新拟合分开，才能诊断留出期问题。两者曾在同一事务里执行：一旦回测失败，模型部分的结果也随之丢失；若想调查问题，就要重训，而重训恰好被原来的事务规则禁止。
 #
-# - Replay one registered strategy specification against a new prediction set.
-# - Distinguish reproducing a strategy from re-choosing one.
-# - Read a holdout result without letting it revise anything upstream.
+# **学习目标**
 #
-# **Book reference**: Chapters 16-20
+# - 使用新的预测集重放一份已登记的策略规格。
+# - 区分复现某项策略与重新选择一项策略。
+# - 读取留出结果，同时避免它反过来影响任何上游决定。
 #
-# **Prerequisite**: `17_holdout_predictions`.
+# **书中位置**：第 16–20 章
+#
+# **先修条件**：`17_holdout_predictions`。
 
 # %%
+# 中文说明
+# 使用入选配置已登记的策略，对相应留出预测执行回测。
 """Run the selected configuration's registered strategy against its holdout predictions."""
 
 import json
@@ -74,24 +71,20 @@ WORKSPACE: str = ""
 CANDIDATE_SET_NAME = "fx_pairs:holdout-candidates"
 
 # %% [markdown]
-# ## Resolve the same configuration, and require its holdout predictions
+# <a id="resolve-the-same-configuration-and-require-its-holdout-predictions"></a>
 #
-# The selected configuration is re-resolved here rather than handed over from the previous
-# notebook. The resolution is a query against registered validation backtests, so it returns the
-# same configuration; passing it through a file or a parameter would add a way for the two
-# notebooks to disagree without either being wrong about anything it did itself.
+# ## 重新确定同一配置，并检查其留出预测是否存在
 #
-# What this notebook cannot derive is whether the refit has run. When it has not, the missing
-# result is named rather than reported as an empty query.
+# 这里重新查询选中配置，不从上一本笔记本接收结果。解析本身只是查询已登记的验证回测，自然会返回同一配置。如果通过文件或参数转交，两个笔记本即使各自操作无误，仍可能因为传递环节出现分歧。
+#
+# 重新拟合是否已经运行，无法由本笔记本自行推断。若尚未运行，将明确指出缺少哪个结果，不会只报告空查询。
 
 # %% tags=["results"]
 study = open_study(CASE_STUDY_ID, execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
 CASE_DIR = get_case_study_dir(CASE_STUDY_ID)
 bt_config = get_backtest_config(CASE_STUDY_ID)
 
-# Same frozen set `17_holdout_predictions` resolves against, and passed in the same way - into
-# the resolution rather than checked against its answer. This notebook re-resolves rather than
-# inheriting, so restricting the field is what makes the two agree by construction.
+# 使用 `17_holdout_predictions` 所用的同一冻结集合，并按同样的方式传入解析过程，而非事后核对答案。本笔记本自行重新解析，没有继承先前的结果，因此限定候选范围才能确保二者按设计得到同一答案。
 holdout_candidates = CandidateSet.one(study, name=CANDIDATE_SET_NAME)
 carrier = resolve_solvent_carrier(CASE_STUDY_ID, admitted=frozenset(holdout_candidates.members))
 LABEL = str(carrier["label"])
@@ -99,12 +92,7 @@ LABEL = str(carrier["label"])
 validation_prediction = study.results.open(carrier["val_prediction_hash"])
 validation_record = validation_prediction.registry_record()
 
-# The holdout prediction is resolved by DERIVING the holdout training identity here and querying for
-# it exactly, not by matching the selected configuration's family, configuration name and label.
-# Those names do not identify a training specification: an earlier refit against different folds,
-# features or CV geometry carries the same three names, and when it is the only row present it is
-# selected silently. Deriving the specification the same way `17` does and hashing it means this
-# notebook accepts the run `17` would produce and nothing else.
+# 这里先**推导**留出训练标识，再据此精确查询留出预测。不能仅按选中配置的模型族、配置名和标签来匹配，因为这三个名称无法唯一确定训练规格。早先使用其他折、特征或交叉验证划分方式的重训也可能同名，若恰好只有这一条记录，就会被悄然选中。按 `17` 的方法推导规格、计算哈希，才能确保这里只接受 `17` 会生成的那次运行。
 observation_timeline = (
     pl.read_parquet(study.root / "labels" / f"{LABEL}.parquet")
     .get_column("timestamp")
@@ -176,24 +164,15 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## Run the selected configuration on the holdout
+# <a id="run-the-selected-configuration-on-the-holdout"></a>
 #
-# The specification is the selected configuration's own registered one with the prediction set
-# re-pointed and the chapter re-tagged. Nothing else is rebuilt from this notebook's defaults,
-# because a holdout number is only comparable to its validation number when the only difference
-# between the two runs is the interval they cover.
+# ## 在留出期上运行入选配置
 #
-# The price frame is loaded with the strategy's own warmup, read from the specification rather
-# than assumed. `run_backtest` does not trim the lower bound for exactly this reason - it names
-# `mvo_ledoit_wolf`, which is this configuration's allocator, among the rolling estimators whose
-# callers are expected to load a prefix - and it slices the returns frame to the window
-# afterwards, so the warmup rows extend what the allocator can see without extending what is
-# measured.
+# 复用已登记的入选配置规格，仅将预测集改指留出预测，并更新章节标签。其他字段不根据本笔记本的默认值重建，因为只有在两次运行的差别限于覆盖区间时，留出结果才能与验证结果比较。
 #
-# On this configuration they change nothing: the holdout return series is bit-identical with and
-# without the 63-observation prefix, so the number below does not depend on this. It is loaded
-# anyway because the specification asks for it, and a run that silently ignores a declared
-# warmup is only correct by accident.
+# 加载价格表时采用策略自身声明的预热期，从规格读取长度。正因如此，`run_backtest` 不会裁掉下界前的数据：它把本配置使用的 `mvo_ledoit_wolf` 列为需要调用者加载前置数据的滚动估计器之一。运行后再将收益表裁到评估窗口，从而扩大配置器可见的信息范围，而不会延长测量区间。
+#
+# 对这一配置，预热数据并未改变结果：有无 63 个前置观测，留出收益序列都逐位相同，所以下面的结果不依赖它。仍然加载预热数据，是因为规格明确要求。忽略已声明的预热即使得到正确答案，也只是侥幸。
 
 # %% tags=["results"]
 carrier_spec = json.loads(carrier["spec_json"])
@@ -202,8 +181,11 @@ prices = load_backtest_prices_for(
     CASE_STUDY_ID, LABEL, split="holdout", warmup_periods=WARMUP_PERIODS
 )
 predictions = read_predictions(CASE_STUDY_ID, HOLDOUT_PREDICTION_HASH)
+# 显示文字：价格：`{len(prices):,}` 行，`{prices['symbol'].n_unique()}` 个货币对
 print(f"Prices: {len(prices):,} rows, {prices['symbol'].n_unique()} pairs")
+# 显示文字：预热：留出期开始前 `{WARMUP_PERIODS}` 个观测
 print(f"  warmup: {WARMUP_PERIODS} observation(s) before the holdout opens")
+# 显示文字：预测：`{predictions.height:,}` 行，`{predictions['timestamp'].n_unique()}` 个交易日
 print(f"Predictions: {predictions.height:,} rows, {predictions['timestamp'].n_unique()} sessions")
 
 spec = ensure_backtest_spec(
@@ -215,26 +197,17 @@ spec = ensure_backtest_spec(
     initial_cash=bt_config.initial_cash,
 )
 spec["chapter"] = "ch20"
-# `ensure_backtest_spec` returns an already-canonical specification untouched apart from the
-# prediction hash, so the selected configuration's `input_identity.prices` survives into the holdout
-# run and the registered lineage then names the validation price frame for a run that never read it.
-# The digest is of the frame this notebook actually passes to the engine.
+# 如果传入的规格已经规范化，`ensure_backtest_spec` 只替换预测哈希，其余原样返回。这样入选配置的 `input_identity.prices` 会被带到留出运行中，登记来源就会把一个从未读取验证价格表的运行错误地指向该表。这里的摘要值根据本笔记本实际传给引擎的价格表计算。
 spec.setdefault("input_identity", {})["prices"] = value_digest(prices)
 
-# fx's configuration allocates by `mvo_ledoit_wolf`, so this does not fire today. It is here because
-# selection can move: a `conformal_weighted` configuration is sized by widths calibrated from the
-# validation residuals, and with no widths beside the holdout prediction the runner generates
-# them from the holdout's own outcomes - which is the holdout deciding its own position sizes.
+# 当前外汇配置按 `mvo_ledoit_wolf` 分配仓位，因此这项检查此时不会触发。保留它是因为以后可能选中其他配置。`conformal_weighted` 配置根据由验证残差校准的区间宽度确定仓位；若留出预测旁没有这些宽度，运行器就会从留出期自身的结果生成它们，相当于让留出期用已知结局决定自己的仓位大小。
 allocation = spec.get("strategy", {}).get("allocation", {})
 NEEDS_CALIBRATION = allocation.get("method") == "conformal_weighted"
 if NEEDS_CALIBRATION:
     embargo_steps = holdout_conformal_embargo_steps(CASE_STUDY_ID, LABEL)
     spec = ensure_conformal_calibration_identity(spec, holdout_embargo_steps=embargo_steps)
 
-# The guard is on the backtest hash rather than a field comparison, because every input that
-# changes the result is in that hash by construction and a guard naming fields has to be right
-# about all of them. It resolves before anything runs, so nothing is evaluated on the holdout
-# before the question of what is already registered is answered.
+# 检查针对回测哈希，因为它按设计包含所有会改变结果的输入。如果逐字段检查，就必须确保一个也没漏。这项检查在任何运行之前完成，因此会先确定已登记什么，再对留出期进行评估。
 spec["backtest_config"]["account"]["allow_short_selling"] = resolved_allow_short_selling(spec, None)
 prospective_hash = backtest_run_status(CASE_STUDY_ID, HOLDOUT_PREDICTION_HASH, spec).backtest_hash
 with sqlite3.connect(str(CASE_DIR / "run_log" / "registry.db")) as _conn:
@@ -264,6 +237,7 @@ if NEEDS_CALIBRATION:
         embargo_steps=embargo_steps,
         write=True,
     )
+    # 显示文字：保形区间宽度：`{widths.height:,}` 行，隔离 `{embargo_steps}` 个观测
     print(f"Conformal widths: {widths.height:,} rows, embargo {embargo_steps} observation(s)")
 
 result = run_backtest(
@@ -283,15 +257,15 @@ if result.backtest_hash != prospective_hash:
         f"{result.backtest_hash}; a guard that has stopped predicting the hash lets "
         "everything through while looking correct"
     )
+# 显示文字：留出期回测：`{result.backtest_hash}`
 print(f"Holdout backtest: {result.backtest_hash}")
 
 # %% [markdown]
-# ## Validation and holdout, side by side
+# <a id="validation-and-holdout-side-by-side"></a>
 #
-# Both rows are printed without interpretation. Whether the difference between them is evidence
-# of anything is `19_strategy_analysis`'s question, and answering it needs the candidate
-# distribution and the interval evidence - neither of which belongs in a notebook whose job is
-# to produce one result.
+# ## 并排查看验证期与留出期
+#
+# 这里只打印两行结果，暂不解读。差异是否构成证据由 `19_strategy_analysis` 研究，回答它需要候选分布与区间证据。只负责生成一项结果的本笔记本无需处理这两类材料。
 
 # %% tags=["results"]
 REPORTED = ("sharpe", "cagr", "volatility", "max_drawdown")
@@ -317,12 +291,11 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# - The configuration run here is the selected configuration's registered specification, not
-#   a strategy rebuilt from this notebook's own defaults.
-# - The holdout prediction set is matched by the training identity derived here, not by the
-#   configuration's family and name, which several training specifications share.
-# - The price frame carries the strategy's declared warmup. It makes no difference to this
-#   configuration's result, which is a measurement rather than an assumption.
-# - Nothing here revises the selection, which was made on validation and is already registered.
+# ## 要点回顾
+#
+# - 这里运行的是入选配置已经登记的规格，没有用本笔记本的默认值重建策略。
+# - 留出预测集按此处推导出的训练标识匹配；多个训练规格可能共享模型族与配置名，仅比较这些名称不足以区分。
+# - 价格表含有策略声明的预热期。实测表明它不影响本配置的结果。
+# - 此处不会改变选择结果。选择已在验证期作出并登记。

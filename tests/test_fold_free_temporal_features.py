@@ -1,3 +1,9 @@
+# 中文说明
+# 不分折的模型特征产物必须报告它提供了哪些特征。
+#
+# `load_modeling_dataset` 会在逐折处理的分支中记录 `temporal_feature_names`，但此前在不分折的分支中什么也不记录。无论是否记录，这些列都会被并入面板并用于模型拟合。因此，对于每个键只生成一个值的阶段（前向滚动重新拟合方案产生的正是这种结果），其特征明明已被使用，该阶段却报告没有任何基于模型的特征。`nasdaq100_microstructure` 一直使用这个分支。
+#
+# 所有使用这份列表的代码还都要求 `temporal_by_fold` 有值，而它在这里仍为 None，因此记录特征名不会改变任何逐折替换操作。改变的是，当笔记本查询哪些列来自阶段 04 时，现在能得到答案。
 """A fold-free model-based artifact has to report which features it contributed.
 
 `load_modeling_dataset` records `temporal_feature_names` on the per-fold branch and,
@@ -26,6 +32,8 @@ TEMPORAL_FEATURES = ["garch_cond_vol", "kalman_trend"]
 
 
 def _case_study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, by_fold: bool):
+    # 中文说明
+    # 一个最小案例，其中的模型特征产物可以将折编号纳入键，也可以不纳入。
     """A minimal case study whose model-based artifact is fold-keyed or is not."""
     import utils.modeling as modeling
 
@@ -65,9 +73,7 @@ def _case_study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, by_fold: boo
     if by_fold:
         temporal = pl.concat([temporal.with_columns(pl.lit(fold).alias("fold")) for fold in (0, 1)])
         temporal_keys = ["fold", *temporal_keys]
-        # The fold branch resolves each fold's window through a per-case-study
-        # resolver, and this synthetic case study is not one of the registered
-        # ones. The names the branch reports do not depend on that resolution.
+        # 逐折分支通过各案例专用的解析器确定每一折的窗口，而这个合成案例并非已注册的案例之一。该分支报告的特征名不依赖窗口解析结果。
         import case_studies.utils.cv_window as cv_window
 
         monkeypatch.setattr(
@@ -120,6 +126,8 @@ def test_a_fold_free_artifact_names_the_features_it_contributed(
 def test_the_named_features_are_the_ones_in_the_panel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 只有当列表描述的是实际返回的数据框时，这份列表才有意义。
     """The list is only worth anything if it describes the frame that comes back."""
     modeling = _case_study(tmp_path, monkeypatch, by_fold=False)
 
@@ -144,6 +152,8 @@ def test_neither_join_key_is_reported_as_a_feature(
 def test_a_fold_keyed_artifact_still_reports_the_same_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 两个分支过去报告的特征名不一致，现在已经一致。
     """The two branches disagreed about this; they no longer do."""
     modeling = _case_study(tmp_path, monkeypatch, by_fold=True)
 

@@ -14,35 +14,30 @@
 # ---
 
 # %% [markdown]
-# # US Equities Panel: Feature Engineering
+# <a id="us-equities-panel-feature-engineering"></a>
 #
-# The panel is the book's widest cross-section, so what a feature has to do here is rank
-# thousands of stocks against each other rather than time any one of them. This notebook
-# builds eight families of price-derived features on that panel, applies the eligibility
-# screen where it cannot change the window of a row it keeps, clips each feature against
-# the cross-section it was measured in, and scores every one of them against the primary
-# label on the development window alone.
+# # 美国股票面板：特征工程
 #
-# ## Learning objectives
+# 这是全书横截面最宽的面板，特征的任务是把数千只股票相互排序。本笔记本在此构建八类价格衍生特征，将合格性筛选放在不会改变保留行回看窗口的位置，按特征实际测量时的横截面进行截尾，最后仅在开发窗口内对照主标签为全部特征评分。
 #
-# - Order per-symbol windows, the eligibility screen and cross-sectional ranks so each is
-#   computed on the frame that gives it its meaning
-# - Winsorize against the cross-section a feature is ranked in, rather than against a
-#   sample the strategy has not lived through yet
-# - Seal a feature evaluation on the label's endpoint, so the holdout scores nothing here
-# - Separate the multiple-testing correction from the autocorrelation correction, and read
-#   the Fundamental Law's two inputs as the bounds they are
+# <a id="learning-objectives"></a>
 #
-# ## Book reference, prerequisites and artifacts
+# ## 学习目标
 #
-# Chapter 8, Section 8.2. Reads the adjusted daily panel through `load_us_equities()`,
-# `config/setup.yaml` for the holdout boundary, and `labels/fwd_ret_1d.parquet` written by
-# [`02_labels`](02_labels.ipynb). Writes `features/financial.parquet`.
-# [`04_model_based_features`](04_model_based_features.ipynb) writes a second matrix beside this
-# one and does not read it; `utils/modeling.py::load_modeling_dataset` joins the two when a
-# model stage loads the dataset.
+# - 安排逐股票窗口、合格性筛选和横截面排名的先后顺序，确保每项计算使用能赋予它预期含义的数据框
+# - 在特征实际参与排序的横截面上缩尾，避免从策略尚未经历的样本中估计边界
+# - 按标签结果的实现终点隔离特征评估，确保此处不在留出期评分
+# - 区分多重检验校正与自相关校正，并把主动管理基本定律的两个输入理解为它们各自给出的界限
+#
+# <a id="book-reference-prerequisites-and-artifacts"></a>
+#
+# ## 书中对应内容、前置条件与产物
+#
+# 第 8 章第 8.2 节。通过 `load_us_equities()` 读取复权日频面板，从 `config/setup.yaml` 读取留出期边界，并读取 [`02_labels`](02_labels.ipynb) 写出的 `labels/fwd_ret_1d.parquet`。写入 `features/financial.parquet`。[`04_model_based_features`](04_model_based_features.ipynb) 会在旁边写入第二份矩阵，但不读取本矩阵；到建模阶段加载数据集时，`utils/modeling.py::load_modeling_dataset` 才将两者连接。
 
 # %%
+# 中文说明
+# 美国股票面板的特征工程。
 """US Equities Panel: Feature Engineering."""
 
 import warnings
@@ -83,21 +78,18 @@ from utils.style import (
 CASE_DIR = get_case_study_dir("us_equities_panel")
 FEATURES_DIR = CASE_DIR / "features"
 
-# Feature horizons, in trading sessions. These define the features rather than the
-# strategy, so they are declared here; everything that defines the strategy is bound
+# 特征的期限以交易日计。这些参数定义特征而非策略，因此在这里声明；用于定义策略的设置则从其配置来源统一绑定。
 # from setup.yaml below.
 MOMENTUM_HORIZONS = [5, 10, 21, 42, 63, 126, 189, 252]
 VOLATILITY_HORIZONS = [21, 63, 126, 252]
 MA_HORIZONS = [10, 20, 50, 100, 200]
-# 12-1 momentum, the case study's declared treatment. `02_labels` Section G carries the same
-# two numbers and scores this construction as the baseline.
+# 12-1 动量，是本案例声明的处理变量。`02_labels` 的 G 节采用相同的两个数字，对该构造按基准评分。
 MOMENTUM_LOOKBACK, MOMENTUM_SKIP = 252, 21
 
-# The tradability screen, declared in Section 1 and applied in Section 6.
-# `02_labels` carries the same three constants and rebuilds the screen from them.
+# 可交易性筛选在第 1 节声明、第 6 节应用。`02_labels` 采用相同的三项常量重建筛选。
 MIN_PRICE, MIN_ADV_USD, ADV_WINDOW = 5.0, 1_000_000, 21
 
-# Winsorization and redundancy thresholds, named once so prose and code cannot drift.
+# 缩尾与冗余阈值只命名一次，防止说明和代码发生分歧。
 WINSOR_LOWER, WINSOR_UPPER = 0.01, 0.99
 REDUNDANT_CORR = 0.7
 FDR_ALPHA = 0.05
@@ -107,100 +99,61 @@ CASE_STUDY_ID = "us_equities_panel"
 START_DATE = "1990-01-01"
 
 # %% [markdown]
-# ## Configuration
+# <a id="configuration"></a>
 #
-# The holdout boundary and the primary label come from `config/setup.yaml`, which is also
-# what [`02_labels`](02_labels.ipynb) read to write the label file this notebook scores
-# against. The decision cadence fixes the rebalance count the Fundamental Law's breadth
-# input is multiplied by: the primary label is a one-session forward return, so a strategy
-# trading it decides at every close.
+# ## 配置
+#
+# 留出期边界和主标签来自 `config/setup.yaml`，[`02_labels`](02_labels.ipynb) 也是读取该配置才写出本笔记本要对照评分的标签文件。决策频率决定主动管理基本定律的广度项要乘多少次调仓：主标签是下一交易日收益，因此交易该标签的策略在每个收盘时作决定。
 
 # %%
 SETUP = yaml.safe_load((CASE_DIR / "config" / "setup.yaml").read_text())
 
 PRIMARY_LABEL = SETUP["labels"]["primary"]
-# The horizon the primary label resolves over, in trading sessions, read from the same place
-# `02_labels` reads it. Section 9 stops on it and corrects the IC standard error for it, so a
-# hardcoded 1 here would silently misstate both if the primary label were ever changed.
+# 主标签实现结果的期限，以交易日计，从 `02_labels` 使用的同一位置读取。第 9 节据其决定终点并校正 IC 标准误；若在此把 1 写死，主标签改变时两者都会无声出错。
 PRIMARY_HORIZON = int(resolve_label_horizon(CASE_STUDY_ID, PRIMARY_LABEL, SETUP).rstrip("Dd"))
 HOLDOUT_START = date.fromisoformat(SETUP["evaluation"]["holdout_start"])
 END_DATE = str(SETUP["evaluation"]["holdout_end"])
 REBALANCES_PER_YEAR = SETUP["evaluation"]["periods_per_year"]
 CALENDAR = SETUP["evaluation"]["calendar"]
 
+# 显示文字：主标签 `{PRIMARY_LABEL}`，留出期始于 `{HOLDOUT_START}`，面板止于 `{END_DATE}`
 print(f"Primary label {PRIMARY_LABEL}, holdout opens {HOLDOUT_START}, panel ends {END_DATE}")
+# 显示文字：筛选：实际收盘报价高于 `{MIN_PRICE:.0f}` 美元，`{ADV_WINDOW}` 个交易日的日均成交额高于 `{MIN_ADV_USD:,}` 美元
 print(
     f"Screen: printed close over ${MIN_PRICE:.0f}, {ADV_WINDOW}-session ADV over ${MIN_ADV_USD:,}"
 )
 
 # %% [markdown]
-# ## Connecting to the edge hypothesis
+# <a id="connecting-to-the-edge-hypothesis"></a>
 #
-# [`01_feasibility_analysis`](01_feasibility_analysis.ipynb) found no time-series signal in
-# the panel worth trading - only the one-session lag clears its band, and it is a weak
-# reversal - so whatever edge exists has to come from the cross-section. That is the
-# hypothesis the features below operationalize: slow information diffusion across thousands
-# of stocks, read as a ranking rather than as a forecast for any one name.
+# ## 与策略优势假设的联系
 #
-# The Fundamental Law of Active Management, $IR = IC \cdot \sqrt{BR}$, is why a per-stock
-# correlation far too small to trade on its own is worth building here: breadth multiplies
-# it. Section 9 computes both of its inputs and reports what each of them actually bounds.
+# [`01_feasibility_analysis`](01_feasibility_analysis.ipynb) 未在面板中发现值得交易的时间序列信号。只有一日滞后超出其区间，而且只是弱反转。因此若存在优势，应来自横截面。下面这些特征将该假设具体化：信息在数千只股票之间扩散较慢，用它对股票排序，而非预测单只股票的走势。
+#
+# 主动管理基本定律 $IR = IC \cdot \sqrt{BR}$ 解释了为何值得构建单只股票上小到无法单独交易的相关信号：广度可以放大它。第 9 节计算公式的两个输入，并说明各自实际给出了什么界限。
 
 # %% [markdown]
-# ## 1. Load Data
+# <a id="1-load-data"></a>
 #
-# Load from the canonical data loader and declare the same eligibility screen as
-# [`02_labels`](02_labels.ipynb): a printed close above \$5, and dollar volume
-# `close * volume` averaging above \$1M over 21 sessions. Both legs
-# read figures the tape carried on the day, so neither depends on a corporate
-# action that had not happened yet. Section B of [`02_labels`](02_labels.ipynb)
-# derives why the adjusted close cannot serve here. Both notebooks rebuild the
-# screen from the same three constants on the same columns, so the trainable
-# panel and the label files agree on the universe.
+# ## 1. 加载数据
 #
-# **Sessions are numbered first, as they are in [`02_labels`](02_labels.ipynb) and
-# [`01_feasibility_analysis`](01_feasibility_analysis.ipynb).** The archive carries stray
-# prints on dates the exchange held no market, and `get_sessions` identifies them: a date
-# that maps to itself is a session, a stray print maps to a neighbour. Dropping them and
-# numbering what is left gives a counter whose difference between two rows is a count of
-# sessions. Two things in this notebook need it. The turnover leg of the screen is only
-# meaningful over an unbroken window, so a stock returning from a halt cannot qualify on the
-# volume it traded before the halt. And Section 9 reconciles this stage's index against the
-# label index, which was built on that same counter - a feature row sitting on a date no
-# label file can carry would otherwise show up there as two stages disagreeing.
+# 通过正式加载器读取数据，声明与 [`02_labels`](02_labels.ipynb) 相同的合格性筛选：实际收盘报价超过 5 美元，且 21 个交易日平均美元成交额 `close * volume` 超过 100 万美元。两项都使用当日行情带上已有的数字，不依赖未来公司行动。[`02_labels`](02_labels.ipynb) 的 B 节推导了为何不可使用复权收盘价。两本笔记本在相同列上使用相同的三项常量重建筛选，训练面板与标签文件的股票池因而一致。
 #
-# **Declared here, applied in Section 6.** The screen removes whole rows, and a
-# per-symbol shift or rolling window applied afterwards counts the rows that
-# survived rather than trading sessions. Section 6 states what that costs and
-# applies the screen between the per-symbol features and the cross-sectional
-# ones, which is the only ordering that gives both their intended meaning. Its third leg,
-# `adv_covered`, is the coverage condition [`01_feasibility_analysis`](01_feasibility_analysis.ipynb)
-# and [`02_labels`](02_labels.ipynb) also apply: the 21 rows the average runs over have to be
-# the 21 consecutive sessions ending on the row, or the average describes a stretch of calendar
-# the stock was not trading through.
+# **先给交易日编号，与 [`02_labels`](02_labels.ipynb) 和 [`01_feasibility_analysis`](01_feasibility_analysis.ipynb) 相同。** 归档中有少数交易所并未开市日期的零星成交，`get_sessions` 能识别：映射到自身的是交易日，零星成交会映射到相邻交易日。删除它们后依次编号，行间编号差便等于实际相隔交易日数。本笔记本两处依赖它。筛选所用平均成交额只有在连续窗口上才有意义，否则停牌后复牌的股票能凭停牌前成交量入选。第 9 节还会把本阶段索引与同一计数器生成的标签索引对账；若特征行落在标签文件不可能存在的日期，两个阶段就会显示不一致。
 #
-# The digest printed below is the panel this stage read, taken over the same five columns
-# [`02_labels`](02_labels.ipynb) digests. The two stages screen the same universe only if they
-# read the same download, and printing it here is what makes that checkable: it has to equal the
-# `market_data` digest in the label sidecars, so the assertions in Section 9 are reconciling two
-# files rather than one file against a stale copy of another.
+# **这里声明，到第 6 节才应用。** 筛选会删除整行，如果先筛选再做逐股票移位或滚动计算，窗口计数的就只是幸存行。第 6 节说明这会造成什么，并在逐股票特征与横截面特征计算之间应用筛选，这是两者都能保持预期含义的顺序。第三个条件 `adv_covered` 是 [`01_feasibility_analysis`](01_feasibility_analysis.ipynb) 与 [`02_labels`](02_labels.ipynb) 也采用的覆盖要求：求平均的 21 行必须是截至该行的连续 21 个交易日，否则所得平均值会跨过股票实际并未连续交易的日历区间。
 #
-# Returns and every price-derived feature below still read `adj_close`: a return
-# has to divide out splits and dividends to mean anything.
+# 下方打印本阶段读取面板的摘要，对与 [`02_labels`](02_labels.ipynb) 相同的五列计算。两个阶段只有在读取同一次下载时才真正筛选了同一股票池。这里的摘要必须等于标签伴随文件中的 `market_data` 摘要，才能确认第 9 节的断言确实在对账两份对应文件，不会把其中一份与另一份的旧副本比较。
 #
-# **Alignment check**: the two indices are not expected to match exactly - a label
-# needs a forward window the last session of a stock's series does not have, and a
-# feature needs a warm-up the first sessions do not have. Section 9 attributes
-# every row on both sides to one of those causes and **asserts the remainder is
-# empty**, so a screen that drifted apart between the two stages fails there rather
-# than printing a larger number and passing. That check is only as good as the two
-# stages sharing one definition of a session, which is why the counter below is
-# built the same way in both.
+# 下面的收益及所有价格衍生特征仍读取 `adj_close`，因为只有排除拆股、股息等影响，收益率才有意义。
+#
+# **对齐检查**：两份索引并不要求完全相同。标签
+# 需要的前瞻窗口在股票序列最后几个交易日可能不完整，而特征的预热窗口在最初几个交易日不足。第 9 节将两侧每个不匹配行都归入相应原因，并**断言没有其他余项**。这样，只要两阶段筛选产生意外偏离，就会直接失败，而不会仅打印一个更大的差值后继续。该检查依赖两个阶段对交易日采用同一定义，因此下方以相同方法构建计数器。
 
 # %%
 raw_df = load_us_equities(start_date=START_DATE, end_date=END_DATE)
 
-# Normalize types
+# 统一数据类型
 if raw_df.schema["timestamp"] == pl.Datetime:
     raw_df = raw_df.with_columns(pl.col("timestamp").dt.date().alias("timestamp"))
 
@@ -216,9 +169,7 @@ assert MARKET_DATA_DIGEST == LABEL_INPUT_DIGEST, (
     f"{MARKET_DATA_DIGEST}. Re-run 02_labels before scoring features against its output."
 )
 
-# The session counter, built exactly as `02_labels` builds it: the dates that map to
-# themselves under the exchange calendar, numbered in order. The join drops the stray prints,
-# so no row here sits on a date a label file cannot carry.
+# 交易日计数器与 `02_labels` 构建方法完全相同：在交易所日历中找出映射到其自身的日期，按顺序编号。连接会删除零星成交，因此这里不会在标签文件不可能包含的日期产生记录。
 dates = raw_df.select("timestamp").unique().sort("timestamp")
 settling_session = pl.Series(
     TradingCalendar(CALENDAR)
@@ -236,9 +187,9 @@ raw_df = (
     .with_columns(contiguous_run("session", "symbol").alias("_run"))
     .sort(["symbol", "timestamp"])
 )
-# Every per-symbol shift and window below runs within one stock and one unbroken run of its
-# sessions; Section 2 says why.
+# 下方每个逐股票移位和滚动窗口都限定在同一股票的一段连续交易日内，原因见第 2 节。
 SERIES = ["symbol", "_run"]
+# 显示文字：归档共 `{dates.height:,}` 个日期，其中 `{sessions.height:,}` 个是 `{CALENDAR}` 的交易日；其余 `{dates.height - sessions.height}` 个日期只有零星成交，共排除 `{_archive_rows - raw_df.height:,}` 行
 print(
     f"{sessions.height:,} of {dates.height:,} dates in the archive are {CALENDAR} sessions; "
     f"the other {dates.height - sessions.height} carry stray prints and take "
@@ -246,17 +197,9 @@ print(
 )
 
 # %% [markdown]
-# The filter above answers one direction only: which dates in the archive the exchange never held.
-# The other direction is a session the exchange **did** hold that the archive never printed, and
-# it leaves no row to test - nothing raises, every query succeeds, and one day's rows are simply
-# gone. A rolling window downstream reads its input in order and treats consecutive elements as
-# consecutive sessions, so a session missing that way is priced as though the gap across it were
-# one day's move.
+# 上方过滤器只回答一个方向的问题：归档包含哪些交易所未开市的日期。反过来，如果交易所**确实**开市，归档却没有任何成交记录，就没有可检查的行。查询都会成功，不会抛错，只有整天的数据消失。下游滚动窗口按顺序读取输入，把相邻元素当成相邻交易日，结果会把漏掉这一日后的跨日跳变当成单日变化。
 #
-# This archive is missing exactly one, `2017-11-08`, a Wednesday. It is missing upstream - the raw
-# archive carries no row on it - and over the whole archive, 1962-01-02 to 2018-03-27, it is the
-# only NYSE session of 14,156 absent. Declaring it here lets it pass deliberately while a second
-# one refuses the notebook before anything is written.
+# 该归档恰好缺失一个交易日，即周三 `2017-11-08`。原始归档当天就没有任何记录，属于上游缺失。在 1962-01-02 至 2018-03-27 的整个归档中，它是 14,156 个纽约证券交易所交易日中唯一缺少的一个。在这里显式声明这一例外，允许它通过；若出现第二个，将在写入任何文件前拒绝继续。
 
 # %%
 KNOWN_ABSENT_SESSIONS = [date(2017, 11, 8)]
@@ -268,12 +211,13 @@ _declared = assert_sessions_complete(
     known_absent=KNOWN_ABSENT_SESSIONS,
     source="03_financial_features session index",
 )
+# 显示文字：从 `{_session_dates.min()}` 至 `{_session_dates.max()}`，除前面明确声明的 `{_declared}` 外，所有 `{CALENDAR}` 交易日都在归档中
 print(
     f"Every {CALENDAR} session between {_session_dates.min()} and {_session_dates.max()} is in "
     f"the archive except {_declared}, which is declared above"
 )
 
-# Compute base columns
+# 计算基础列
 raw_df = raw_df.with_columns(
     (pl.col("adj_close") / pl.col("adj_close").shift(1).over(SERIES) - 1).alias("returns"),
     (pl.col("close") * pl.col("volume")).alias("dollar_volume"),
@@ -286,52 +230,32 @@ raw_df = raw_df.with_columns(
     .alias("adv_covered"),
 )
 
-# Declared here, applied in Section 6.
+# 在此声明，到第 6 节才应用。
 ELIGIBLE = pl.col("adv_covered") & (pl.col("close") > MIN_PRICE) & (pl.col("adv_21d") > MIN_ADV_USD)
 
+# 显示文字：已加载 `{len(raw_df):,}` 行，共 `{raw_df['symbol'].n_unique()}` 只股票
 print(f"Loaded {len(raw_df):,} rows, {raw_df['symbol'].n_unique()} symbols")
+# 显示文字：日期范围：`{raw_df['timestamp'].min()}` 至 `{raw_df['timestamp'].max()}`
 print(f"Date range: {raw_df['timestamp'].min()} to {raw_df['timestamp'].max()}")
 
 # %% [markdown]
-# ## 2. Momentum and Volatility Features
+# <a id="2-momentum-and-volatility-features"></a>
 #
-# Multi-horizon raw returns, skip-month momentum, Sharpe-like ratios, and
-# volatility features. These are the core signal families for cross-sectional
-# equity prediction.
+# ## 2. 动量与波动率特征
 #
-# **Skip-month momentum** follows Jegadeesh and Titman (1993): the return
-# earned from twelve months ago through one month ago,
-# $P_{t-21}/P_{t-252} - 1$. Excluding the last month avoids the short-term
-# reversal effect that contaminates raw 12-month returns. Note that returns
-# compound, so the recent month is removed by dividing prices rather than by
-# subtracting $r_{1M}$ from $r_{12M}$; the difference of two simple returns is
-# only a first-order approximation and is not a return over any window.
+# 多期限原始收益、跳过最近一个月的动量、类夏普比率和波动率特征，是横截面股票预测的核心信号族。
 #
-# Its two lookbacks are read off the **session counter**, not off the stock's own rows, and
-# it is the one feature here built that way. `setup.yaml` declares this construction as the
-# case study's causal treatment, and [`02_labels`](02_labels.ipynb) Section G measures what it
-# earns as the baseline every feature below has to beat. A row-counted version would reach
-# past twelve months in any stock that missed a session, so the column the models consume
-# would not be the quantity the baseline scored - the two have to be the same signal for the
-# comparison to mean anything.
+# **跳月动量**沿用 Jegadeesh 与 Titman（1993）的构造，即从十二个月前到一个月前的收益 $P_{t-21}/P_{t-252} - 1$。剔除最近一个月可避开原始 12 个月收益中混入的短期反转。收益以复利相乘，所以排除最近一个月应通过价格相除，而不能从 $r_{12M}$ 中直接减去 $r_{1M}$。两个简单收益率之差只是一阶近似，并不等于任何一个明确窗口的收益。
 #
-# The other windows on this page - the one-session return, the raw return horizons, the
-# rolling volatilities, the library oscillators and the moving averages - count rows, and a
-# stock's rows are consecutive sessions only until it misses one. The archive carries 1,425
-# rows whose previous row for the same symbol is more than one session back: most are a
-# missed session or two, but some are months or years, and there the symbol is a ticker the
-# exchange handed to a different company. Over the symbol alone, WPP's first row after such a
-# gap reads as a one-day return of +742%, and every 252-row window reaching across it mixes two
-# companies' prices. The archive carries no security identifier to tell a reused ticker from a
-# long halt, so the only definition that is right in both cases is the one a session count
-# already implies: each window runs over `SERIES`, the symbol and its unbroken run of sessions
-# (`_run`, numbered from the session counter above). A return whose previous row is not the
-# previous session is null, a window that would span a gap returns nothing, and every window
-# warms up again after one.
+# 此处的两段回看长度以**交易日计数器**计算，不以个股记录行数计算。它是这里唯一这样构造的特征。`setup.yaml` 将其声明为案例的因果处理变量，而 [`02_labels`](02_labels.ipynb) 的 G 节将它作为后续所有特征要超越的基准来测量收益。如果按行回看，只要某只股票漏一个交易日，就可能向前超过十二个月，使模型收到的特征与基准评分的信号不同。两者必须是同一信号，比较才成立。
+#
+# 本页其他窗口，包括单日收益、各期限原始收益、滚动波动率、库提供的振荡指标与移动平均线，都按行计数。只有在股票不缺交易日时，相邻行才代表连续交易日。归档中有 1,425 行与同代码的上一行相隔超过一个交易日，多数只缺一两天，但有些跨月甚至跨年，其中存在交易所把代码重新分给另一家企业的情形。若只按代码分组，WPP 在一次此类缺口后的第一行会算出 +742% 的单日收益，任何跨过缺口的 252 行窗口都会混合两家公司的价格。归档没有证券级标识可区分代码复用与长期停牌，因此对两种情况都适用的做法是：窗口按 `SERIES` 分组，即同时使用代码与连续交易日区段（`_run`，由前述交易日计数器编号）。上一行若不是上一交易日，收益为空；跨越缺口的窗口不输出，每个窗口都在缺口后重新预热。
 
 
 # %%
 def close_sessions_back(data: pl.DataFrame, lag: int, name: str) -> pl.DataFrame:
+    # 中文说明
+    # 给出各股票在 `lag` 个交易日前的收盘价，并将键重设为读取该价格的交易日。
     """Each stock's close `lag` sessions earlier, re-keyed to the session reading it."""
     return data.select(
         "symbol", (pl.col("session") + lag).alias("session"), pl.col("adj_close").alias(name)
@@ -339,14 +263,15 @@ def close_sessions_back(data: pl.DataFrame, lag: int, name: str) -> pl.DataFrame
 
 
 def compute_momentum_returns(data: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 多期限原始收益与跳月动量。
     """Multi-horizon raw returns and skip-month momentum."""
     data = data.sort(["symbol", "timestamp"])
     for h in MOMENTUM_HORIZONS:
         data = data.with_columns(
             (pl.col("adj_close") / pl.col("adj_close").shift(h).over(SERIES) - 1).alias(f"ret_{h}d")
         )
-    # Skip-month momentum (12-1): Jegadeesh-Titman (1993) construction, the return from
-    # t-252 to t-21, both counted on the market's session list as `02_labels` counts them.
+    # 跳月动量（12-1）：按 Jegadeesh 与 Titman（1993）的构造取 t-252 至 t-21 的收益，两端都像 `02_labels` 一样在市场交易日清单上计数。
     data = (
         data.join(
             close_sessions_back(data, MOMENTUM_SKIP, "_skip_close"),
@@ -370,14 +295,17 @@ def compute_momentum_returns(data: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### Volatility and Risk-Adjusted Returns
+# <a id="volatility-and-risk-adjusted-returns"></a>
 #
-# Multi-horizon annualized volatility, vol ratios (short-to-long regimes),
-# and Sharpe-like return/vol ratios clipped at ±10.
+# ### 波动率与风险调整收益
+#
+# 多期限年化波动率、波动率比值（短期相对长期的波动状态），以及截断在 ±10 之间的类夏普收益/波动率比值。
 
 
 # %%
 def compute_volatility_sharpe(data: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 波动率、波动率比值、夏普比率与动量加速度。
     """Volatility, vol ratios, Sharpe ratios, and momentum acceleration."""
     for h in VOLATILITY_HORIZONS:
         data = data.with_columns(
@@ -391,7 +319,7 @@ def compute_volatility_sharpe(data: pl.DataFrame) -> pl.DataFrame:
         .clip(upper_bound=10.0)
         .alias("vol_ratio_medium"),
     )
-    # Sharpe-like ratios (return / vol, clipped)
+    # 类夏普比率（收益 / 波动率，并截尾）
     for h in MOMENTUM_HORIZONS:
         if h >= 21:
             vol_h = min(
@@ -404,7 +332,7 @@ def compute_volatility_sharpe(data: pl.DataFrame) -> pl.DataFrame:
                 .clip(lower_bound=-10.0, upper_bound=10.0)
                 .alias(f"sharpe_{h}d")
             )
-    # Momentum acceleration
+    # 动量加速度
     data = data.with_columns(
         (pl.col("ret_21d") - pl.col("ret_63d")).alias("mom_accel_short"),
         (pl.col("ret_63d") - pl.col("ret_126d")).alias("mom_accel_medium"),
@@ -414,14 +342,17 @@ def compute_volatility_sharpe(data: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ## 3. Technical Indicators
+# <a id="3-technical-indicators"></a>
 #
-# Library-computed oscillators (RSI, MACD, ADX, CCI, Stochastic, NATR)
-# capture momentum and volatility regime signals.
+# ## 3. 技术指标
+#
+# 使用库计算 RSI、MACD、ADX、CCI、随机指标 Stochastic 和 NATR 等振荡指标，捕捉动量和波动状态信号。
 
 
 # %%
 def compute_oscillators(data: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 技术振荡指标：RSI、MACD、ADX、CCI、Stochastic、NATR。
     """Technical oscillators: RSI, MACD, ADX, CCI, Stochastic, NATR."""
     data = data.with_columns(
         rsi("adj_close", period=7).over(SERIES).alias("rsi_7"),
@@ -447,14 +378,17 @@ def compute_oscillators(data: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### Trend and Distance Features
+# <a id="trend-and-distance-features"></a>
 #
-# Price-to-MA ratios at multiple horizons (SMA, EMA, KAMA) and distance from
-# 52-week high/low. These capture mean-reversion and trend-following signals.
+# ### 趋势与距离特征
+#
+# 多期限价格相对移动平均线的比值（SMA、EMA、KAMA），以及距 52 周高点和低点的距离，用于捕捉均值回归与趋势跟随信号。
 
 
 # %%
 def compute_trend_distance(data: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 移动平均线比值及距极值的距离特征。
     """MA ratios and distance-from-extreme features."""
     for period in MA_HORIZONS:
         data = data.with_columns(
@@ -469,7 +403,7 @@ def compute_trend_distance(data: pl.DataFrame) -> pl.DataFrame:
             "kama_ratio_10"
         ),
     )
-    # clip(1e-8) on denominators guards against div-by-zero → inf
+    # 将分母下限设为 1e-8，防止除以零得到 inf
     data = data.with_columns(
         (
             pl.col("adj_close")
@@ -488,27 +422,25 @@ def compute_trend_distance(data: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ## 4. Cross-Sectional Ranks, Liquidity, and Composites
+# <a id="4-cross-sectional-ranks-liquidity-and-composites"></a>
 #
-# A raw feature level carries whatever the whole panel was doing that day, so its
-# distribution moves with the regime; its rank within that day's cross-section is
-# bounded in the unit interval whatever the regime is, which is what makes one
-# model coefficient mean the same thing in 1997 and in 2009.
+# ## 4. 横截面排名、流动性与组合特征
 #
-# The Amihud (2002) illiquidity measure captures price impact per unit of
-# trading volume:
+# 原始特征水平包含当日整个面板共有的变化，因此其分布随市场状态改变。同一特征在当日横截面内的排名却始终落在单位区间，所以同一个模型系数在 1997 年和 2009 年可以具有相同的相对排名含义。
+#
+# Amihud（2002）的非流动性指标衡量每单位成交额引起的价格冲击：
 #
 # $$\text{ILLIQ}_{i,t} = \frac{1}{D} \sum_{d=1}^{D} \frac{|r_{i,d}|}{\text{DVOL}_{i,d}}$$
 #
-# where $D = 21$ days, $r_{i,d}$ is the daily return, and $\text{DVOL}_{i,d}$
-# is dollar volume. Higher values indicate less liquid stocks. Amihud (2002)
-# showed that expected illiquidity positively predicts cross-sectional returns.
+# 其中窗口为 $D = 21$ 天，$r_{i,d}$ 是日收益，$\text{DVOL}_{i,d}$ 是美元成交额。数值越大，股票的流动性越差。Amihud（2002）发现，预期非流动性可以正向预测横截面收益。
 
 
 # %%
 def compute_xs_ranks(data: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 动量、波动率和夏普比率的横截面排名及 z 分数。
     """Cross-sectional ranks and z-scores for momentum, volatility, and Sharpe."""
-    # Momentum ranks
+    # 动量排名
     for h in [21, 63, 126, 252]:
         data = data.with_columns(
             (
@@ -516,7 +448,7 @@ def compute_xs_ranks(data: pl.DataFrame) -> pl.DataFrame:
                 / pl.col(f"ret_{h}d").count().over("timestamp")
             ).alias(f"mom_rank_{h}d")
         )
-    # Sharpe ranks
+    # 夏普比率排名
     for h in [63, 126, 252]:
         data = data.with_columns(
             (
@@ -524,13 +456,13 @@ def compute_xs_ranks(data: pl.DataFrame) -> pl.DataFrame:
                 / pl.col(f"sharpe_{h}d").count().over("timestamp")
             ).alias(f"sharpe_rank_{h}d")
         )
-    # Volatility rank
+    # 波动率排名
     data = data.with_columns(
         (
             pl.col("vol_63d").rank().over("timestamp") / pl.col("vol_63d").count().over("timestamp")
         ).alias("vol_rank")
     )
-    # Z-scores
+    # z 分数
     data = data.with_columns(
         (
             (pl.col("ret_126d") - pl.col("ret_126d").mean().over("timestamp"))
@@ -545,18 +477,20 @@ def compute_xs_ranks(data: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### Liquidity and Reversion Features
+# <a id="liquidity-and-reversion-features"></a>
 #
-# Amihud illiquidity measures the price impact of trading volume -- a key
-# cross-sectional predictor (Amihud 2002). Mean-reversion signals capture
-# short-horizon reversal via 5-day return and RSI ranks.
+# ### 流动性与反转特征
+#
+# Amihud 非流动性指标衡量成交额对应的价格冲击，是一项重要的横截面预测变量（Amihud，2002）。均值回归信号通过 5 日收益和 RSI 排名捕捉短期反转。
 
 
 # %%
 def compute_rolling_liquidity(data: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 逐股票计算流动性指标。因使用滚动窗口，须用完整时间序列。
     """Per-symbol liquidity measures. Rolling, so the complete series."""
     data = data.with_columns((pl.col("dollar_volume") / pl.col("adv_21d")).alias("volume_ratio"))
-    # Amihud illiquidity: |return| / dollar_volume (rolling 21-session mean)
+    # Amihud 非流动性：|收益| / dollar_volume（滚动 21 个交易日均值）
     data = data.with_columns(
         (pl.col("returns").abs() / (pl.col("dollar_volume") + 1))
         .rolling_mean(21)
@@ -567,13 +501,13 @@ def compute_rolling_liquidity(data: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# The ranks below are the cross-sectional half of the same block, and they run on
-# the eligible frame: a rank is only meaningful against the names the strategy
-# could actually have sorted on that day.
+# 以下排名是同一处理区块的横截面部分，须在合格股票上计算。只有相对于策略当日确实可以排序的其他股票，某只股票的排名才有实际意义。
 
 
 # %%
 def compute_xs_liquidity_reversion(data: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 流动性、反转与规模信号的横截面排名。
     """Cross-sectional ranks of the liquidity, reversion, and size signals."""
     return data.with_columns(
         (
@@ -593,24 +527,19 @@ def compute_xs_liquidity_reversion(data: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### Composite and Interaction Features
+# <a id="composite-and-interaction-features"></a>
 #
-# Composites blend related ranks into single signals. The momentum-reversal
-# spread exploits the negative correlation between trend and reversion
-# signals. The interactions multiply a momentum rank by the dollar-volume
-# rank, so a model can let momentum act differently on the names that trade
-# and on the ones that barely do.
+# ### 组合特征与交互特征
 #
-# The panel carries prices and share volume and no shares outstanding, so it
-# has no market capitalization and this is a liquidity interaction rather than
-# the size-conditional momentum of Fama and French (1992). Taking the logarithm
-# of dollar volume before ranking does not recover one: a rank is invariant
-# under any increasing transform, so `rank(log(ADV))` and `rank(ADV)` are the
-# same column to the last bit.
+# 组合特征将相关排名合成单个信号。动量–反转之差利用趋势信号与反转信号的负相关。交互项把动量排名与美元成交额排名相乘，让模型能对交易活跃和几乎无人交易的股票赋予不同的动量效应。
+#
+# 面板只有价格与成交股数，缺少流通在外股数，因此无法求出市值。这里的交互反映流动性，不能等同于 Fama 和 French（1992）中以规模为条件的动量。先对美元成交额取对数再排名，也恢复不了市值信息，因为任何严格递增变换都不改变排序，`rank(log(ADV))` 与 `rank(ADV)` 两列会逐位相同。
 
 
 # %%
 def compute_composites(data: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 组合因子与按规模条件化的交互特征（本面板以成交额代理，含义见上文）。
     """Composite factors and size-conditional interaction features."""
     data = data.with_columns(
         ((pl.col("mom_rank_63d") + pl.col("mom_rank_126d") + pl.col("mom_rank_252d")) / 3).alias(
@@ -621,11 +550,11 @@ def compute_composites(data: pl.DataFrame) -> pl.DataFrame:
             "contrarian_composite"
         ),
     )
-    # Momentum-reversal spread: high momentum + low reversal = strong trend
+    # 动量–反转之差：高动量与低反转相结合，表示趋势强
     data = data.with_columns(
         (pl.col("momentum_composite") - pl.col("contrarian_composite")).alias("mom_rev_spread")
     )
-    # Liquidity-conditional momentum
+    # 以流动性为条件的动量
     data = data.with_columns(
         (pl.col("mom_rank_126d") * pl.col("liq_rank")).alias("mom_x_liq"),
         (pl.col("mom_rank_252d") * pl.col("liq_rank")).alias("mom12m_x_liq"),
@@ -634,32 +563,17 @@ def compute_composites(data: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ## 5. Winsorization
+# <a id="5-winsorization"></a>
 #
-# A split the vendor did not adjust, or a price of a fraction of a cent, enters a return
-# feature as a move of thousands of percent. Clipping each feature at its first and
-# ninety-ninth percentile keeps those rows in the panel without letting them set the scale
-# every other value is measured against.
+# ## 5. 缩尾处理
 #
-# **The percentiles are taken within each cross-section, not over the whole sample.** A
-# bound estimated over every date is estimated partly on dates the strategy has not reached
-# yet, including the holdout, and it is then applied to rows that precede them - the
-# clip a stock receives in 1994 would depend on what the panel did in 2017. It is also the
-# wrong bound: the width of a daily cross-section is not a constant of the panel.
-# [`02_labels`](02_labels.ipynb) measured that directly, and cross-sectional dispersion more
-# than doubles between its quietest and loudest year, so one pair of bounds clips almost
-# nothing in a crisis and cuts into the body of the distribution in a calm decade. The
-# figure below shows the second effect on the primary momentum feature.
+# 如果数据供应商漏调拆股，或价格只有一美分的很小一部分，收益特征中就可能出现数千个百分点的变动。在各特征的第 1 和第 99 百分位截尾，可以保留这些行，同时避免它们决定衡量其余全部数据的尺度。
 #
-# It shows it on the development window alone. The flat pair it draws is the counterfactual,
-# and computing the true sample-wide one is the very read the holdout boundary forbids, so the
-# counterfactual is estimated on development rows only - which understates the case rather
-# than overstating it, since the sample-wide pair would additionally be wrong by whatever
-# the two holdout years did. The clip itself still runs on every row the file carries: a
-# per-date quantile reads nothing but the date it is applied to, so it crosses no boundary.
+# **百分位数按当天横截面计算。** 若用所有日期估计上下界，边界会部分来自策略尚未到达的日期，甚至包含留出期，并被用于更早的行。这样，某股票在 1994 年被如何截尾就取决于面板在 2017 年的表现。统一边界的尺度也不对：日度横截面宽度并非面板常数。[`02_labels`](02_labels.ipynb) 已直接测得，最平静年份与最动荡年份的横截面离散程度相差超过一倍，故一套界限在危机时几乎截不掉任何值，在平静年代却会切进分布主体。下图用主要动量特征展示这第二种影响。
 #
-# Taking the percentiles per date fixes the leak and the mis-scaling with the same
-# expression, and it is the same frame the cross-sectional ranks are already computed in.
+# 图上只使用开发窗口。两条水平界限是反事实参照，因为计算全样本真正的界限正是留出期隔离所禁止的行为，所以这组反事实界限只在开发行上估计。这会低估问题，因为若把留出的两年也纳入，统一界限还会进一步受那两年的数据影响。实际按日期截尾仍应用于文件中的所有行：某天的分位数只读取当天数据，不会越过任何时间边界。
+#
+# 按日期求百分位同时解决信息泄漏和尺度失配，用的就是横截面排名本身所在的数据框。
 
 
 # %%
@@ -669,6 +583,8 @@ def winsorize_features(
     lower: float = WINSOR_LOWER,
     upper: float = WINSOR_UPPER,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 将各特征截断在其当日分位数内，使边界不会跨越决策日期。
     """Clip each feature at per-date quantiles, so no bound crosses a decision date."""
     present = [c for c in feature_cols if c in data.columns]
     return data.with_columns(
@@ -683,68 +599,60 @@ def winsorize_features(
 
 
 # %% [markdown]
-# ## 6. Run Feature Pipeline
+# <a id="6-run-feature-pipeline"></a>
 #
-# Every per-symbol feature is a shift or a rolling window over `SERIES`, and those
-# count rows. On the screened frame they would count *eligible* rows rather than
-# trading sessions, so a stock that drops below a threshold and recovers would
-# carry windows spanning the whole excursion: skip-month momentum would reach back
-# 252 eligible rows, which can be years. So they run on the complete series, and
-# the screen is applied afterwards. [`02_labels`](02_labels.ipynb) Section B makes
-# this argument for the forward window; this is the backward-looking half of it,
-# and the two have to agree on what a session is.
+# ## 6. 运行特征流程
 #
-# The cross-sectional ranks then run on the screened frame, because a rank is only
-# meaningful against the names the strategy could have sorted on that day.
+# 所有逐股票特征都是在 `SERIES` 上做移位或滚动窗口，按行计数。如果先筛选，计算就会数*合格行*而非交易日：股票若曾跌破门槛，恢复后窗口可能跨过整段不合格时期；跳月动量甚至可能往前追溯 252 个合格行，跨越数年。因此先用完整序列计算个股特征，再应用筛选。[`02_labels`](02_labels.ipynb) 的 B 节从前瞻窗口说明同一道理；这里是向后回看，两种计算对交易日的定义必须一致。
+#
+# 横截面排名则在筛选后的数据框上计算，因为只有放在策略当日确实可以排序的那批股票中，排名才有含义。
 
 # %%
 print("Computing features...")
 
 raw_df = raw_df.pipe(compute_momentum_returns).pipe(compute_volatility_sharpe)
+# 显示文字：已完成动量与波动率计算
 print("  Momentum and volatility done")
 
 raw_df = raw_df.pipe(compute_oscillators).pipe(compute_trend_distance)
+# 显示文字：已完成技术指标计算
 print("  Technical indicators done")
 
 raw_df = raw_df.pipe(compute_rolling_liquidity)
+# 显示文字：已完成滚动流动性计算
 print("  Rolling liquidity done")
 
-# The screen is applied here, between the two kinds of feature.
+# 在两种特征计算之间执行合格性筛选。
 df = raw_df.filter(ELIGIBLE)
+# 显示文字：`{raw_df.height:,}` 行中有 `{df.height:,}` 行合格，涵盖 `{df['symbol'].n_unique()}` 只股票
 print(f"  Eligible: {df.height:,} of {raw_df.height:,} rows, {df['symbol'].n_unique()} stocks")
+# 显示文字：其中 `{raw_df.filter(~pl.col('adv_covered').fill_null(False)).height:,}` 行没有连续 `{ADV_WINDOW}` 个交易日的成交量窗口，无法按换手条件筛选
 print(
     f"  {raw_df.filter(~pl.col('adv_covered').fill_null(False)).height:,} of those rows carry no "
     f"unbroken {ADV_WINDOW}-session volume window and cannot be screened on turnover at all"
 )
 
 df = df.pipe(compute_xs_ranks).pipe(compute_xs_liquidity_reversion).pipe(compute_composites)
+# 显示文字：已完成横截面排名与组合特征计算
 print("  Cross-sectional ranks and composites done")
 
 # %% [markdown]
-# ## 7. Select and Clean Features
+# <a id="7-select-and-clean-features"></a>
 #
-# Two things happen here that a row count would hide.
+# ## 7. 选择并清理特征
 #
-# **A missing value is a null, and several of the library oscillators return a float NaN
-# instead** - an efficiency ratio that divides by zero on a flat window, a true range that does
-# the same. Polars treats the two as different things: `drop_nulls` keeps a NaN, and every
-# summary it reaches returns NaN rather than skipping the row. The consequence is not a dropped
-# row but a dropped *date*: `spearmanr` propagates NaN, so a single stock carrying one poisons
-# that feature's correlation for the whole cross-section it sits in, and the feature is then
-# scored on whatever dates happen to be left. Converting NaN to null once, here, is what makes
-# the rest of the notebook's null handling apply to them.
+# 这里有两项处理，单看行数看不出来。
 #
-# **The winsorization bounds are measured before the clip is applied**, so the figure below can
-# show what a single flat pair would have done to each cross-section it was applied to. Both are
-# read from development rows only - see the section note below on why the counterfactual is not
-# the true sample-wide pair.
+# **缺失值应使用 null，但库中的部分振荡指标返回浮点 NaN**，例如平坦窗口上的效率比率或真实波幅可能遇到除零。Polars 区别处理两者：`drop_nulls` 会保留 NaN，汇总时只要遇到它就返回 NaN，而不会跳过该行。真正损失的可能是整个*日期*：`spearmanr` 会传播 NaN，只要当日横截面有一只股票带着它，该特征全横截面的相关系数都会受影响；评分将只在碰巧剩下的日期进行。在此统一把 NaN 转为空值，后面既有的缺失处理才能覆盖这些情况。
+#
+# **缩尾前先测量边界**，以便下图展示如果在每个横截面上套用同一对水平界限会怎样。两者都只在开发期行上测量；下文说明为何反事实参照不用真正的全样本边界。
 
 # %%
-# Metadata columns to exclude from features
+# 不纳入特征的元数据列
 metadata_cols = {
     "symbol",
     "timestamp",
-    # Raw prices (non-stationary)
+    # 原始价格（非平稳）
     "open",
     "high",
     "low",
@@ -755,7 +663,7 @@ metadata_cols = {
     "adj_high",
     "adj_low",
     "adj_volume",
-    # Derived helpers
+    # 派生辅助列
     "dollar_volume",
     "returns",
     "adv_21d",
@@ -763,14 +671,14 @@ metadata_cols = {
     "session",
     "_run",
     "amihud_illiq",
-    # Corporate actions
+    # 公司行动
     "split_ratio",
     "ex-dividend",
 }
 
 feature_cols = [c for c in df.columns if c not in metadata_cols]
 
-# Drop rows with nulls in essential short-lookback features
+# 删除关键短回看特征为空的行
 essential_cols = ["symbol", "timestamp", "ret_5d", "ret_21d", "vol_21d"]
 essential_cols = [c for c in essential_cols if c in df.columns]
 
@@ -778,9 +686,7 @@ output_cols = ["symbol", "timestamp"] + feature_cols
 available_cols = [c for c in output_cols if c in df.columns]
 output_df = df.select(available_cols).drop_nulls(subset=essential_cols)
 
-# `df` carried the price columns and the helpers alongside the features and is superseded here.
-# On the full panel it is about eight gigabytes, and Section 9 partitions the evaluation frame by
-# date while every frame still referenced stays resident - which is where this notebook peaks.
+# `df` 在特征之外还持有价格列和辅助列，到这里已被新表替代。完整面板上的 `df` 约占八 GB；第 9 节会按日期给评估表分区，而所有仍被引用的旧表继续占内存，笔记本正是在这里达到内存峰值。
 del df
 
 _nan_counts = {
@@ -794,6 +700,7 @@ output_df = output_df.with_columns(
     for c in feature_cols
     if output_df.schema[c] in (pl.Float32, pl.Float64)
 )
+# 显示文字：已在 `{len(_nan_counts)}` 个浮点特征中的 `{len(_nan_columns)}` 个特征内将 NaN 转为 null，共 `{sum(_nan_columns.values()):,}` 个数值：`{sorted(_nan_columns)}`
 print(
     f"NaN converted to null in {len(_nan_columns)} of {len(_nan_counts)} float features, "
     f"{sum(_nan_columns.values()):,} values: {sorted(_nan_columns)}"
@@ -812,15 +719,12 @@ per_date_bounds = (
 flat_lower = _winsor_dev[WINSOR_EXAMPLE].quantile(WINSOR_LOWER)
 flat_upper = _winsor_dev[WINSOR_EXAMPLE].quantile(WINSOR_UPPER)
 
+# 显示文字：正在按各特征当日横截面进行缩尾……
 print("Winsorizing each feature against its own cross-section...")
 output_df = winsorize_features(output_df, feature_cols)
 
 # %% [markdown]
-# The two lines are the percentiles the clip uses on each date; the flat pair is what one
-# estimate over all of them would have applied to every one of them. Where the flat bound
-# sits outside the daily pair it clips nothing, and where it sits inside it cuts into the
-# body of that day's cross-section. The gap is a regime effect, not noise: it tracks the
-# crises, and the print below gives the narrowest and widest daily pair against the flat one.
+# 两条起伏曲线是每个交易日实际缩尾所用的百分位边界；两条水平线则代表若只估计一次，再对所有日期套用会如何。统一边界若在当日界限之外，会几乎截不掉值；若在其以内，则会切入当天横截面分布的主体。两者差距随危机变化，属于状态效应。下方打印最窄和最宽的单日边界跨度，供与统一边界比较。
 
 # %%
 fig, ax = plt.subplots(figsize=FIGSIZE["single_wide"])
@@ -836,14 +740,19 @@ ax.fill_between(
 for bound in (flat_lower, flat_upper):
     ax.axhline(bound, color=COLORS["copper"], ls="--", lw=1.4)
 ax.axhline(0, color=COLORS["neutral"], lw=0.6)
+# 显示文字：日期
 ax.set_xlabel("Date")
+# 显示文字：`{WINSOR_EXAMPLE}` 的缩尾边界
 ax.set_ylabel(f"Clip bounds on {WINSOR_EXAMPLE}")
+# 显示文字：同一套缩尾边界在平静年份过宽、在危机中过紧
+# 显示文字：开发窗口内各日期的第 1 与第 99 百分位数，对照统一的水平界限（虚线）
 add_message_title(
     ax,
     "One flat clip bound is too wide in calm years and too tight in crises",
     subtitle="Per-date first and ninety-ninth percentile against a single flat pair (dashed), "
     "development window",
 )
+# 显示文字：开发期中，一正一负两条起伏曲线分别追踪示例收益的每日上下百分位数。2000 和 2008 年危机前后显著扩张，两次危机之间的平静时段收窄。阴影标示统一边界会保留的区域，两条水平虚线标出该边界。每日曲线在平静期长时间位于其内，危机时则明显突破。
 show_with_alt(
     fig,
     "Two ragged lines run across the development window, one above zero and one below, "
@@ -854,6 +763,7 @@ show_with_alt(
     "long periods well inside them and spike far outside them in the crises.",
 )
 
+# 显示文字：`{WINSOR_EXAMPLE}`：统一界限为 `{flat_lower:.4f}` 至 `{flat_upper:.4f}`；每日宽度从 `{(per_date_bounds['upper'] - per_date_bounds['lower']).min():.4f}` 至 `{(per_date_bounds['upper'] - per_date_bounds['lower']).max():.4f}`，中位数 `{(per_date_bounds['upper'] - per_date_bounds['lower']).median():.4f}`，统一宽度为 `{flat_upper - flat_lower:.4f}`
 print(
     f"{WINSOR_EXAMPLE}: flat bounds {flat_lower:.4f} to {flat_upper:.4f} | per-date "
     f"width from {(per_date_bounds['upper'] - per_date_bounds['lower']).min():.4f} to "
@@ -862,22 +772,23 @@ print(
     f"flat {flat_upper - flat_lower:.4f}"
 )
 
-# Rename backward-looking returns to avoid collision with forward label names.
-# Labels use ret_1d/ret_5d/ret_21d for *forward* returns; features use
-# ret_5d/ret_21d for *backward* returns. A naive join would silently corrupt.
+# 重命名回顾性收益特征，避免与前瞻标签重名。标签以 ret_1d/ret_5d/ret_21d 表示*前瞻*收益，特征以 ret_5d/ret_21d 表示*历史*收益。直接连接可能无声破坏数据。
 ret_renames = {c: f"past_{c}" for c in feature_cols if c.startswith("ret_")}
 if ret_renames:
     output_df = output_df.rename(ret_renames)
     feature_cols = [ret_renames.get(c, c) for c in feature_cols]
+    # 显示文字：已重命名 `{len(ret_renames)}` 列历史收益（ret_* -> past_ret_*）
     print(f"  Renamed {len(ret_renames)} backward-looking return columns (ret_* -> past_ret_*)")
 
 n_features = len(feature_cols)
+# 显示文字：特征：`{n_features}` 项（`{len(output_df):,}` 行，`{output_df['symbol'].n_unique()}` 只股票）
 print(
     f"\nFeatures: {n_features} ({len(output_df):,} rows, {output_df['symbol'].n_unique()} symbols)"
 )
+# 显示文字：日期范围：`{output_df['timestamp'].min()}` 至 `{output_df['timestamp'].max()}`
 print(f"Date range: {output_df['timestamp'].min()} to {output_df['timestamp'].max()}")
 
-# Feature breakdown
+# 特征类别明细
 momentum_feats = [c for c in feature_cols if c.startswith("past_ret_") or c.startswith("mom_")]
 vol_feats = [c for c in feature_cols if c.startswith("vol_")]
 sharpe_feats = [c for c in feature_cols if c.startswith("sharpe_")]
@@ -908,8 +819,7 @@ for _family, _members in (
 ):
     print(f"  {_family}: {len(_members)}")
 
-# Every feature the matrix carries belongs to a family the notebook can name; a column that
-# matched none of the prefixes above would be a feature nobody could interpret downstream.
+# 矩阵中的每个特征都应有可命名的类别；无法与上述任何前缀匹配的列，在下游也无人能解释。
 _unfamilied = sorted(
     set(feature_cols)
     - set(momentum_feats + vol_feats + sharpe_feats + tech_feats)
@@ -918,43 +828,29 @@ _unfamilied = sorted(
 assert not _unfamilied, f"features in no family: {_unfamilied}"
 
 # %% [markdown]
-# ### What the matrix is made of
+# <a id="what-the-matrix-is-made-of"></a>
 #
-# The eight families are meant to carry distinct sources of cross-sectional variation, and
-# the counts above say which of them the matrix is weighted towards. They are groups rather
-# than a partition, so they do not sum to the column count: a momentum rank is counted under
-# both Momentum/returns and Ranks, because it is one of each.
+# ### 特征矩阵由什么构成
 #
-# - **Momentum and returns** dominate the count, which follows from the edge hypothesis:
-#   the skip-month construction of Jegadeesh and Titman (1993) separates medium-term
-#   continuation from the short-term reversal inside the last month.
-# - **Ranks and composites** are the next largest group. A raw momentum level in 1997 and
-#   the same level in 2009 mean different things; its rank within that day's cross-section
-#   does not, which is what makes the ranks usable across a 28-year sample.
-# - **Amihud illiquidity** carries the tension between alpha and tradability: the names
-#   whose prices move most per dollar traded are the ones a position moves against itself.
-#   Multiplying a momentum rank by the dollar-volume rank lets a model price momentum
-#   differently in the part of the panel where it could be traded.
-# - **Technical oscillators** overlap with momentum by construction. Section 9 measures
-#   that overlap rather than assuming it away.
+# 八类特征旨在表征不同来源的横截面变异，上述计数可看出矩阵偏重哪些类别。这些类别允许重叠，所以计数之和不会等于总列数。例如动量排名既算入“动量与收益”，也算入“排名”。
+#
+# - **动量与收益**数量最多，这与优势假设一致：Jegadeesh 和 Titman（1993）的跳月构造将中期延续与最近一个月的短期反转分开。
+# - **排名与组合**是第二大类。1997 年某个原始动量水平与 2009 年的同一个数，含义可能不同；但在当天横截面内的相对排名具有一致含义，所以可在跨 28 年的样本中使用。
+# - **Amihud 非流动性**体现超额收益与可交易性之间的张力：每一美元交易推动价格变化最大的股票，也是建仓时最容易让价格向对自己不利的方向移动的股票。将动量排名与美元成交额排名相乘，让模型能在真正可交易的那部分面板中，对动量赋予不同作用。
+# - **技术振荡指标**按构造就与动量有重合。第 9 节实际测量这种重合程度。
 
 # %% [markdown]
-# ## 8. Save Features
+# <a id="8-save-features"></a>
 #
-# Beside the parquet, `write_artifact` leaves a small JSON file with the same name and a
-# `.digest.json` suffix, the same way [`02_labels`](02_labels.ipynb) writes its label files. Its
-# job is to make the matrix self-describing, so that a later reader can tell which build of the
-# features a result came from.
+# ## 8. 保存特征
 #
-# It holds a hash computed over the values in the file; the number of rows; the columns that
-# identify a row, here the symbol and the timestamp; the notebook that wrote them; and a hash of
-# each input the values were built from. Prices are the only input - the labels are read in
-# Section 9, after this write, and score the features rather than shaping them.
+# 除 parquet 外，`write_artifact` 还会写出一个同名的小型 JSON 文件，后缀为 `.digest.json`，与 [`02_labels`](02_labels.ipynb) 保存标签文件的方式相同。它让矩阵能说明自身来源，后续读者可以判断结果来自哪一版特征。
+#
+# 它包含对文件内容计算的哈希、行数、标识一行所用的列（这里是股票代码与时间戳）、写入它的笔记本，以及每项输入的哈希。价格是唯一输入：标签在本次写入后的第 9 节才读取，用于评分，不参与塑造特征。
 
 # %%
 output_path = FEATURES_DIR / "financial.parquet"
-# No NaN reaches the artifact. A column that carried one would be scored on a different set
-# of dates from every other column, and nothing downstream would say so.
+# 不允许有 NaN 写入产物。某列若含 NaN，它就可能在与其他列不同的一组日期上评分，而下游不会主动指出这一点。
 _still_nan = [
     c
     for c in feature_cols
@@ -969,33 +865,31 @@ record = write_artifact(
     written_by="03_financial_features",
     inputs={"market_data": MARKET_DATA_DIGEST},
 )
+# 显示文字：已将 `{n_features}` 项特征保存至 `{display_path(output_path)}`
 print(f"Saved {n_features} features to {display_path(output_path)}")
+# 显示文字：financial.parquet：`{record['n_rows']:,}` 行，摘要 `{record['digest']}`
 print(f"financial.parquet: {record['n_rows']:,} rows, digest {record['digest']}")
 # %% [markdown]
-# ## 9. Feature Evaluation
+# <a id="9-feature-evaluation"></a>
 #
-# Every feature is scored against the primary label with four quantities, each of which
-# answers a different question and none of which stands in for another:
+# ## 9. 特征评估
 #
-# - **Information coefficient**: the cross-sectional Spearman correlation on each date,
-#   averaged over dates - the quantity a ranking model is scored on.
-# - **HAC standard errors**: Newey-West, because the IC series carries autocorrelation of
-#   its own even where the label does not overlap.
-# - **Benjamini-Hochberg**: the panel is scored on dozens of features at once, so some
-#   clear a nominal threshold by construction.
-# - **Pairwise correlation**: which features are close enough to be one feature.
+# 为每个特征对照主标签计算四种量。它们回答不同问题，无法相互代替：
 #
-# **The evaluation stops on the label's endpoint**, not on the observation date. A row
-# observed the session before the holdout opens resolves inside it, so a filter on the
-# observation date reads holdout prices while appearing not to - this is the boundary
-# [`02_labels`](02_labels.ipynb) Section E derives. The feature file written above keeps
-# every eligible row, holdout included, because the boundary governs what this notebook reads
-# rather than what it writes: the model stages need holdout features to score the holdout
-# once, and nothing here may look at them.
+# - **信息系数**：每个日期分别计算横截面 Spearman 秩相关，再跨日期平均。这是评价排序模型所用的量。
+# - **HAC 标准误**：采用 Newey-West，因为即使标签窗口互不重叠，IC 序列本身仍可能有自相关。
+# - **Benjamini–Hochberg 校正**：同时对数十个特征评分，即使纯属偶然，也可能有一部分超过名义上的显著性门槛。
+# - **两两相关**：衡量哪些特征相似到实际可视为同一个特征。
+#
+# **评估按标签何时实现结果来截止。** 留出期开始前一个交易日的观测，其结果会在留出期内才确定。仅按观测日筛选，看似没有触及留出期，实际却读了留出期价格，[`02_labels`](02_labels.ipynb) 的 E 节推导的正是这个边界。上面写出的特征文件仍包括全部合格行，也包括留出期，因为边界约束的是本笔记本可以读取哪些结果。建模阶段需要留出期特征作最后一次评分，而本阶段不能利用它们做评估。
 
 
 # %%
 def assign_feature_family(feature_name: str) -> str:
+    # 中文说明
+    # 将美国股票面板的特征名映射到所属族。
+    #
+    # 优先匹配组合与交互特征，从而把动量排名的组合归入组合类。之后按原始构造分类，因此相关矩阵对角线上的区块才有明确含义：原始水平与由它生成的排名属于同一族。所有列都应被覆盖，下方会用断言核实。
     """Map feature name to family for US equities panel.
 
     The blends and the interactions are matched first, so a composite of momentum
@@ -1020,22 +914,17 @@ def assign_feature_family(feature_name: str) -> str:
     return "other"
 
 
-# A feature filed under "other" would sit in a block of the correlation heatmap that shares
-# no construction, and would carry a bar in the family chart that means nothing.
+# 归入“其他”的特征会落到相关热图中没有共同构造的区块，并在按族绘制的图中产生无法解释的条形。
 _unfamilied_eval = sorted(f for f in feature_cols if assign_feature_family(f) == "other")
 assert not _unfamilied_eval, f"features in no evaluation family: {_unfamilied_eval}"
 
 
 # %% [markdown]
-# ### Load labels, join, and stop on the label endpoint
+# <a id="load-labels-join-and-stop-on-the-label-endpoint"></a>
 #
-# The label's endpoint is the session numbered `PRIMARY_HORIZON` higher, looked up in the
-# stock's own series - the identical construction [`02_labels`](02_labels.ipynb) writes the
-# labels with, so this notebook stops on the date each label actually resolves on rather than
-# on an approximation of it. Reading the endpoint off the next *row* would return a later date
-# wherever the stock missed a session, and reading it off the screened frame would return the
-# next *eligible* session, which depends on what happens after the decision. It is derived on
-# the complete price frame for that second reason.
+# ### 加载标签，连接并按标签实现终点截止
+#
+# 标签终点是交易日序号比当前大 `PRIMARY_HORIZON` 的那一天，要在该股票自己的序列里查找。这与 [`02_labels`](02_labels.ipynb) 写标签时的构造完全相同，故本笔记本按每个标签真正的实现日期截止。若按下一*行*读取终点，股票只要漏掉一个交易日就会返回较晚日期；若按筛选后的数据框读取，又会变成下一个*合格*交易日，而其合格性取决于决策后发生的事。后一个原因决定了必须在完整价格面板上推导终点。
 
 # %%
 _label_col = PRIMARY_LABEL
@@ -1043,6 +932,8 @@ _label_df = pl.read_parquet(CASE_DIR / "labels" / f"{_label_col}.parquet")
 
 
 def rows_sessions_ahead(data: pl.DataFrame, horizon: int) -> pl.DataFrame:
+    # 中文说明
+    # 查找每只股票在 `horizon` 个交易日后的记录，并将键改为窗口开始的交易日。
     """Each stock's row `horizon` sessions later, re-keyed to the session the window opens on."""
     return data.select(
         "symbol",
@@ -1072,35 +963,26 @@ eval_df = (
 assert eval_df["timestamp"].max() < HOLDOUT_START, "a scored row resolves inside the holdout"
 
 _n_joined = _joined.height
-del _joined  # superseded by eval_df; see the note at the end of Section 7
+del _joined  # 已由 eval_df 替代，见第 7 节结尾说明
 
+# 显示文字：有 `{_n_joined:,}` 行特征成功连到标签，标签列为 `{_label_col}`
 print(f"Feature rows joined to a label: {_n_joined:,}, label column {_label_col}")
+# 显示文字：按终点限制后，评估集共 `{eval_df.height:,}` 行，截至 `{eval_df['timestamp'].max()}`；留出期始于 `{HOLDOUT_START}`
 print(
     f"Evaluation set after the endpoint restriction: {eval_df.height:,} rows through "
     f"{eval_df['timestamp'].max()}, holdout opens {HOLDOUT_START}"
 )
 
 # %% [markdown]
-# ### Reconciling the feature index against the label index
+# <a id="reconciling-the-feature-index-against-the-label-index"></a>
 #
-# Section 1 promised this check. Both residuals are attributed to a named cause and the
-# unexplained remainder is asserted empty in both directions, because counting the
-# mismatches and printing them is not a check: two stages that screened on different prices
-# would print a larger number and pass, which is how the two defects this check was written
-# for survived a review each.
+# ### 核对特征索引与标签索引
 #
-# A feature row can lack a label only where [`02_labels`](02_labels.ipynb) wrote none, and
-# its Section D enumerates exactly three causes: the window reaches past the last session the
-# stock has; the stock has no observation on the session that closes the window; or a price is
-# missing at one of its two ends. All three are reproduced below on the same session counter
-# that notebook used, because a cause left out would be indistinguishable from the two screens
-# having drifted apart, and a cause stated in calendar days rather than in sessions would be an
-# approximation of the rule instead of the rule.
+# 这是第 1 节承诺的核查。对两个方向的残差都必须给出具体原因，并断言没有无法解释的行。仅打印不匹配计数没有核查作用：即使两个阶段按不同价格筛选，也只是打印较大数字后顺利通过；本检查要针对的两项缺陷就分别这样逃过了一轮审查。
 #
-# A label row can lack a feature row only where a feature the selection requires is still
-# null, which is the warm-up at the start of a stock's series. `essential_cols` is the set
-# that decides it, so the dropped rows are recomputed from that same condition rather than
-# guessed at.
+# 特征行只有在 [`02_labels`](02_labels.ipynb) 没有写出标签时才会缺标签。该笔记本 D 节列出三项具体原因：窗口超出该股票最后一个交易日；窗口应结束的交易日该股票没有观测；窗口两端至少一端缺少价格。下方在与其相同的交易日计数器上复现这三项。遗漏一个原因就难以区分是不是两套筛选真的发生偏离；若用自然日代替交易日，只能近似复现规则。
+#
+# 当筛选所需的某特征仍为空，即个股序列起始阶段尚在预热时，标签行才可能没有特征行。决定这一点的特征集合是 `essential_cols`，所以按完全相同的条件重新计算被删除的行，无需猜测。
 
 # %%
 _feature_orphans = output_df.join(_label_df, on=["timestamp", "symbol"], how="anti").join(
@@ -1126,6 +1008,7 @@ _unexplained_labels = _label_orphans.join(
     _warmup.select("symbol", "timestamp"), on=["symbol", "timestamp"], how="anti"
 )
 
+# 显示文字：有特征无标签：共 `{_feature_orphans.height:,}` 行，其中 `{_feature_orphans.filter(_past_last_session).height:,}` 行距离股票序列终点不超过 `{PRIMARY_HORIZON}` 个交易日，`{_feature_orphans.filter(_missed_the_closing_session).height:,}` 行在窗口终点当日没有交易，`{_feature_orphans.filter(_no_price_at_an_end).height:,}` 行在窗口一端缺少价格
 print(
     f"  features with no label: {_feature_orphans.height:,} — "
     f"{_feature_orphans.filter(_past_last_session).height:,} within {PRIMARY_HORIZON} session(s) "
@@ -1134,6 +1017,7 @@ print(
     f"on the session that closes the window, "
     f"{_feature_orphans.filter(_no_price_at_an_end).height:,} with no price at an end of it"
 )
+# 显示文字：有标签无特征：共 `{_label_orphans.height:,}` 行，其中 `{_label_orphans.height - _unexplained_labels.height:,}` 行仍在特征预热期
 print(
     f"  labels with no feature: {_label_orphans.height:,} — "
     f"{_label_orphans.height - _unexplained_labels.height:,} still inside the feature warm-up"
@@ -1147,43 +1031,41 @@ assert _unexplained_labels.height == 0, (
     f"{_unexplained_labels.height} label rows have no feature row and are not explained by "
     "the feature warm-up. The two stages are screening different universes."
 )
+# 显示文字：核对通过：两边都没有无法解释的行
 print("  reconciled: no unexplained rows on either side")
 
-# The reconciliation was the last reader of the complete price panel and of the frames built
+# 索引核对是最后一个读取完整价格面板及由它构建的数据框的步骤，
 # from it. The IC loop below partitions the evaluation frame by date, so what is still
-# referenced here is what the notebook has to hold at its peak.
+# 此处仍被引用的数据框决定了笔记本高峰时须保留多少内存。
 del raw_df, _panel_ends, _feature_orphans, _label_orphans, _warmup
 
 # %% [markdown]
-# ### Per-feature IC with a HAC standard error
+# <a id="per-feature-ic-with-a-hac-standard-error"></a>
 #
-# Two properties of this loop decide whether the standard error means anything.
+# ### 逐特征 IC 及其 HAC 标准误
 #
-# **The dates are visited in order.** A Newey-West correction reads the autocovariances of
-# the series it is handed, so a series assembled in whatever order the partitions came back
-# in is a permutation of time and its lag structure is an artifact of that permutation.
-# `partition_by` gives no ordering guarantee, so the keys are sorted before the loop runs.
+# 此循环的两个性质决定标准误是否有实际意义。
 #
-# **The minimum cross-section is half the median**, as in
-# [`02_labels`](02_labels.ipynb) Section G, rather than a fixed count. A rank correlation
-# over a handful of names is mostly noise, and a bare threshold means something different on
-# a panel of a hundred names than on one of three thousand.
+# **按时间顺序遍历日期。** Newey-West 校正读取所传序列的自协方差。如果按各分区碰巧返回的顺序拼接，就相当于任意排列时间，其滞后结构只是该排列的产物。`partition_by` 不保证顺序，所以循环前先对键排序。
+#
+# **最小横截面规模是典型交易日股票数的一半**，与 [`02_labels`](02_labels.ipynb) 的 G 节相同。只用少数股票计算的秩相关主要是噪声，而固定门槛在一百只与三千只股票的面板上含义不同。
 
 # %%
 ic_results = {}
 
-# The order comes from a sort on the time axis, not from the partition scan.
+# 通过对时间轴排序确定处理次序，不依赖分区扫描顺序。
 _partitions = eval_df.partition_by("timestamp", as_dict=True)
 _dates_in_order = [
     (d,) for d in eval_df.select("timestamp").unique().sort("timestamp")["timestamp"].to_list()
 ]
 assert set(_dates_in_order) == set(_partitions), "the scored dates and the partitions disagree"
 _min_cross_section = int(eval_df.group_by("timestamp").len()["len"].median() // 2)
+# 显示文字：对 `{len(_dates_in_order):,}` 个日期评分，最小横截面为 `{_min_cross_section:,}` 只股票
 print(
     f"Scoring {len(_dates_in_order):,} dates, minimum cross-section {_min_cross_section:,} stocks"
 )
 
-ic_series = {}  # kept per feature, so the stability figure below reads the same numbers
+ic_series = {}  # 按特征保留，因此下方的稳定性图读取相同数值
 
 for feat in feature_cols:
     ic_vals, ic_dates = [], []
@@ -1198,54 +1080,26 @@ for feat in feature_cols:
         ic_results[feat] = compute_ic_hac_stats(np.array(ic_vals), label_horizon=PRIMARY_HORIZON)
         ic_series[feat] = pl.DataFrame({"timestamp": ic_dates, "ic": ic_vals})
 
+# 显示文字：`{len(feature_cols)}` 个特征中有 `{len(ic_results)}` 个算出了 IC
 print(f"IC computed for {len(ic_results)} of {len(feature_cols)} features")
 assert ic_results, "no feature carried enough scored dates to compute an IC"
 
 # %% [markdown]
-# ### BH-FDR correction, the HAC effect, and the Fundamental Law's two inputs
+# <a id="bh-fdr-correction-the-hac-effect-and-the-fundamental-laws-two-inputs"></a>
 #
-# Three quantities that are easy to confuse, so each is computed and named separately.
-# The **FDR discovery ratio** compares how many features clear the significance
-# threshold before and after Benjamini-Hochberg, both counted from the same
-# HAC-corrected p-values: it sizes the multiple-testing correction alone. The **HAC effect**
-# compares the HAC t-statistic against the naive one: it sizes the autocorrelation
-# correction. Neither stands in for the other.
+# ### BH-FDR 校正、HAC 的影响及主动管理基本定律的两个输入
 #
-# The **Fundamental Law**, $IR = IC \cdot \sqrt{BR}$, has two inputs that are easy to
-# overstate, so both are reported as what they are and the product is not reported as an
-# achievable information ratio at all.
+# 三个量容易混淆，因此分别计算命名。**FDR 发现数之比**比较 Benjamini–Hochberg 校正前后越过显著性门槛的特征数。两者都从相同的 HAC 校正 p 值计数，所以只衡量多重检验校正的影响。**HAC 的影响**则比较 HAC t 统计量与朴素 t 统计量，衡量自相关校正。两者不能互相替代。
 #
-# *Breadth* is not the symbol count of the panel. Those symbols are spread over 28 years
-# and were never all tradable at once, and $BR$ counts **independent** bets **per year**.
-# The contemporaneous eligible cross-section is the honest starting point; multiplying it
-# by the rebalancing frequency gives the count only if every bet is independent, and they
-# are not - names in one cross-section share factor exposure, and consecutive days re-bet
-# the same slow-moving signals. This notebook does not estimate that dependence, so what
-# it prints is an upper bound on an upper bound.
+# **主动管理基本定律** $IR = IC \cdot \sqrt{BR}$ 的两个输入都容易被夸大，因此分别按其实际含义报告，不将两者的乘积说成可实现的信息比率。
 #
-# *Skill* is not the largest $|IC|$ among the features scored above. That maximum was
-# picked on the sample it is measured on, so it is a selection artifact and overstates what the feature
-# would repeat out of sample. The typical feature's $|IC|$ is the defensible summary; the
-# maximum is printed only so the gap between the two is visible.
+# *广度*不同于面板中的股票代码总数。这些股票分布于 28 年间，从未全部同时可交易，而 $BR$ 衡量的是**每年**的**独立**下注次数。合理起点是某一时点真实合格的横截面规模。将其乘以调仓频率，只有在每笔决策独立时才等于独立下注次数。现实中同日股票共享因子暴露，相邻交易日也反复持有同一缓慢变化的信号。本笔记本不估计这种依赖，所以打印的只是一个上界的上界。
 #
-# Both counts behind the discovery ratio are taken from the same HAC p-values, so the ratio
-# prices the multiple testing and nothing else. "Nominal" there means uncorrected for
-# multiplicity, not uncorrected for autocorrelation - that second correction is already inside
-# every p-value on both sides of the ratio, and a ratio of HAC to naive $|t|$ below one means
-# HAC widened the standard error.
+# *预测能力*也不能直接取上述特征中最大的 $|IC|$。该最大值是在用于测量的同一样本中挑出的，含有选择效应，会高估其样本外可重复程度。用典型特征的 $|IC|$ 作摘要更可辩护；打印最大值只是让读者看到两者的差距。
 #
-# One assertion guards the ranking. Features are compared against each other, so they have to
-# have been scored over near enough the same span: a feature scored on a fraction of the dates
-# is not a weaker signal, it is a different sample, and its place in the ranking means nothing.
-# A feature's IC series begins once its own rolling window has filled, so the spread between
-# the widest and the narrowest support is bounded by the longest window in the set, and that is
-# the bound applied - in the sessions the windows are declared in rather than as a share of the
-# sample. On this panel the observed spread is far under it, because names enter over decades
-# and the early dates fall below the minimum cross-section for every feature at once; a denser
-# panel whose names all start on the same day loses the first window from its longest features
-# alone, and nothing is wrong in either case. What the bound still rejects is the defect it was
-# written for: a feature scored on a fraction of the dates before the NaN conversion in
-# Section 7, which is short by thousands of sessions, not by one window.
+# 计算发现数之比时，两边均采用同一组 HAC p 值，因此该比率只衡量多重检验校正。“名义显著”表示尚未校正多重性，但两侧的每个 p 值都已校正自相关。如果 HAC 与朴素 $|t|$ 之比小于一，意味着 HAC 增大了标准误。
+#
+# 一项断言保护特征排名。各特征须在足够接近的时间范围评分才可比较；只在少量日期上出分的特征意味着样本变了，它在排名中的位置便失去意义。各特征的 IC 序列自自身滚动窗口填满后开始，所以覆盖日期数的最大与最小差距以特征集中最长窗口为界。检查使用声明窗口时的交易日单位，不取样本总长度的固定比例。在本面板中，观测差距远小于此界限，因为数十年间股票陆续加入，早期日期对所有特征都未达到最小横截面要求。若股票同时起步、覆盖更密集，只有最长窗口的特征才会缺最初一段数据，这也正常。这项界限仍能捕捉最初针对的缺陷：若未在第 7 节转换 NaN，某特征只在部分日期得到分数，缺少的是数千个交易日，远非一个窗口的长度。
 
 # %%
 if ic_results:
@@ -1289,14 +1143,20 @@ if ic_results:
         f"on comparable samples. Short of it: {_short.rows()}"
     )
 
+    # 显示文字：检验的特征数：`{len(_feat_names)}`
     print(f"Features tested: {len(_feat_names)}")
+    # 显示文字：各特征覆盖日期：共 `{len(_dates_in_order):,}` 个评分日，各自覆盖 `{_date_floor:,}` 至 `{_date_ceiling:,}` 个
     print(
         f"Support per feature: {_date_floor:,} to {_date_ceiling:,} dates of the "
         f"{len(_dates_in_order):,} scored"
     )
+    # 显示文字：名义显著（p < `{FDR_ALPHA}`，未作多重校正）：`{n_nominal_sig}`
     print(f"Nominally significant (p < {FDR_ALPHA}, no multiplicity correction): {n_nominal_sig}")
+    # 显示文字：错误发现率校正后显著：`{n_significant}`
     print(f"FDR-corrected significant: {n_significant}")
+    # 显示文字：FDR 发现数之比：`{fdr_discovery_ratio:.2f}` 倍（仅衡量多重检验校正）
     print(f"FDR discovery ratio: {fdr_discovery_ratio:.2f}x (multiple testing, not HAC)")
+    # 显示文字：HAC 对 |t| 的影响：比率中位数 `{hac_t_ratio_median:.3f}`，范围 `{_t_ratio.min():.3f}` 至 `{_t_ratio.max():.3f}`；`{len(_t_ratio)}` 项特征中有 `{n_t_grew}` 项在 HAC 下 |t| 更大
     print(
         f"HAC effect on |t|: median ratio {hac_t_ratio_median:.3f}, "
         f"range {_t_ratio.min():.3f} to {_t_ratio.max():.3f}; "
@@ -1310,35 +1170,38 @@ if ic_results:
     typical_ic = float(eval_summary["ic_mean"].abs().mean())
     best = eval_summary.sort(pl.col("ic_mean").abs(), descending=True).row(0, named=True)
 
+    # 显示文字：主动管理基本定律的输入：IR = IC x sqrt(BR)
     print("\nFundamental Law inputs, IR = IC x sqrt(BR)")
+    # 显示文字：每个决策日的横截面：合格股票数中位数 `{breadth_date:,}` 只（整个样本共有 `{output_df['symbol'].n_unique():,}` 只）
     print(
         f"  cross-section per decision date: median {breadth_date:,} eligible stocks "
         f"(the panel holds {output_df['symbol'].n_unique():,} across the whole sample)"
     )
+    # 显示文字：典型特征的 |IC|：基于 `{len(eval_summary)}` 个特征为 `{typical_ic:.4f}`
     print(f"  typical feature |IC|: {typical_ic:.4f} over {len(eval_summary)} features")
+    # 显示文字：样本内最大 |IC|：`{abs(best['ic_mean']):.4f}`（`{best['feature']}`），这是 `{len(eval_summary)}` 项中的最大值，不能等同于某信号真实的预测能力
     print(
         f"  largest |IC| in sample: {abs(best['ic_mean']):.4f} ({best['feature']}) "
         f"- a maximum over {len(eval_summary)}, not a signal's skill"
     )
+    # 显示文字：如果 `{breadth_date:,}` 只股票 × `{REBALANCES_PER_YEAR}` 次调仓全部是独立决策，广度 BR 将为 `{br_independent:,}`，典型特征对应的信息比率 IR 为 `{typical_ic * np.sqrt(br_independent):.1f}`。
     print(
         f"  if all {breadth_date:,} names x {REBALANCES_PER_YEAR} rebalances were independent "
         f"bets, BR would be {br_independent:,} and the typical feature would imply "
         f"IR {typical_ic * np.sqrt(br_independent):.1f}."
     )
+    # 显示文字：实际决策并不独立，本笔记本也未估计所需折减，因此这个数字只是上界的上界，不能据此主张策略可以实现该 IR。
     print(
         "  They are not independent, and this notebook does not estimate the discount, "
         "so that figure is an upper bound on an upper bound and no IR is claimed here."
     )
 
 # %% [markdown]
-# ### The twenty strongest features, and which of them clear the correction
+# <a id="the-twenty-strongest-features-and-which-of-them-clear-the-correction"></a>
 #
-# The bars are signed, because the sign is the claim: a feature the panel ranks in one
-# direction and a feature it ranks in the other are different signals, and the sorted
-# magnitude hides that. The label on each bar is its HAC t-statistic, and colour marks
-# whether Benjamini-Hochberg still rejects the null - which at the top of the ranking it
-# does for every one of them, so what separates these twenty is their direction and not
-# their significance. The count that does vary is printed above.
+# ### 排名前二十的特征，以及哪些通过了校正
+#
+# 保留条形的正负号，因为方向本身就是要辨别的性质：顺向与逆向给股票排序的是不同信号，按幅度排序却可能掩盖方向。每根条形标签为 HAC t 统计量，颜色表示 Benjamini–Hochberg 校正后是否仍拒绝原假设。排名靠前的这二十个全部通过，所以区分它们的是方向，不是显著性。全体中实际有所变化的计数已在上方打印。
 
 # %%
 top_20 = eval_summary.sort(pl.col("ic_mean").abs(), descending=True).head(20)
@@ -1357,6 +1220,9 @@ fig.add_trace(
         textposition="outside",
     )
 )
+# 显示文字：最强特征方向各异，关联幅度却都不大
+# 显示文字：特征按信息系数绝对值排列
+# 显示文字：平均 IC（Spearman）
 fig.update_layout(
     title="The strongest features point in both directions, and none is large",
     xaxis_title="Feature, ordered by the size of its information coefficient",
@@ -1365,6 +1231,7 @@ fig.update_layout(
     height=620,
     margin=dict(b=190),
 )
+# 显示文字：柱状图列出与下一交易日收益之平均秩相关最强的二十个特征，依关联幅度排序并注明名称。多数条形向零线以下延伸，仅三根向上。相对于坐标轴，所有条形都很短，两种方向上最大的条形长度也相近，说明最强特征方向不一，却没有任何特征具有很大的相关系数。
 show_plotly_with_alt(
     fig,
     "A bar chart of the mean rank correlation of each of the twenty strongest features "
@@ -1376,13 +1243,11 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ### Pairwise feature correlation
+# <a id="pairwise-feature-correlation"></a>
 #
-# Sixty-odd features built from one price series are not sixty-odd signals. The heatmap is
-# ordered by family, so the blocks along the diagonal are the horizons of one construction
-# and the off-diagonal blocks are where two families measure the same thing. Every twentieth
-# date is sampled: a Spearman matrix over every row of the development panel costs hours and
-# moves nothing here, because what the figure has to establish is block structure.
+# ### 特征间的两两相关
+#
+# 从同一价格序列构建六十多列特征，并不等于有六十多个信号。热图按族排列，对角区块呈现同一构造的不同期限，非对角区块则显示哪两个族在衡量同一事物。每二十个日期抽样一次；在开发面板所有行上计算 Spearman 矩阵需要数小时，对于本图要辨认的区块结构却没有实质增益。
 
 # %%
 _sample_dates = eval_df["timestamp"].unique().sort().gather_every(20)
@@ -1405,6 +1270,7 @@ high_corr_pairs = [
     for j, f2 in enumerate(_corr_data.columns)
     if i < j and abs(_corr_data.iloc[i, j]) > REDUNDANT_CORR
 ]
+# 显示文字：从 `{eval_df['timestamp'].n_unique():,}` 个日期抽取 `{len(_sample_dates):,}` 个；相关强度超过 `{REDUNDANT_CORR}` 的特征对有 `{len(high_corr_pairs):,}` 对，总数 `{len(feature_cols) * (len(feature_cols) - 1) // 2:,}` 对
 print(
     f"Sampled {len(_sample_dates):,} of {eval_df['timestamp'].n_unique():,} dates | feature pairs "
     f"correlated above {REDUNDANT_CORR}: {len(high_corr_pairs):,} of "
@@ -1422,6 +1288,7 @@ fig = go.Figure(
         zmax=1,
     )
 )
+# 显示文字：特征聚成多个区块，因此独立信号数少于特征列数
 fig.update_layout(
     title="The features cluster into blocks, so they carry fewer signals than columns",
     height=900,
@@ -1430,6 +1297,7 @@ fig.update_layout(
     yaxis=dict(tickfont=dict(size=8)),
     margin=dict(l=170, b=170),
 )
+# 显示文字：方形相关系数热图的两轴都将相关构造放在一起，发散色标从正一的绿色到负一的红色。对角线上有几个实绿方块：一个大块涵盖移动平均线、振荡指标、夏普与历史收益；一个较小块涵盖波动率；另一个仅两列，涵盖流动性排名。区块以外大多颜色很淡，几道细红条标出与某块反向移动的列。
 show_plotly_with_alt(
     fig,
     "A square correlation heat map over the feature set, with the features on both axes "
@@ -1442,7 +1310,9 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ### The HAC correction against the naive one
+# <a id="the-hac-correction-against-the-naive-one"></a>
+#
+# ### 将 HAC 校正与朴素计算比较
 
 # %%
 fig = go.Figure()
@@ -1473,12 +1343,16 @@ fig.add_trace(
         ),
     )
 )
+# 显示文字：校正自相关后，几乎所有特征的 t 统计量都向零靠近
+# 显示文字：采用朴素标准误的 t 统计量
+# 显示文字：采用 HAC 标准误的 t 统计量
 fig.update_layout(
     title="The autocorrelation correction pulls almost every feature toward zero",
     xaxis_title="t-statistic under the naive standard error",
     yaxis_title="t-statistic under the HAC standard error",
     height=500,
 )
+# 显示文字：散点图对照每个特征用朴素标准误和自相关一致标准误算出的 t 统计量，对角虚线表示两者相等，两轴均有零值参考线。各点按是否通过错误发现率校正着色。点云接近对角线，横跨正负两侧，离原点越远越稀疏。大部分落在对角线靠横轴的一侧，即考虑序列相关后统计量缩小；少量落在另一侧，即统计量反而增大。图上方的输出统计两类各有多少。
 show_plotly_with_alt(
     fig,
     "A scatter of each feature's t-statistic computed with the naive standard error "
@@ -1492,48 +1366,19 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# **Interpretation**:
-# - The scatter puts almost every feature between the diagonal and the horizontal axis -
-#   above the line where the naive statistic is negative, below it where it is positive,
-#   which in both cases is closer to zero. That is the
-#   autocorrelation correction doing its work: a daily IC series is persistent enough
-#   that the naive standard error is too narrow. It is modest here, because
-#   one-session, non-overlapping returns leave little of that persistence to price in,
-#   and the print above gives both the median ratio and the count of features whose
-#   statistic grew instead. The FDR discovery ratio beside it is the multiple-testing
-#   correction, a different quantity measuring a different thing; neither number stands
-#   in for the other.
-# - The bars in the top-twenty chart run in both directions and none of them is large,
-#   which is the shape a cross-sectional edge is supposed to have. It is also why the
-#   colouring matters more than the height: clearing Benjamini-Hochberg is the claim,
-#   and the ranking by magnitude is not.
-# - The heatmap's diagonal blocks are wide, and the count printed beside it says how many
-#   pairs exceed the redundancy threshold. The matrix carries fewer signals than columns,
-#   and the selection that acts on that happens downstream rather than here.
+# **解读**
+# - 几乎每项特征都落在对角线与横轴之间：朴素统计量为负时在对角线上方，为正时在对角线下方，两种情况下都更接近零。日度 IC 序列的持续性使朴素标准误偏窄，自相关校正在这里发挥了作用。但影响不大，因为不重叠的单交易日收益几乎不引入此类持续性。上方同时给出比率中位数及统计量反而增大的特征数。旁边的 FDR 发现数之比另行衡量多重检验，二者不可替代。
+# - 前二十个特征的条形有正有负，且幅度都小，这符合横截面优势的典型形态。因此着色比高度更值得关注：能够在 Benjamini–Hochberg 校正后保持显著才是这里支持的结论，按幅度排第几并不是。
+# - 热图沿对角线形成宽大的区块，旁边的输出给出超过冗余阈值的配对数量。矩阵的独立信号少于列数，如何据此筛选则由下游处理。
 #
-# **What the Fundamental Law does and does not license here**: this is the book's
-# highest-breadth case study, and $IR = IC \cdot \sqrt{BR}$ is why an information
-# coefficient this small is worth
-# building for at all. But the arithmetic above stops at an upper bound on an upper
-# bound, and it stops there deliberately: breadth counts *independent* bets, the names
-# in one cross-section share factor exposure, consecutive days re-bet the same
-# slow-moving signals, and nothing in this notebook estimates that dependence. So the
-# figure printed above is what the law permits, not what a strategy would earn. The
-# figures below say something the law's arithmetic cannot: the families rank the panel in
-# opposing directions, so a model that has not chosen between them inherits the
-# disagreement rather than the strength of its strongest member, and the strongest member
-# itself varies by more than an order of magnitude between years. Breadth multiplies a
-# direction; it neither supplies one nor holds it steady.
+# **主动管理基本定律在这里能支持什么结论？** 这是全书广度最高的案例，$IR = IC \cdot \sqrt{BR}$ 给出了为何值得开发如此微小信息系数的理由。但上面的计算有意停在上界的上界：广度只计*独立*决策，而同一天的股票共享因子暴露，相邻日期又会再次下注相同的慢变信号。笔记本没有估计这些依赖，因此打印的数字只是公式容许的边界，不能当作策略实际收益。下图还展示了这条公式本身说不出的事实：各族对面板的排序方向相反，尚未在它们之间选择的模型会继承这种分歧，并不会直接得到最强成员的力量；最强成员自身的强度在年份间还相差超过一个数量级。广度能放大既定方向，却不会提供方向，也不能让它稳定。
 
 # %% [markdown]
-# ### What the families are worth, signed
+# <a id="what-the-families-are-worth-signed"></a>
 #
-# The interpretation above rests on a claim the top-twenty chart cannot settle, because it
-# sorts on magnitude: that the panel's features do not agree on a direction. Averaging the
-# signed IC within each family is the direct test. A family whose mean sits near zero is
-# not a family without signal - it is one whose members disagree, and a model that has not
-# chosen a direction inherits that disagreement rather than the strength of its strongest
-# member.
+# ### 各特征族的带符号预测能力
+#
+# 上文指出各特征对面板的排序方向并不一致，但前二十名图按绝对值排序，无法直接验证这一点。更直接的办法是在各族内对带符号 IC 求平均。均值接近零并不等于该族没有信号，也可能是各成员方向相反。模型如果尚未确定如何选择方向，就会继承这种分歧。
 
 # %%
 family_ic = {}
@@ -1556,12 +1401,16 @@ ax.barh(
     ],
 )
 ax.axvline(0, color=COLORS["neutral"], lw=0.8)
+# 显示文字：相对于 `{_label_col}` 的平均带符号 IC
 ax.set_xlabel(f"Mean signed IC against {_label_col}")
+# 显示文字：各族的预测方向不同，负向一侧幅度更大
+# 显示文字：每个族所有成员的带符号信息系数均值
 add_message_title(
     ax,
     "The families split on direction, and the negative side is the larger",
     subtitle="Mean of the signed information coefficients of each family's members",
 )
+# 显示文字：水平条形图每个特征族一行，表示该族成员与未来一天收益的带符号 IC 均值，竖线表示零值。组合、流动性与夏普三个族向零的右侧延伸，用深色标出；其余五个族向左，用铜色标出，以反转和波动率族最突出。负向的最长条形比正向的最长条形离零更远。
 show_with_alt(
     fig,
     "A horizontal bar for each feature family, giving the mean signed information "
@@ -1573,6 +1422,7 @@ show_with_alt(
 )
 
 print(family_summary)
+# 显示文字：全部 `{len(ic_results)}` 项特征的带符号均值为 `{float(np.mean([s['mean_ic'] for s in ic_results.values()])):+.5f}`，对应的 IC 绝对值均值为 `{typical_ic:.5f}`
 print(
     f"  signed mean across all {len(ic_results)} features "
     f"{float(np.mean([s['mean_ic'] for s in ic_results.values()])):+.5f}, against a mean "
@@ -1580,16 +1430,13 @@ print(
 )
 
 # %% [markdown]
-# ### How stable the strongest feature is
+# <a id="how-stable-the-strongest-feature-is"></a>
 #
-# One number for a 26-year sample says nothing about whether a feature would have been
-# worth trading in any particular part of it. The annual mean of the same daily IC series
-# the statistics above are computed from is the cheapest test of that, and it separates two
-# things a single average cannot: whether the direction of the effect held, and whether its
-# size did. They fail independently, and only the first is what "the sign is stable" means.
+# ### 最强特征有多稳定
 #
-# The bars begin later than the panel does: a date is scored only where its eligible
-# cross-section reaches the minimum set above, and the panel's first years do not reach it.
+# 用一个数字概括 26 年样本，无法说明某一具体时段是否值得交易。最省事的检查，是对前述统计使用的每日 IC 序列按年求均值。由此可区分总体均值无法辨别的两件事：效应方向是否保持，以及幅度是否保持。两者可以独立失效，“符号稳定”仅指前者。
+#
+# 柱状图的起始日期晚于面板。因为只有合格横截面达到上述最低规模后才对一个日期评分，而面板最初几年未达到门槛。
 
 # %%
 _strongest = best["feature"]
@@ -1609,17 +1456,23 @@ ax.bar(
     color=[COLORS["blue"] if v > 0 else COLORS["copper"] for v in annual_ic["ic"].to_list()],
     width=0.7,
 )
+# 显示文字：全样本均值
 ax.axhline(_full_sample, color=COLORS["amber"], ls="--", lw=1.4, label="full-sample mean")
 ax.axhline(0, color=COLORS["neutral"], lw=0.8)
 ax.set_xticks(annual_ic["year"].to_list()[::4])
+# 显示文字：年份
 ax.set_xlabel("Year")
+# 显示文字：`{_strongest}` 的平均 IC
 ax.set_ylabel(f"Mean IC of {_strongest}")
 ax.legend(frameon=False, fontsize=8, loc="lower right")
+# 显示文字：最强特征的年际符号稳定，但幅度不稳定
+# 显示文字：构成全样本均值的日度信息系数，按年取平均
 add_message_title(
     ax,
     "The strongest feature holds its sign between years but not its size",
     subtitle="Annual mean of the daily information coefficient behind its full-sample average",
 )
+# 显示文字：每年一根柱子，表示最强特征的日度 IC 年均值。所有柱子都低于零线，符号从未改变；但绝对长度相差超过一个数量级。早期年份的柱子向下伸得很远，较晚年份较短。水平虚线为全样本均值，柱子分布在虚线两侧。
 show_with_alt(
     fig,
     "One bar per year giving the mean daily information coefficient of the strongest "
@@ -1631,6 +1484,7 @@ show_with_alt(
 
 _negative_years = int((annual_ic["ic"] < 0).sum())
 _by_size = annual_ic["ic"].abs()
+# 显示文字：`{_strongest}`：全样本平均 IC 为 `{_full_sample:+.5f}`；年度均值从 `{annual_ic['ic'].min():+.4f}` 至 `{annual_ic['ic'].max():+.4f}`，`{annual_ic.height}` 年中有 `{_negative_years}` 年为负，幅度最大的年份是最小年份的 `{_by_size.max() / _by_size.min():.0f}` 倍
 print(
     f"{_strongest}: full-sample mean IC {_full_sample:+.5f} | annual means from "
     f"{annual_ic['ic'].min():+.4f} to {annual_ic['ic'].max():+.4f}, negative in "
@@ -1639,37 +1493,23 @@ print(
 )
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Order the screen against the windows.** Per-symbol shifts and rolling windows count
-#    rows, so they run on the complete price series; cross-sectional ranks are only
-#    meaningful against the names that were sortable that day, so they run on the screened
-#    one. The screen goes between them, and it is the same screen
-#    [`02_labels`](02_labels.ipynb) applies for the same reason.
-# 2. **Winsorize against the cross-section, not against the sample.** A bound estimated over
-#    every date is estimated partly on dates that have not happened yet, and it is the wrong
-#    width on almost all of them, because the panel's dispersion more than doubles between
-#    regimes.
-# 3. **A feature evaluation stops on the label's endpoint.** The last development
-#    session's label resolves after the holdout opens, so an observation-date filter reads
-#    holdout prices while appearing not to.
-# 4. **Sort the IC series before correcting it.** A Newey-West standard error reads the
-#    autocovariances of the series it is handed, and `partition_by` returns groups in no
-#    particular order, so the correction is otherwise computed over a permutation of time.
-# 5. **The multiple-testing correction and the autocorrelation correction are different
-#    quantities.** One says how many features clear a threshold by construction; the other
-#    says how much of a single feature's statistic is left once its own persistence is
-#    priced in.
+# ## 要点回顾
 #
-# ### Known limitations
+# 1. **先明确筛选与窗口计算的顺序。** 逐股票移位与滚动窗口都会数行，须在完整价格序列上计算；横截面排名只有相对于当天实际可以买卖的股票才有意义，须在筛过的面板计算。筛选放在两者之间，[`02_labels`](02_labels.ipynb) 也出于同一理由采用这套筛选。
+# 2. **缩尾应参照当日横截面。** 如果用全部日期估计上下界，就会看到未来日期；而且市场状态间的横截面离散程度相差超过一倍，统一边界在大部分日期的宽度都不合适。
+# 3. **特征评估须在标签结果实现的边界处截止。** 最后一个开发期交易日的标签要在留出期开始后才确定，只按观测日期筛选会在不知不觉中读取留出期价格。
+# 4. **校正前先将 IC 序列排序。** Newey-West 标准误依赖收到序列的自协方差，`partition_by` 返回分组时不保证顺序，若不按日期排序，就会依据任意打乱的时间排列来校正。
+# 5. **多重检验校正与自相关校正衡量不同问题。** 前者考虑同时尝试多个特征，导致部分特征仅凭偶然就能过线；后者衡量把单项特征自身的持续性计入后，其统计量还剩多少。
 #
-# - Every feature is price-derived. No fundamentals, no ownership, no text.
-# - The families are highly correlated by construction, and this notebook measures that
-#   without acting on it; the selection happens downstream.
-# - The Fundamental Law arithmetic here is an upper bound on an upper bound, because
-#   nothing in it estimates how dependent the bets are.
+# <a id="known-limitations"></a>
 #
-# **Next**: [`04_model_based_features`](04_model_based_features.ipynb) fits features whose values
-# depend on parameters estimated from data, re-estimated on a schedule rather than computed in
-# closed form. It writes them to a matrix of their own rather than into this one, and the two are
-# joined when a model stage loads the dataset.
+# ### 已知局限
+#
+# - 所有特征都由价格数据衍生，没有基本面、所有权或文本信息。
+# - 各族按构造就高度相关。本笔记本测量这种相关性，筛选留到下游。
+# - 本例主动管理基本定律的计算只给出上界的上界，因为没有估计各项决策的依赖程度。
+#
+# **下一步**：[`04_model_based_features`](04_model_based_features.ipynb) 拟合含估计参数的特征，
+# 其取值依赖从数据估出的参数，须按日程重新估计，无法仅靠闭式公式计算。它们写入单独的矩阵；建模阶段加载数据集时，再连接两份矩阵。

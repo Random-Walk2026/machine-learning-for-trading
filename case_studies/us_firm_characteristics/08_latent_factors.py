@@ -14,73 +14,49 @@
 # ---
 
 # %% [markdown]
-# # Firm characteristics: what the latent-factor family is, and who publishes what
+# <a id="firm-characteristics-what-the-latent-factor-family-is-and-who-publishes-what"></a>
 #
-# The three notebooks before this one predicted the return from the characteristics directly. The
-# latent-factor family starts somewhere else: it supposes the cross-section is driven by a small
-# number of common factors, and treats a characteristic as evidence about **how exposed a firm is
-# to them** rather than about the return itself. What gets estimated is a map from characteristics
-# to exposures, shared by every firm and every month, so it is fitted on the whole panel instead of
-# one cross-section at a time.
+# # 公司特征：潜在因子模型族及各笔记本的发布分工
 #
-# A factor here is a return series that many firms move with, and it is called latent because it
-# is not observed: no column of the panel holds it, and it is estimated jointly with the exposures
-# rather than measured first and regressed against second. A firm's return in a month is then its
-# exposures times that month's factor returns, plus whatever is left over.
+# 此前三本笔记本均直接从特征预测收益。潜在因子模型族则假设横截面由少数共同因子驱动，把特征视为**公司对这些因子的暴露程度**的证据。要估计的是特征到暴露的映射，它在所有公司和月份间共享，因此使用整个面板拟合。
 #
-# **"A small number" is the claim, and it is the one that can be wrong.** Saying that a few
-# factors drive 2,500 firms is saying the cross-section has far less independent structure than
-# its width suggests, and the model gets its statistical strength from exactly that restriction:
-# with a handful of factors there are few enough parameters to estimate them on a panel this
-# shape. If the restriction is false the residual carries the return and every member of this
-# family underperforms a direct predictor that never imposed it. That is a comparison to make
-# against the linear, boosted and tabular families rather than inside this one, which is why the
-# families meet in [`10_model_analysis`](10_model_analysis.ipynb) and not here.
+# 这里的因子指多家公司共同随之变动的收益序列。“潜在”表示它无法直接观测，面板没有任何一列就是该因子；因子与暴露一起估计，不是先测量因子再回归。于是公司当月收益等于其暴露乘以当月因子收益，再加上剩余部分。
 #
-# The number of factors is therefore a declared parameter of each member rather than something
-# read off the data, and the four notebooks below each state their own before fitting.
+# **少数因子驱动横截面是一项可能出错的假设。** 若少数因子驱动 2,500 家公司，横截面中彼此独立的结构就远少于其宽度所暗示的数量；正是这项限制将参数数目控制在该面板能够估计的范围内。若限制有误，收益主要来自残差，整个族都会落后于未施加这种约束的直接预测器。应与线性模型、提升树和表格模型族比较来判断，故这些族在 [`10_model_analysis`](10_model_analysis.ipynb) 汇合。
 #
-# Four members of that family are declared here, and they are **two pairs rather than four points
-# on one axis**:
+# 因此每个模型成员都预先声明因子数。下面四本笔记本各自在拟合前给出自己的设定。
 #
-# | notebook | model | what it assumes |
+# 这里声明四个成员，可将它们理解为**两对模型**：
+#
+# | 笔记本 | 模型 | 采用的假设 |
 # |---|---|---|
-# | [`08a_ipca`](08a_ipca.ipynb) | instrumented PCA | exposures are a **linear** function of the characteristics |
-# | [`08b_conditional_autoencoder`](08b_conditional_autoencoder.ipynb) | conditional autoencoder | same structure, the map is a **network** |
-# | [`08c_stochastic_discount_factor`](08c_stochastic_discount_factor.ipynb) | stochastic discount factor | no two-stage split: prices the cross-section directly |
-# | [`08d_supervised_autoencoder`](08d_supervised_autoencoder.ipynb) | supervised autoencoder | no two-stage split: predicts the return directly, keeping only the bottleneck |
+# | [`08a_ipca`](08a_ipca.ipynb) | 工具变量 PCA | 暴露是特征的**线性**函数 |
+# | [`08b_conditional_autoencoder`](08b_conditional_autoencoder.ipynb) | 条件自编码器 | 保留相同结构，但映射采用**神经网络** |
+# | [`08c_stochastic_discount_factor`](08c_stochastic_discount_factor.ipynb) | 随机折现因子 | 取消两阶段拆分，直接为横截面定价 |
+# | [`08d_supervised_autoencoder`](08d_supervised_autoencoder.ipynb) | 监督自编码器 | 取消两阶段拆分，只保留瓶颈，直接预测收益 |
 #
-# The first pair differs in the shape of one function, which is what makes those two worth reading
-# against each other. The second pair breaks the two-stage shape from opposite ends - one because
-# it prices, one because it predicts - and `08d` is in particular the family's own control: it
-# keeps the low-dimensional bottleneck and drops the factor interpretation, so what it does not
-# achieve is what the structure is worth.
+# 第一对仅在一个函数的形状上不同，适合彼此对照。第二对从相反方向取消两阶段结构，一个直接定价，另一个直接预测。特别是 `08d`，构成本族自身的对照：保留低维瓶颈，却放弃因子解释；与结构模型之间的表现差距有助判断该结构的价值。
 #
-# **Ordinary PCA is not among them**, and its absence is declared rather than accidental. PCA finds
-# the directions of the return panel that explain the most variance, which involves the
-# characteristics nowhere, and it needs a firm to be the same firm across the whole sample. This
-# release publishes anonymous identifiers that persist only inside each tensor block, so that
-# second requirement cannot be met. `config/training/{label}.yaml` therefore declares no `pca`, and
-# IPCA is the linear characteristic-sorted baseline in its place.
+# **普通 PCA 有意未列入。** 它寻找收益面板中解释方差最多的方向，不使用特征，且要求能在整个样本中识别同一家公司。本次发布的匿名标识仅在各张量区块内部有效，不能满足后一条件。因此 `config/training/{label}.yaml` 没有声明 `pca`，改由 IPCA 担任基于特征排序的线性基准。
 #
-# **Learning objectives**
+# **学习目标**
 #
-# - Say what the family asserts that the direct predictors do not.
-# - Read a family whose members are split across notebooks as one declared population.
-# - Check that the notebooks that exist cover the menu that is declared.
+# - 指出这个模型族比直接预测器多作了哪些假设。
+# - 将分散在各笔记本中的成员理解为一个已声明模型族的全体候选。
+# - 检查现有笔记本是否覆盖已声明菜单。
 #
-# **Book reference**: Chapter 14, Sections 14.5 to 14.7 (advanced conditional-factor models, the
-# conditional autoencoder, and the stochastic discount factor and supervised autoencoder).
+# **书中对应内容：** 第 14 章第 14.5 至 14.7 节（高级条件因子模型、
+# 条件自编码器，以及随机折现因子和监督自编码器）。
 #
-# **Prerequisites**: [`03_financial_features`](03_financial_features.ipynb) and
+# **前置条件：** [`03_financial_features`](03_financial_features.ipynb) 和
 # [`04_evaluation`](04_evaluation.ipynb).
 #
-# **What it writes**: nothing. This notebook fits no model and opens no holdout. The four notebooks
-# it points at each publish their own population, and
-# [`10_model_analysis`](10_model_analysis.ipynb) is where they are compared against the other
-# families.
+# **写入内容：** 无。本笔记本不拟合模型，也不打开留出期。它指向的四本笔记本
+# 分别发布自己的候选集合，[`10_model_analysis`](10_model_analysis.ipynb) 将它们与其他模型族比较。
 
 # %%
+# 中文说明
+# 美国公司特征潜在因子模型族的索引与覆盖性检查。
 """Index and coverage check for the US firm characteristics latent-factor family."""
 
 import ast
@@ -101,11 +77,11 @@ study = open_study(
 )
 
 # %% [markdown]
-# ## 1. The declared menu
+# <a id="1-the-declared-menu"></a>
 #
-# `config/training/{label}.yaml` lists the family's members for each label, and every declared
-# label declares the same four. That is the population the four execution notebooks are between
-# them responsible for.
+# ## 1. 已声明的菜单
+#
+# `config/training/{label}.yaml` 列出各标签对应的模型族成员，每个已声明标签都指定相同的四个。四本执行笔记本合起来负责发布所有这些候选。
 
 # %%
 declared_labels(study, "latent_factors")
@@ -115,27 +91,25 @@ menu = load_model_configs(study, "latent_factors")
 menu
 
 # %% [markdown]
-# ## 2. Which notebook claims which member
+# <a id="2-which-notebook-claims-which-member"></a>
 #
-# The menu says what must be produced; it does not say by whom. The family is split across four
-# notebooks, each publishing one model under its own population name, so the mapping between the
-# two lives in the notebooks and is read back here rather than restated.
+# ## 2. 各笔记本负责哪个成员
 #
-# **A member the menu declares and no notebook claims publishes nothing, and nothing else would
-# catch it**: each execution notebook checks the labels it covers against its own declared rows, so
-# none of them can see a model that no notebook requests at all. That is what this cell is for.
+# 菜单只规定必须产生哪些模型。这个族拆成四本笔记本，每本按自己的候选集合名称发布一个模型，所以映射关系由实际笔记本定义，在此读取。
 #
-# `NOTEBOOK_DIR` below is the repository, not `get_case_study_dir`. That helper answers "where does
-# this case study read and write its data", which `ML4T_OUTPUT_DIR` redirects to an isolated root -
-# correct for labels, features and the run log, and wrong here: the notebooks are source, they live
-# where the source lives, and under a redirect the glob found none of them and reported every
-# declared member as unclaimed.
+# **若菜单声明了某个成员却没有笔记本认领，它就不会发布，而且其他检查发现不了。** 各执行笔记本只将自己覆盖的标签与自己的声明行比较，无法看见任何笔记本都没有请求的模型，因此需要本单元格。
+#
+# 下面的 `NOTEBOOK_DIR` 是仓库所在位置。`get_case_study_dir` 用于回答本案例的数据在哪里读写，`ML4T_OUTPUT_DIR` 会使它指向隔离目录。这对标签、特征和运行日志是正确的；但笔记本属于源代码，仍在源码目录。若在重定向目录用 glob 匹配，找不到任何笔记本，就会误报所有成员都未被认领。
 
 # %%
 NOTEBOOK_DIR = REPO_ROOT / "case_studies" / "us_firm_characteristics"
 
 
 def claimed_model(path: Path) -> str:
+    # 中文说明
+    # 返回指定潜在因子执行笔记本实际发布的模型。
+    #
+    # 从笔记本自身绑定的 `MODEL_NAME` 读取。若在这里维护清单，就会重复声明同一事实，即使笔记本改变，清单和它自己依然一致，恰恰掩盖本单元格要检查的问题。
     """Return the model a latent-factor execution notebook publishes.
 
     Read from the notebook's own `MODEL_NAME` binding rather than from a list kept here. A list
@@ -173,22 +147,17 @@ if set(claimed) != declared_models:
         f"unclaimed {sorted(declared_models - set(claimed))}, "
         f"undeclared {sorted(set(claimed) - declared_models)}"
     )
+# 显示文字：已声明 `{len(declared_models)}` 个成员，每个都恰好由一本笔记本认领
 print(f"{len(declared_models)} declared members, each claimed by exactly one notebook")
 
 # %% [markdown]
-# ## 3. What each one costs to publish
+# <a id="3-what-each-one-costs-to-publish"></a>
 #
-# The number of prediction sets a member contributes is its labels times its checkpoints, and the
-# checkpoints come from how the estimator is trained rather than from a shared setting. IPCA runs
-# alternating least squares to convergence and has one state per fold; the two autoencoders train
-# for a declared epoch budget and save at a declared interval; the stochastic discount factor
-# trains in phases and saves at a declared list of cumulative epochs. Each notebook's plan shows
-# its own count before it fits anything.
+# ## 3. 发布各成员的成本
 #
-# This is why the family cannot publish one population. A population is an immutable list of
-# prediction identities, and the four members are fitted by four notebooks at different times, so
-# one shared name would mean the first to run either blocks the others or publishes a snapshot
-# missing them.
+# 一个成员贡献的预测集数量等于标签数乘以检查点数。检查点来自具体的训练方式：IPCA 以交替最小二乘拟合至收敛，每折一个状态；两个自编码器在声明的训练预算内按预设间隔保存；随机折现因子分阶段训练，在所声明的累计轮次清单上保存。各本笔记本都在拟合前用计划表显示自己的数量。
+#
+# 因此全族不能共用一个候选集合。集合是不可变的预测标识清单，而四个成员分别在不同时间由四本笔记本拟合。如果共用一个名称，最先运行者要么挡住其他成员，要么只能发布缺少其余成员的快照。
 
 # %%
 labels = declared_labels(study, "latent_factors")
@@ -203,27 +172,16 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## 4. What to notice
+# <a id="4-what-to-notice"></a>
 #
-# **A family split across notebooks needs its coverage checked somewhere, and this is that place.**
-# Each execution notebook can tell that it fitted every label it declared; none of them can tell
-# that a fifth member exists in the menu with no notebook behind it. The check in section 2 reads
-# the claim out of each notebook's source rather than from a list maintained here, so adding a
-# member to the menu without adding a notebook fails, and so does adding a notebook that duplicates
-# another's model.
+# ## 4. 值得注意什么
 #
-# **The four members are not a ladder.** They are two pairs, and the interesting comparisons are
-# within a pair - linear map against network map in the first, pricing against predicting in the
-# second - plus the cross-pair one between `08b` and `08d`, which share a network and a bottleneck
-# and differ only in whether the factor structure is imposed. A single ranking over all four would
-# hide every one of those.
+# **一个模型族拆成多本笔记本后，需要统一核对覆盖范围。** 每本可以判断自己是否拟合了所有已声明标签，却看不出菜单中是否还有第五个成员无人负责。第 2 节直接读取各本源码中的声明，因此只扩充菜单而未增加对应笔记本会报错，新笔记本重复发布其他笔记本的模型也会报错。
 #
-# **Nothing here compares results, and that is deliberate.** Reading the four populations against
-# each other, and against the linear, boosted and tabular families, is
-# [`10_model_analysis`](10_model_analysis.ipynb)'s job, with the whole population in front of it
-# and the selection rule stated. A comparison made here would be made on a subset and would be made
-# before [`09_causal_dml`](09_causal_dml.ipynb) has run.
+# **这四个成员并非逐级递进。** 有意义的比较包括第一对的线性映射与网络映射、第二对的定价与预测，还有跨组的 `08b` 与 `08d`：后二者共用相同网络与瓶颈，只有是否施加因子结构不同。只给四者统一排个名，会掩盖这些问题。
+#
+# **本笔记本有意不比较运行结果。** [`10_model_analysis`](10_model_analysis.ipynb) 才会在候选完整、选择规则明确时，将四套集合彼此比较，并与线性、提升树、表格模型族比较。在这里提前比较只会覆盖部分候选，而且 [`09_causal_dml`](09_causal_dml.ipynb) 尚未运行。
 
 # %% [markdown]
-# **Next**: [`08a_ipca`](08a_ipca.ipynb) publishes the linear member and is the one to read first,
-# because the three that follow are all described by what they change about it.
+# **下一步：** [`08a_ipca`](08a_ipca.ipynb) 发布线性成员，宜先读它，
+# 因为随后的三个成员均通过各自对这一基准所作的改变来说明。

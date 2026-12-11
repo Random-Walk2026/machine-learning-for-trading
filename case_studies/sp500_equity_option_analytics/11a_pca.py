@@ -14,65 +14,36 @@
 # ---
 
 # %% [markdown]
-# # Option analytics: the factors the returns have, before anything is conditioned on
+# <a id="option-analytics-the-factors-the-returns-have-before-anything-is-conditioned-on"></a>
 #
-# Every model up to here has predicted the return from the features directly - a weighted sum in
-# [`06_linear`](06_linear.ipynb), an ensemble of trees in [`07_gbm`](07_gbm.ipynb), a neural
-# ensemble in [`08_tabular_dl`](08_tabular_dl.ipynb), a sequence in
-# [`09_dl_lstm`](09_dl_lstm.ipynb). Each asked what a stock's own option surface says about its own
-# next five days.
+# # 期权分析：不引入任何条件时，收益率中有哪些因子？
 #
-# The latent-factor family asks something else first. Suppose the cross-section moves together:
-# most of what happens to any one stock in a week is a few common movements it is exposed to,
-# rather than something particular to it. Then the object worth estimating is those movements and
-# each stock's exposure to them, and a forecast is what the exposures imply.
+# 此前的模型都直接根据特征预测收益率：[`06_linear`](06_linear.ipynb) 使用加权和，[`07_gbm`](07_gbm.ipynb) 使用树模型集成，[`08_tabular_dl`](08_tabular_dl.ipynb) 使用神经网络集成，[`09_dl_lstm`](09_dl_lstm.ipynb) 使用序列。它们问的都是同一个问题：一只股票自身的期权曲面能告诉我们，它在接下来五天会有怎样的表现？
 #
-# **PCA is the unconditioned member of that family, and it is deliberately the least informed
-# one.** It reads the panel of realized returns and nothing else: no option surface, no
-# characteristic, no target. It finds the directions along which the cross-section has historically
-# moved most, projects each stock onto them, and forecasts from the training window's factor
-# means. The features this case study is built on - implied volatility, skew, the term structure,
-# the variance risk premium - reach it nowhere.
+# 潜在因子模型族首先问的是另一个问题。假设横截面上的股票会联动：任一只股票一周内的涨跌，大部分来自它所暴露的少数几种共同变动，只有其余部分是这只股票特有的。那么，值得估计的就是这些共同变动，以及每只股票对它们的暴露程度，而预测值可由这些暴露推得。
 #
-# That is the point of fitting it. It is the control the four conditioned members are read
-# against: [`11b_ipca`](11b_ipca.ipynb) makes the exposures a linear function of the features,
-# [`11c_conditional_autoencoder`](11c_conditional_autoencoder.ipynb) makes that function a network,
-# and [`11d_stochastic_discount_factor`](11d_stochastic_discount_factor.ipynb) and
-# [`11e_supervised_autoencoder`](11e_supervised_autoencoder.ipynb) drop the two-stage shape
-# altogether. Whatever any of them achieves is worth only the distance between it and this.
+# **PCA 是这个模型族中的无条件模型，也是有意设计成利用信息最少的模型。** 它只读取已实现收益率面板，不读取期权曲面、个股特征或目标变量。它找出历史上股票横截面变动最大的方向，将每只股票投影到这些方向上，再根据训练窗口内的因子均值作出预测。本案例所围绕的特征，包括隐含波动率、波动率偏斜、期限结构和方差风险溢价，都没有进入 PCA 的任何环节。
 #
-# **A model with no epochs still has a checkpoint.** `config/pca/pca.yaml` declares
-# `checkpoint_interval: 0`, because a principal-component decomposition is solved rather than
-# trained: a fold produces one factorization and one set of predictions. That is why the plan below
-# shows a single checkpoint where [`08_tabular_dl`](08_tabular_dl.ipynb) shows eight, and it is a
-# property of the estimator rather than a reduced setting.
+# 这正是拟合 PCA 的目的。解读另外四个条件模型的结果时，都以它为对照：[`11b_ipca`](11b_ipca.ipynb) 将因子暴露表示为特征的线性函数，[`11c_conditional_autoencoder`](11c_conditional_autoencoder.ipynb) 用神经网络表示这个函数，而 [`11d_stochastic_discount_factor`](11d_stochastic_discount_factor.ipynb) 和 [`11e_supervised_autoencoder`](11e_supervised_autoencoder.ipynb) 则完全舍弃了两阶段结构。无论哪个模型取得什么结果，其增益都要看它与这个对照之间的差距。
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **没有训练轮次的模型也有检查点。** `config/pca/pca.yaml` 声明了 `checkpoint_interval: 0`，因为主成分分解可以直接求解，无需训练：每折得到一次因子分解和一套预测。因此，下面的计划只列出一个检查点，而 [`08_tabular_dl`](08_tabular_dl.ipynb) 列出了八个。这由估计器本身决定，并非缩减配置所致。
 #
-# - Distinguish predicting a return from estimating exposures that a factor return is applied to.
-# - Say what PCA is unable to use, and why that makes it the control rather than a weak competitor.
-# - Say why a model that is solved rather than trained still publishes a checkpoint.
-# - Read a population published for every declared label rather than for the traded one.
+# **学习目标。** 完成本笔记本后，你将能够：
 #
-# **Book reference**: Chapter 14, Section 14.2 (extracting factors from the return panel).
-# Chapter 6, Section 6.7 (Search accounting and run logging) introduces the run log this notebook
-# writes into.
+# - 区分直接预测收益率和先估计因子暴露、再将暴露与因子收益率相乘这两种做法。
+# - 说明 PCA 无法利用哪些信息，以及为什么这使它适合作为对照，而非仅仅是一个表现较弱的竞争模型。
+# - 解释为什么直接求解、无需训练的模型仍会发布检查点。
+# - 解读涵盖所有已声明标签的已发布集合，而不只看交易所用标签。
 #
-# **Prerequisites**: [`03_financial_features`](03_financial_features.ipynb) and
-# [`04_model_based_features`](04_model_based_features.ipynb) have written the feature matrices,
-# [`05_evaluation`](05_evaluation.ipynb) has established the walk-forward folds, and
-# [`11_latent_factors`](11_latent_factors.ipynb) introduces the family and says which of its five
-# members each notebook publishes.
+# **书中参考**：第 14 章第 14.2 节（从收益率面板中提取因子）。第 6 章第 6.7 节（搜索过程的核算与运行日志）介绍了本笔记本写入的运行日志。
 #
-# **What it writes**: one training run per label and one complete validation prediction set per
-# label, in `run_log/registry.db` and under `run_log/training/` and `run_log/predictions/`, grouped
-# under a population named for this model. The family splits across five notebooks, so each
-# publishes its own population rather than one shared one.
-# [`13_model_analysis`](13_model_analysis.ipynb) compares them against the other families and
-# [`14_backtest`](14_backtest.ipynb) selects on validation backtest Sharpe. **Selection happens
-# there, not here.**
+# **前置条件**：[`03_financial_features`](03_financial_features.ipynb) 和 [`04_model_based_features`](04_model_based_features.ipynb) 已写入特征矩阵，[`05_evaluation`](05_evaluation.ipynb) 已确定前向滚动验证的各折。[`11_latent_factors`](11_latent_factors.ipynb) 介绍了这个模型族，并说明五个成员分别由哪个笔记本发布。
+#
+# **写入内容**：每个标签对应一条训练运行记录和一套完整的验证集预测，分别写入 `run_log/registry.db` 以及 `run_log/training/` 和 `run_log/predictions/` 下，统一归入以本模型命名的集合。这个模型族分布在五个笔记本中，因此每个笔记本发布各自的集合，并不共用一个集合。[`13_model_analysis`](13_model_analysis.ipynb) 将这些结果与其他模型族比较，[`14_backtest`](14_backtest.ipynb) 则根据验证集回测的夏普比率进行选择。**选择在回测阶段进行，本笔记本不做选择。**
 
 # %%
+# 中文说明
+# 在前向滚动验证的各折上拟合期权分析中声明的 PCA 集合。
 """Fit the declared option-analytics PCA population on the walk-forward folds."""
 
 import plotly.graph_objects as go
@@ -109,31 +80,19 @@ study = open_study(
 )
 
 # %% [markdown]
-# ## 1. Which labels, and what the configuration says
+# <a id="1-which-labels-and-what-the-configuration-says"></a>
 #
-# Every label whose training menu declares `latent_factors:` is fitted, and the cell below reads
-# which those are rather than this sentence asserting a count that would go stale the moment a
-# sixth label declared the family. What the names mean is the part prose has to supply:
-# `fwd_ret_5d` is the stock's total return over the five trading days after the decision date,
-# `fwd_ret_10d` the same over ten, and `fwd_ret_risk_adj_5d` the five-day return divided by a
-# measure of its own dispersion. A `fwd_dir_*` classification label declaring only linear and
-# gradient boosting is absent here rather than dropped.
+# ## 1. 拟合哪些标签，配置规定了什么
+#
+# 凡是在训练菜单中声明了 `latent_factors:` 的标签，都会进行拟合。具体有哪些，由下面的单元格读取；如果在这里写死数量，一旦第六个标签声明使用这个模型族，数字就会过时。这里需要解释的是各个名称的含义：`fwd_ret_5d` 是股票在决策日后五个交易日内的总收益率，`fwd_ret_10d` 是按同样方式计算的十个交易日总收益率，`fwd_ret_risk_adj_5d` 则是五日收益率除以其自身离散程度的度量。只声明使用线性模型和梯度提升模型的 `fwd_dir_*` 分类标签本就不在此列，并非中途被剔除。
 
 # %%
 declared_labels(study, "latent_factors")
 
 # %% [markdown]
-# `case_studies/config/pca/pca.yaml` declares two things and nothing else. `n_factors` is how many
-# leading directions to keep, and it is the one number that decides how much of the panel's
-# co-movement the model is allowed to use. `checkpoint_interval: 0` says there is no intermediate
-# state to publish, for the reason given above.
+# `case_studies/config/pca/pca.yaml` 只声明两项。`n_factors` 指定保留多少个主方向，仅这一个数就决定了模型可以利用面板中多少共同变动。`checkpoint_interval: 0` 表示没有可供发布的中间状态，原因如上所述。
 #
-# Both reach the fit from this preset, and two things can override them. The case study may declare
-# per-model values under `modeling.latent_factors.model_kwargs` in `config/setup.yaml`, which win
-# where they are given; this one declares entries for `ipca` and `sdf` only, so PCA's values are
-# the preset's. A reduced run may then override either through `PREVIEW_REDUCTIONS`, where the
-# reduction becomes part of the preview identity. The order is setup, then preset, then a built-in
-# default that is only reached when neither declares the value.
+# 拟合时，这两项均取自预设，但有两种方式可以覆盖它们。案例可以在 `config/setup.yaml` 的 `modeling.latent_factors.model_kwargs` 下按模型指定参数，凡是指定的值都优先采用。本案例只为 `ipca` 和 `sdf` 声明了条目，因此 PCA 沿用预设值。缩减运行还可以通过 `PREVIEW_REDUCTIONS` 覆盖其中任一项，此时缩减设置会成为预览运行标识的一部分。取值时先看案例配置，再看预设，只有两者均未声明该值时才使用内置默认值。
 
 # %%
 configs = load_model_configs(
@@ -145,15 +104,9 @@ configs = load_model_configs(
 configs
 
 # %% [markdown]
-# `LABELS` narrows what is fitted, and a narrowed run declares a different set of members than the
-# canonical population does. A population is immutable once written, so such a run must publish
-# under its own name: on a fresh workspace it would otherwise register an incomplete snapshot under
-# the canonical one, and where the full population already exists the registry refuses it.
+# `LABELS` 可以缩小拟合范围。范围缩小后，运行所声明的成员就与标准集合不同。集合一经写入便不可更改，因此这类运行必须使用自己的名称发布。否则，在新工作区中，一份不完整的快照会以标准集合的名称登记；若完整集合已经存在，注册表则会拒绝登记。
 #
-# The comparison is against this model's own declared rows rather than the whole `latent_factors`
-# catalog. The family is split across five notebooks and each publishes one model, so the complete
-# catalog is five times what this one publishes, and comparing against it would report every
-# canonical run as narrowed.
+# 核对时以本模型自身声明的条目为准，无需与整个 `latent_factors` 目录比较。这个模型族分布在五个笔记本中，每个笔记本发布一个模型，所以完整目录的条目数是本笔记本发布数的五倍。如果用完整目录核对，每次标准运行都会被误报为缩减运行。
 
 # %%
 declared = load_model_configs(study, "latent_factors", config_names=[MODEL_NAME])
@@ -164,41 +117,31 @@ if set(configs.get_column("label")) != set(declared.get_column("label")) and not
     )
 
 # %% [markdown]
-# ### Where this one runs, and why it is not the family's device
+# <a id="where-this-one-runs-and-why-it-is-not-the-familys-device"></a>
 #
-# `config/setup.yaml` declares the latent-factor family on CUDA, which is right for the three
-# neural members. PCA is not one of them: `run_pca_fold` is a numpy and scipy decomposition and
-# takes no device at all. The device nonetheless sits inside the hashed computation rather than
-# beside it as provenance, so leaving the family's value in place would record a computation that
-# did not happen and would make this population's identity depend on whether the machine had a GPU.
-# It is declared here instead, and a run on another device has to publish under its own name.
+# ### PCA 在什么设备上运行，为什么与模型族指定的设备不同
+#
+# `config/setup.yaml` 声明潜在因子模型族在 CUDA 上运行，这适用于其中的三个神经网络模型。PCA 不属于这三者：`run_pca_fold` 通过 numpy 和 scipy 完成分解，根本不接收设备参数。不过，设备会参与计算标识的哈希运算，并非仅作为溯源信息单独记录。如果沿用模型族的设备设置，就会记录一次实际并未发生的计算，还会让集合的标识取决于机器是否配有 GPU。因此，这里单独声明设备，在其他设备上运行时必须使用自己的集合名称发布。
 
 # %%
 PUBLISHED_DEVICE = "cpu"
 overrides = {"device": PUBLISHED_DEVICE}
+# 显示文字：训练设备：`{PUBLISHED_DEVICE}`
 print(f"training device: {PUBLISHED_DEVICE}")
 
 # %% [markdown]
-# ## 2. Binding the declarations to the data
+# <a id="2-binding-the-declarations-to-the-data"></a>
 #
-# A menu entry names an estimator and a factor count. It does not say which feature columns exist
-# today, where the walk-forward folds fall, or which symbol-date pairs have both a return and a
-# label. **Planning** works all of that out - and every training and prediction identity with it -
-# without fitting anything. Four things to check:
+# ## 2. 将声明与数据对应起来
 #
-# - **`feature_count` and `eligible_rows` agree across the rows.** A row that differs is a label
-#   measured on a different sample from its neighbours. They differ *between* labels, because a
-#   ten-day forward window runs out earlier than a five-day one.
-# - **`folds` is the same everywhere**, and equals the number of walk-forward splits
-#   [`05_evaluation`](05_evaluation.ipynb) established.
-# - **`validation_start` and `validation_end` bracket the development sample**, with none of the
-#   held-out 2021 tail visible.
-# - **`checkpoints` is 1**, for the reason the configuration gives above.
+# 一个菜单条目指定了估计器和因子数量，却没有说明当前有哪些特征列、前向滚动验证的各折如何划分，以及哪些股票代码与日期的组合同时具有收益率和标签。**规划**会在无需拟合的情况下确定这些信息，并据此确定每次训练和每套预测的标识。需要检查四点：
 #
-# `feature_count` is worth a second look here rather than a glance. It counts the columns the
-# request carries, and PCA uses none of them: the decomposition is of the return panel. The column
-# that matters to this model is the return itself, and the count above is a property of the request
-# shared with its siblings rather than of the fit.
+# - **各行的 `feature_count` 和 `eligible_rows` 应一致。** 如果某行的值不同，说明该标签的测量样本与相邻行不同。*标签之间*会出现差异，因为十日前瞻窗口比五日前瞻窗口更早遇到数据截止边界。
+# - **所有行的 `folds` 都相同**，且等于 [`05_evaluation`](05_evaluation.ipynb) 确定的前向滚动划分次数。
+# - **`validation_start` 和 `validation_end` 界定了开发样本的范围**，其中看不到末尾留作留出集的 2021 年数据。
+# - **`checkpoints` 为 1**，原因见上文对配置的说明。
+#
+# 这里值得仔细看一下 `feature_count`。它统计的是请求携带的特征列数，而 PCA 一列也不用，因为它分解的是收益率面板。对这个模型有意义的是收益率列本身；上面的列数是它与同族模型共用的请求所具有的属性，并不反映实际拟合用了多少特征。
 
 # %%
 requests = model_requests(
@@ -223,9 +166,7 @@ planned_model_plan(plan).select(
 )
 
 # %% [markdown]
-# The plan is also where a short population is visible. A run that fitted fewer labels than the
-# menu declares would still print an IC table and still register its rows; what it would not do is
-# announce the gap.
+# 从计划中也可以看出集合是否缺少成员。即使实际拟合的标签少于菜单所声明的数量，运行仍会打印 IC 表并登记相应条目，却不会主动指出缺了哪些标签。
 
 # %%
 planned_pairs = {(member.label, member.config_name) for member in plan.members}
@@ -236,44 +177,35 @@ if planned_pairs != requested_pairs:
         f"missing {sorted(requested_pairs - planned_pairs)}, "
         f"unexpected {sorted(planned_pairs - requested_pairs)}"
     )
+# 显示文字：`{len(requested_pairs)}` 个标签与配置的组合
 print(f"{len(requested_pairs)} label-configuration pairs")
+# 显示文字：`{len(plan.expected_training_hashes)}` 个训练标识
 print(f"{len(plan.expected_training_hashes)} training identities")
+# 显示文字：`{len(plan.expected_prediction_hashes)}` 套验证集预测
 print(f"{len(plan.expected_prediction_hashes)} validation prediction sets")
 
 # %% [markdown]
-# ## 3. Fitting the population
+# <a id="3-fitting-the-population"></a>
 #
-# `run_model_population` runs every planned request. For one request it walks the folds, and on
-# each one:
+# ## 3. 拟合集合中的模型
 #
-# 1. takes the returns of the stocks inside that fold's training window, arranged as a panel of
-#    dates by stocks,
-# 2. finds the `n_factors` directions along which that panel varies most, which are the eigenvectors
-#    of its covariance matrix in descending order of eigenvalue, and each stock's loading on them,
-# 3. forecasts each validation date from those loadings and the training window's mean factor
-#    returns.
+# `run_model_population` 执行计划中的每个请求。对每个请求，它逐折执行以下步骤：
 #
-# Step 3 is what makes this a forecast rather than a description. The loadings and the factor means
-# come from the training window only, and the validation dates contribute nothing to either - which
-# matters more here than for a supervised model, because a decomposition fitted on the whole sample
-# would place every stock using returns it had not yet earned.
+# 1. 取出该折训练窗口内各只股票的收益率，整理成以日期为行、股票为列的面板。
+# 2. 找出面板变动最大的 `n_factors` 个方向，即将协方差矩阵的特征值从大到小排列后，取排在最前的特征值所对应的特征向量，并求出每只股票在这些方向上的载荷。
+# 3. 根据这些载荷和训练窗口内各因子的平均收益率，为每个验证日期生成预测。
 #
-# **This notebook passes the plan rather than resolved requests, and on this family that changes
-# what the plan table can show rather than how the fitting is ordered.** The linear, boosted and
-# TabM adapters each provide a batch runner that prepares one fold set for several configurations;
-# the latent-factor adapter provides none, so every request is fitted on its own whichever path is
-# taken. There would be nothing to share in any case: this notebook publishes one model against
-# three labels, and each label is a different set of rows. What passing the plan costs is
-# `eligible_entities`, which needs the eligibility keys themselves; `eligible_rows` above moves
-# whenever the universe does, so the check that column existed for is still made.
+# 有了第 3 步，这才是预测，而不只是对数据的描述。载荷和因子均值都只来自训练窗口，两者均不使用验证日期的数据。这一点在这里比在监督模型中更重要，因为如果用全样本拟合分解，就会用到每只股票尚未取得的收益率来确定它在各方向上的位置。
 #
-# **What the call publishes is a population**: a named, immutable list of the prediction sets it
-# will produce, written down before the first fit. Afterwards every member must exist and be
-# complete, which is what makes the downstream comparison well defined.
+# **本笔记本传入计划，而非已解析的请求。对这个模型族而言，这会影响计划表能显示哪些信息，但不会改变拟合顺序。** 线性模型、提升模型和 TabM 的适配器都提供批处理运行器，可以为多个配置准备同一组折。潜在因子模型的适配器没有批处理运行器，所以无论采用哪条路径，每个请求都会单独拟合。实际上也没有可共享的数据：本笔记本针对三个标签发布一个模型，而每个标签对应的数据行都不同。传入计划的代价是无法显示 `eligible_entities`，因为计算它需要取得符合条件的记录键。不过，只要股票池变化，上面的 `eligible_rows` 就会随之变化，因此原本设置该列要做的检查仍然可以完成。
+#
+# **这次调用发布的是一个集合**：它在首次拟合前就记下将要生成的各套预测，形成一份有名称、不可更改的清单。拟合结束后，每个成员都必须存在且完整，这样后续比较才有明确的对象。
 
 
 # %%
 def catalog_labels(execution) -> int:
+    # 中文说明
+    # 从本次运行的目录条目中读取已发布的不重复标签数。
     """Number of distinct labels the execution published, read from its catalog rows."""
     return execution.catalog_rows.get_column("label").n_unique()
 
@@ -283,19 +215,20 @@ execution, population = run_model_population(
     study, plan, population_name=population_name, supersedes=SUPERSEDES_POPULATION or None
 )
 
-# No per-fold counts: this family's runner reports none, and two zeros would read as a failed fit.
+# 不显示逐折计数：这个模型族的运行器不报告这些计数，显示两个零会让人误以为拟合失败。
+# 显示文字：`{len(execution.runs)}` 次训练运行，覆盖 `{catalog_labels(execution)}` 个标签
 print(f"{len(execution.runs)} training runs across {catalog_labels(execution)} labels")
+# 显示文字：集合 `{population.name}`：`{len(population.members)}` 套预测
 print(f"population {population.name}: {len(population.members)} prediction sets")
 
 # %% [markdown]
-# `reused` is not zero on a second run. Every identity is re-derived from the inputs, the registry
-# already holds the matching rows, and the runner returns the stored result rather than fitting
-# again - so re-running this notebook unchanged costs the time it takes to read the data.
+# 第二次运行时，`reused` 不为零。每个标识都会根据输入重新推导，而注册表中已有匹配的条目，因此运行器直接返回已存储的结果，无需重新拟合。原样重跑本笔记本，只需花费读取数据的时间。
 #
-# ### Running configurations of your own
+# <a id="running-configurations-of-your-own"></a>
 #
-# The published run log is read-only. To add runs, open the study against a workspace, which holds
-# its own registry and artifacts and reads the same labels and features:
+# ### 运行自己的配置
+#
+# 已发布的运行日志是只读的。要添加运行记录，请指定工作区来打开本案例。工作区使用自己的注册表并保存自己的产物，读取的标签和特征则与原案例相同：
 #
 # ```python
 # study = open_study("sp500_equity_option_analytics", workspace="~/ml4t-experiments")
@@ -307,35 +240,20 @@ print(f"population {population.name}: {len(population.members)} prediction sets"
 # execution, population = run_model_population(study, plan, population_name="my-pca-v1")
 # ```
 #
-# To change the number of factors for your own run, edit `case_studies/config/pca/pca.yaml`, or
-# declare `n_factors` under `modeling.latent_factors.model_kwargs.pca` in `config/setup.yaml` to
-# override the preset for this case study alone. Note which of those you want: the preset is shared
-# by every case study that declares `pca`, so editing it moves the training identity of all of
-# them. Either way the result registers as a new row beside the old one rather than replacing it.
-# [`RUN_LOG.md`](../RUN_LOG.md#running-your-own-configurations) covers the rest.
+# 要在自己的运行中调整因子数量，可以编辑 `case_studies/config/pca/pca.yaml`，也可以在 `config/setup.yaml` 的 `modeling.latent_factors.model_kwargs.pca` 下声明 `n_factors`，仅为本案例覆盖预设。选择时要注意影响范围：所有声明使用 `pca` 的案例共用同一预设，因此编辑预设会改变所有这些案例的训练标识。无论采用哪种方式，结果都会登记为新条目，旧条目也会保留。其余说明见 [`RUN_LOG.md`](../RUN_LOG.md#running-your-own-configurations)。
 
 # %% [markdown]
-# ## 4. What came out
+# <a id="4-what-came-out"></a>
 #
-# One row per label. The **information coefficient** is the rank correlation, on one validation
-# date, between the stocks ordered by the model's prediction and the stocks ordered by the return
-# they went on to earn.
+# ## 4. 运行结果
 #
-# `ic_mean` aggregates that **over folds, not over days**: each fold's own mean IC is computed and
-# those are averaged with equal weight (`latent_factors/cv.py`, and
-# `registry/metrics.py` states the convention). With folds of unequal length the fold mean and the
-# pooled daily mean are different numbers, and this column is the first.
+# 每个标签占一行。**信息系数**衡量的是在某个验证日期，按模型预测值对股票排序与按股票随后实际取得的收益率排序之间的秩相关性。
 #
-# `ic_n_days` is how many validation dates produced a defined correlation, and it decides which rows
-# are comparable with each other. `auc_scored_against` says what the AUC column was scored against:
-# a regression row has no classes of its own and is scored as a ranking signal against a declared
-# direction sibling, so `fwd_ret_5d` is scored against `fwd_dir_5d` and `fwd_ret_10d` against
-# `fwd_dir_10d`. `fwd_ret_risk_adj_5d` declares no sibling and carries no AUC; null there means not
-# computed, not zero.
+# `ic_mean` **按折汇总，而非按日汇总**：先计算每折的平均 IC，再对这些均值取等权平均（见 `latent_factors/cv.py`，`registry/metrics.py` 说明了这一约定）。各折长度不同时，各折均值的平均值与合并所有日期后计算的日均值不同，本列给出前者。
 #
-# The published catalog is checked against the population planned before fitting rather than against
-# its own row count, because a run that lost a member would otherwise report a shorter table and
-# nothing else.
+# `ic_n_days` 表示有多少个验证日期能够算出有定义的相关系数，并据此判断哪些行可以相互比较。`auc_scored_against` 说明 AUC 列使用哪个标签评分：回归行本身没有类别，因此将其预测作为排序信号，以声明的配套方向标签为参照计算 AUC。于是，`fwd_ret_5d` 对照 `fwd_dir_5d` 评分，`fwd_ret_10d` 对照 `fwd_dir_10d` 评分。`fwd_ret_risk_adj_5d` 未声明配套标签，因此没有 AUC；此处的空值表示未计算，并非零。
+#
+# 核对已发布目录时，以拟合前规划的集合为准，而不只检查目录自身的行数。否则，即使某次运行少了一个成员，也只会输出一张较短的表，不会有其他提示。
 
 # %% tags=["results"]
 catalog = execution.catalog_rows.select(
@@ -365,11 +283,11 @@ if catalog.select("label", "config_name", "checkpoint_value").n_unique() != cata
 
 primary = primary_label(study)
 present = sorted(set(catalog.get_column("label")))
-# The primary label leads when it was fitted. A subset run that leaves it out orders by whichever
-# label it did fit rather than by one that is not there.
+# 如果拟合了主标签，就将其排在首位。如果子集运行未包含主标签，就按实际拟合的标签排序，无需考虑缺席的标签。
 ordered_labels = [label for label in [primary] if label in present] + [
     label for label in present if label != primary
 ]
+# 显示文字：`{catalog.height}` 个候选模型，覆盖 `{len(ordered_labels)}` 个标签
 print(f"{catalog.height} candidate models across {len(ordered_labels)} labels")
 catalog.select(
     "label",
@@ -384,30 +302,17 @@ catalog.select(
 )
 
 # %% [markdown]
-# ### Three decompositions, three targets
+# <a id="three-decompositions-three-targets"></a>
 #
-# **These rows are not one decomposition scored three ways, and the section heading used to say
-# they were.** `prepare_panel_data` fills the return matrix from `label_col`
-# (`latent_factors/cv.py`), so the panel PCA decomposes *is* that member's own label: a five-day
-# forward return for one row, a ten-day return for the next, a risk-adjusted five-day return for
-# the third. Three different matrices, three different decompositions.
+# ### 三次分解，三个目标
 #
-# They are not on a common sample either: the `scored_dates` column below differs across the rows,
-# because a ten-day forward window runs out earlier than a five-day one and takes its last
-# decision dates with it. Section 1 already says each label is a different set of rows; this
-# heading contradicted it.
+# **这几行并非对同一次分解采用三种方式评分，本节原来的标题却是这样说的。** `prepare_panel_data` 用 `label_col` 填充收益率矩阵（见 `latent_factors/cv.py`），因此 PCA 分解的面板*就是*相应成员自身的标签：一行是五日前瞻收益率，下一行是十日前瞻收益率，第三行是经风险调整的五日收益率。三个不同的矩阵对应三次不同的分解。
 #
-# So the folds and the factor count are shared and nothing else is. Read the rows as three
-# label-specific decompositions, and read a difference between them as the labels differing rather
-# than as one model meeting three targets. Making it the controlled comparison the old heading
-# claimed would mean fitting once on a common realized-return panel and scoring that single
-# forecast against all three, which is a different notebook.
+# 它们使用的样本也不相同：下表的 `scored_dates` 列各行取值不同，因为十日前瞻窗口比五日前瞻窗口更早遇到数据截止边界，末尾几个决策日也随之无法评分。第 1 节已经说明各标签对应不同的数据行，原来的标题与此矛盾。
 #
-# `ic_t` is the t-statistic across those fold means, not a Newey-West statistic on the daily
-# series - the registry keeps the HAC-corrected version separately as `ic_t_hac`, and that is the
-# inferential one. Either way it is a diagnostic and not a selection rule: the series is short,
-# overlapping multi-day returns make successive days dependent, and the folds have been read many
-# times over by the time a case study reaches this notebook.
+# 因此，三者共用的只有折划分和因子数量。每一行都是针对一个标签单独进行的分解，行间差异反映的是标签不同，不能理解为同一个模型面对三个目标时的表现差异。要做到旧标题所说的受控比较，就得在共同的已实现收益率面板上只拟合一次，再用三个目标分别评价同一套预测，那就是另一个笔记本的内容了。
+#
+# `ic_t` 是基于各折均值计算的 t 统计量，并非对日度序列计算的 Newey-West 统计量。注册表将经过 HAC 校正的版本另存为 `ic_t_hac`，用于统计推断的是后者。无论采用哪种统计量，在这里都只用于诊断，不作为选择规则：序列很短，多日收益率的窗口重叠使相邻日期的观测相互依赖，而且案例运行到本笔记本时，这些折已经被反复查看过。
 
 # %% tags=["results"]
 by_label = catalog.select(
@@ -416,25 +321,17 @@ by_label = catalog.select(
     ic_mean=pl.col("ic_mean"),
     ic_t=pl.col("ic_t"),
     scored_dates=pl.col("ic_n_days"),
-    # `ic_n_days` counts the days behind `ic_mean_daily`, the pooled daily statistic - not the
-    # folds behind `ic_mean`, which is what the rows are ordered by. So this column is a
-    # comparability guarantee about one statistic attached to a ranking on another. It is kept
-    # because unequal day counts are still the thing that makes two rows incomparable, and
-    # flagged because the two are not the same measurement: the registry averages folds for
-    # `ic_mean` and computes the daily family separately, so `ic_n_days` describes one and the
-    # ordering uses the other. Reading the ordering on `ic_mean_daily` would need
-    # `PredictionCatalog` to carry it.
+    # `ic_n_days` 统计的是汇总日度统计量 `ic_mean_daily` 所用的天数，并非用于行排序的 `ic_mean` 所依据的折数。因此，这一列用来确认一项统计量的可比性，而行的排名依据的是另一项统计量。保留这一列，是因为天数不同仍会使两行不可比；特别指出这一点，是因为两者衡量的并非同一件事：注册表对各折取平均得到 `ic_mean`，另行计算日度统计量，所以 `ic_n_days` 描述的是日度统计量，排序则使用折均值。若要查看按 `ic_mean_daily` 排列的结果，`PredictionCatalog` 就需要包含这一指标。
     full_coverage=pl.col("ic_n_days") == pl.col("ic_n_days").max(),
 ).sort("ic_mean", descending=True)
 by_label
 
 # %% [markdown]
-# ### Three decompositions, one axis
+# <a id="three-decompositions-one-axis"></a>
 #
-# One bar per label, on one axis, with the primary target first. The bars are the quantity the
-# downstream comparison uses; the axis is shared so the distance between them is readable rather
-# than each panel filling itself. What the axis is shared *for* is comparison, not equivalence -
-# the section above says why these three are not one decomposition scored three ways.
+# ### 三次分解，共用一条坐标轴
+#
+# 每个标签对应一根柱，所有柱共用一条坐标轴，主目标排在首位。柱高表示后续比较使用的指标。共用坐标轴可以直接读出差距，避免各子图分别调整刻度，使柱子都占满绘图区。共用坐标轴的*目的*是便于比较，并不意味着三者等价。上一节已经说明了为什么这并非对同一次分解采用三种方式评分。
 
 # %%
 panel = catalog.with_columns(
@@ -454,20 +351,23 @@ fig = go.Figure(
     )
 )
 fig.add_hline(y=0, line_width=1, line_dash="dash", line_color=COLORS["neutral"])
+# 显示文字：平均 IC（验证集）
 fig.update_yaxes(title_text="Mean IC (validation)")
+# 显示文字：标签（主目标在首位）
 fig.update_xaxes(title_text="Label, primary target first")
+# 显示文字：收益率因子给出的股票排序取决于所预测的前瞻收益率
 fig.update_layout(
     title="What the return factors rank depends on which forward return is asked for",
     height=420,
     width=800,
     margin=dict(t=90),
 )
-# Which side of zero each bar sits on is a fact about the frame, so the alt text reads it rather
-# than asserting a shape the next run may not reproduce.
+# 每根柱位于零线上方还是下方取决于数据表中的实际值，因此替代文本直接读取这些值，以免写死下一次运行未必会重现的图形特征。
 sides = "; ".join(
     f"{row['label']} {'above' if row['ic_mean'] > 0 else 'below'} zero"
     for row in panel.select("label", "ic_mean").iter_rows(named=True)
 )
+# 显示文字：验证集平均信息系数柱状图。每个标签对应一根柱，共用一条坐标轴。主目标排在首位，用深藏青色表示，两个变体用石板灰色表示，虚线标出零值。根据数据表统计：`{sides}`。
 show_plotly_with_alt(
     fig,
     "Bar chart of mean validation information coefficient, one bar per label on one axis, with the "
@@ -476,56 +376,20 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## 5. What to notice
+# <a id="5-what-to-notice"></a>
 #
-# **The estimator is the same and only the target moves, which is what makes these rows
-# comparable - but they are not measured on a common sample.** The folds and the factor count are
-# shared; the return panel is not, because `prepare_panel_data` fills it from each member's own
-# label, and neither are the dates scored, because a ten-day forward window runs out earlier than
-# a five-day one. `fwd_ret_10d` is the same construction over twice the horizon, and
-# `fwd_ret_risk_adj_5d` is `fwd_ret_5d` divided by a measure of its own dispersion. A gap between
-# two of these rows therefore carries the change of target and the change of sample together, and
-# nothing here separates them: scoring the same rows under both targets is what would, and this
-# notebook does not do it. Read the gaps as a ranking of what was fitted, not as a measurement of
-# what scaling by width costs.
+# ## 5. 值得注意的几点
 #
-# **PCA cannot see the features this case study is about, and that is what it is for.** No implied
-# volatility, no skew, no term structure, no variance risk premium reaches the decomposition. Read
-# every conditioned member of this family against it: [`11b_ipca`](11b_ipca.ipynb) adds a linear map
-# from the features to the exposures and nothing else, so the distance between the two is what
-# conditioning on the surface buys, measured rather than assumed.
+# **估计器相同，改变的只有目标，因此可以比较这些行，但它们的测量样本并不相同。** 各行共用折划分和因子数量。收益率面板各不相同，因为 `prepare_panel_data` 用每个成员自身的标签填充面板；评分日期也不同，因为十日前瞻窗口比五日前瞻窗口更早遇到数据截止边界。`fwd_ret_10d` 的构造方式相同，期限延长至两倍；`fwd_ret_risk_adj_5d` 则是 `fwd_ret_5d` 除以其自身离散程度的度量。因此，任意两行之间的差距都同时包含目标变化和样本变化的影响，这里无法区分两者。要区分，就得在相同的数据行上对两个目标分别评分，本笔记本没有这样做。这些差距可以用来比较实际拟合结果的高低，却不能用来衡量按离散程度缩放收益率的代价。
 #
-# **A model with no epochs still has a checkpoint, and the checkpoint is not a formality.** The
-# registry keys a prediction set on `(training identity, checkpoint)`, so a family whose members
-# publish one, five and ten checkpoints each needs one convention rather than three. PCA publishes
-# at zero because the decomposition is solved: there is no intermediate state a reader could have
-# stopped at, and inventing one would offer a choice the estimator does not have.
-# [`11c_conditional_autoencoder`](11c_conditional_autoencoder.ipynb) is the contrast, where the
-# stopping point is real and is published.
+# **PCA 无法利用本案例关注的特征，而这正是使用它的目的。** 隐含波动率、波动率偏斜、期限结构和方差风险溢价都没有参与分解。解读这个模型族中的每个条件模型时，都应以 PCA 为对照：[`11b_ipca`](11b_ipca.ipynb) 唯一增加的是从特征到因子暴露的线性映射，因此两者的差距实际量出了以期权曲面为条件能带来多少增益，无需预先假定。
 #
-# **What a factor model buys over predicting the return directly is a constraint, not more
-# capacity.** The supervised models had one weight per feature and one cross-section at a time to
-# find them in. A factor model says the cross-section is a few common movements plus noise, and
-# estimates far fewer numbers against far more data. That is the entire argument for the family, and
-# it is also its limitation: where the constraint is wrong it is wrong everywhere at once rather
-# than merely tight.
+# **没有训练轮次的模型也有检查点，而且这个检查点有实际作用。** 注册表使用 `(training identity, checkpoint)` 作为预测集的键。即使同一模型族的不同成员分别发布一个、五个或十个检查点，也需要遵循同一套约定，无需制定三套。PCA 在零号检查点发布结果，因为分解是直接求解的：过程中没有读者可以选择停下来的中间状态，虚构一个中间状态就等于提供一个估计器本身并不具备的选项。[`11c_conditional_autoencoder`](11c_conditional_autoencoder.ipynb) 则形成对照，它确实有可供停止的位置，也会发布相应的检查点。
 #
-# **None of this selects anything.** IC measures whether predictions rank stocks correctly, not
-# whether a strategy trading them makes money after costs and turnover, and every label's
-# prediction set stays in the published population for that reason. Selection is on validation
-# backtest Sharpe in [`14_backtest`](14_backtest.ipynb).
+# **相对于直接预测收益率，因子模型引入的是约束，并没有扩大模型容量。** 此前的监督模型为每个特征设置一个权重，每次用一个横截面来估计这些权重。因子模型假设横截面的变动由少数几种共同变动与噪声构成，因此能用多得多的数据估计少得多的参数。这就是采用这个模型族的全部理由，也是它的局限：如果约束本身不成立，问题就不只是限制过严，而是整个横截面会同时受到错误约束。
 #
-# **Known limitations.** Two folds, one of them validating on 2020, a year in which the
-# cross-section co-moved unlike any other in the sample - which bears on a factor model more
-# directly than on a supervised one, because co-movement is the thing being estimated. The number
-# of factors is declared rather than chosen, and nothing here tests whether a different count would
-# order the cross-section better; that would be a search, and a search over validation IC is what
-# this notebook is arranged to avoid. The IC carries no adjustment for the serial dependence
-# overlapping multi-day returns create, so it is a ranking diagnostic rather than a test. And PCA
-# needs a stock to be the same stock across the training window, which this case study's
-# `persistent_entities` declaration asserts and which a heavily reconstituted universe would not
-# support.
+# **以上步骤均不做选择。** IC 衡量的是预测能否正确地给股票排序，无法说明依据这些预测交易的策略在计入成本和换手影响后能否盈利。正因如此，每个标签的预测集都保留在已发布的集合中。模型选择在 [`14_backtest`](14_backtest.ipynb) 中进行，依据是验证集回测的夏普比率。
 #
-# **Next**: [`11b_ipca`](11b_ipca.ipynb) keeps this structure - exposures times factor returns - and
-# makes the exposures a linear function of each stock's own option-surface features, so the
-# difference between the two notebooks is one map and nothing else.
+# **已知局限。** 验证只有两折，其中一折使用 2020 年的数据验证，而这一年股票的横截面联动方式与样本中的其他年份都不同。这对因子模型的影响比对监督模型更直接，因为因子模型估计的正是这种联动。因子数量是预先声明的，并未经过筛选；这里也没有检验其他因子数量能否更好地给股票横截面排序，因为这需要搜索，而本笔记本的设计正是为了避免按验证集 IC 进行搜索。此处的 IC 未针对多日收益率窗口重叠所造成的序列相关性作调整，因此只用于诊断排序表现，不能作为统计检验。PCA 还要求每只股票在整个训练窗口内始终对应同一只股票。本案例通过 `persistent_entities` 声明了这一条件，而成分股大幅更替的股票池无法满足它。
+#
+# **下一步**：[`11b_ipca`](11b_ipca.ipynb) 保留了因子暴露乘以因子收益率的结构，并将因子暴露表示为每只股票自身期权曲面特征的线性函数。因此，两个笔记本的差别仅在于这一个映射。

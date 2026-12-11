@@ -14,46 +14,42 @@
 # ---
 
 # %% [markdown]
-# # S&P 500 Options: Feasibility Analysis
+# <a id="sp-500-options-feasibility-analysis"></a>
 #
-# Before building a trading strategy it is worth asking whether the data can support one at all.
-# This notebook does that and nothing else: it fits no model and makes no forecast.
+# # 标普 500 股票期权：可行性分析
 #
-# The strategy being checked is described in `config/setup.yaml`. Once a week it sells an option
-# combination on several hundred S&P 500 constituents, offsets the position's exposure to the share
-# price at each close, and holds until the options expire about a month later. That file says which
-# stocks it trades, on which day of the week it acts, what it assumes a trade costs, and how the
-# history is divided between designing the strategy and testing it. This notebook checks each of
-# those assumptions against the data and reports what it finds.
+# 构建交易策略前，先要问现有数据究竟能否支撑它。本笔记本仅检验可行性，不拟合模型，也不生成预测。
 #
-# ## Learning objectives
+# `config/setup.yaml` 描述了待检验的策略。它每周在数百只标普 500 成份股上卖出期权组合，在每次收盘时对冲组合对股价的敞口，直到约一个月后期权到期。该文件指定可交易股票、每周的操作日、交易成本假设，以及历史数据中用于策略开发和测试的各个区段。本笔记本用数据逐项核对并报告结果。
 #
-# By the end of this notebook you will be able to:
+# <a id="learning-objectives"></a>
 #
-# - Pair a call and a put quoted at the same strike and expiration into a single position, and read
-#   its price out of an option chain that carries one end-of-session quote per contract
-# - Express what a trade costs in the unit the position earns in - a share of the option premium -
-#   and see why the same cost measured against the share price orders the universe differently
-# - Count how many stocks carry an option at the maturity a strategy targets on each date it
-#   trades, and compare that count against the number of positions it has to fill
-# - Read off one chart what fraction of price moves are larger than the cost of trading them
-# - Measure how long the gap between implied and realized volatility persists, computing the
-#   correlation inside each stock rather than across hundreds of stocks stacked into one series
-# - Check that a walk-forward split fits the history available and leaves the test period unread,
-#   when a position's outcome is not known until the options it holds expire
+# ## 学习目标
 #
-# ## Book reference
+# 完成本笔记本后，你将能：
 #
-# Chapter 6, Sections 6.2-6.6. This notebook reads the daily straddle panel, the option chains it
-# was built from, daily share prices, the daily implied-volatility summary and `config/setup.yaml`,
-# and writes nothing.
+# - 把行权价和到期日相同的看涨与看跌期权配成一个持仓，从每份合约每天只提供一次收盘报价的期权链中读出组合价格。
+# - 按仓位赚取收益的基数表示交易成本，即占期权权利金的比例，并解释为何换用股价作分母，同一成本会得出不同的股票排序。
+# - 在策略的每个交易日，统计有目标期限期权的股票数量，与需要填满的持仓数比较。
+# - 从一张图读出价格变动超过交易成本的比例。
+# - 分股票计算相关系数，测量隐含波动率与已实现波动率之差能持续多久，避免把数百只股票堆成一条序列。
+# - 在期权到期才能确定持仓结果的情况下，检查现有历史能否容纳前向滚动划分，并使测试期数据保持封存。
 #
-# ## Prerequisites
+# <a id="book-reference"></a>
 #
-# None beyond what the sections below define. A reader who has not traded an option will find the
-# instrument, the premium, implied volatility and hedging explained where they are first used.
+# ## 对应书中章节
+#
+# 第 6 章，第 6.2–6.6 节。本笔记本读取每日跨式组合面板、构造面板的期权链、每日股价、每日隐含波动率汇总和 `config/setup.yaml`，不写出文件。
+#
+# <a id="prerequisites"></a>
+#
+# ## 先修要求
+#
+# 所需概念均在下文定义。读者即使没有期权交易经验，也能在相关术语首次出现时，找到对合约、权利金、隐含波动率及对冲的说明。
 
 # %%
+# 中文说明
+# 标普 500 股票期权案例研究——可行性分析。
 """S&P 500 Options Case Study - Feasibility Analysis."""
 
 import matplotlib.dates as mdates
@@ -87,37 +83,19 @@ START_DATE = "2017-01-01"
 END_DATE = "2021-12-31"
 
 # %% [markdown]
-# ## Configuration
+# <a id="configuration"></a>
 #
-# Everything the strategy assumes is declared in `config/setup.yaml`, and this notebook reads those
-# values rather than repeating them, so the two can never disagree. Four groups of settings matter
-# here, and each one decides something the sections below test.
+# ## 配置
 #
-# **How the history is divided.** The sample runs from the start of 2017 to the end of 2021. The
-# final year is the *holdout*: a stretch of history that is not looked at while the strategy is
-# being designed, so that when it is finally evaluated there, the result is not a rehearsal of
-# choices already tuned on the same data. Everything computed in this notebook uses the earlier
-# part, called the development period, and `holdout_start` is where the line falls.
+# 策略的全部假设均在 `config/setup.yaml` 中声明。本笔记本直接读取这些值，避免两处分别维护造成分歧。以下四组设置各自决定后文检验的一项问题。
 #
-# **What the strategy trades.** Not a fixed list of tickers. Any S&P 500 constituent quoting the
-# option combination described in Section A, at the maturity `features.target_dte` names, is
-# available on the date it quotes it. From those, the strategy ranks only the cheapest fifth to
-# trade - `backtest.sweep.htm_cost_cascade.liquid_quantile` - and holds the leaders of that
-# ranking, up to `top_k` of them. Filling that book therefore needs five times `top_k` stocks
-# quoting on a trading date, and Section B.2 counts them.
+# **历史样本如何划分。** 样本从 2017 年初覆盖至 2021 年底。最后一年是*留出期*：在设计策略时不查看这段历史，等到最终评估时，才不会只是在同一批数据上重演已经调好的选择。笔记本中的所有计算均使用此前的开发期；`holdout_start` 指定两者的分界。
 #
-# **What a trade is assumed to cost.** The gap between the price at which the position can be sold
-# and the price at which it can be bought back, stated in `costs.components.option_spread` as a
-# share of the premium rather than in the units an equity cost model uses. Because the position is
-# held until the options expire, it is never bought back, so it crosses that gap once rather than
-# twice, and `htm_cost_cascade.cost_fractions` sweeps how much of the one crossing a trader
-# actually pays. Section B.3 measures the gap and Section B.5 compares it against the moves.
+# **策略交易什么。** 股票名单随日期变化。只要某只标普 500 成份股当天有 A 节所述且符合 `features.target_dte` 目标期限的期权组合报价，就可纳入。策略仅对交易成本最低的五分之一排序，该比例由 `backtest.sweep.htm_cost_cascade.liquid_quantile` 指定；选排名靠前者持仓，最多 `top_k` 只。因此，要配满组合，每个交易日有报价的股票数应达到 `top_k` 的五倍。B.2 节会实际清点。
 #
-# **What is being predicted.** The return the position earns between the day it is opened and the
-# day the options expire, which `labels.primary` names. Positions are opened weekly, so a new one
-# starts before the previous has finished, and the settings below give both the weekly step and the
-# holding period the design assumes. `labels.buffer` is the separation the walk-forward split has
-# to leave for an outcome that is not known until expiration, and Section D reads it.
+# **假设一笔交易有多少成本。** 以能够卖出组合的价格与能够买回组合的价格之差衡量。`costs.components.option_spread` 将这项价差表示为权利金的比例，与股票成本模型的单位不同。由于一直持有至期权到期，无需买回，只付一次跨价成本。`htm_cost_cascade.cost_fractions` 扫描交易者实际承担这一次成本的不同比例。B.3 节测量价差，B.5 节将它与价格变动幅度比较。
+#
+# **预测什么。** `labels.primary` 指定从建仓日到期权到期日之间的持仓收益。每周开仓，新仓开始时，前一笔尚未结束。下面的设置给出每周开仓之间的步长与设计假设的持有期。由于结果到期才确定，前向滚动划分需用 `labels.buffer` 留出隔离区间，D 节会读取这一设置。
 
 # %%
 CASE_DIR = get_case_study_dir(CASE_STUDY_ID)
@@ -128,17 +106,13 @@ HOLDOUT_END = str(SETUP["evaluation"]["holdout_end"])
 PRIMARY_LABEL = SETUP["labels"]["primary"]
 LABEL_BUFFER = SETUP["labels"]["buffer"]
 BUFFER_DAYS = int(LABEL_BUFFER.rstrip("D"))
-# What the buffer counts. `ret_to_expiry` resolves at the expiration of its own contracts,
-# which is calendar time, and `setup.yaml` declares that under `labels.buffer_unit`; every
-# other case study's labels are session-gridded and take the `sessions` default. The
-# duration alone cannot say which, so nothing below infers it.
+# 缓冲期按什么单位计数？`ret_to_expiry` 在自身合约到期时才能确定，遵循自然日历。`setup.yaml` 在 `labels.buffer_unit` 中声明该单位；其他案例的标签均按交易日排列，使用默认值 `sessions`。仅靠时长的写法无法区分，下文不自行推断单位。
 BUFFER_UNIT = resolve_label_buffer_unit(CASE_STUDY_ID, PRIMARY_LABEL, SETUP)
 BUFFER_NOUN = "sessions" if BUFFER_UNIT == "sessions" else "calendar days"
 CASCADE = SETUP["backtest"]["sweep"]["htm_cost_cascade"]
 TOP_K = max(SETUP["backtest"]["sweep"]["top_k_grid"][PRIMARY_LABEL])
 BREADTH_FLOOR = int(np.ceil(TOP_K / CASCADE["liquid_quantile"]))
-# The cheapest rung assumes a trader crosses this share of the quoted half-spread, and holding to
-# expiration crosses one leg rather than two, so it is that share of half the round trip.
+# 最低成本档假设交易者只付报价半价差的这一比例。持有至到期只跨价一次，因此费用等于完整往返价差的一半乘以该比例。
 ENTRY_COST_SHARE = min(CASCADE["cost_fractions"]) / 2
 TARGET_DTE = SETUP["features"]["target_dte"]
 VRP_WINDOW = SETUP["features"]["windows"]["vrp_reference"]
@@ -149,107 +123,87 @@ SESSIONS = TradingCalendar(SETUP["evaluation"]["calendar"]).trading_days_between
     START_DATE, HOLDOUT_START
 )
 
+# 显示文字：样本：`{START_DATE}` 至 `{END_DATE}`
 print(f"Sample: {START_DATE} to {END_DATE}")
+# 显示文字：以下各项使用的开发期：`{START_DATE}` 至 `{HOLDOUT_START}`
 print(f"  Development period, used everywhere below:  {START_DATE} to {HOLDOUT_START}")
+# 显示文字：本笔记本未读取的留出期：`{HOLDOUT_START}` 至 `{HOLDOUT_END}`
 print(f"  Holdout, not read by this notebook:         {HOLDOUT_START} to {HOLDOUT_END}")
+# 显示文字：股票池：当天有 `{TARGET_DTE}` 天期期权组合报价的所有标普 500 成份股
 print(f"Universe: every S&P 500 constituent quoting a {TARGET_DTE}-day option combination that day")
+# 显示文字：仅对当日成本最低的 `{CASCADE['liquid_quantile']:.0%}` 排序，持有 `{TOP_K}` 个仓位，因此至少要有 `{BREADTH_FLOOR}` 只股票报价才能配满
 print(
     f"  Ranked inside the cheapest {CASCADE['liquid_quantile']:.0%} of a date, {TOP_K} positions "
     f"held, so at least {BREADTH_FLOOR} must be quoting for that book to be filled"
 )
+# 显示文字：假设每次跨价成本为权利金的 `{SETUP['costs']['components']['option_spread']['estimate_pct_of_premium'][0]}`% 至 `{SETUP['costs']['components']['option_spread']['estimate_pct_of_premium'][-1]}`%；分档检验依次计入其中的 `{', '.join((f'{f:.0%}' for f in CASCADE['cost_fractions']))}`
 print(
     f"Assumed cost: {SETUP['costs']['components']['option_spread']['estimate_pct_of_premium'][0]} "
     f"to {SETUP['costs']['components']['option_spread']['estimate_pct_of_premium'][-1]} percent of "
     f"the premium per crossing, of which the cascade charges "
     f"{', '.join(f'{f:.0%}' for f in CASCADE['cost_fractions'])} in turn"
 )
+# 显示文字：预测目标为 `{PRIMARY_LABEL}`，即从建仓到到期的收益；每 `{SETUP['labels']['rebalance_step'][PRIMARY_LABEL]}` 个交易日开一批仓，假设持有期为 `{SETUP['decision']['holding_period_days']}`
 print(
     f"Prediction: {PRIMARY_LABEL}, the return from entry to expiration; positions opened every "
     f"{SETUP['labels']['rebalance_step'][PRIMARY_LABEL]} sessions and assumed held for "
     f"{SETUP['decision']['holding_period_days']}"
 )
+# 显示文字：按照 `{SETUP['evaluation']['calendar']}` 日历做 `{SETUP['evaluation']['n_splits']}` 折前向滚动检验；为到期才知道的结果隔开 `{BUFFER_DAYS}` `{BUFFER_NOUN}`
 print(
     f"Walk-forward: {SETUP['evaluation']['n_splits']} folds on the {SETUP['evaluation']['calendar']}"
     f" calendar, with {BUFFER_DAYS} {BUFFER_NOUN} of separation for an outcome known at expiration"
 )
 
 # %% [markdown]
-# ## A. Orientation
+# <a id="a-orientation"></a>
 #
-# ### What a straddle is
+# ## A. 基本概念与待检验的问题
 #
-# An option is a contract on a stock. A **call** gives its holder the right to buy the stock at a
-# fixed price, the **strike**, up to a fixed date, the **expiration**; a **put** gives the right to
-# sell it on the same terms. The holder pays for that right, and the amount paid is the
-# **premium**. A **straddle** is a call and a put on the same stock, at the same strike and the same
-# expiration, treated as one position: its price is the sum of the two premiums. **At the money**
-# means the strike sits nearest the current share price, which is where a straddle carries the least
-# opinion about direction.
+# <a id="what-a-straddle-is"></a>
 #
-# Whoever buys an at-the-money straddle profits if the stock ends far from the strike, up or down,
-# and loses the premium if it ends near it. Whoever sells the straddle takes the opposite side: the
-# premium is collected at the outset and paid back to the extent the stock moves. Selling is what
-# this strategy does, on several hundred stocks at once.
+# ### 什么是跨式组合
 #
-# ### What the seller is paid for
+# 期权是在股票上订立的合约。**看涨期权**赋予持有人截至指定日期（**到期日**）按固定价格（**行权价**）买入股票的权利；**看跌期权**则赋予持有人按相同约定卖出股票的权利。持有人为这种权利支付的价款称为**权利金**。**跨式组合**把同一股票上、相同行权价和到期日的一份看涨期权与一份看跌期权合并视为一个仓位，组合价格等于两份权利金之和。**平值**指行权价最接近当前股价，此时跨式组合对股价涨跌方向的偏向最小。
 #
-# What a straddle is worth depends on how far the market expects the stock to travel before
-# expiration, so the traded price implies a movement, expressed the way statisticians express one -
-# as an annualized standard deviation of returns. That number is the **implied volatility**. What the stock then actually does, measured the same way from its daily
-# returns, is the **realized volatility**. Across equity markets the first has on average sat above
-# the second, and the gap between them is the **variance risk premium**. A straddle seller who is
-# right about that gap keeps the difference; ranking stocks by how wide their own gap looks is what
-# turns it into a cross-sectional strategy.
+# 买入平值跨式组合的人，只要到期股价远离行权价，无论大涨还是大跌都可获利；若股价收在行权价附近，则损失权利金。卖方站在相反的一侧，起初收取权利金，随后按股价偏移程度支付。这个策略就在数百只股票上同时卖出跨式组合。
 #
-# Two things stand between the gap and the money. The first is direction. As the share price moves
-# away from the strike, a straddle stops being an even bet and starts behaving like a position in
-# the stock; **delta** measures that, as the change in the position's value per one-dollar change in
-# the share price. Holding an offsetting amount of the stock cancels it, which is called **delta
-# hedging**, and `setup.yaml::hedging_protocol` does it at each close. What the hedge leaves behind
-# is the volatility gap rather than the share's direction. The second is cost, and it is Section B.3.
+# <a id="what-the-seller-is-paid-for"></a>
 #
-# ### Why the premium is the denominator
+# ### 卖方因何获得报酬
 #
-# A stock position's return is measured against the share price, and the cost of trading it is a few
-# cents against tens or hundreds of dollars. A short straddle earns on the premium instead, which is
-# a few percent of the share price, and the gap between the bid and the ask is quoted on that same
-# premium. The same few cents is therefore a far heavier charge here than it is on the share. Every
-# cost in this notebook is expressed as a fraction of the premium for that reason, and Section B.1
-# shows both units side by side so the difference between them is visible before anything depends on
-# it.
+# 跨式组合的价值取决于市场预计到期前股价能移动多远。交易价格隐含了一个波动幅度，统计上的表示是收益率的年化标准差，这就是**隐含波动率**。随后根据股票实际日收益按同样方法量出的波动，称为**已实现波动率**。股票市场中，前者平均而言高于后者，两者之差在本例称为**方差风险溢价**。预判这一差距正确的跨式卖方可赚取其中的差额；再按各股票自身的预期差距大小排序，就形成了横截面策略。
 #
-# ### The three questions this notebook asks
+# 这个差距变成实际收入之前，有两道障碍。第一是方向。股价偏离行权价后，跨式对涨跌方向的敏感性变得不再均衡，开始像一笔持股仓位。**Delta** 用来衡量这项敞口，即股价每变动一美元，仓位价值变化多少。持有相应数量和方向的股票抵消该敞口，称为 **Delta 对冲**；`setup.yaml::hedging_protocol` 规定在每次收盘时调整。对冲的目的在于使仓位主要暴露于波动率差，而非股票方向。第二道障碍是成本，见 B.3 节。
 #
-# 1. **Does the universe exist when the strategy trades?** Positions are opened once a week, and a
-#    stock only qualifies on the weeks a listed expiration falls in the maturity window, so enough
-#    stocks have to qualify on each of those dates to fill the book.
-# 2. **Is a typical move in the premium worth more than it costs to trade?** Selling the straddle
-#    crosses the gap between the bid and the ask, and holding to expiration decides whether that
-#    happens once or twice.
-# 3. **Is there enough history to evaluate this honestly?** Enough to split into training and
-#    validation periods more than once, with the holdout left untouched, and with room for outcomes
-#    that are not known until the options expire.
+# <a id="why-the-premium-is-the-denominator"></a>
+#
+# ### 为何用权利金作分母
+#
+# 持股收益相对于股价计算，交易成本常是几十或几百美元股价中的几美分。卖出跨式组合则是基于权利金获取收益，权利金仅占股价的几个百分点，而且买卖价差也是针对该权利金报价。同样几美分在这里的分量远高于直接买卖股票。因此本笔记本用权利金的比例表示所有成本；B.1 节会并列展示两种单位，便于在后文使用前看清区别。
+#
+# <a id="the-three-questions-this-notebook-asks"></a>
+#
+# ### 本笔记本提出的三个问题
+#
+# 1. **策略交易时，真的有足够大的股票池吗？** 每周开仓一次。一只股票仅在其某个挂牌到期日落入目标期限窗口的那几周才合格，因此每个决策日都要有足够标的配满组合。
+# 2. **权利金的典型变动是否超过交易成本？** 卖出跨式要承担买卖报价差，一直持有至到期与否将决定需要跨价一次还是两次。
+# 3. **是否有足够历史做可信的评估？** 既要支持多次划分训练期和验证期，又要封存留出期，还要给期权到期才能确定的结果留出时间。
 
 # %% [markdown]
-# ## B. Universe and cost feasibility
+# <a id="b-universe-and-cost-feasibility"></a>
 #
-# ### B.1 Load the data and look at the universe
+# ## B. 股票池与成本的可行性
 #
-# The loader returns the straddle panel: one row per stock and session on which a listed expiration
-# falls inside the target maturity window, carrying the call and the put nearest the money at a
-# common strike and expiration, their combined price, and the gap between the combined bid and the
-# combined ask.
+# <a id="b1-load-the-data-and-look-at-the-universe"></a>
 #
-# Four properties are checked before anything is computed. The two legs share a strike and an
-# expiration, which is what makes the pair a straddle rather than two unrelated contracts. The
-# combined price is above zero, because every ratio below divides by it. The panel holds at most
-# one straddle per stock and session, since a second one would double that stock's weight in every
-# average taken across the panel. And the combined price and the combined spread are each the sum
-# of the two legs, which is the arithmetic every cost figure in Section B.3 rests on.
+# ### B.1 载入数据并了解股票池
 #
-# The last of those does not imply the first: a sum stays a sum when the legs are mispaired, so
-# only the strike and expiration check distinguishes a straddle from a call and a put that happen
-# to have been added together.
+# 加载器返回跨式组合面板。对每只股票，仅在某个挂牌到期日落入目标期限窗口的交易日返回一行。每行包含共用同一行权价、同一到期日且最接近平值的看涨和看跌期权，以及二者的合计价格和组合买卖报价差。
+#
+# 开始计算前，先检验四项性质。第一，两条期权腿的行权价和到期日均相同；这是构成跨式组合的条件。第二，组合价格大于零，因为下面所有比例均以它作分母。第三，每只股票每个交易日最多只出现一个跨式组合，否则它在面板均值中的权重会翻倍。第四，组合价格与组合价差分别等于两条腿对应数值之和；B.3 节的成本计算均以这一关系为基础。
+#
+# 第四项成立不能推出第一项。即使两腿配错，加总仍可正确。只有检查行权价和到期日，才能区分真正的跨式组合和碰巧被加在一起的看涨与看跌期权。
 
 # %%
 straddles = load_sp500_options_straddles(start_date=START_DATE, end_date=END_DATE)
@@ -266,10 +220,7 @@ legs = research.select(
     .alias("spread"),
 )
 
-# `ne_missing` rather than `!=`. A comparison against a null is null in Polars, and `filter`
-# drops a null predicate, so a straddle missing a strike or an expiration would pass a `!=`
-# test by being unrepresentable in its result rather than by being paired. `ne_missing` treats
-# a null on one side as a difference, which is what the assertion is claiming there is none of.
+# 这里用 `ne_missing` 代替 `!=`。在 Polars 中，涉及空值的比较结果为空，`filter` 会丢弃条件值为空的行。因此，一份缺少行权价或到期日的跨式组合可能通过 `!=` 检验，只因结果里根本不会显示这行，并不能证明配对正确。`ne_missing` 会把仅有一侧为空视为不同；断言恰好要确保不存在这样的差异。
 unpaired = research.filter(
     pl.col("put_strike").ne_missing(pl.col("strike"))
     | pl.col("put_expiration").ne_missing(pl.col("expiration"))
@@ -284,6 +235,8 @@ assert legs["mid"][0] < 1e-9 and legs["spread"][0] < 1e-9, (
 )
 
 timeline = research.select("timestamp").unique().sort("timestamp").with_row_index("s")
+# 显示文字：`{research['symbol'].n_unique()}` 只股票，`{len(research):,}` 个跨式组合交易日，覆盖 `{len(timeline):,}` 个交易日，从 `{timeline['timestamp'][0]}` 至 `{timeline['timestamp'][-1]}`
+# 建仓时距到期为 `{research['instr_dte'].min()}` 至 `{research['instr_dte'].max()}` 个自然日；features.target_dte 要求的目标为 `{TARGET_DTE}` 天
 print(
     f"{research['symbol'].n_unique()} stocks, {len(research):,} straddle-days over "
     f"{len(timeline):,} sessions, {timeline['timestamp'][0]} to {timeline['timestamp'][-1]}\n"
@@ -292,19 +245,9 @@ print(
 )
 
 # %% [markdown]
-# Six hundred tickers are a list, not a description. The way the options market groups stocks is by
-# how much they are expected to move, because that is what the premium is a price for, so the table
-# below sorts the universe into four equal groups by each stock's own median implied volatility and
-# reports what a straddle on it costs.
+# 列出六百个股票代码还不足以描述股票池。期权市场常按预期波动大小给股票分组，因为权利金正是为这种波动定价。下表按每只股票自身的隐含波动率中位数将股票池等分为四组，列出各组交易跨式组合的成本。
 #
-# Two columns say the same thing in different units, and the contrast between them is the reason
-# this case study exists. The round trip as a share of the premium is what the position gives up out
-# of what it earns on; the round trip in **basis points** of the share price - one basis point is
-# one hundredth of one percent - is what an equity cost model would charge. Read down the first, the
-# four groups are almost indistinguishable. Read down the second, the most volatile group looks
-# nearly twice as expensive as the calmest. The premium is what grows with volatility, and the
-# spread grows with it in step, so a cost model quoted against the share price ranks the universe by
-# how volatile its members are rather than by how expensive they are to trade.
+# 有两列用不同单位表示同一成本，两者的差异正是本案例研究的出发点。往返成本占权利金的比例，表示持仓从收入基数中实际让渡多少；往返成本占股价的**基点数**则是股票成本模型通常使用的口径，一个基点等于百分之一的百分之一。按前一列比较，四组几乎无法区分；按后一列比较，波动最大的组看起来比最平静的组贵近一倍。这是因为波动越大，权利金越高，价差也同比增大。以股价表示成本的模型会按标的波动性对股票排序，无法反映它们相对于权利金的交易成本高低。
 
 # %%
 by_symbol = research.group_by("symbol").agg(
@@ -335,23 +278,15 @@ with pl.Config(tbl_rows=groups.height, tbl_cols=groups.width):
     display(groups)
 
 # %% [markdown]
-# ### B.2 How many stocks carry a straddle when the strategy trades
+# <a id="b2-how-many-stocks-carry-a-straddle-when-the-strategy-trades"></a>
 #
-# `setup.yaml::decision.entry_cadence` opens positions at the last session of each week, so that is
-# where the universe has to exist. A stock qualifies on that date only if one of its listed
-# expirations happens to fall in the maturity window, and which stocks those are changes from week
-# to week, and the reason is how options are listed rather than anything the strategy does.
+# ### B.2 策略交易时，有多少只股票有跨式组合
 #
-# Every optionable US stock has **monthly** expirations, one in the third week of each month - the
-# third Friday, or the session before it when that Friday is a market holiday. Liquid names
-# additionally have **weekly** expirations, on most of the other Fridays. So in a week whose
-# maturity window reaches a monthly expiration, the whole universe qualifies; in the other weeks
-# only the names carrying weeklies do. The figure separates the count on that basis, and draws the
-# number of stocks the book needs against it. That floor is five times the positions held, because
-# the ranking is run inside the cheapest fifth of the date rather than over everything quoting.
+# `setup.yaml::decision.entry_cadence` 规定在每周最后一个交易日开仓，因此必须在这一天检查股票池。一只股票仅在某个已挂牌到期日恰好落入目标期限窗口时合格。每周合格名单会变动，原因是期权的挂牌安排，而非策略自身的行为。
 #
-# The assertion states what the split assumes: expirations landing in the third week arrive one per
-# month, so an expiration in that window is the monthly one and every other is a weekly.
+# 所有可交易期权的美国股票均有**月度**到期合约，每月第三周到期一次，通常为第三个星期五；若当天市场休市，则提前到前一个交易日。流动性好的股票在多数其他星期五另有**周度**到期合约。因此，某周的目标期限窗口包含月度到期日时，整个股票池都可能入围；其他周则只有提供周度合约的股票入围。下图据此分组计数，并画出配满仓位所需的股票数量下限。排序仅在当日成本最低的五分之一中进行，因此最低股票数为计划持仓数的五倍。
+#
+# 断言明确了这项分类的假设：落在第三周的到期日每月只有一个，所以窗口内的这个到期日被归为月度，其余归为周度。
 
 # %%
 decisions = research.group_by(pl.col("timestamp").dt.truncate("1w")).agg(
@@ -376,6 +311,8 @@ breadth = (
 )
 
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
+# 显示文字：挂牌的周度到期合约
+# 显示文字：挂牌的月度到期合约
 ax.stackplot(
     breadth["timestamp"],
     breadth["n_weekly"],
@@ -383,6 +320,7 @@ ax.stackplot(
     colors=[COLORS["blue"], COLORS["amber"]],
     labels=["expiration listed weekly", "expiration listed monthly"],
 )
+# 显示文字：从成本最低五分之一中配满持仓所需的跨式组合数
 ax.axhline(
     BREADTH_FLOOR,
     color=COLORS["copper"],
@@ -391,15 +329,19 @@ ax.axhline(
     label="straddles the cheapest fifth needs to fill the book",
 )
 ax.set_ylim(0, None)
+# 显示文字：有跨式组合报价的股票数
 ax.set_ylabel("Stocks quoting a straddle")
 ax.xaxis.set_major_locator(mdates.YearLocator())
 ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
 ax.legend(frameon=False, fontsize=8, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.14))
+# 显示文字：月度到期日进入目标窗口时，股票池随之扩大
+# 显示文字：各周决策日有目标期限跨式组合的股票数，按挂牌类型分组
 add_message_title(
     ax,
     "The universe swells whenever a monthly expiration falls in the window",
     subtitle="Stocks with a target-maturity straddle at each weekly decision date, by listing",
 )
+# 显示文字：堆叠面积图按周度和月度到期合约分组，显示 2017 至 2021 年每个周决策日有跨式报价的股票数。周度合约构成的底层持续约为 150 至 250 只；在月度到期日落入目标期限窗口的那些周，月度区域把峰值推至约 400 至 470 只，整体呈规律的锯齿形。100 只处的虚线表示只从成本最低五分之一中选股时配满组合所需的数量。209 个决策日中仅 4 日低于该线，全部是 2020 年 3 至 4 月低谷中的连续数周，在图中形成一个缺口。
 show_with_alt(
     fig,
     "Stacked area chart of the count of stocks quoting a straddle at each weekly decision "
@@ -413,29 +355,15 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ### B.3 What a round trip costs, and what a move is worth
+# <a id="b3-what-a-round-trip-costs-and-what-a-move-is-worth"></a>
 #
-# Selling a straddle means selling both legs, and each is sold at the bid while the quoted mid sits
-# above it. Buying the position back later pays the ask on both legs. A trade that opens and closes
-# therefore gives up the full gap between the combined bid and the combined ask, and dividing that
-# gap by the combined mid states it as the share of the premium the position surrenders before the
-# stock has done anything. That is what `costs.components.option_spread` assumes, and what the curve
-# below measures, one point per stock, sorted.
+# ### B.3 往返交易的成本与权利金变动幅度
 #
-# It is measured at the decision dates Section B.2 counted rather than over every session, because
-# what a position gives up is the spread quoted around the time it is opened. Those dates are the
-# Fridays the ranking is formed on, and the fill itself lands one session later, at the following
-# close, for the reason Section C.1 gives. Both this cost and the move in B.4 are read at that same
-# Friday quote, which is what lets B.5 compare them; what neither of them is, is the price of any
-# particular fill. The line marking the cheapest
-# fifth is the threshold the strategy trades inside; it is drawn here over the whole development
-# period, while the strategy applies it separately on each date, which is what the second figure
-# looks at.
+# 卖出跨式组合时，两条腿都按买方报价卖出，低于显示的中间价。之后若买回，两条腿均要按卖方报价成交。因此，完整开仓和平仓会付出组合买价与组合卖价之间的整个价差。将其除以组合中间价，就能看出股价尚未变化时仓位已经让渡了多少比例的权利金。这正是 `costs.components.option_spread` 所作的假设，也是下方曲线测量的值：每只股票一个点，按成本排序。
 #
-# `costs.components.option_spread` states what one crossing is assumed to cost, as a range in
-# percent of the premium, and half the round trip is one crossing. The assertion below holds that
-# range against the cheapest fifth, which is the part of the universe the strategy trades. Where the
-# rest of the universe sits against it is a number, and Section F reports it.
+# 这里使用 B.2 节统计的决策日报价。因为与建仓有关的是临近开仓时的价差，所以不将所有交易日混在一起。这些决策日是形成排名的周五，实际成交按下一交易日收盘计价，原因见 C.1 节。这里的成本与 B.4 中的变动都取自同一份周五报价，因此 B.5 可以比较两者；二者都不代表某笔具体订单的成交价。标出成本最低五分之一的线是策略选股的阈值。此图按整个开发期计算，策略实际按日期分别应用阈值，第二张图检验的正是后者。
+#
+# `costs.components.option_spread` 将每次跨价的假定成本表示为权利金的百分比区间；跨价一次等于往返成本的一半。下方断言在成本最低的五分之一中核对这个区间，因为这里才是策略实际交易的股票。股票池其余部分相对区间处于何处，将在 F 节给出实测数字。
 
 # %%
 cost = (
@@ -455,18 +383,25 @@ assert min(ASSUMED_PCT) <= LIQUID_CUT * 50 <= max(ASSUMED_PCT), (
 
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
 ax.plot(range(len(cost)), cost["round_trip"] * 100, color=COLORS["blue"], lw=1.6)
+# 显示文字：股票池中位数
 ax.axhline(COST_SHARE * 100, color=COLORS["copper"], ls="--", lw=1.5, label="universe median")
+# 显示文字：成本最低的五分之一股票
 ax.axhline(
     LIQUID_CUT * 100, color=COLORS["amber"], ls=":", lw=1.8, label="cheapest fifth of stocks"
 )
+# 显示文字：股票，按各自往返成本排序
 ax.set_xlabel("Stocks, ordered by their own round-trip cost")
+# 显示文字：往返成本（占跨式组合权利金的百分比）
 ax.set_ylabel("Round trip (% of straddle premium)")
 ax.legend(frameon=False, fontsize=8, loc="upper left")
+# 显示文字：股票在成本序列中的位置，决定其价格变动必须越过多高的门槛
+# 显示文字：各股票组合买卖价差相对于组合中间价的中位数
 add_message_title(
     ax,
     "Where a stock sits in this ordering decides what its move has to clear",
     subtitle="Median gap between the combined bid and ask over the combined mid, per stock",
 )
+# 显示文字：折线图显示约 600 只股票各自的往返成本中位数，以跨式组合权利金的百分比表示，横轴按成本从低到高排列。曲线从最便宜股票的不足 4% 起步，第 200 只附近经过 10%；从第 500 只后变陡，最贵时接近 27%。虚线标出股票池中位数，约为 12%；点线标出最低五分之一的界限，约为 9%。因此，中段股票之间的成本变化平缓，只有高成本尾部明显变陡。
 show_with_alt(
     fig,
     "Line chart of each of about 600 stocks' median round-trip cost, as a percentage of the "
@@ -479,17 +414,9 @@ show_with_alt(
 )
 
 # %% [markdown]
-# A cost measured once over five years hides whether it is the same cost every week. The figure
-# below recomputes it at each decision date: the median across the stocks quoting that day, and the
-# threshold the cheapest fifth of that day sits under, which is the rule the strategy actually
-# applies.
+# 用五年数据只计算一次成本，看不出各周是否相似。下图在每个决策日重新计算当天有报价股票的中位数，以及当天成本最低五分之一的上界；后者就是策略实际采用的筛选规则。
 #
-# Two patterns are worth separating. The week-to-week sawtooth is the listing cycle of Section B.2
-# arriving in a different quantity: on the weeks a monthly expiration is in reach, the median is
-# taken over roughly twice as many stocks, and the ones that only appear then are not the same
-# stocks. The slower movement is the spread itself, and its largest excursion falls in the weeks
-# Section B.2's count falls to its lowest - so the position gets more expensive to open exactly
-# where there is least to choose from.
+# 有两种形态需要分开看。周与周之间的锯齿，是 B.2 节的挂牌周期在成本上的体现。当月度到期日在窗口内时，参与中位数计算的股票约多一倍，新增的股票与平常报价的那批不同。较慢的起伏则反映价差本身。价差变化最大的几周恰逢 B.2 节股票数量降至最低，这意味着选择最少时，开仓反而最贵。
 
 # %%
 by_date = (
@@ -502,6 +429,7 @@ by_date = (
 )
 
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
+# 显示文字：当天股票的成本中位数
 ax.plot(
     by_date["timestamp"],
     by_date["median_round_trip"] * 100,
@@ -509,6 +437,7 @@ ax.plot(
     lw=1.2,
     label="median stock that day",
 )
+# 显示文字：当天成本最低五分之一的上界
 ax.plot(
     by_date["timestamp"],
     by_date["liquid_cut"] * 100,
@@ -517,15 +446,19 @@ ax.plot(
     label="cheapest fifth that day",
 )
 ax.set_ylim(0, None)
+# 显示文字：往返成本（占跨式组合权利金的百分比）
 ax.set_ylabel("Round trip (% of straddle premium)")
 ax.xaxis.set_major_locator(mdates.YearLocator())
 ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
 ax.legend(frameon=False, fontsize=8, loc="upper left")
+# 显示文字：价差扩大与股票池收缩发生在相同的几周
+# 显示文字：按每个决策日有报价的股票重新计算跨价成本
 add_message_title(
     ax,
     "Spreads widen and the universe thins in the same weeks",
     subtitle="Cost of crossing, recomputed across the stocks quoting at each decision date",
 )
+# 显示文字：两条曲线描绘 2017 至 2021 年各周决策日的往返成本，均以跨式组合权利金的百分比表示，一条代表当天股票中位数，另一条代表当天成本最低五分之一的上界。后者始终比前者低三至五个百分点，两者走势一致。按权利金的百分数读图，中位数多介于 9 至 16，最低五分之一的上界多介于 4 至 11。两者均于 2020 年 3 月骤升，中位数峰值超过 22%；随后回落，但稳定在比此前更高的水平。
 show_with_alt(
     fig,
     "Two lines tracking the round trip as a percentage of straddle premium at each weekly "
@@ -537,30 +470,13 @@ show_with_alt(
 )
 
 # %% [markdown]
-# Against that cost sits the move in the premium itself. Each straddle the panel selected on a
-# decision date is followed forward through its own strike and expiration rather than through the
-# panel, because the panel re-picks whichever contract is nearest the money each session and
-# differencing it would measure the switch of contract instead of a change in price. The offset is
-# counted in sessions the chains quoted on, so a day without a two-sided quote yields no value
-# rather than a mistimed one. `straddle_premium_moves` carries all three constructions.
+# 与这笔成本相对的是权利金本身的变动幅度。对于面板在决策日选出的每个跨式组合，都沿其自身合约的行权价和到期日向后跟踪。面板每天重新挑选最接近平值的合约，直接对面板价格做差，会把更换合约计作价格变化。滞后步长按期权链实际报价的交易日计数；某日若没有双边报价，就不生成结果，避免错误配对日期。`straddle_premium_moves` 实现了上述三项处理。
 #
-# Each move is then divided by the round trip that same entry would have crossed, which puts
-# break-even at one for every stock whatever its own spread happens to be. The two horizons are the
-# weekly step at which positions are opened and the holding period the design assumes; both sit
-# inside the life of the contract, which expires within about four weeks of entry.
+# 再用每次建仓面临的自身往返价差除入权利金变动幅度，使每只股票无论价差大小，都以 1 倍作为盈亏平衡门槛。考察两个期限：每周开仓的间隔，以及策略设计假设的持有期。二者都短于合约剩余寿命；合约约在建仓后四周内到期。
 #
-# The chart is an **exceedance curve**, and it reads from the right: for each multiple on the
-# horizontal axis, the curve gives the fraction of moves at least that large. Two cost lines are
-# drawn rather than one. The first is the full round trip, which is what a position that is bought
-# back pays. The second is what this strategy pays instead: holding to expiration means the position
-# is never bought back, so it crosses one leg rather than two, and the cheapest rung of
-# `htm_cost_cascade.cost_fractions` assumes a trader gives up only part of even that one crossing.
-# The distance between the two lines is the whole of the design's cost argument.
+# 图中绘制的是**超越概率曲线**，读图时看右尾：横轴上的每个倍数对应变动幅度至少达到该倍数的比例。图中画了两条成本线。第一条是完整往返成本，即需要买回仓位时的成本。第二条代表本策略支付的成本：持有至到期免去买回，只需跨价一次，而且 `htm_cost_cascade.cost_fractions` 的最低档还假设实际只付这一次跨价成本的一部分。两条线的距离概括了策略设计在成本方面的立论。
 #
-# One thing this chart is not. It is the distribution of how far the premium moves, ignoring
-# direction. It is not the return the strategy would earn: nothing here is signed, and a seller
-# keeps the premium only when the move is small. Whether the ranking can pick which straddles move
-# least is the question Chapter 7 onwards asks.
+# 此图只给出权利金变动的幅度分布，忽略方向。图中没有给涨跌赋符号，无法直接读出策略收益。跨式卖方仅在波动小时才能保住权利金；排序能否识别变动最小的跨式组合，是第 7 章及以后要检验的问题。
 
 # %%
 KEYS = ["symbol", "strike", "expiration", "timestamp"]
@@ -576,19 +492,27 @@ moves = moves.with_columns(
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
 for h, color in zip(HORIZONS, (COLORS["blue"], COLORS["amber"]), strict=True):
     multiple, fraction = exceedance_curve(moves[f"h{h}"].drop_nulls().to_numpy())
+    # 显示文字：`{h}` 个交易日的变动幅度
     ax.plot(multiple, fraction, color=color, lw=1.6, label=f"{h}-session move")
+# 显示文字：开仓、平仓各跨价一次
 ax.axvline(1, color=COLORS["copper"], ls="--", lw=1.5, label="both legs crossed")
+# 显示文字：只跨价一次，按最低成本档
 ax.axvline(ENTRY_COST_SHARE, color=COLORS["copper"], ls=":", lw=1.8, label="one leg, cheapest rung")
 ax.set_xscale("log")
 ax.set_xlim(0.03, 100)
+# 显示文字：权利金绝对变动相对于该笔建仓往返成本的倍数（对数刻度）
 ax.set_xlabel("Absolute premium move as a multiple of the entry's own round trip (log scale)")
+# 显示文字：变动幅度至少达到该水平的比例
 ax.set_ylabel("Fraction of moves at least this large")
 ax.legend(frameon=False, fontsize=8, loc="lower left")
+# 显示文字：价格变动能否越过成本门槛，取决于仓位实际承担哪一档成本
+# 显示文字：以各笔建仓的自身价差为基准，衡量权利金绝对变动的超越概率
 add_message_title(
     ax,
     "Which cost line the position pays decides whether its move clears it",
     subtitle="Exceedance of absolute premium moves at entry, over the spread that entry crosses",
 )
+# 显示文字：两条超越概率曲线使用对数横轴，分别对应 5 个和 10 个交易日，纵轴是权利金绝对变动至少达到自身建仓往返成本给定倍数的比例。两条曲线都从左侧接近 1.0 处起步，在超过往返成本十倍后降至接近零；10 日曲线始终高于 5 日曲线。在 1 倍往返成本处，竖虚线表示开仓与平仓均跨价，5 日曲线约为 0.5，10 日曲线约为 0.7。约十分之一倍处的竖点线表示只跨价一次的最低成本档，5 日曲线在那里仍为 0.948，10 日曲线略高。
 show_with_alt(
     fig,
     "Two exceedance curves on a logarithmic horizontal axis, giving the fraction of absolute "
@@ -602,29 +526,15 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ### B.4 How long the volatility premium lasts
+# <a id="b4-how-long-the-volatility-premium-lasts"></a>
 #
-# Re-ranking every week is worth the trading it causes only if what the data says on one decision
-# date still says something on the next. The quantity being ranked is the gap Section A described:
-# each stock's at-the-money implied volatility less the volatility it has just realized, the latter
-# from the standard deviation of its daily log returns over the window
-# `features.windows.vrp_reference` declares, annualized. Returns are computed inside each stable
-# security identity, so a ticker changing hands between companies does not enter as a return, and
-# implied volatility is read from the daily surface summary, which records the contract nearest the
-# money in the maturity bucket on every session.
+# ### B.4 波动率溢价能持续多久
 #
-# The measurement is an **autocorrelation**: the correlation between a stock's gap on one session
-# and its gap some number of sessions later. Plotted against that number, it shows how much of the
-# series its own past accounts for and how quickly that fades.
+# 每周重新排序会产生交易，只有当某个决策日的数据对下一次决策仍有参考价值，这种换手才有理由。策略排序的对象是 A 节定义的差，即各股票的平值隐含波动率减去近期已实现波动率。后者取 `features.windows.vrp_reference` 指定窗口内日对数收益率的标准差并年化。收益只在同一稳定证券身份内计算，避免同一代码转由另一家公司使用时产生虚假收益。隐含波动率取自每日曲面汇总，该汇总每天记录相应期限档中最接近平值的合约。
 #
-# It is computed inside each stock and then averaged. Stacking hundreds of stocks into one long
-# series and correlating that returns a number too, and the number is wrong: wherever one stock's
-# history ends and the next begins, it correlates two unrelated companies. A lag is also a row
-# offset rather than a date difference, so only stocks quoted on every session between their first
-# and last observation can contribute one, and the filter below keeps those with at least half a
-# development period of them. The shaded region shows how much the result varies from stock to
-# stock, and the band around zero shows how large a correlation could plausibly be if the gap
-# carried no information about its own past at all.
+# 这里计算的是**自相关**：同一股票在某个交易日的波动率差，与若干交易日后这一差值之间的相关性。以交易日间隔为横轴作图，可看出历史值对当前值的解释力以及这种联系消退的速度。
+#
+# 先在每只股票内计算，再对股票取平均。把数百只股票首尾串成单一长序列也能算出一个数，但一只股票的历史结束、下一只开始之处，就把两家无关公司的数值拿来计算相关，所得数字失真。此外，这里的滞后是行偏移，不是日期差。因此，仅当股票从首笔到最后一笔观测之间的每个交易日都有报价时，行偏移才有一致的含义；下方还筛选出至少覆盖半个开发期的股票。阴影区域显示不同股票之间的差异，零点附近的色带则表示，如果该差值对自身过去毫无记忆，仍可能观察到多大相关性。
 
 # %%
 bars = load_sp500_daily_bars(start_date=START_DATE, end_date=HOLDOUT_START)
@@ -660,6 +570,7 @@ acf = panel_acf(
 ).filter(pl.col("lag") > 0)
 
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
+# 显示文字：无历史信息时的预期范围
 ax.axhspan(
     -acf["band"][0],
     acf["band"][0],
@@ -668,6 +579,7 @@ ax.axhspan(
     zorder=1,
     label="range expected from no information",
 )
+# 显示文字：各股票的第 10 至第 90 百分位数
 ax.fill_between(
     acf["lag"],
     acf["acf_p10"],
@@ -677,18 +589,24 @@ ax.fill_between(
     zorder=2,
     label="10th to 90th percentile across stocks",
 )
+# 显示文字：各股票的平均值
 ax.bar(
     acf["lag"], acf["acf"], color=COLORS["blue"], width=0.6, zorder=3, label="average across stocks"
 )
 ax.set_xticks(range(1, acf["lag"].max() + 1, 2))
+# 显示文字：两次观测之间的交易日数
 ax.set_xlabel("Sessions between the two observations")
+# 显示文字：与自身过去数值的相关性
 ax.set_ylabel("Correlation with its own past")
 ax.legend(frameon=False, fontsize=8, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.16))
+# 显示文字：一周后，波动率差仍与先前相似
+# 显示文字：隐含波动率减去已实现波动率后，逐股自相关的平均值
 add_message_title(
     ax,
     "A week on, the volatility gap still resembles what it was",
     subtitle="Mean within-stock autocorrelation of implied less realized volatility",
 )
+# 显示文字：柱状图按两次观测间隔的交易日数（1 至 20）展示隐含波动率减去已实现波动率后的逐股自相关均值。阴影带为各股票的第 10 至第 90 百分位数，水平带表示无历史信息时的预期范围。柱高几乎线性下降：间隔 1 日约为 0.92，5 日约 0.74，10 日约 0.47，20 日约 0.01。直到第 18 个交易日，柱高仍处于无信息区间（约为正负 0.065）之外。因此，一周后的波动率差仍与入场时相似。
 show_with_alt(
     fig,
     "Bar chart of the mean within-stock autocorrelation of implied less realized volatility "
@@ -701,21 +619,19 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ### B.5 Move size against cost
+# <a id="b5-move-size-against-cost"></a>
 #
-# Three numbers summarise what B.3 and B.4 drew. The first is the median move over one weekly step,
-# divided by the round trip quoted at that same decision session, which says how much larger a
-# typical move is than a typical cost. The second pair is the share of moves larger than each of
-# the two cost lines, which is where the exceedance curve crosses them. The third is how much of
-# the volatility gap is still there a week later.
+# ### B.5 变动幅度与交易成本比较
 #
-# None of them says the strategy earns anything. A move counts the same whether the premium rises or
-# falls, and a seller of the straddle is hurt by one and helped by the other. What they rule out is
-# the case where the design fails immediately, because a typical move is smaller than the cost of
-# taking the position.
+# 用三组数字概括 B.3 和 B.4 节的图形。第一组是一个周度间隔内的变动幅度中位数，与同一决策日所报往返价差之比，表示典型变动相当于典型成本的多少倍。第二组分别给出变动幅度超过两条成本线的比例，即超越概率曲线与两条成本线交点的纵坐标。第三组表示一周后波动率差还保留多少持续性。
+#
+# 这些数字均不能证明策略能赚到钱。权利金涨跌在绝对变动统计中权重相同，但对跨式卖方一个是损失，另一个是收益。它们排除的是一种会让设计立即失败的情况：典型价格变动小于建仓成本。
 
 # %%
 short = moves[f"h{HORIZONS[0]}"].drop_nulls()
+# 显示文字：往返成本占权利金 `{cost['round_trip'].min():.3f}` 至 `{cost['round_trip'].max():.3f}`，中位数 `{COST_SHARE:.4f}`；同一笔成本占股价 `{cost['spread_bps'].median():.1f}` 个基点
+# `{HORIZONS[0]}` 个交易日的变动中位数为往返成本的 `{short.median():.2f}` 倍；超过完整往返成本的建仓比例为 `{(short > 1).mean():.3f}`，超过最低档单次跨价成本的比例为 `{(short > ENTRY_COST_SHARE).mean():.3f}`
+# `{premium['symbol'].n_unique()}` 只股票的波动率差均值为 `{premium['vol_gap'].mean():.4f}`，该差为正的交易日占 `{(premium['vol_gap'] > 0).mean():.3f}`；与一周后数值的相关系数为 `{acf.filter(pl.col('lag') == HORIZONS[0])['acf'][0]:.3f}`
 print(
     f"Round trip {cost['round_trip'].min():.3f} to {cost['round_trip'].max():.3f} of premium, "
     f"median {COST_SHARE:.4f}; the same charge on the share price is "
@@ -730,90 +646,63 @@ print(
 )
 
 # %% [markdown] tags=["results"]
-# The median stock gives up 0.1184 of the straddle premium to cross both legs, which is the same
-# charge as 70.1 bps of the share price. The median entry's five-session move matches the round trip
-# it would cross, at 1.00x, and 0.497 of entries move more than that; measured against the one leg
-# the cheapest rung of the cascade charges, 0.948 do. The volatility gap averages -0.0008 volatility
-# points across 172 stocks, is positive on 0.596 of sessions, and correlates 0.735 with itself a
-# week later.
+# 中位股票付出的完整往返成本占跨式权利金的 0.1184，折合股价的 70.1 个基点。建仓后五个交易日的变动幅度中位数恰好等于自身的往返成本，为 1.00 倍；0.497 的建仓样本超过该门槛。若与成本阶梯中最低档的单次跨价成本比较，则有 0.948 超过。172 只股票的波动率差平均为 -0.0008 个波动率点，在 0.596 的交易日中为正，与一周后自身数值的相关系数为 0.735。
 
 # %% [markdown]
-# ## C. Design decisions
+# <a id="c-design-decisions"></a>
 #
-# The sections above are evidence. This section is where that evidence meets the choices recorded in
-# `setup.yaml`, and says what each one rests on.
+# ## C. 策略设计决策
 #
-# ### C.1 How often to trade, and at what price
+# 上文给出数据证据。这里将证据与 `setup.yaml` 里记录的决策逐项对应，说明每项选择的依据。
 #
-# `setup.yaml::decision.entry_cadence` ranks the stocks at the Friday close, and
-# `decision.execution_delay` prices the resulting trade at the close of the next session. That
-# convention is set by the data rather than chosen: this option chain records one end-of-session
-# quote per contract per day and carries no opening, high or low price, so a close is the only price
-# a fill can be struck at, and the first one a decision taken at Friday's close can reach is
-# Monday's. `hedge_cadence` then re-hedges the position's direction at each close until it expires.
+# <a id="c1-how-often-to-trade-and-at-what-price"></a>
 #
-# Section B.4 supports acting weekly: inside a stock the volatility gap still resembles itself a
-# week later, so the ranking is not being rebuilt out of noise between one decision and the next.
-# Whether the *ordering across* stocks is as stable is a different question, and Chapter 7 is where
-# it is measured. Section B.2 constrains the cadence from the other side, because the set of stocks
-# available to rank turns over with the expiration calendar rather than with anything the strategy
-# controls.
+# ### C.1 交易频率与成交价格
 #
-# ### C.2 What would send this design back
+# `setup.yaml::decision.entry_cadence` 在周五收盘时对股票排序，`decision.execution_delay` 用下一交易日收盘价给因此产生的交易定价。这个约定受数据约束：期权链对每份合约每日只记录一次收盘报价，没有开盘价、最高价或最低价。因此，只有收盘价可供模拟成交；周五收盘才作出的决策，最早能用到的一般是周一的收盘报价。之后按 `hedge_cadence` 在每次收盘重新对冲方向敞口，直到到期。
 #
-# A feasibility study is only useful if some result would have stopped it. Three would, and each is
-# measured where its evidence exists rather than here.
+# B.4 节支持按周行动：一只股票的波动率差一周后仍与此前相似，因此两次决策之间的排序依据还有持续性。*不同股票之间的相对次序*是否同样稳定是另一个问题，留待第 7 章测量。B.2 节从另一面约束决策频率：可供排序的股票名单随到期日历变化，并非策略能够控制。
 #
-# The one this notebook could have produced is a cost failure: if a typical move in the premium were
-# smaller than what the position gives up to take it, no ranking would repair that. Section B.5 is
-# that measurement, and Chapter 18 repeats it against the trades a backtest actually places, sweeping
-# the cascade rather than assuming one rung of it.
+# <a id="c2-what-would-send-this-design-back"></a>
 #
-# The other two are outcomes of the strategy rather than properties of the data. Chapter 7 asks
-# whether the ranking has any relationship at all to the returns that follow it. Chapter 19 asks the
-# question specific to selling options: a short straddle loses more the further the stock travels,
-# without limit, so a run of large moves can cost more than every premium collected around it, and
-# the risk overlay is where that is measured against the premium the book takes in.
+# ### C.2 哪些结果会要求退回重新设计
 #
-# ### C.3 What the strategy does with the ranking
+# 可行性研究应当指出会使策略止步的情形。这里有三种，各自应在证据实际出现的环节衡量。
 #
-# `setup.yaml::mapping.class` sells the straddles at the top of the ranking and takes no position in
-# the rest. Section B.3 is why the ranking is run inside the cheapest fifth of each date rather than
-# over everything quoting: the spread on the widest names is a large enough share of the premium
-# that a position in them is trading the spread rather than the volatility gap. `sizing` then scales
-# each position by its sensitivity to a change in implied volatility, so that a high-priced stock
-# does not dominate a book whose purpose is exposure to volatility.
+# 本笔记本能够识别的是成本问题。如果权利金的典型变动小于建立仓位必须付出的成本，任何排序都无法补救。B.5 节进行了这项测量。第 18 章会针对回测实际下单的交易重做，并扫描整套成本阶梯，而非只假设其中一档。
+#
+# 另外两种是策略运行的结果，并非数据本身的性质。第 7 章检验排序与后续收益究竟有没有关系。第 19 章关注卖期权特有的问题：股价偏移越远，卖出跨式组合亏损越大，下方无界。一连串大幅变动可能吞掉同期收取的全部权利金；风险控制环节会将这项损失与组合收到的权利金对照。
+#
+# <a id="c3-what-the-strategy-does-with-the-ranking"></a>
+#
+# ### C.3 如何根据排序建仓
+#
+# `setup.yaml::mapping.class` 卖出排名最靠前的跨式组合，其余不持仓。B.3 节解释了为何只在每日成本最低的五分之一中排序：最宽的价差占权利金很大一部分，在这类标的上建仓，价差对盈亏的影响足以盖过波动率差。随后，`sizing` 按仓位对隐含波动率变动的敏感度调整规模，避免一只股价特别高的股票主导本应捕捉波动率敞口的组合。
 
 # %% [markdown]
-# ## D. Walk-forward structure
+# <a id="d-walk-forward-structure"></a>
 #
-# ### D.1 How much an evaluation has to spend
+# ## D. 前向滚动评估结构
 #
-# A panel of straddle-days looks large, but a strategy that opens positions once a week does not get
-# to treat every row as an independent opportunity. What it spends is decision dates.
+# <a id="d1-how-much-an-evaluation-has-to-spend"></a>
 #
-# One quantity here has no counterpart in a case study trading shares. A straddle sold on the last
-# decision date of the development period is not resolved on that date: it resolves when the options
-# expire, `labels.buffer` later. So the last date this notebook may draw a conclusion from is not
-# the last date before the holdout but the last one whose outcome lands before it, and the figure in
-# D.2 has to stop there rather than at the boundary.
+# ### D.1 评估能用多少样本
 #
-# `labels.buffer` is `35D` and a duration cannot say whether that is thirty-five sessions or
-# thirty-five days. Here it is days: an option expires on a date, and the exchange being shut in
-# between does not postpone it. `labels.buffer_unit` declares that, and the seal below counts what
-# it says rather than assuming. Counting sessions instead would put the seal at 2020-11-10 and
-# discard eleven decision dates whose outcomes resolve well before the holdout opens.
+# 用跨式组合与交易日组成的面板可能很大，但每周只开一次仓的策略无法把每一行当成独立机会。评估真正能够使用的单位是决策日。
+#
+# 这里有一个直接交易股票的案例里没有的量：在开发期最后一个决策日卖出的跨式组合，并不会当天就有结果。要经过 `labels.buffer` 规定的时间，等期权到期才知道。因此，笔记本最晚能据以得出结论的决策日，是结果仍能在留出期开始前确定的最后一日，比留出期边界更早。D.2 节的图必须停在那里。
+#
+# `labels.buffer` 写作 `35D`，单看这段时长无法判断是三十五个交易日还是三十五个自然日。这里用自然日，因为期权按日期到期，其间交易所休市不会使到期日顺延。`labels.buffer_unit` 声明了这一点，下面按声明计算封存边界。若误按交易日计，边界会落在 2020-11-10，并丢弃十一个结果原本能够在留出期开始前确定的决策日。
 
 # %%
 if BUFFER_UNIT == "sessions":
     outcome_seal = timeline["timestamp"][-(BUFFER_DAYS + 1)]
 else:
-    # The same rule `utils.cv_splits` applies: the outcome of a decision taken at `t` lands at
-    # `t + buffer`, so the last usable decision is the last session strictly before the boundary
-    # less the buffer. Written out rather than taken from the splitter, so the check in D.2 that
-    # the two agree is a check and not a restatement.
+    # 沿用 `utils.cv_splits` 的规则：在 `t` 作出的决策到 `t + buffer` 才产生结果，因此最后一个可用决策日是严格早于“边界减去缓冲期”的最后一个交易日。这里独立写出规则，不从划分器取值，以便 D.2 节真正检验两者是否一致。
     seal_cutoff = pl.lit(HOLDOUT_START).str.to_date() - pl.duration(days=BUFFER_DAYS)
     outcome_seal = timeline.filter(pl.col("timestamp") < seal_cutoff)["timestamp"][-1]
+# 显示文字：交易日 `{SESSIONS}` 个｜决策日 `{len(decisions):,}` 个｜每个决策日有 `{breadth['n_symbols'].min()}` 至 `{breadth['n_symbols'].max()}` 只股票，中位数 `{breadth['n_symbols'].median():.0f}`
+# `{len(breadth)}` 个决策日中有 `{breadth.filter(pl.col('n_symbols') < BREADTH_FLOOR).height}` 个低于组合所需的 `{BREADTH_FLOOR}` 只｜结果能在留出期开始前确定的最后一个决策日为 `{outcome_seal}`
 print(
     f"Trading sessions {SESSIONS} | decision dates {len(decisions):,} | stocks per decision date "
     f"{breadth['n_symbols'].min()} to {breadth['n_symbols'].max()}, median "
@@ -824,40 +713,19 @@ print(
 )
 
 # %% [markdown]
-# ### D.2 The folds
+# <a id="d2-the-folds"></a>
 #
-# A model is fitted on one stretch of history and evaluated on the stretch that follows it, then the
-# pair moves forward and the process repeats. Each fit-then-evaluate pair is a **fold**, and
-# evaluating this way is called **walk-forward**, because the split always runs in the direction
-# time does.
+# ### D.2 各折划分
 #
-# One detail decides whether the evaluation is honest. A position opened near the end of a training
-# block is labelled with a price from after the block ends, so validating on the session immediately
-# after training would score the model on data it had partly seen. The fix is to leave a gap between
-# the two, at least as wide as the outcome takes to arrive, and that gap is called **purging**. Its
-# width comes from `labels.buffer`, and `labels.buffer_unit` says what `generate_cv_splits` counts:
-# sessions on the calendar `evaluation.calendar` names, or calendar days. This case study declares
-# calendar, because its outcome arrives on an expiration date rather than after a number of trading
-# days.
+# 在一段历史上拟合模型，在紧随其后的历史上评估，再把两段一起向前移动并重复。每一对“拟合后评估”的区段称为一**折**。这种划分总是顺着时间向前，因此称为**前向滚动评估**。
 #
-# The splitter is handed the sessions this panel quotes on inside the development period, which is
-# the same timeline every later stage builds its folds from, because a decision date exists only
-# where a listed expiration falls in the maturity window and a label exists only where the outcome
-# lands before the holdout. The splitter applies the same buffer at the far end, which is why the
-# last validation session is the one D.1 identified rather than the last session of the period.
+# 要保证评估可信，必须处理一个细节：临近训练期末开立的仓位，标签取决于训练期结束之后的价格。如果训练后立刻开始验证，模型实际已间接见过部分验证数据。解决办法是在两段之间留出至少足以等到结果确定的间隔，称为**剔除（purging）**。宽度来自 `labels.buffer`；`labels.buffer_unit` 指定 `generate_cv_splits` 应按 `evaluation.calendar` 日历上的交易日计数，还是按自然日计数。本案例选自然日，因为结果在合约的指定到期日才确定。
 #
-# `generate_cv_splits` numbers folds chronologically, so fold 0 is the earliest and the highest
-# number is the last one before the holdout. The figure draws them earliest-first and labels each
-# with that number, so the labels count up alongside the dates; every later stage prints the same
-# ones.
+# 提供给划分器的是开发期内面板实际有报价的交易日，这也是后续各阶段构建折时使用的时间轴。只有挂牌到期日落入目标期限窗口时才有决策日，只有结果能在留出期之前确定时才有可用标签。划分器在远端也应用同一缓冲期，因此最后一个验证交易日正是 D.1 节确定的日期，并非开发期的最后一个交易日。
 #
-# The four checks below establish what the figure cannot: the gap is
-# narrow against training blocks measured in years, so only counting it off the session timeline can
-# confirm it is as wide as the buffer, and only comparing the last validation date against D.1 can
-# confirm the outcome of the last position evaluated does not land in the holdout. The other two
-# check that the number of folds is the number `setup.yaml` declares and that no validation window
-# reaches the holdout. The figure then draws the boundaries the splitter returned rather than
-# recomputing them, so the picture and the folds cannot disagree.
+# `generate_cv_splits` 按时间先后为各折编号，所以第 0 折最早，编号最高的一折紧邻留出期。图中按最早在先的顺序画出并标记相应编号，日期和编号一起递增；后续各阶段打印的是相同编号。
+#
+# 下方四项检查确认图形本身无法证明的条件。训练区段长达数年，相比之下剔除间隔很窄；只有沿实际交易日时间轴清点，才能确认间隔达到缓冲宽度。只有将最终验证日与 D.1 节的结果比较，才能确认最后一笔被评估的仓位不会在留出期才确定结果。另外两项确认折数符合 `setup.yaml` 的声明，并且没有验证窗口伸入留出期。最后直接绘制划分器返回的边界，避免重新计算导致图形与实际分折不一致。
 
 # %%
 splits = generate_cv_splits(
@@ -870,15 +738,13 @@ splits = generate_cv_splits(
 
 grid = timeline["timestamp"].to_numpy()
 if BUFFER_UNIT == "sessions":
-    # Sessions strictly between the two boundaries: what the splitter counted off the timeline.
+    # 严格处于两个边界之间的交易日，即划分器在时间轴上实际隔开的交易日。
     purge_gaps = {
         int(((grid > np.datetime64(s["train_end"])) & (grid < np.datetime64(s["val_start"]))).sum())
         for s in splits
     }
 else:
-    # Calendar days, so the gap is not a session count and asserting one would fail on a holiday
-    # rather than on a defect. What has to hold is that each validation block opens on the first
-    # session after the buffer has run from the training block's last day.
+    # 这里使用自然日，因此隔离期不等同于固定数量的交易日。若断言固定交易日数，遇到假日也会报错。实际要确认的是，从训练区段的最后一天起算，经过完整缓冲期后，第一个交易日就是对应验证区段的起点。
     purge_gaps = {
         int(
             (np.datetime64(s["val_start"]) - np.datetime64(s["train_end"])) / np.timedelta64(1, "D")
@@ -906,6 +772,7 @@ gap_phrase = (
     else f"purge gap at least {BUFFER_DAYS} calendar days at every boundary, "
     f"{min(purge_gaps)} at the narrowest"
 )
+# 显示文字：`{len(splits)}` 折｜`{gap_phrase}`，按 labels.buffer 的 `{LABEL_BUFFER}` 以 `{BUFFER_NOUN}` 计数｜最后验证日 `{last_val.date()}`，是结果仍能在 `{HOLDOUT_START}` 留出期开始前确定的最后一日
 print(
     f"{len(splits)} folds | {gap_phrase}, from labels.buffer {LABEL_BUFFER} counted as "
     f"{BUFFER_NOUN} | last validation ends {last_val.date()}, the last date whose outcome "
@@ -915,11 +782,14 @@ print(
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
 fold_timeline(ax, splits, holdout=(HOLDOUT_START, HOLDOUT_END))
 ax.set_xlabel("Session")
+# 显示文字：各折随时间向前滚动，最后停在结果仍可按时确定的位置
+# 显示文字：边界取自 generate_cv_splits 的返回值；剔除间隔将每折的训练期与验证期隔开
 add_message_title(
     ax,
     "Folds roll forward and stop where the last outcome still resolves",
     subtitle="Boundaries as generate_cv_splits returned them; the purge gap separates each pair",
 )
+# 显示文字：水平时间轴中每折占一行，第 1 折在上，第 0 折在下。每行含训练区段、窄窄的剔除间隔和验证区段；2021 至 2022 年的留出期另用浅色带表示。按原图说明，第 1 折是较早的一轮，从 2017 年初训练至 2018 年末，验证覆盖 2019 年并延续到 2020 年头几天；第 0 折从 2018 年初训练至 2019 年末，验证覆盖 2020 年直至 11 月。每折训练与验证之间均有剔除间隔，两段验证期都未进入留出期。
 show_with_alt(
     fig,
     "Horizontal timeline with one row per cross-validation fold, fold 1 on the upper row and "
@@ -932,29 +802,34 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## E. What this notebook hands on
+# <a id="e-what-this-notebook-hands-on"></a>
 #
-# Nothing. Membership is decided by the option listings themselves - a stock is available on a date
-# when one of its expirations falls in the maturity window - so there is no eligibility table for a
-# later stage to filter on. The cheapest-fifth rule is applied per date from the spreads quoted that
-# day, which is what the second figure in Section B.3 draws, and the cost stage recomputes it there.
+# ## E. 本笔记本向下游提供什么
+#
+# 本笔记本不生成下游文件。股票资格由期权挂牌安排决定：某个到期日落入目标期限窗口时，该股当天才可交易。因此无须生成供后续阶段筛选的资格表。每天依据当日所报价差选出成本最低的五分之一，B.3 节的第二张图正是按这一规则绘制，成本分析阶段会重新计算。
 
 # %% [markdown]
-# ## F. What the evidence says about each setting
+# <a id="f-what-the-evidence-says-about-each-setting"></a>
 #
-# One row per setting: the evidence behind it, and the condition under which a reader working on
-# their own data would choose differently.
+# ## F. 各项设置的证据
 #
-# | Setting | Evidence | Choose differently when |
+# 下表每行对应一项设置，列出选择的依据，以及读者在自己的数据上应考虑改用其他设置的情形。
+#
+# | 设置 | 证据 | 何时应调整 |
 # |---|---|---|
-# | `universe.underlying` | B.2, stocks quoting a straddle at each decision date | the count falls under what the cheapest fifth needs to fill the book on dates outside a market dislocation |
-# | `decision.entry_cadence` | B.2 the listing cycle, B.4 how long the volatility gap lasts | the gap decays inside one week, or coverage stops turning over with the expiration calendar |
-# | `costs.components.option_spread` | B.3, half the round trip at the cheapest fifth and at the median stock | the crossing the traded universe pays leaves the declared range in either direction |
-# | `backtest.sweep.htm_cost_cascade` | B.1 cost in both units, B.3 cost per stock and through time | the spread narrows enough that buying the position back stops deciding whether a move clears its cost |
-# | `evaluation.n_splits` | D.1 decision dates and the outcome seal, D.2 fold boundaries | the folds no longer fit the development period ahead of the date whose outcome still resolves |
+# | `universe.underlying` | B.2，逐决策日统计有跨式报价的股票数 | 即使不在市场失序期间，股票数也低于从最便宜五分之一中配满持仓所需的数量 |
+# | `decision.entry_cadence` | B.2 的挂牌周期、B.4 的波动率差持续时间 | 差值在一周内已经消退，或股票覆盖范围不再随到期日历更替 |
+# | `costs.components.option_spread` | B.3，成本最低五分之一的界限与中位股票的各自半程往返成本 | 实际交易股票池的一次跨价成本高于或低于声明范围 |
+# | `backtest.sweep.htm_cost_cascade` | B.1 用两种单位衡量成本；B.3 按股票和时间衡量成本 | 价差缩小到是否买回仓位已不会左右价格变动能否覆盖成本 |
+# | `evaluation.n_splits` | D.1 的决策日和结果封存边界、D.2 的分折边界 | 开发期中截至结果尚可确定的最后一个日期之前，已容纳不了预设的各折 |
 
 # %%
 thin = breadth.filter(pl.col("n_symbols") < BREADTH_FLOOR).sort("timestamp")
+# 显示文字：universe.underlying `{SETUP['universe']['underlying']}`，有报价的股票共 `{research['symbol'].n_unique()}` 只，其中 `{len(cost)}` 只曾在某一决策日报价；成本最低五分之一的往返成本不超过权利金的 `{LIQUID_CUT:.4f}`
+# decision.entry_cadence `{SETUP['decision']['entry_cadence']}`｜decision.execution_delay `{SETUP['decision']['execution_delay']}`｜labels.primary `{PRIMARY_LABEL}`｜labels.buffer `{LABEL_BUFFER}`（`{BUFFER_UNIT}`）
+# costs.components.option_spread 假定每次跨价成本占权利金的 `{ASSUMED_PCT[0]}`% 至 `{ASSUMED_PCT[-1]}`%；实测最低五分之一的界限为 `{LIQUID_CUT * 50:.2f}`%，中位股票为 `{COST_SHARE * 50:.2f}`%，价差最宽的股票为 `{cost['round_trip'].max() * 50:.2f}`%
+# htm_cost_cascade 从成本最低的 `{CASCADE['liquid_quantile']:.0%}` 中选前 top_k `{CASCADE['top_k']}` 个，cost_fractions 为 `{CASCADE['cost_fractions']}`；共 `{len(breadth)}` 个日期中有 `{thin.height}` 个低于所需数量（`{thin['timestamp'].min()}` 至 `{thin['timestamp'].max()}`）
+# evaluation.n_splits 声明 `{SETUP['evaluation']['n_splits']}` 折，实际生成 `{len(splits)}` 折；最后验证日为 `{last_val.date()}`，留出期保持封存
 print(
     f"universe.underlying {SETUP['universe']['underlying']}, {research['symbol'].n_unique()} stocks"
     f" quoted, {len(cost)} of them on a decision date, cheapest fifth of those at or under "
@@ -973,48 +848,27 @@ print(
 )
 
 # %% [markdown] tags=["results"]
-# The development period quotes 605 stocks, 599 of which appear on at least one decision date, and
-# the cheapest fifth of those crosses at or under 0.0887 of the premium. Between 77 and 469 stocks
-# carry a straddle on a decision date, and the count falls under the 100 a top-20 book drawn from
-# the cheapest fifth needs on 4 of 209 dates, all of them between 2020-03-06 and 2020-04-09. One
-# crossing costs 4.44 percent of the premium at that cheapest fifth, inside the 2 to 5 percent the
-# configuration assumes, and 5.92 percent at the median stock, above it. Two folds are generated,
-# the last validation ending 2020-11-10, which is also the last date whose outcome resolves before
-# the holdout.
+# 开发期共有 605 只股票有报价，其中 599 只至少在一个决策日出现；成本最低的五分之一，往返成本占权利金的比例不超过 0.0887。各决策日有跨式组合的股票数在 77 至 469 只之间。要在成本最低五分之一中配满前 20 个仓位，至少需 100 只股票；209 个决策日中有 4 个低于该数，均在 2020-03-06 至 2020-04-09 之间。在最低五分之一的界限处，一次跨价成本为权利金的 4.44%，在配置假设的 2% 至 5% 之内；中位股票为 5.92%，超过假设。共生成两折，最后一折验证截止 2020-11-10，也是本处结果所述、持仓能在留出期开始前确定结果的最后一个日期。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Express a cost in the unit the position earns in.** A short option position earns on the
-#    premium, and its spread is quoted on the premium, so a cost model built for shares ranks the
-#    universe by how volatile its members are rather than by how expensive they are to trade.
-# 2. **Charge the crossings the strategy actually makes.** A position held to expiration is never
-#    bought back, so it pays one leg where a position that is closed pays two, and the two cost
-#    lines sit an order of magnitude apart on the same distribution of moves.
-# 3. **Count the universe on the dates the strategy acts.** Where membership follows a listing
-#    calendar rather than a liquidity rule, the count cycles for reasons the strategy does not
-#    control, and an average over all sessions hides it.
-# 4. **Follow a derivative through its own contract.** A panel that re-picks the nearest contract
-#    each session is not one series, and differencing it measures the switch rather than the move;
-#    index the horizon in sessions the contract was quoted on, not in rows.
-# 5. **Compute a panel autocorrelation inside each entity, then average.** Stacking entities into
-#    one series measures the joins between them.
-# 6. **Where the outcome arrives after the decision, the last usable date is earlier than the
-#    boundary.** With an outcome known only at expiration, the walk-forward split has to stop a
-#    label horizon short of the holdout, and that date is what the latest fold validates to.
+# ## 要点回顾
 #
-# ### Known limitations
+# 1. **应按仓位赚取收益的单位表达成本。** 期权空头以权利金为收入基数，价差也是针对权利金报价。沿用股票成本模型会按标的波动率排序，不能反映其相对交易成本。
+# 2. **按策略真正发生的跨价次数计费。** 持有至到期无需买回，只跨价一次；主动平仓需跨价两次。对于相同的价格变动分布，本例比较的两条成本线相差一个数量级。
+# 3. **应在策略实际决策日清点股票池。** 若成员资格取决于挂牌日历，股票数会因策略无法控制的原因周期起伏。对所有交易日取平均会掩盖这一现象。
+# 4. **跟踪衍生品时必须沿同一份合约计算。** 每天重选最接近目标的合约所形成的面板并非一份合约的价格序列，直接求差会测到换约效应。期限用合约报价对应的交易日来定位，不能用行数代替。
+# 5. **先在每个实体内部计算面板自相关，再取平均。** 把各实体首尾相接，会把不同实体之间的拼接也算入相关。
+# 6. **当交易结果迟于决策到达时，最后可用日期早于样本边界。** 若到期才能确定结果，前向滚动划分需在留出期之前留出一个标签期限；最晚一折的验证就在这一更早日期结束。
 #
-# - Cost here is the quoted option spread alone. The commission, the share trades the delta hedge
-#   requires and the margin the position ties up all need a notional to be expressed against, and
-#   they enter at the cost stage.
-# - The moves in Section B.3 are unhedged marks. Re-hedging the direction at each close removes part
-#   of what a seller would collect, and the labels are where the hedged outcome is built.
-# - Section B.4's implied volatility is the contract nearest the money in a maturity bucket rather
-#   than a fixed tenor, so a change of expiration moves the series alongside the premium it is meant
-#   to measure.
-# - The universe thins and the spread widens in the same weeks, which are the weeks a short
-#   volatility position is most exposed. Neither figure separates a stock that stopped quoting from
-#   one whose quotes stopped meeting the panel's quality conditions.
+# <a id="known-limitations"></a>
 #
-# **Next**: labels at the declared horizon, built on this development period.
+# ### 已知局限
+#
+# - 此处只计入期权报价的买卖价差。佣金、Delta 对冲所需的股票交易以及持仓占用的保证金，都需要先确定计量所用的名义金额，留到成本阶段计入。
+# - B.3 节的变动以未对冲持仓的估值计算。每次收盘重新对冲方向敞口会消去卖方原可能获得的部分收益；经对冲的结果在标签构造阶段生成。
+# - B.4 节使用期限档内最接近平值的合约隐含波动率，期限并不固定。因此，合约到期日的切换会与所测的溢价一道推动序列变化。
+# - 股票池变薄和价差扩大出现在相同的几周，这也正是做空波动率仓位风险最大的时候。两张图都无法区分一只股票是停止报价，还是报价不再满足面板质量条件。
+#
+# **下一步**：用这个开发期按已声明的期限构造标签。

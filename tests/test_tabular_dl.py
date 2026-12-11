@@ -70,9 +70,9 @@ def test_run_tabm_cv_returns_fold_metrics_after_training(tmp_path):
     validation = dataset[dataset["timestamp"] >= timestamps[10]].sort_values(
         ["timestamp", "symbol"]
     )
-    # float64, as the pipeline scales in: casting to float32 before scaling perturbs the
-    # input by ~1e-8 and makes this comparison a tolerance on the network's sensitivity
-    # rather than a check that the checkpoint reproduces its published predictions.
+    # 这里使用 float64，因为流水线以该精度进行缩放。如果在缩放前转换为 float32，
+    # 输入就会产生 ~1e-8 的扰动。这样一来，比较中的容差衡量的就是网络对扰动的敏感程度，
+    # 而无法检验检查点能否复现其已发布的预测。
     raw = validation[["feature"]].to_numpy(dtype=np.float64)
     imputed = np.where(np.isnan(raw), preprocessing["imputer_statistics"], raw)
     transformed = (imputed - preprocessing["scaler_mean"]) / preprocessing["scaler_scale"]
@@ -87,16 +87,25 @@ def test_run_tabm_cv_returns_fold_metrics_after_training(tmp_path):
         .to_numpy()
     )
 
-    # float32 round-off, not agreement to the bit: the restored model and the training run
-    # reach the same prediction through the same float32 forward pass over inputs that agree
-    # to float32 precision, and the three adapter layers accumulate ~3e-08 of difference on
-    # outputs of order 0.1 (measured 2026-10-15). A wrong checkpoint, a wrong epoch or wrong
-    # preprocessing moves these by 1e-2 or more.
+    # 这里允许 float32 舍入误差，不要求逐位一致。恢复后的模型与训练时的模型
+    # 对在 float32 精度下相同的输入执行相同的 float32 前向传播，得到相同的预测。
+    # 对于 0.1 量级的输出，三个适配器层累积的差异为 ~3e-08
+    # （测于 2026-10-15）。如果用错检查点、训练轮次或预处理方法，
+    # 这些输出就会偏移 1e-2 或更多。
     np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-7)
     assert metadata["checkpoint_value"] == 1
 
 
 def test_save_dir_none_selects_through_the_decision_time_path():
+    # 中文说明
+    # 即使不做增量保存，仍按各决策时点的 IC 均值选择训练轮次。
+    #
+    # 过去，只要 `cfg_all_preds` 为空，`run_tabm_cv` 就会退回到对各折 IC 求均值的做法。
+    # 当时认为 `save_dir=None` 会导致这种情况。这样一来，
+    # 决策时点数量不同的折也会获得相同的权重，因此使用 `save_dir=None` 运行时，
+    # 报告的最佳轮次可能与已登记的最佳轮次不同。这里特意让两折的决策时点数相差悬殊，
+    # 一折有 3 个，另一折有 30 个，使两种算法得出不同结果。
+    # 报告的 IC 必须是按决策时点求得的均值。
     """Without incremental saves the epoch is still chosen on mean IC per decision time.
 
     `run_tabm_cv` used to fall back to the mean of the per-fold ICs whenever
@@ -155,7 +164,7 @@ def test_save_dir_none_selects_through_the_decision_time_path():
         save_dir=None,
     )
 
-    # Predictions are retained in memory, which is what makes the decision-time path run.
+    # 预测结果保留在内存中，因此可以执行按决策时点评分的代码路径。
     assert result["all_predictions"].height == 2 * (3 + 30) * n_symbols
 
     fold_ics = result["fold_metrics"].sort("fold_id")["ic_mean"].to_list()
@@ -167,6 +176,13 @@ def test_save_dir_none_selects_through_the_decision_time_path():
 
 
 def test_a_config_with_fold_ics_and_no_predictions_refuses_rather_than_averaging(monkeypatch):
+    # 中文说明
+    # 回退逻辑虽已移除，仍可能遇到原先触发它的一种情况：预测结果写出后未能读回。
+    #
+    # 过去，`run_tabm_cv` 遇到这种情况时，会根据各折 IC 的均值构建 `checkpoint_metrics`。
+    # 这样，覆盖三天的折与覆盖三十天的折权重相同，报告的最佳轮次
+    # 也就与注册表中的不同。仅凭各折 IC 无法计算检查点指标，
+    # 因此现在遇到这种情况就停止运行。
     """The reachable remnant of the removed fallback: flushed predictions that never came back.
 
     `run_tabm_cv` used to build `checkpoint_metrics` from the mean of the per-fold ICs there,
@@ -176,8 +192,8 @@ def test_a_config_with_fold_ics_and_no_predictions_refuses_rather_than_averaging
     """
     import case_studies.utils.tabular_dl as tabular_dl
 
-    # The incremental predictions are written and read back through this one function;
-    # returning nothing is what a config whose flush produced no readable file looks like.
+    # 增量预测的写入和读回都经过这一个函数。
+    # 让它返回空结果，即可模拟某项配置写出预测后没有可读文件的情况。
     monkeypatch.setattr(
         tabular_dl, "_load_incremental_preds_for_config", lambda incr_dir, key: pl.DataFrame()
     )

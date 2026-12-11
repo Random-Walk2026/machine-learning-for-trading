@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# 中文说明
+# 使用已安装的产物创建一个可写且独立的案例研究实验。
 """Create a writable, isolated case-study experiment from installed artifacts."""
 
 from __future__ import annotations
@@ -27,6 +29,8 @@ def create_experiment(
     manifest: dict | None = None,
     include_release_run_log: bool = True,
 ) -> Path:
+    # 中文说明
+    # 将已有的生成状态复制到新的 ML4T_OUTPUT_DIR 中。
     """Copy available generated state into a new ML4T_OUTPUT_DIR."""
     source = repo_root / "case_studies" / case_study
     source_run_log = source / "run_log"
@@ -43,9 +47,9 @@ def create_experiment(
     if target.exists():
         raise FileExistsError(f"Experiment already exists: {target}")
 
-    # Shared model presets (case_studies/config/) resolve at {ML4T_OUTPUT_DIR}/config/
-    # (load_configs reads case_dir.parent / "config"). Seed them once per output root;
-    # leave an existing copy in place so a second case-study experiment reuses it.
+    # 共享模型预设（case_studies/config/）的查找路径为 {ML4T_OUTPUT_DIR}/config/
+    # （load_configs 读取 case_dir.parent / "config"）。每个输出根目录只需复制一次预设，
+    # 已有的副本保留在原处，供第二个案例研究实验复用。
     presets_src = repo_root / "case_studies" / "config"
     presets_dst = output_root / "config"
     seed_presets = presets_src.is_dir() and not presets_dst.exists()
@@ -63,10 +67,10 @@ def create_experiment(
             if candidate.is_dir():
                 shutil.copytree(candidate, staging / name)
 
-        # config/ is a version-controlled input, not a generated artifact, but the
-        # reader edits it to define the experiment and get_case_study_dir() redirects
-        # config reads to ML4T_OUTPUT_DIR, so the experiment must carry its own copy
-        # (else notebooks crash on config/setup.yaml before any reader edit is reached).
+        # config/ 是纳入版本控制的输入，并非生成的产物。但读者需要
+        # 编辑其中的配置来定义实验，而 get_case_study_dir() 会将配置读取路径
+        # 重定向到 ML4T_OUTPUT_DIR，因此每个实验都必须有自己的配置副本
+        # （否则笔记本会在读取 config/setup.yaml 时崩溃，还没执行到读者修改的部分）。
         shutil.copytree(source_config, staging / "config")
 
         if manifest is not None:
@@ -83,8 +87,8 @@ def create_experiment(
             shutil.copytree(presets_src, presets_staging)
             _make_writable(presets_staging)
 
-        # All expensive copies are done; finalize with atomic renames only. Order:
-        # presets first so a completed case-study dir never implies missing presets.
+        # 所有耗时的复制操作均已完成，最后只需执行原子重命名。
+        # 先重命名预设目录，以确保案例研究目录就绪时，预设一定已经就位。
         if presets_staging is not None:
             presets_staging.rename(presets_dst)
         staging.rename(target)
@@ -112,8 +116,11 @@ def main() -> None:
 
     experiment = create_experiment(args.cs, args.output)
     output_root = args.output.resolve()
+    # 显示文字：实验已就绪：`{experiment}`
     print(f"Experiment ready: {experiment}")
+    # 显示文字：编辑 `{experiment / 'config'}` 中的配置以修改实验，
     print(f"Edit the config in {experiment / 'config'} to change the experiment,")
+    # 显示文字：然后在运行案例研究笔记本时设置 ML4T_OUTPUT_DIR=`{output_root}`。
     print(f"then set ML4T_OUTPUT_DIR={output_root} when running case-study notebooks.")
 
 

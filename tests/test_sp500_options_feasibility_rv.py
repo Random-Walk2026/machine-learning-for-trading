@@ -1,3 +1,5 @@
+# 中文说明
+# 标普 500 期权可行性分析中已实现波动率（RV）诊断需满足的不变量。
 """Focused invariants for the S&P 500 options feasibility RV diagnostic."""
 
 from __future__ import annotations

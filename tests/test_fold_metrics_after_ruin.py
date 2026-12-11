@@ -1,3 +1,7 @@
+# 中文说明
+# 在账户破产之后才开始的折应报告破产，而不能只报告零值。
+#
+# 这是破产停止机制的后半部分。引擎在收益率达到 -100% 时终止破产路径，并将此后各期的收益率置零。因此，从路径尾部截取的一折全是零，与策略恰好没有交易的一折无法区分。此前，`compute_portfolio_metrics` 对这样的一折会报告 `ruin=0`、夏普比率为 0、没有回撤：在投资组合已不存在的时期，指标记录看起来却一切正常。
 """A fold that opens after the account is gone reports the ruin, not zeros.
 
 Second half of the ruin stop. The engine stops a bankrupt path at
@@ -18,7 +22,7 @@ import pytest
 
 from case_studies.utils.registry.metrics import compute_backtest_fold_metrics
 
-# Ruin lands on 2024-02-10, inside fold 1. Fold 2 opens after it.
+# 破产发生于 2024-02-10，位于第 1 折内。第 2 折在破产之后开始。
 FOLDS = [
     {"fold": 1, "val_start": date(2024, 2, 1), "val_end": date(2024, 2, 20)},
     {"fold": 2, "val_start": date(2024, 2, 21), "val_end": date(2024, 3, 11)},
@@ -60,15 +64,19 @@ def test_the_fold_holding_the_ruin_finds_it_for_itself(monkeypatch, stopped_retu
 
 
 def test_a_fold_after_the_ruin_is_told(monkeypatch, stopped_returns) -> None:
+    # 中文说明
+    # 缺陷在于，全为零的收益率被解读成了平静无事、夏普比率为零的一折。
     """The defect: all zeros read as a quiet fold with a Sharpe of nothing."""
     folds = _fold_metrics(monkeypatch, stopped_returns)
     assert folds[2]["ruin"] == 1.0
     assert math.isnan(folds[2]["sharpe"])
-    # The whole path's index, so the fold rows and the overall row agree on where.
+    # 使用整条路径上的索引，使各折的记录与总体记录指向同一个破产时点。
     assert folds[2]["ruin_period"] == 9.0
 
 
 def test_a_solvent_path_leaves_every_fold_alone(monkeypatch) -> None:
+    # 中文说明
+    # 对照情形：整条路径都未发生破产，因此没有任何一折被标记为破产。
     """The control: no ruin anywhere, so no fold is marked."""
     frame = pl.DataFrame(
         {

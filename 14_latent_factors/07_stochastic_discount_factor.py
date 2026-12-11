@@ -724,7 +724,7 @@ print(
 # %%
 class BetaNetwork(nn.Module):
     # 中文说明
-    # 根据当前信息预测条件收益与因子的协方差。
+    # 根据当前信息预测收益与因子之间的条件协方差。
     """Predict conditional return-factor covariance from current information."""
 
     def __init__(self, n_features: int, n_macro: int):

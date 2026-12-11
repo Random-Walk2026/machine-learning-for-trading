@@ -1,3 +1,12 @@
+# 中文说明
+# `90_ic_diagnostic` 中的特征滞后按交易日数计算，不按数据行数计算。
+#
+# 期权面板中每只标的的数据都是稀疏的：只有所选合约当日有报价，该标的才有一行记录，
+# 而遍历各个滞后期时使用的验证窗口之间还隔着训练期。
+# 因此，按标的的数据行向前回溯，只能找到相应行数之前的记录。
+# 只有该标的在中间每个交易日都有报价，那条记录才恰好来自 `lag` 个交易日前。
+# 图中的坐标轴以交易日为单位，因此滞后值必须取自恰好相隔指定交易日数的那一天，
+# 如果当天没有记录，就应为缺失值。
 """A feature lag in `90_ic_diagnostic` is a number of sessions, not a number of rows.
 
 The options panel is sparse per symbol: a name carries a row only on sessions its selected
@@ -25,7 +34,7 @@ SESSIONS = pl.Series("timestamp", [date(2024, 1, 1) + timedelta(days=d) for d in
 
 
 def _panel() -> pl.DataFrame:
-    # "A" quotes every session; "B" skips sessions 2-4, so its row 5 follows its row 1.
+    # "A" 每个交易日都有报价，"B" 在交易日 2-4 没有报价，因此其第 5 日的记录紧接第 1 日的记录。
     a = [("A", SESSIONS[i], float(i)) for i in range(10)]
     b = [("B", SESSIONS[i], 100.0 + i) for i in (0, 1, 5, 6, 7, 8, 9)]
     return pl.DataFrame(a + b, schema=["symbol", "timestamp", "x"], orient="row")
@@ -45,14 +54,14 @@ def test_a_complete_series_is_lagged_by_its_rows() -> None:
 
 def test_a_lag_reaching_into_a_gap_is_missing_not_the_row_before_it() -> None:
     lagged = lagged_by_sessions(_panel(), "x", 1, alias="lagged", sessions=SESSIONS)
-    # Row 5 of B follows row 1 of B, but session 4 carried no quote for B.
+    # B 的第 5 日记录紧接其第 1 日记录，但交易日 4 没有 B 的报价。
     assert _value(lagged, "B", 5) is None
     assert _value(lagged, "B", 6) == 105.0
 
 
 def test_a_lag_spanning_a_gap_reads_the_session_that_many_back() -> None:
     lagged = lagged_by_sessions(_panel(), "x", 5, alias="lagged", sessions=SESSIONS)
-    # Five sessions before session 6 is session 1, which B quoted: two rows back, not five.
+    # 从交易日 6 往前推五个交易日是交易日 1，B 当天有报价：按行数只需往前推两行，而非五行。
     assert _value(lagged, "B", 6) == 101.0
     assert _value(lagged, "B", 7) is None
 
@@ -69,6 +78,8 @@ def test_the_input_rows_are_kept_one_for_one() -> None:
 
 
 def _feature_artifact() -> Path | None:
+    # 中文说明
+    # 优先使用当前检出工作区中的产物，若不存在，则到维护者的产物库中查找。
     """The checkout's own artifact, else the maintainer's artifact store."""
     relative = Path("features") / "financial.parquet"
     for root in (
@@ -91,7 +102,7 @@ def test_real_options_panel_lags_land_exactly_that_many_sessions_back() -> None:
         .with_columns(pl.col("timestamp").alias("source"))
     )
     sessions = panel["timestamp"].unique().sort()
-    # The session grid is the panel's own dates, so it has to be the exchange's.
+    # 交易日序列直接取自面板中的日期，因此这些日期必须与交易所的交易日历一致。
     assert absent_calendar_sessions(sessions.to_list(), calendar="NYSE") == []
     number = sessions.to_frame().with_row_index("n")
     for lag in (5, 63):

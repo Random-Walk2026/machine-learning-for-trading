@@ -1,3 +1,5 @@
+# 中文说明
+# 换月因子比较新旧合约在同一时刻的价格（data/futures/roll.py）。
 """Roll factors compare both contracts at one moment (data/futures/roll.py)."""
 
 from __future__ import annotations
@@ -29,8 +31,7 @@ def _bars(rows: list[tuple[int, datetime, int, float, float]]) -> pl.DataFrame:
 
 
 def test_a_weekend_roll_takes_both_contracts_on_the_old_contracts_last_hour() -> None:
-    # U trades 100 on Friday; Z trades 101 in the same hour and opens 99 on Sunday, so Z
-    # lost 2% over the weekend. The factor must be 101 / 100, not 99 / 100.
+    # 周五 U 的成交价为 100，Z 在同一小时内的成交价为 101，周日开盘价为 99，因此 Z 在周末下跌了 2%。换月因子必须是 101 / 100，不能是 99 / 100。
     hourly = _bars(
         [
             (0, FRI, 1, 100.0, 100.0),
@@ -43,7 +44,7 @@ def test_a_weekend_roll_takes_both_contracts_on_the_old_contracts_last_hour() ->
     assert roll["ratio"] == pytest.approx(101.0 / 100.0)
     assert roll["basis"] == SAME_HOUR_AT_LAST_OLD_BAR
     assert roll["pair_timestamp"] == FRI
-    # The adjusted return across the roll is the loss Z's holder actually took.
+    # 经调整的跨换月收益率反映了 Z 的持有者实际承担的亏损。
     adjusted_friday_close = 100.0 * roll["ratio"]
     assert 98.98 / adjusted_friday_close - 1 == pytest.approx(98.98 / 101.0 - 1)
 
@@ -60,7 +61,7 @@ def test_the_new_contracts_first_hour_is_used_when_it_alone_has_both_quotes() ->
 
     assert roll["ratio"] == pytest.approx(99.5 / 98.5)
     assert roll["basis"] == SAME_HOUR_AT_FIRST_NEW_BAR
-    # The return across the roll is then the old contract's own: 98.5 / 100.
+    # 此时，跨换月收益取自旧合约自身的价格比：98.5 / 100。
     assert 99.5 / (100.0 * roll["ratio"]) - 1 == pytest.approx(98.5 / 100.0 - 1)
 
 

@@ -292,6 +292,13 @@ quality_df.select(["symbol", "fiscal_quarter_end", "roe", "roa", "accruals_ratio
 #     by="symbol",
 # )
 # ```
+#
+# <!-- ml4t-zh-fence:4c57cf6ad97d2a94 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：错误做法：只按日期排序。
+# - 第 4 行：正确做法：两张表都先按标的、再按各自的日期字段排序，即按 [symbol, date] 排序。
+# <!-- /ml4t-zh-fence -->
 
 
 # %%

@@ -1,3 +1,14 @@
+# 中文说明
+# 检查已验证的笔记本是否被意外改动。
+#
+# 验证只能为一个文件的某个确切版本作证。在截至 2026-08-06 的七天中，有四次为“将所有内容统一到同一标准”而进行的批量修改覆盖了已经验证过的笔记本。其中，PR #478 一次提交就在 45 份笔记本中改写了 34 份。对这些文件而言，原有验证结论悄然失去了对应版本。工具未能察觉，因为此前并没有记录通过验证的究竟是哪一个版本。
+#
+# ``.verified-notebooks.tsv`` 负责记录这个信息：每份已验证的笔记本占一行，存下验证者认可当时的 ``.py`` 文件所对应的 Git blob 哈希。如果一次提交修改了清单中的 ``.py`` 却原样保留这行记录，检查就会失败。仍可撤销或更新已有验证，但要在同一提交中删除或更新相应记录，使评审者能从差异中看到这项决定。
+#
+# 用法::
+#
+#     uv run python .github/scripts/check_verified_notebooks.py            # 检查暂存的改动
+#     uv run python .github/scripts/check_verified_notebooks.py --audit    # 比较工作树与验证清单
 """Gate: a notebook that has been verified may not be changed by accident.
 
 Verification is an assertion about one exact version of a file. Four times in the seven days to
@@ -33,6 +44,8 @@ def _git(*args: str) -> str:
 
 
 def _parse(text: str) -> dict[str, str]:
+    # 中文说明
+    # 从清单文本取得 path 到 py_blob 的映射。跳过空行和表头。
     """path -> py_blob, from a manifest's text. Blank lines and the header are skipped."""
     rows: dict[str, str] = {}
     for line in text.splitlines():
@@ -48,6 +61,10 @@ def _parse(text: str) -> dict[str, str]:
 
 
 def _index_blobs(paths: list[str]) -> dict[str, str]:
+    # 中文说明
+    # 将 path 映射到 Git 会为它提交的 blob。没有值意味着此次提交中不会包含该文件。
+    #
+    # 检查清单上列出的路径，才能看出删除与重命名。两者都会使索引中记录在案的原路径不再对应任何 blob；重命名还会把同一内容写到清单无法作证的新位置。因此，仅看哪些路径有暂存改动，无法据此区分这些情况与“文件还在原处”。
     """path -> the blob git would commit for it. Absent means the commit has no such file.
 
     Asking about the listed paths rather than about the staged ones is what makes a
@@ -84,11 +101,13 @@ def main(argv: list[str]) -> int:
             elif _git("hash-object", str(target)).strip() != blob:
                 moved.append((path, blob, "CHANGED", "worktree differs"))
         for path, blob, kind, why in moved:
+            # 显示文字：`{kind:8}` `{path}`，验证时的版本为 `{blob[:8]}`，`{why}`
             print(f"{kind:8} {path}  verified at {blob[:8]}, {why}")
+        # 显示文字：--- `{len(recorded)}` 份已验证笔记本中有 `{len(moved)}` 份已变动 ---
         print(f"--- {len(moved)} of {len(recorded)} verified notebooks have moved ---")
         return 1 if moved else 0
 
-    # The manifest as this commit will leave it: a row dropped or updated here is consent.
+    # 此次提交完成后清单将呈现的状态：删除或更新记录即表示认可相应变更。
     after = _parse(_git("show", ":" + MANIFEST.name) or MANIFEST.read_text())
 
     violations = []
@@ -101,10 +120,16 @@ def main(argv: list[str]) -> int:
     if not violations:
         return 0
 
+    # 显示文字：有一份已验证的笔记本正在被修改，但它的验证记录仍然有效：
     print("a verified notebook is being changed while its verification still stands:")
     for path, recorded, staged in violations:
         wrote = f"this commit writes {staged[:8]}" if staged else "this commit removes it"
+        # 显示文字：`{path}`
+        #       验证时的版本为 `{recorded[:8]}`，`{wrote}`
         print(f"  {path}\n      verified at {recorded[:8]}, {wrote}")
+    # 显示文字：一项验证结论只对应文件的某个确切版本。这里改动文件却不明确撤销记录，会使结论失效。正因如此，在截至 2026-08-06 的一周里，四次批量改写使约 30 项验证悄然失效。
+    #
+    # 如果有意修改，请在同一提交的 `{MANIFEST.name}` 中删除或更新相应行，随后重新运行验证工具。如果不打算改，请将笔记本移出暂存区。这里会把重命名视为删除旧文件，同时视为新路径上出现了一个尚未验证的文件。要一起移动清单记录，再由验证者判断原有结论能否沿用。
     print(
         f"\nA verdict describes one exact version of the file. Changing it here voids the verdict\n"
         f"without saying so, which is how four batch rewrites erased ~30 verifications in the week\n"

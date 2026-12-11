@@ -5,7 +5,7 @@ import numpy as np
 from scipy import stats
 
 
-# Execute only the notebook function, not the top-level data and plotting cells.
+# 只执行笔记本中的函数，跳过顶层的数据处理和绘图单元格。
 def _load_function(name):
     path = Path(__file__).resolve().parents[1] / "19_risk_management/01_var_cvar.py"
     module = ast.parse(path.read_text(encoding="utf-8"))
@@ -16,6 +16,13 @@ def _load_function(name):
 
 
 def _sparse_losers():
+    # 中文说明
+    # 两个各含 100 天收益率的序列，各有三个亏损日，且亏损日期互不重叠。
+    #
+    # 在 95% 的置信水平下，尾部概率对应五天，多于三个亏损日，因此每个序列的第 5
+    # 百分位数都落在零收益率这个概率质量点上。在这种情况下，
+    # 对满足 `returns <= quantile` 的观测值取条件均值会出错。这种情况并不罕见：
+    # 任何包含持平日的收益率序列在零处都有概率质量。
     """Two 100-day series with three losing days each, losing on different days.
 
     Three losses is fewer than the five days of tail mass at 95%, so the 5th
@@ -31,6 +38,13 @@ def _sparse_losers():
 
 
 def test_historical_cvar_is_subadditive():
+    # 中文说明
+    # 第 3 节指出 CVaR 具有次可加性，第 10 节据此说明了分散投资的好处。
+    #
+    # 当分位数落在概率质量点上时，对所有小于或等于该分位数的观测值取平均，不满足次可加性：
+    # 单独计算时，两个序列都将全部 100 天纳入平均，各自得到
+    # 0.003。两个序列相加后有六个亏损日，分位数越过了零处的质量点，算得的风险为 0.10。
+    # 0.10 大于 0.003 + 0.003，因此笔记本中所谓的一致性风险度量，按这种算法其实不满足一致性。
     """Section 3 calls CVaR subadditive and section 10 reads a benefit off that.
 
     Averaging everything at or below the quantile is not subadditive when the
@@ -47,6 +61,13 @@ def test_historical_cvar_is_subadditive():
 
 
 def test_historical_cvar_averages_the_tail_mass_not_the_whole_sample():
+    # 中文说明
+    # 如果阈值处有概率质量点，计算时可能会把所有观测值都悄然纳入尾部。
+    #
+    # 一百天中最差的五天包括三个亏损 10% 的交易日和两个持平日，
+    # 因此 95% 置信水平下的预期损失恰好为 6%。如果按
+    # `returns <= 0.0` 取条件均值，就会对全部一百天取平均，得到 0.3%，只有正确值的二十分之一。
+    # 读者若直接用这个函数处理亏损日很少的序列，也会得到这样的错误结果。
     """An atom at the threshold silently widens the tail to every observation.
 
     The worst five days of a hundred are three losses of 10% and two flat days,
@@ -60,6 +81,12 @@ def test_historical_cvar_averages_the_tail_mass_not_the_whole_sample():
 
 
 def test_a_continuous_series_is_unchanged():
+    # 中文说明
+    # 这个笔记本输出的每个数值都来自连续型收益率序列。
+    #
+    # 不存在概率质量点时，两种定义的结果一致，差异至多来自边界观测值按比例计入的部分，
+    # 因此这项断言在修改前后都成立。如果新估计量使用了错误的权重或排序，
+    # 输出的数值就会改变，测试也会失败。
     """Every value this notebook prints comes from a continuous series.
 
     Without atoms the two definitions agree up to the fractional boundary

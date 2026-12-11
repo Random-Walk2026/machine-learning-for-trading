@@ -1,3 +1,9 @@
+# 中文说明
+# `13_model_analysis` 根据声明的成员读取排行榜之前执行的检查。
+#
+# 按当前生效的总体成员筛选指标，能回答“哪些行属于这里”，却不能回答“这些行对应的运行是否已经完成”。覆盖记录、主要指标和逐折指标分别写入。如果运行在两次写入之间中断，每次指标查询仍会返回该成员，但 `PredictionResult.complete` 会判定它不完整。如果仍然评分，就只会对它完成的那些折取平均值，而较短的评估窗口更容易取得好成绩。这种偏差会抬高它的表现，让它更容易进入排行榜，而非落榜。
+#
+# 这些测试覆盖了作出这一区分时所依据的各种注册表状态，因此，仅检查主要指标记录是否存在，无法通过这些测试。
 """The check `13_model_analysis` makes before it reads a leaderboard off declared members.
 
 Filtering the metrics to the members of the populations in force answers "which rows belong
@@ -80,6 +86,8 @@ class TestAMemberThatFinished:
         assert incompletely_registered_predictions(case_dir, [FINISHED]) == {}
 
     def test_a_null_fold_ic_is_not_incompleteness(self, case_dir: Path) -> None:
+        # 中文说明
+        # 退化的折也算已评分的折。排行榜根据专门的规则（`degenerate_prediction_hashes`）将相应成员排除。这个规则说明的问题与“该成员从未完成注册”不同。
         """A degenerate fold is a scored fold. It is excluded from the leaderboard on its own
         rule (`degenerate_prediction_hashes`), which says something different about the member
         than "it never finished registering"."""
@@ -114,6 +122,10 @@ class TestAMemberInterruptedPartWay:
     def test_a_member_with_no_coverage_row_is_a_gap_in_the_evidence_not_a_partial_run(
         self, case_dir: Path
     ) -> None:
+        # 中文说明
+        # 这两种情形表面相似，却需要相反的处理方式，因此分别报告。
+        #
+        # 如果覆盖记录的状态不是 ``complete``，或者已评分折数少于该记录声明的预期折数，就说明运行中途停止，该成员不得参与排名。如果覆盖记录整行缺失，则无法据此判断运行情况。``prediction_coverage`` 是在后续数据库迁移中才引入的，因此，迁移前写入的注册表即使没有这条记录，预测集也可能是完整的。在 etfs 上实际核查时，全部 40 个此类成员都既有各自的 ``prediction_sets`` 记录，也有相应的 parquet 文件。如果把后一种情况报告为未完成，就会仅仅因为注册表较旧而排除整个候选池。
         """The two look alike and call for opposite responses, so they are reported apart.
 
         A coverage row saying anything but ``complete``, or a fold count short of what that row
@@ -132,6 +144,8 @@ class TestAMemberInterruptedPartWay:
     def test_a_complete_registration_whose_artifact_is_absent_is_reported(
         self, case_dir: Path
     ) -> None:
+        # 中文说明
+        # 注册表列出了该成员，排行榜也给它排了名，但 `load_predictions` 无法返回它的任何预测。因此，凡是读取预测而非已存指标的分析，实际使用的成员集合都会与参与排名的集合不同，而这一差异不会得到提示。
         """The registry lists it and the leaderboard ranks it, but `load_predictions` returns
         nothing for it - so every analysis that reads predictions rather than stored metrics is
         quietly computed over a different set of members than the one that was ranked."""
@@ -142,6 +156,8 @@ class TestAMemberInterruptedPartWay:
 
 
 class TestARegistryThatCannotAnswer:
+    # 中文说明
+    # 读者刚克隆的仓库没有注册表，测试夹具也可能没有覆盖表。这两种情况都不能证明某个成员尚未完成运行，因此都不应引发异常，打断即将退回到使用现有数据进行比较的笔记本。
     """A reader's clean clone has no registry, and a fixture may have no coverage table. Neither
     is evidence that a member is unfinished, so neither may raise a notebook that is about to
     fall back to comparing whatever it does hold."""

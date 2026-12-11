@@ -1,3 +1,16 @@
+# 中文说明
+# 按原始夏普比率列排序会选出不同的承接策略，而过去这种分歧没有明确提示。
+#
+# 按各配置自身可用的历史数据计算夏普比率时，如果各配置的估值时段不同，比率就不可直接比较。
+# 因此，直接按候选池中的这一列排序，会偏向评估窗口最有利的候选策略。
+# 在 cme_futures 上实测（992 次 signal /
+# 120 次 allocation / 28 次 risk_overlay 回测，于 2026-08-30 重建）：按原始列排序，
+# 选出的是以 fwd_ret_21d 为标签的 latent_factors/sdf，夏普比率为 1.274；`resolve_solvent_carrier` 选出的是以
+# fwd_ret_5d 为标签的 gbm/leaves_31_mse，原始夏普比率为 1.236，按所有候选策略都有估值的 1,270 个交易日计算则为 1.294。
+#
+# `17_holdout_predictions` 和 `18_holdout_backtest` 运行的是解析函数选出的策略，因此自行选择策略的笔记本
+# 随后查找的是一个从未在留出集上运行过的配置的重放结果。它得到 None，
+# 便输出“尚未生成”，尽管注册库中已有留出集结果。
 """Ranking a raw Sharpe column selects a different carrier, and used to say so as silence.
 
 A Sharpe computed over a configuration's own available history is not comparable across
@@ -36,6 +49,12 @@ def _canonical(**overrides):
 
 @pytest.fixture
 def registry(tmp_path, monkeypatch):
+    # 中文说明
+    # 运行日志中含有调用方查询的哈希值。
+    #
+    # 只有*已登记*的哈希值才会触发这项诊断。运行日志中从未出现过的哈希值是过时的常量，
+    # 并非从候选池中选出的承接策略，而 `_resolve_holdout_self_backtest`
+    # 已经能给出更有用的提示。
     """A run log holding the hash the caller asks about.
 
     The diagnosis only fires on a *registered* hash: one the run log has never seen is a
@@ -79,6 +98,8 @@ def test_a_carrier_the_holdout_notebooks_never_ran_is_named_as_such(registry, mo
 
 
 def test_a_holdout_that_genuinely_has_not_run_still_reports_that(monkeypatch) -> None:
+    # 中文说明
+    # 按顺序运行笔记本时遇到的这种正常状态不应触发异常。
     """The normal state for anyone working the notebooks in order must not raise."""
     monkeypatch.setattr(
         sa, "resolve_canonical_rank1_lineage", _canonical(holdout_backtest_hash=None)
@@ -109,6 +130,8 @@ def test_the_canonical_carrier_asking_for_its_own_replay_never_raises(monkeypatc
 
 
 def test_a_resolver_that_cannot_answer_leaves_the_original_answer_standing(monkeypatch) -> None:
+    # 中文说明
+    # 注册库为空时，缺少留出集结果不能变成解析函数错误。
     """An empty registry must not turn a missing holdout into a resolver error."""
 
     def _raise(case_study, **kwargs):
@@ -137,6 +160,8 @@ def test_a_found_replay_is_returned_without_consulting_the_resolver(monkeypatch)
 
 
 def test_select_holdout_self_backtest_raises_through_the_same_path(registry, monkeypatch) -> None:
+    # 中文说明
+    # 输出“尚未生成”的六个笔记本调用的是这个函数，而非解析函数。
     """The six notebooks that print "not produced yet" call this one, not the resolver."""
     monkeypatch.setattr(sa, "resolve_canonical_rank1_lineage", _canonical())
     monkeypatch.setattr(
@@ -150,6 +175,8 @@ def test_select_holdout_self_backtest_raises_through_the_same_path(registry, mon
 
 
 def test_a_hash_the_run_log_has_never_seen_keeps_its_own_answer(registry, monkeypatch) -> None:
+    # 中文说明
+    # 过时的硬编码哈希值并非策略选择的结果，给出针对该哈希值的具体答复更有用。
     """A stale hardcoded hash is not a selection, and the specific answer is more useful."""
     monkeypatch.setattr(sa, "resolve_canonical_rank1_lineage", _canonical())
     monkeypatch.setattr(
@@ -165,6 +192,15 @@ def test_a_hash_the_run_log_has_never_seen_keeps_its_own_answer(registry, monkey
 
 
 def test_the_canonical_resolver_does_not_re_enter_the_diagnosis(monkeypatch, tmp_path) -> None:
+    # 中文说明
+    # 在没有留出集结果的注册库上使用真实实现进行测试；这种情形过去会引发递归。
+    #
+    # `resolve_canonical_rank1_lineage` 为自己选出的第 1 名查找留出集结果，而诊断逻辑
+    # 又向同一个解析函数查询标准承接策略。过去，解析函数通过带诊断逻辑的包装函数查询，
+    # 因而再次进入诊断流程：每次调用都深入一层，重新计算整个排名，
+    # 直到达到递归上限。注册库被读取数百次后，诊断逻辑又吞掉了 RecursionError。
+    # 现在解析函数直接执行底层查询，因为标准选择正是由它作出的，
+    # 它不可能与自己的选择发生分歧。
     """Unmocked, on a registry with no holdout - the shape that used to recurse.
 
     `resolve_canonical_rank1_lineage` looks the holdout up for its own rank-1, and the

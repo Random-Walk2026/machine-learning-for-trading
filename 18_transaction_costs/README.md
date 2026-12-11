@@ -33,11 +33,11 @@
 
 ### 18.2 实务中的交易成本分类
 
-将成本分为显性、隐性及容量相关三类，并说明各自需要怎样建模。这样才能定位毛收益转为净收益时的具体损耗来源，避免用笼统的“滑点”假设代替分析。
+本节将交易成本分为显性成本、隐性成本和容量相关成本，并说明每一类需要怎样建模。区分这些成本，有助于找出从毛收益到净收益的具体损耗来源，避免用一个笼统的滑点假设涵盖所有成本。
 
-- [`01_cost_taxonomy`](01_cost_taxonomy.ipynb) — 比较本书七类资产的交易所收费结构和价差状态，据此计算各案例实现盈亏平衡所需的 alpha。使用 cme_futures、crypto_perps、etfs 及另外 3 项数据。
-- [`02_spread_estimation`](02_spread_estimation.ipynb) — 采用两种经典估计法，从 OHLCV 数据推估买卖价差，以真实微观结构数据加以验证，再应用于七类资产。使用 cme_futures、crypto_perps、etfs 及另外 5 项数据。
-- [`12_commission_slippage_comparison`](12_commission_slippage_comparison.ipynb) — 并列比较 ml4t.backtest.models 中全部 6 种佣金模型和 5 种滑点模型。对相同交易改变规模、分别算成本，定义 4 组资产类别的成本模型组合，并测量损益及交易频率对模型选择的敏感性。
+- [`01_cost_taxonomy`](01_cost_taxonomy.ipynb) — 梳理本书七类资产的交易成本，比较交易所收费结构、价差状态，以及各案例在相应条件下达到盈亏平衡所需的 alpha。使用 cme_futures、crypto_perps、etfs 及另外 3 项数据。
+- [`02_spread_estimation`](02_spread_estimation.ipynb) — 使用两种经典估计量从 OHLCV 数据估计买卖价差，以实际观测的市场微观结构数据验证估计结果，并将这两种方法应用于全部七类资产。使用 cme_futures、crypto_perps、etfs 及另外 5 项数据。
+- [`12_commission_slippage_comparison`](12_commission_slippage_comparison.ipynb) — 并列比较 ml4t.backtest.models 中全部 6 种佣金模型和 5 种滑点模型。在多个交易规模下，用各模型分别计算同一笔交易的成本，为 4 类资产定义成本模型组合，并衡量模型选择对损益的影响，以及这种影响如何随调仓频率变化。
 
 <a id="183-the-microstructure-regime-link"></a>
 

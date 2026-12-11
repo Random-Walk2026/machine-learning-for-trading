@@ -14,45 +14,32 @@
 # ---
 
 # %% [markdown]
-# # Equal-Weight Backtest - FX Pairs
+# <a id="equal-weight-backtest---fx-pairs"></a>
 #
-# This notebook establishes the strategy baseline. At each decision time it ranks the currency-pair
-# scores, takes equal-sized long and short sleeves, and runs the existing FX backtest engine. Every
-# complete model configuration and checkpoint is evaluated. The input is a Polars catalog selection,
-# so no prediction hash is copied into orchestration code.
+# # 等权回测：外汇货币对
 #
-# This is the step that turns a model into a strategy. Everything before it scored pairs; nothing
-# before it has said what you would have held or what it would have returned. Rank correlation
-# and AUC measure whether the ordering carries information, and a model can be clearly informative
-# by both and still lose money once the ordering is turned into positions - the information may
-# sit in pairs too illiquid to hold, or in a part of the distribution the sleeves never reach.
-# The return series produced here is the first quantity in the chain that a trader could have
-# experienced, and it is the reference every later stage is measured against.
+# 本笔记本建立策略基准。每个决策时点，按货币对得分排序，多头侧和空头侧取相同数量并等权持有，再通过现有外汇回测引擎运行。每个完整的模型配置和检查点都接受评估。输入直接采用 Polars 目录中选出的行，无须把预测哈希复制到流程代码里。
 #
-# Equal weight is used deliberately rather than for convenience. It is the choice not to choose a
-# size, so the resulting return series carries the ranking's contribution and nothing else. Any
-# other weighting would blend the model's information with a view about sizing, and the
-# allocation notebook could then no longer attribute its improvement to allocation.
+# 这一步首次把模型变为策略。之前的阶段都只为货币对打分，没有说明你会持有什么，能获得多少收益。秩相关和 AUC 衡量排序是否包含信息，但一个模型即使在两项指标上都明显有信息，将排名转成仓位后依然可能亏钱。信息也许集中在流动性不足、实际无法持有的货币对上，或集中在多空两侧选不到的分布区间。这里生成的收益序列，是整条流程中第一个交易者有可能亲身经历的量，也是衡量后续各阶段的基准。
 #
-# **A note on how this appears in the registry.** These runs register with `stage='signal'`, and
-# the notebook asserts it. That stored value names the strategy component being varied - here the
-# signal mapping - and it does not mean there is a separate "signal stage" upstream of a backtest.
-# These *are* the baseline backtests. In prose, write "the baseline backtests" and "baseline
-# (equal-weight) Sharpe", never "signal Sharpe", which reads as a metric of the predictions rather
-# than of a traded strategy.
+# 刻意用等权，可避免另作仓位大小的判断，使收益序列单独反映排名的贡献。其他权重都会把模型的信息与仓位规模的判断混合，这样资产配置笔记本就无法将改善归因于配置方法。
 #
-# **Learning objectives**
+# **这些结果在登记表中如何出现。** 此类运行以 `stage='signal'` 登记，本笔记本用断言核实。该存储值标记正在改变的策略成分，此处是信号映射，并不表示回测之前还有一个独立的“信号阶段”。这些运行*就是*基准回测。文字描述宜用“基准回测”和“基准（等权）夏普”；避免写“信号夏普”，因为那会让读者以为是预测指标，而非交易策略的表现。
 #
-# - Freeze the exact prediction population before running a baseline sweep.
-# - Send selected catalog rows to the canonical FX engine.
-# - Verify that every declared prediction and portfolio-size combination produces one backtest.
-# - Read the baseline as the reference the allocation, risk and cost stages are measured against.
+# **学习目标**
 #
-# **Book reference**: Chapter 16
+# - 在进行基准扫描前冻结精确的预测总体。
+# - 将选定的目录行传给正式外汇引擎。
+# - 核实每个声明的预测与组合规模组合各产生一项回测。
+# - 把基准作为后续配置、风控和成本阶段共同的比较依据。
 #
-# **Prerequisite**: `12_model_analysis`.
+# **书中位置**：第 16 章
+#
+# **先修条件**：`12_model_analysis`。
 
 # %%
+# 中文说明
+# 运行完整的外汇等权验证回测总体。
 """Run the complete equal-weight FX validation backtest population."""
 
 import polars as pl
@@ -84,46 +71,22 @@ RUN_SWEEP = True
 FORCE_REBACKTEST = False
 TOP_N_PREDICTIONS = None
 POPULATION_NAME = ""
-# Both name the lineage rather than a generation of it. The hashes these replace -
-# `59edb30b6271` and `16787d96bf75` - are in no lineage the registry holds, and the names
-# they publish under are built by `research_name`, so nothing could look them up to say
-# whether they were dead or waiting for a first publication. `"live"` does not have to
-# decide: it resolves against the name this run publishes under, which is the one thing
-# both call sites already know. See `case_studies.research.population.SUPERSEDES_LIVE`.
+# 两者都指定来源链，而不锁定某个批次。它们替换的哈希 `59edb30b6271` 和 `16787d96bf75` 均不在登记表现存的任何链中，而发布名称是经 `research_name` 构造的，因此无法从哈希判断它们已经失效，还是仍在等待首次发布。`"live"` 无须作这种猜测，只需按本次运行实际发布的名称解析，而两个调用处都已经知道该名称。见 `case_studies.research.population.SUPERSEDES_LIVE`。
 SUPERSEDES_EQUAL_WEIGHT_BASELINES: str = "live"
 SUPERSEDES_VALIDATION_PREDICTIONS: str = "live"
 
 # %% [markdown]
-# ## Select the exact prediction population
+# <a id="select-the-exact-prediction-population"></a>
 #
-# Canonical production includes every complete validation prediction the model notebooks currently
-# publish. Label, configuration, or population limits are preview controls and cannot define the
-# official baseline.
+# ## 确定精确的预测总体
 #
-# **"Currently publish" is a question about lineage, and the catalog cannot answer it.** A row's
-# `identity_status` is derived from the schema version it was written under, so it says the registry
-# still understands the row - not that the row is the one its producer stands behind. The two agree
-# until a model notebook refits. Then it publishes a second generation of its population under the
-# same name, the first generation's prediction sets stay in the registry complete and current, and a
-# sweep selecting on the catalog alone runs over both. It would not fail; it would report every
-# member complete, over twice the population, and freeze the retired half into the baseline the rest
-# of the case study is measured against.
+# 正式生产运行纳入模型笔记本目前发布的全部完整验证预测。对标签、配置或总体规模的限制属于预览控制，不得用来定义正式基准。
 #
-# `superseded_members` asks the registry which identities a later generation retired and no
-# generation in force still lists, which is exactly the set to drop. The `tabular_dl` and
-# `deep_learning` populations each have a retired generation here, because a training identity
-# covers the runner's own source file and both runners changed after their first fits were
-# registered. The count of what that excludes is printed rather than left implicit.
+# **“目前发布什么”取决于来源链，目录本身回答不了。** 每行的 `identity_status` 根据它写入时所用的模式版本推导，表明登记表仍能理解该行，并不说明生成它的程序仍为该行背书。两者在模型重训前往往一致。重新拟合后，模型笔记本以相同名称发布第二个批次，第一个批次的预测集却仍完整保留在登记表中并标记为当前有效。只按目录筛选，就会把新旧两批都纳入扫描。运行不会失败，而会对双倍规模的总体报告每个成员都已完成，再将已退役的那一半也冻结进本案例后续各阶段使用的基准。
 #
-# **A published population can need a second generation too.** The two names this notebook
-# publishes are lists of identities, and the exclusion above changes both of them the moment a
-# model notebook refits: the prediction population loses the retired members, and every baseline
-# backtest resolved from them goes with it. `OfficialPopulation.create` refuses a changed list
-# under an existing name without being told which snapshot it replaces, so each name has its own
-# declaration and each is offered through `population_supersedes` on the same rule the model
-# notebooks use. Both are empty here because neither name has published a first generation yet;
-# after the first canonical run, a refit upstream is answered by filling in the hash that run
-# printed.
+# `superseded_members` 向登记表查询：哪些标识已被后来批次退役，并且不再由任何有效批次列出？这恰是需要剔除的集合。此处 `tabular_dl` 和 `deep_learning` 两个总体各有一个退役批次，因为训练标识包含运行器自身的源文件，而这两个运行器在首次拟合结果登记后都发生过修改。下文显式打印因此剔除的数量。
+#
+# **已发布的总体本身也可能需要第二个批次。** 本笔记本发布的两个名称都对应标识列表。上游模型笔记本一旦重训，前述过滤会同时改变两个列表：预测总体失去退役成员，从它们解析出的基准回测也被移除。`OfficialPopulation.create` 不允许在已有名称下变更成员清单，除非指明新清单替代哪个快照。因此每个名称单独声明，并按模型笔记本相同的规则经由 `population_supersedes` 提交。这里两项初始为空，因为两个名称都还没有发布首个批次。第一次正式运行之后，再遇上游重训时，应填入首次运行所打印的哈希。
 
 # %% tags=["results"]
 set_global_seeds(SEED)
@@ -135,11 +98,11 @@ if not RUN_SWEEP:
     raise ValueError("set RUN_SWEEP=True to execute the visible baseline request")
 
 study = open_study(CASE_STUDY_ID, execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
-# The execution tier decides which registry namespace this run reads and writes;
-# the reduction knobs decide only how much of it is covered. Inferring the tier
-# from the knobs conflated the two, so any reduced run went looking for preview
-# predictions - and a reduced run over a canonical upstream, which is what the
-# test suite exercises, then resolved no rows at all.
+# 执行层级决定本次运行读写注册表中的哪个命名空间，
+# 缩小范围的参数只决定本次运行覆盖该命名空间中的多少数据。
+# 此前根据这些参数推断执行层级，混淆了两者的作用，导致任何缩小范围的运行都会去查找预览层级的预测。
+# 因此，当上游提供的是正式层级的预测时，缩小范围的运行就一行记录也找不到。
+# 测试套件检验的正是这种情况。
 include_preview = EXECUTION_TIER == "preview"
 catalog = study.predictions.table(include_preview=include_preview).filter(
     (pl.col("identity_status") == "current") & (pl.col("split") == SPLIT) & pl.col("complete")
@@ -152,6 +115,7 @@ retired = superseded_members(study, member_kind="prediction")
 if retired:
     offered = catalog.height
     catalog = catalog.filter(~pl.col("prediction_hash").is_in(list(retired)))
+    # 显示文字：已被后续批次退役并排除：共 `{offered}` 项，其中 `{offered - catalog.height}` 项被剔除
     print(f"Retired by a later generation, excluded: {offered - catalog.height} of {offered}")
 if LABEL:
     catalog = catalog.filter(pl.col("label") == LABEL)
@@ -163,11 +127,7 @@ if TOP_N_PREDICTIONS is not None:
 if catalog.is_empty():
     raise RuntimeError("the baseline request resolved no complete prediction rows")
 
-# TOP_K and TOP_N_PREDICTIONS both narrow what is backtested, and a narrowed run declares
-# a different set of members than the canonical population does. A population is immutable
-# once written, so such a run must publish under its own name rather than register a
-# partial snapshot under the canonical one. The tier is a separate question: a canonical
-# run may legitimately be narrowed, it just may not claim to be the whole population.
+# TOP_K 和 TOP_N_PREDICTIONS 都会缩小回测范围。缩减运行声明的成员名单与完整正式总体不同，而总体一旦写入便不可变，所以必须用自己的名称发布，不能把局部快照登记在正式名称下。执行层级是另一回事：正式运行也可以缩减，但不能自称覆盖完整总体。
 if (
     (TOP_K or TOP_N_PREDICTIONS is not None or LABEL)
     and not include_preview
@@ -192,8 +152,10 @@ if not include_preview:
         ),
     )
     prediction_population.require_complete()
+    # 显示文字：已冻结的预测总体：`{prediction_population.hash}`
     print(f"Frozen prediction population: {prediction_population.hash}")
 else:
+    # 显示文字：预览所选成员与正式预测总体相互隔离。
     print("Preview selection is isolated from the official prediction population.")
 
 catalog.select(
@@ -206,19 +168,16 @@ catalog.select(
 )
 
 # %% [markdown]
-# ## Build the baseline strategy grid
+# <a id="build-the-baseline-strategy-grid"></a>
 #
-# `top_k` is the number of pairs in each sleeve. This account allows short selling, so the engine
-# holds `top_k` long and `top_k` short and clamps each sleeve to half the universe to keep them
-# disjoint. Two consequences worth stating exactly, because both shape how the grid reads:
+# ## 构造基准策略网格
 #
-# - At `top_k` below half the universe, ranking decides *which* pairs are held.
-# - At `top_k` equal to half the universe, every pair is held at every rebalance and ranking decides
-#   only the *side*. The grid then varies concentration and sign exposure, not membership.
+# `top_k` 是多头或空头每一侧的货币对个数。本账户允许卖空，因此引擎持有 `top_k` 个多头和 `top_k` 个空头，并将每侧限制在投资范围的一半以内，保证两侧不重叠。由此产生两个影响，读网格时需要区分：
 #
-# A `top_k` above half the universe cannot express anything the half-universe value does not: the
-# engine clamps it to the same sleeves, so it would register a distinct identity carrying an
-# identical weight series. The grid is refused rather than allowed to contain that duplicate.
+# - 当 `top_k` 小于投资范围的一半时，排名决定*持有哪些货币对*。
+# - 当 `top_k` 等于投资范围的一半时，每次再平衡都会持有全部货币对，排名只决定*方向*。此时网格考察的是集中度和多空方向暴露，持仓成员不变。
+#
+# `top_k` 若超过投资范围的一半，无法产生有别于恰好取一半时的组合：引擎会将其截到相同的两侧头寸，导致为完全一致的权重序列登记另一个标识。因此程序会拒绝含这种重复的网格。
 
 # %%
 universe_symbols = yaml.safe_load(
@@ -256,19 +215,13 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## Freeze the expected baseline population
+# <a id="freeze-the-expected-baseline-population"></a>
 #
-# Planning resolves every backtest identity without running or writing it. Production freezes that
-# complete expected set before the first member executes, so a failed member remains visible.
+# ## 冻结预期基准总体
 #
-# Visibility is the whole point, and it is worth being explicit about the alternative. A sweep that
-# collected whatever finished would publish a baseline whose membership depends on which runs
-# happened to succeed. Failures are not random with respect to the thing being measured: a
-# configuration that produces degenerate scores, or one whose predictions are too sparse to fill a
-# sleeve, is more likely to fail and would silently leave the population. The surviving baseline
-# would then look better than the sweep that produced it, and nothing in the output would record
-# that anything was dropped. Declaring the expected set first converts that from a silent
-# improvement into an incomplete population that refuses to publish.
+# 在规划阶段解析每个回测标识，不执行回测也不写入回测结果。正式运行在第一个成员启动之前就冻结完整的预期集合，因此结果中能看见失败造成的缺口。
+#
+# 让缺口可见是这一步的目的。如果扫描只收集顺利完成的运行，发布的基准就取决于哪些运行碰巧成功。失败通常与被测对象有关：得分退化，或预测太稀疏以至填不满多头或空头一侧的配置，更容易失败，也更容易悄悄离开总体。存活者构成的基准因而显得比原本扫描的策略群更好，输出却不会说明剔除了哪些项。先声明预期集合，就能把这种悄然出现的“改善”变为明确的不完整总体，并拒绝发布它。
 
 # %% tags=["results"]
 planned_hashes = []
@@ -298,32 +251,25 @@ if not include_preview:
             study, name=baselines_name, declared=SUPERSEDES_EQUAL_WEIGHT_BASELINES
         ),
     )
+    # 显示文字：已冻结的预期基准总体：`{baseline_population.hash}`
     print(f"Frozen expected baseline population: {baseline_population.hash}")
 else:
+    # 显示文字：预览回测不进入正式总体和选择流程。
     print("Preview backtests remain outside official populations and selection.")
 
 # %% [markdown]
-# ## Run every catalog row through the FX engine, then validate what was frozen
+# <a id="run-every-catalog-row-through-the-fx-engine-then-validate-what-was-frozen"></a>
 #
-# Each selected row produces an independent backtest. The loop has no exception-and-continue path:
-# one failed member leaves the predeclared population incomplete and stops publication.
+# ## 将每个目录行交给外汇引擎执行，再核验冻结的集合
 #
-# The population is validated in the same cell that fills it, because the two are one act: the
-# expected set was written down before the first member ran, and `require_complete` is the only
-# thing that turns it from a declaration into a published result. It can pass only when every
-# planned model, checkpoint and portfolio size completed.
+# 每个入选行产生一项独立回测。循环不设“报错后继续”的分支：只要一个成员失败，预先声明的总体就不完整，发布也会停止。
+#
+# 在填充总体的同一单元中核验总体，因为两步本是一件事的两个部分。首个成员运行之前就已写下预期集合，只有 `require_complete` 能将其从一份声明变为已发布的结果。所有计划中的模型、检查点和组合规模都执行完成，检查才能通过。
 
 # %% tags=["results"]
-# A sweep that recomputes everything and a sweep that recomputes nothing print the same summary
-# unless the two are counted apart. `run_backtests` serves an identity that is already registered
-# and complete instead of running it again, which is what makes a re-run affordable and what makes
-# a bare member count say nothing about whether this run did any work.
+# 除非分别计数，全部重算与完全复用两种扫描会打印同样的摘要。对于标识已登记且完整的成员，`run_backtests` 会直接返回结果以避免重复运行，重跑因而负担得起。但只看总体成员数，无法知道本次到底做了多少计算。
 #
-# The runner already knows which it did and says so per member in `execution.diagnostics`, as
-# `status` "reused" or "completed". Comparing against the registered hashes instead would be
-# wrong in both directions: a registered-but-partial backtest is in that set, gets recomputed and
-# would report as reused, and a preview re-run reads a table that excludes preview rows by default
-# and would report every reused member as computed.
+# 运行器知道各成员的结果从何而来，会在 `execution.diagnostics` 中逐项以 `status` 记录为“reused”（已复用）或“completed”（已完成）。改用登记哈希比对会双向出错：已登记但不完整的回测也在哈希集合内，重算后会误报复用；而预览重跑所读的表默认排除预览行，又会把所有复用的成员都报成重新计算。
 run_status: list[str] = []
 backtests = []
 for job in jobs:
@@ -361,6 +307,7 @@ if set(backtest_rows.get_column("stage")) != {"signal"}:
     raise RuntimeError("equal-weight baseline runs must register with stage='signal'")
 
 served = run_status.count("reused")
+# 显示文字：等权基准：`{reuse_disclosure(len(backtests) - served, served)}`，总体内共 `{len(backtests)}` 项
 print(
     f"Equal-weight baselines: {reuse_disclosure(len(backtests) - served, served)}, "
     f"{len(backtests)} in the population"
@@ -370,25 +317,20 @@ if not include_preview:
     if baseline_population is None:
         raise RuntimeError("the canonical baseline population was not frozen before execution")
     baseline_population.require_complete()
+    # 显示文字：正式等权总体：`{baseline_population.hash}`
     print(f"Official equal-weight population: {baseline_population.hash}")
 
 backtest_rows
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# - The baseline evaluates every complete model configuration and checkpoint, so the population
-#   is configurations times checkpoints times portfolio sizes. That product is the number of
-#   trials every later comparison is drawn from.
-# - Equal weight isolates the ranking's contribution. It is the reference the allocation, risk and
-#   cost stages are each measured against, which is why it is computed before any of them.
-# - Catalog rows pass directly to the existing FX backtest engine.
-# - Immutable population membership makes missing or failed jobs visible. Failures correlate with
-#   the thing being measured, so a sweep that published its survivors would flatter itself.
-# - These rows carry `stage='signal'`. They are the baseline backtests; the stored value names the
-#   varied component, not a stage before the backtest.
+# ## 要点回顾
 #
-# The Sharpe ratios here are validation numbers over a single history, and the best of a large
-# grid is high partly because the grid is large. Nothing at this stage separates a configuration
-# that ranks well from one that ranked well once. That separation is what the holdout is for, and
-# it is spent once, at the end, against the whole candidate set rather than against the leader.
+# - 基准评估每个完整的模型配置和检查点，因此总体规模由配置数、检查点数与组合规模数相乘决定。这个乘积反映后续每次比较从多少次试验中产生。
+# - 等权使排名本身的贡献可单独观察。它是衡量配置、风险和成本各阶段的参照，所以要先于这些阶段计算。
+# - 目录行直接传给现有外汇回测引擎。
+# - 不可变的总体成员清单能让遗漏或失败的任务显现。失败与被测对象相关，只发布存活成员会美化扫描结果。
+# - 这些行带有 `stage='signal'`。它们就是基准回测；该存储值只命名被改变的成分，不代表回测之前另有一个阶段。
+#
+# 这里的夏普比率均来自同一段历史的验证结果。大型网格的最大值高，部分原因就是试过的数量多。本阶段无法区分配置是持续擅长排名，还是只在这一次恰好排得好。为此要在最后使用一次留出评估，检验整个候选集所产生的选择，而非孤立地看待冠军。

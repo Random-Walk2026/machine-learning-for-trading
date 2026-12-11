@@ -49,21 +49,21 @@
 
 ### 15.4 用双重机器学习分离因子效应
 
-解释双重机器学习（DML）的“残差对残差”回归、交叉拟合和正交得分，再用于 ETF 和加密资产动量、按市场状态确定仓位，以及“因子动物园”的验证。多个例子都显示，控制混杂后，表面的因子关系可能缩小、发生变化甚至消失。
+本节解释双重机器学习（DML）背后的残差对残差回归、交叉拟合和正交得分，并将其用于 ETF 和加密资产动量、按市场状态确定仓位，以及“因子动物园”的验证。这些应用反复表明，控制混杂后，表面上的因子关系可能减弱、发生变化或消失。
 
-- [`03_econml_dml`](03_econml_dml.ipynb) — 估计剔除最近一个月的 6-1 动量对 ETF 未来 21 日收益的因果效应。比较朴素 OLS 与 DML（EconML 的 LinearDML 和手工实现），演示 HAC 标准误增大、带隔离期的前向交叉拟合、区块置换反驳检验，并比较线性学习器与梯度提升学习器，考察对辅助模型选择的敏感性。
-- [`04_dml_crypto_regime`](04_dml_crypto_regime.ipynb) — 用 DML 估计加密资产永续合约资金费溢价 z 分数对未来 8 小时收益的影响。按波动状态估计子组效应，并在单一模型内检验状态交互。演示如何构建全市场状态、用多个区块大小做置换反驳检验，以及 EconML 中 W（控制变量）与 X（效应修饰变量）的区别。
-- [`05_momentum_causal_trading`](05_momentum_causal_trading.ipynb) — 用 CausalForestDML 估计不同市场状态下的条件平均处理效应（CATE），在计入交易成本后，与朴素基准和经验规则基准相比，检验按因果效应定仓能否改善样本外表现。如果训练期的异质性持续存在，这种缩放能减轻表现衰减，但无法挽救在样本外方向反转的信号。
-- [`11_factor_zoo_validation`](11_factor_zoo_validation.ipynb) — 采用双重选择后的 LASSO（Belloni、Chernozhukov 和 Hansen，2014；Feng、Giglio 和 Xiu，2020），检验哪些因子对一只留出的宽基 ETF 仍有边际定价能力。用 PCA 因子与管理组合候选因子组成因子集；若结果已在控制变量的列空间里，检验会沦为同义反复，留出结果变量打破了这一循环。
-- [`02_dowhy_causal_graph`](02_dowhy_causal_graph.ipynb) — 其中对两个结果变量进行的反驳检验对照，也为本节关于如何选择结果变量的讨论提供了证据。
+- [`03_econml_dml`](03_econml_dml.ipynb) — 估计跳过最近一个月的 6-1 动量对 ETF 未来 21 日收益率的因果效应。将朴素 OLS 与 DML（EconML 的 LinearDML 和手工实现）比较，演示 HAC 调整后标准误的增大、带隔离期的前向交叉拟合和区块置换反驳检验，并通过比较线性学习器与梯度提升学习器，考察估计结果对辅助模型选择的敏感性。
+- [`04_dml_crypto_regime`](04_dml_crypto_regime.ipynb) — 用 DML 估计加密资产永续合约资金费溢价的 z 分数对未来 8 小时收益率的影响，按波动状态估计子组效应，并在单一模型中检验状态交互效应。演示如何构建全市场状态指标、采用多种区块大小进行区块置换反驳检验，以及 EconML 如何区分控制变量 W 和效应修饰变量 X。
+- [`05_momentum_causal_trading`](05_momentum_causal_trading.ipynb) — 用 CausalForestDML 估计各市场状态下的条件平均处理效应（CATE），并检验计入交易成本后，按估计的因果效应确定仓位能否取得优于朴素基准和经验规则基准的样本外表现。如果训练期的异质性持续存在，按因果效应调整仓位可以减轻表现衰减，但无法挽救在样本外方向反转的信号。
+- [`11_factor_zoo_validation`](11_factor_zoo_validation.ipynb) — 用 LASSO 进行双重选择，再以所选控制变量的并集估计因子载荷（Belloni、Chernozhukov 和 Hansen，2014；Feng、Giglio 和 Xiu，2020），以检验哪些因子对一只留出的宽基 ETF 仍有边际定价能力。因子集由 PCA 因子和管理型投资组合的候选因子组成。若结果变量落在控制变量的列空间内，检验就会沦为同义反复；本例展示了单独留出用作结果变量的 ETF 如何打破这一循环。
+- [`02_dowhy_causal_graph`](02_dowhy_causal_graph.ipynb) — 比较两个结果变量的反驳检验结果，也为本节关于结果变量选择的讨论提供了依据。
 
 <a id="155-measuring-event-impact-with-bayesian-structural-time-series"></a>
 
-### 15.5 用贝叶斯结构时间序列测量事件影响
+### 15.5 用贝叶斯结构时间序列衡量事件影响
 
-从连续暴露转向离散事件，将事件研究表述为构造反事实的问题。用 FOMC 公告演示贝叶斯结构时间序列（BSTS）能揭示什么，也演示控制序列受到事件溢出影响时方法如何失灵。
+本节从连续暴露转向离散事件，将事件研究表述为构造反事实的问题。以 FOMC 公告为例，说明贝叶斯结构时间序列（BSTS）能揭示什么，以及控制序列受到事件溢出影响时该方法如何失效。
 
-- [`06_fed_announcement_bsts`](06_fed_announcement_bsts.ipynb) - 对四次 FOMC 公告与美国国债 ETF IEF 进行 BSTS 事件研究，以日对数收益作为输入，使累积效应也用收益单位表示。配合 `tfcausalimpact`，对每次事件轮流把控制序列作为目标，并进行安慰剂检查。修正后的运行没有触发这些诊断，但事件时间只精确到日、控制序列仍可能有微弱溢出，估计因此依赖模型假设。
+- [`06_fed_announcement_bsts`](06_fed_announcement_bsts.ipynb) - 用 BSTS 研究四次 FOMC 公告对美国国债 ETF IEF 的影响。采用日对数收益率，使累积效应以收益率为单位。该笔记本使用 `tfcausalimpact`，并针对每次事件进行两类检查：将控制序列作为目标，以及进行安慰剂检验。这些诊断均未在修正后的运行中发现异常，但事件时间按日确定，控制序列也可能受到轻微的溢出影响，因此估计结果仍依赖模型。
 
 <a id="156-causal-discovery-from-observational-data"></a>
 

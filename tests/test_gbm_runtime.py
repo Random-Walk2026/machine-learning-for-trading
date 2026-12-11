@@ -1,3 +1,5 @@
+# 中文说明
+# 测试共享的原生 LightGBM 运行器是否遵守执行约定。
 """Execution-contract tests for the shared native LightGBM runner."""
 
 from __future__ import annotations
@@ -322,6 +324,13 @@ def test_cpu_training_repeats_bit_exactly() -> None:
 
 
 def test_max_bin_changes_the_fitted_model() -> None:
+    # 中文说明
+    # max_bin 会实质影响拟合：必须显式声明这个参数，绝不能从设备分支继承它。
+    #
+    # 更改它会改变每个拟合结果，因此从 63 修正为 255 后，
+    # 新拟合的整批结果取代了此前的各批结果，而不能与它们合并。本测试验证这一变化
+    # 对实际拟合结果的影响，
+    # ``test_gbm_training_identity_covers_every_declared_numerical_input`` 则验证它对哈希值的影响。
     """max_bin is not cosmetic: it must be declared, never inherited from a device branch.
 
     Changing it moves every fitted result, which is why the correction from 63 to 255
@@ -387,12 +396,12 @@ def test_max_bin_changes_the_fitted_model() -> None:
             task_type="regression",
             save_dir=None,
         )
-        # Key on (fold, n_trees) so the comparison is checkpoint-for-checkpoint.
+        # 以 (fold, n_trees) 为键，逐个比较对应的检查点。
         return {(e["fold"], e["n_trees"]): np.asarray(e["y_pred"]) for e in result["predictions"]}
 
-    # Compare the predictions themselves, not an aggregate IC: two binnings can
-    # preserve the cross-sectional ranking and so score an identical Spearman IC
-    # while fitting different models, which would let this guard pass vacuously.
+    # 直接比较预测值，不能只比较汇总后的 IC。两种分箱方式即使拟合出不同的模型，
+    # 也可能保持相同的横截面排序，从而得到相同的 Spearman IC。
+    # 若只比较 IC，这项检查就可能在没有验证模型差异的情况下通过。
     coarse, fine = train(63), train(255)
     assert coarse.keys() == fine.keys(), "max_bin must not change the checkpoint grid"
     assert any(not np.array_equal(coarse[k], fine[k]) for k in coarse), (
@@ -801,6 +810,14 @@ def test_gbm_registration_uses_the_lookup_spec_and_iteration_checkpoint(
 
 
 def test_crypto_gbm_takes_its_device_from_setup_yaml() -> None:
+    # 中文说明
+    # 模型接口使用 ``setup.yaml`` 声明的设备进行拟合。
+    #
+    # ``07_gbm`` 不再指定设备。它调用共享模型接口，该接口
+    # 从案例研究自身的配置中读取 ``modeling.gbm``，只有请求中显式指定的字段
+    # 才能覆盖这项设置。原先的检查位于
+    # ``test_holdout_boundary.py`` 中，通过搜索笔记本源代码来验证，因此即使笔记本已不再包含
+    # 要检查的文本，测试仍然通过。
     """The device the boundary fits on is the one ``setup.yaml`` declares.
 
     ``07_gbm`` no longer names a device. It calls the shared model boundary, which

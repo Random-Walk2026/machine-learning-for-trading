@@ -1,5 +1,7 @@
-# Generated from content-marketing/scripts/utm.py; regenerate, do not edit.
+# 此文件由 content-marketing/scripts/utm.py 生成；如需修改，应重新生成。
 #!/usr/bin/env python3
+# 中文说明
+# 构建包含四个营销追踪字段的链接，并保留各链接原本指向的目标。
 """Build four-field marketing links without changing their direct destinations."""
 
 from __future__ import annotations
@@ -101,6 +103,8 @@ def identify(url: str) -> dict:
 
 
 def campaign_for_url(url: str, starts_at: date | datetime | None = None) -> str:
+    # 中文说明
+    # 只有当投放位置确实在推广某一场活动时，才使用该活动专属的追踪标记。
     """Use an event campaign only for a placement promoting that particular event."""
     identity = identify(url)
     if "lesson_id" in identity:

@@ -1,3 +1,7 @@
+# 中文说明
+# 美股特征按交易日计数，而同一股票代码的相邻记录并不总是对应连续的交易日。
+#
+# 这份历史数据没有证券标识符。交易所将股票代码重新分配给另一家公司后，记录会在相隔数月或数年后沿用同一代码（WPP、ENTR）。此时，仅按股票代码对数据移位，就会算出一个横跨两家公司的“单日”收益率。`03_financial_features` 和 `04_model_based_features` 将股票代码与按交易日序号确定的 `contiguous_run` 一起作为分组依据，在各组内执行所有移位和窗口运算。本测试用历史数据验证：这样算出的单个交易日收益率，与通过关联上一交易日的记录算出的收益率一致，而仅按股票代码分组的算法不满足这一条件。
 """US equities features count sessions, and a symbol's rows are not always consecutive sessions.
 
 The archive has no security identifier, and a ticker the exchange reassigned continues under the
@@ -27,7 +31,7 @@ def panel() -> pl.DataFrame:
 
     try:
         raw = load_us_equities(start_date="1990-01-01", end_date="2018-03-31")
-    except Exception as exc:  # licensed data, absent from most checkouts
+    except Exception as exc:  # 数据需经授权，大多数检出的工作副本中都没有
         pytest.skip(f"no US equities archive: {exc}")
     raw = raw.select("symbol", pl.col("timestamp").cast(pl.Date), "adj_close")
     dates = raw.select("timestamp").unique().sort("timestamp")

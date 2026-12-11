@@ -1,4 +1,31 @@
 #!/usr/bin/env python3
+# 中文说明
+# 磁盘上的每个输入产物，其版本都曾用于注册表所记录的训练运行的拟合。
+#
+# 对于保留注册表的案例研究，运行前有四项检查可能拒绝一次运行：输入产物版本、运行总体的哈希值、因果标识和候选集。
+# ``scripts/check_supersedes_literals.py`` 负责后三项。本脚本负责第一项，此前只有等到运行本身中止，才会发现问题。
+#
+# 如果一次运行要加入某个运行总体，而该总体拟合时使用的是同一输入产物的另一个版本，``_enforce_input_artifact_vintage`` 就会拒绝这次运行。重新生成 stage-03 或 stage-04 的产物后，后续每次运行都会被拒绝，直到 ``declare_artifact_supersession`` 记录新版本替换了哪个 SHA 值。2026-09-10，``us_equities_panel/06_linear`` 在制定执行计划时就遇到了这种情况：磁盘上 ``model_based.parquet`` 的哈希值为 ``0e74d15f``，而 ``fwd_ret_1d`` 已注册的训练运行在拟合时使用的版本是 ``86ece972``。
+#
+# **这项检查的代价和收益都与其他三项不同。** 拒绝发生在拟合之前，因为每条执行路径都会先执行 ``register_training_run``，然后才开始拟合。因此，被拒绝的代价是一次启动和一个队列位置，不会耗费拟合所需的算力。这项检查的价值不在于避免计算损失，而在于可以放心地将整条任务链加入队列，知道它不会在启动十秒后就因此中止。
+#
+# **只有声明了替代关系，第二个版本才有效**，因此，如果只检查磁盘文件和运行记录，就会把每一次有意重新生成产物都误报为缺陷。实际判定条件更严格：磁盘文件的 SHA 值与注册表中运行记录锁定的值不同，*并且* ``artifact_supersessions`` 中没有任何记录将该锁定版本标记为已停用。这正是 ``input_artifact_vintage_conflicts`` 检查的条件，本脚本直接调用它，无需另写一遍判定逻辑。如果预检通过，注册时却遭到拒绝，就等于放行了一条无法执行的任务链。
+#
+# **未检查的项目也会报告，因为把没有检查过的项目判为通过，正是这类检查要防范的问题。** 有两种情况不在检查范围内。
+#
+# 一种是无法根据名称定位产物。有三个名称可以通过案例研究自身的规格解析（``financial``、``model_based``、``label``），而 ``eval_label`` 则通过加载器使用的分类映射解析。其他名称一律报告为 ``unresolved``。
+#
+# 另一种是训练运行的规格采用 ``_input_artifact_shas`` 无法读取的结构记录输入，此类运行按模型族报告为 ``unchecked``。目前使用的九个注册表中已没有这种情况：规则现在能读取全部三种记录结构，即 ``artifacts``、在 ``input_data_spec.input_data_spec.artifacts`` 处多嵌套一层的 ``deep_learning`` 数据，以及 ``latent_factors`` 的 ``files`` 列表，其中的 ``{role, sha256}`` 条目使用 ``sha256:`` 前缀。在扩大读取范围之前，后两种结构导致 119 次运行被漏检，其中序列模型运行 77 次，潜因子模型运行 42 次。注册过程和本脚本当时都没有检查这些运行。
+#
+# 这一类别仍然保留，遇到相应情况时仍会报告，因为这关系到整个脚本的设计：如果检查器只遍历规则返回的结果，即使注册表里全是无法读取输入记录的运行，也会报告一切正常。这种情况仍然只报告，不会导致检查失败。如果预检比它所预先执行的注册规则更严格，就会拒绝本可通过注册的任务链，那是另一种更糟的错误。
+#
+# 用法::
+#
+#     python scripts/check_input_artifact_vintage.py                    # 检查所有案例研究
+#     python scripts/check_input_artifact_vintage.py --case-study etfs  # 检查单个案例研究
+#     python scripts/check_input_artifact_vintage.py --json
+#
+# 只要有一个产物使用未声明的版本，脚本就以非零状态码退出。
 """Every input artifact on disk is a vintage the registry's runs were fitted on.
 
 A kept-registry case study has four pre-flight resolutions that can refuse a run: input
@@ -89,14 +116,14 @@ class Finding:
     case_study: str
     label: str
     artifact: str
-    # current            the runs for this label were fitted on the file that is on disk
-    # superseded         the disk vintage is pinned and every other pinned one is retired
-    # mixed              the disk vintage is pinned and another one is not retired
-    # accepted_replacement  the disk vintage is pinned by no run yet and retires every pinned one
-    # undeclared         registration would refuse this run
-    # unresolved         an artifact name this script cannot locate
-    # unchecked          a run whose inputs are recorded in a shape the rule does not read
-    # absent             pinned by a run and not on disk
+    # current            该标签的运行在拟合时使用的就是磁盘上的文件
+    # superseded         磁盘版本已被运行记录锁定，其他锁定版本均已停用
+    # mixed              磁盘版本已被运行记录锁定，另有锁定版本尚未停用
+    # accepted_replacement  尚无运行记录锁定磁盘版本，该版本已取代所有锁定版本
+    # undeclared         注册时会拒绝这次运行
+    # unresolved         本脚本无法根据产物名称定位文件
+    # unchecked          该运行采用规则无法读取的结构记录输入
+    # absent             运行记录锁定了该文件，但磁盘上没有该文件
     status: str
     on_disk: str | None
     pinned: tuple[str, ...]
@@ -108,6 +135,10 @@ class Finding:
 
 
 def _default_artifacts_root() -> Path:
+    # 中文说明
+    # 根据解析得到的 ``run_log`` 确定路径，不使用固定路径。
+    #
+    # 直到 2026-10-19，这里仍硬编码为 ``~/ml4t/artifacts/case_studies``，而该目录早在 2026-09-24 的整合中就已删除。因此，无论注册表里有什么，每次运行都会报告 ``0 artifact/label pair(s)`` 并以零状态码退出。:mod:`scripts.registry_store_root` 记录了实测结果和这一问题造成的代价。
     """Derived from a resolved ``run_log``, never a fixed path.
 
     This was a hardcoded ``~/ml4t/artifacts/case_studies`` until 2026-10-19, which the
@@ -119,6 +150,10 @@ def _default_artifacts_root() -> Path:
 
 
 def _relative(spec: dict | None, default: str) -> str:
+    # 中文说明
+    # 产物生成程序被指定写入的位置，默认采用标准目录布局。
+    #
+    # ``utils.artifact_specs.resolve_storage_path`` 将此相对路径拼接到 ``get_case_study_dir`` 返回的目录下，该目录是工作树中的 case_studies/<id>。产物并不在这里：检出的工作树只有一个被 Git 忽略的 ``run_log`` 符号链接，没有任何特征或标签文件。因此，这里从规格中取出相对路径，将其拼接到产物根目录下。
     """Where the producer was told to write it, defaulting to the canonical layout.
 
     ``utils.artifact_specs.resolve_storage_path`` joins this to ``get_case_study_dir``, which
@@ -146,10 +181,9 @@ def _artifact_path(case_dir: Path, case_study: str, name: str, label: str) -> Pa
         try:
             eval_label = get_classification_eval_label(case_study, label)
         except (KeyError, ValueError, OSError):
-            # KeyError: the label is a regression target and declares no eval label, which is
-            # the common case. OSError: no setup.yaml, which is every synthetic case study.
-            # Either way the name cannot be located, and the caller reports it as unchecked
-            # rather than passing it.
+            # KeyError：该标签是回归目标，未声明评估标签，这是常见情况。
+            # OSError：缺少 setup.yaml，所有合成案例研究都是如此。
+            # 无论哪种情况，都无法根据该名称定位文件，调用方会将其报告为未检查，而不会判为通过。
             return None
         return case_dir / _relative(
             load_label_spec(case_study, eval_label), f"labels/{eval_label}.parquet"
@@ -158,6 +192,12 @@ def _artifact_path(case_dir: Path, case_study: str, name: str, label: str) -> Pa
 
 
 def _unread_input_shapes(con: sqlite3.Connection, case_study: str) -> list[Finding]:
+    # 中文说明
+    # 找出已有输入记录但 ``_input_artifact_shas`` 未能从中返回任何结果的运行。
+    #
+    # 在这一层不作报告，会让同一个缺陷在更高一层重现，过去确实如此：规则只读取 ``computation.input_data_spec.artifacts``，而有两个产物生成程序将输入记录在别处。如果检查器只遍历规则返回的结果，那么即使注册表里全是这类运行，也会报告一切正常。
+    #
+    # 这里依据规则实际返回的结果进行检查，无需列举记录结构。因此，扩大规则的读取范围后，相应记录会自动从未检查列表中消失。即使某个产物生成程序引入第四种结构，采用该结构的运行也会自动列入此处，无需修改这段代码。
     """Runs whose recorded inputs ``_input_artifact_shas`` returns nothing for.
 
     Silence here would be the same defect one level up, and it was: the rule read
@@ -302,9 +342,7 @@ def check_case_study(
                         )
                     )
                     continue
-                # Not a conflict, which leaves three distinguishable states. Lumping them
-                # under "current" claimed runs had been fitted on a file no run had touched,
-                # and --quiet then hid it.
+                # 没有冲突时，还要区分三种状态。过去将它们统归为 "current"，会把从未有任何运行使用过的文件说成是拟合时用过的文件，随后 --quiet 又会隐藏这条结果。
                 retired = _declared_artifact_supersessions(con, artifact_name=name, sha256=on_disk)
                 others = tuple(sha for sha in pinned if sha != on_disk)
                 if on_disk not in pinned:
@@ -428,6 +466,7 @@ def main(argv: list[str] | None = None) -> int:
                 "absent",
             )
         }
+        # 显示文字：`{len(findings)}` 对产物/标签：
         print(
             f"{len(findings)} artifact/label pair(s): "
             + ", ".join(f"{n} {status}" for status, n in counts.items() if n)

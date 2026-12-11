@@ -1,3 +1,7 @@
+# 中文说明
+# 将 GBM 训练规格从按验证折索引改为按派生的留出集折索引。
+#
+# 缺少这一步，GBM 模型族就根本无法生成留出集预测：参与筛选排名的训练规格包含一份预测资格清单和一组参数，两者描述的都是验证折，而 `reconstruct_locked_request` 会先按留出集折核验这两项，核验通过后才构建请求。
 """Re-keying a GBM training spec from the validation folds to the derived holdout fold.
 
 Without this the GBM family cannot produce a holdout prediction at all: the spec that
@@ -96,8 +100,7 @@ def study(monkeypatch: pytest.MonkeyPatch) -> Any:
         temporal_feature_names=None,
     )
     monkeypatch.setattr("utils.modeling.load_modeling_dataset", lambda *a, **k: mds)
-    # The canonical window is what binds `locked_holdout_split`; the fixture case study has
-    # no setup.yaml, so it is declared here rather than left to fail before re-keying runs.
+    # `locked_holdout_split` 由标准时间窗口限定。测试夹具中的案例没有 setup.yaml，因此在这里声明该窗口，避免测试在重新设键前就失败。
     monkeypatch.setattr(
         "case_studies.utils.cv_window.canonical_window",
         lambda *a, **k: (date(2016, 1, 29), date(2016, 12, 30)),
@@ -142,13 +145,14 @@ def test_manifest_and_parameters_are_rekeyed_to_the_holdout_fold(study: Any) -> 
     manifest = computation["expected_prediction_keys"]
     assert manifest["n_folds"] == 1
     assert manifest["digest"] != "the_validation_digest"
-    # The holdout window closes 2016-12-30, so the December month-end falls outside it:
-    # eleven of the twelve 2016 dates, two symbols.
+    # 留出集窗口截至 2016-12-30，因此 12 月的月末日期落在窗口之外：2016 年的十二个月末日期中有十一个落在窗口内，每个日期对应两个代码。
     assert manifest["n_rows"] == 22
     assert computation["model"]["effective_params_by_fold"] == {"2": BASE_PARAMS}
 
 
 def test_parameters_that_vary_for_no_known_reason_are_refused(study: Any) -> None:
+    # 中文说明
+    # 直接沿用某一折的参数值，会使实际评估的配置从未参与过排名。
     """Carrying one fold's values forward would evaluate a configuration nobody ranked."""
     spec = _spec({"0": dict(BASE_PARAMS), "1": {**BASE_PARAMS, "num_leaves": 31}})
     with pytest.raises(ValueError, match=r"differ across the recorded folds in \['num_leaves'\]"):
@@ -156,6 +160,10 @@ def test_parameters_that_vary_for_no_known_reason_are_refused(study: Any) -> Non
 
 
 def test_a_varying_huber_delta_needs_the_scale_that_derives_it(study: Any) -> None:
+    # 中文说明
+    # `alpha` 是唯一按折单独确定的参数，且只能根据已声明的缩放系数推导。
+    #
+    # 缺少缩放系数，就没有规则可用来得出留出集折的 delta，因此根本无法为训练规格重新设键。如果悄悄复用某个验证折的 delta，就会用错误的训练标签来确定 Huber 损失的转折阈值。
     """`alpha` is the one parameter resolved per fold, and only from a declared scale.
 
     Without the scale there is no rule that produces the holdout fold's delta, so the spec
@@ -173,6 +181,8 @@ def test_a_varying_huber_delta_needs_the_scale_that_derives_it(study: Any) -> No
 def test_parameters_keyed_to_folds_the_validation_cv_never_declared_are_refused(
     study: Any,
 ) -> None:
+    # 中文说明
+    # 已经重新设过键的训练规格，不得再根据其自身的输出重新设键。
     """A spec already re-keyed once must not be re-keyed again from its own output."""
     spec = _spec({"7": dict(BASE_PARAMS)})
     with pytest.raises(ValueError, match=r"records parameters for folds \['7'\]"):
@@ -182,6 +192,10 @@ def test_parameters_keyed_to_folds_the_validation_cv_never_declared_are_refused(
 def test_the_huber_delta_is_rederived_from_the_holdout_folds_own_labels(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # 中文说明
+    # `alpha` 是训练标签的标准差乘以缩放系数所得的值，因此会随折变化。
+    #
+    # 计算时通过 `training_labels_for_split` 读取训练标签，请求规划器也是根据同样选出的标签推导阈值。如果改在准备各折数据时读取标签，标签就会被转换为 LightGBM 使用的 float32，而 delta 要量化到十二位有效数字，远超 float32 的有效精度。因此，两条路径会根据完全相同的标签得出不同的 alpha，使同一份已声明的配置产生两个训练标识。下面的标签就是这种情况：以 float32 计算其标准差，量化后的结果完全不同。
     """`alpha` is a scaled standard deviation of the training labels, so it moves per fold.
 
     It is read through `training_labels_for_split`, the same selection the request planner
@@ -249,23 +263,16 @@ def test_the_huber_delta_is_rederived_from_the_holdout_folds_own_labels(
     assert resolved != float32_delta, "the two paths must be distinguishable here"
 
 
-# --- the holdout asks coverage, not fold-boundary compatibility ------------------------
+# --- 留出集检查数据覆盖情况，不要求折边界兼容 ------------------------
 #
-# `#676` gave the GBM family a re-key hook, which is what the cases above cover. It did not
-# change what the locked reconstruction asks of a fold-scoped stage-04 artifact, and that
-# question was still compatibility: does the artifact declare a fold with this geometry. For a
-# holdout it never can - the fold is derived after stage 04 ran, and the artifact cannot be
-# rebuilt to declare it without changing the sha256 the selection was made under. So every
-# gbm-carried case study with fold-scoped model-based features refused its own holdout refit
-# with "custom CV is incompatible with fold-scoped temporal features". Measured on etfs, whose
-# carrier is `gbm/default_mae`.
+# `#676` 为 GBM 模型族添加了重新设键的钩子，上面的用例覆盖的就是这个钩子。它没有改变锁定请求的重建流程对阶段 04 按折生成的产物所做的检查。该流程检查的仍是兼容性，即产物是否声明了一个边界与当前折一致的折。对于留出集，产物不可能满足这一条件：留出集折是在阶段 04 运行后才推导出来的，如果重建产物来声明这个折，就会改变筛选时所依据的 sha256。因此，所有使用 GBM 且包含按折生成的模型特征的案例，在留出集评估时都拒绝重新拟合，并提示“自定义交叉验证与按折生成的时序特征不兼容”。这一问题已在 etfs 案例中实测，该案例使用的是 `gbm/default_mae`。
 #
-# `latent_factors/adapter.py` already took the coverage branch here. This asserts the GBM path
-# takes it too, by which function the reconstruction calls rather than by re-testing what the
-# functions themselves do - `test_holdout_cv_derivation.py` covers that.
+# `latent_factors/adapter.py` 在这里已经走数据覆盖检查分支。本测试根据重建流程实际调用的函数，断言 GBM 路径也走这个分支。函数本身的行为已由 `test_holdout_cv_derivation.py` 测试，此处不再重复。
 
 
 class _Reached(Exception):
+    # 中文说明
+    # 由替代检查函数的桩抛出，使测试在目标调用处结束。
     """Raised by the stubbed check, so the test ends at the call it is about."""
 
 
@@ -282,9 +289,7 @@ def _fold_scoped_mds(dataset: pl.DataFrame) -> Any:
         temporal_by_fold=dataset.select("timestamp", "symbol"),
         temporal_keys=["symbol"],
         temporal_feature_names=["temporal_feature"],
-        # Present so that reverting the fix fails on the assertion below rather than on a
-        # missing attribute. The artifact declares the validation folds and not the derived
-        # holdout one, which is the whole shape of the defect.
+        # 保留此属性，是为了在撤销修复后让测试因下方的断言而失败，而非因属性缺失而失败。产物声明了验证折，却没有声明派生的留出集折，这正是缺陷所在。
         temporal_artifact_splits=VALIDATION_CV["folds"],
     )
 
@@ -318,9 +323,7 @@ def test_the_locked_gbm_holdout_asks_coverage_not_compatibility(
         definition=SimpleNamespace(continuous_eval_label=None),
     )
 
-    # The prelude is reproduced rather than stubbed: every field below is one the
-    # reconstruction refuses on, so building them from the same helpers is what gets the call
-    # as far as the branch this test is about.
+    # 这里复现了前置步骤，没有用桩替代：下列字段中的任何一项不符合要求，重建流程都会拒绝请求，因此要使用相同的辅助函数来构建这些字段，调用才能到达本测试所针对的分支。
     interval = 500
     schedule = [
         {"kind": "iteration", "value": value}

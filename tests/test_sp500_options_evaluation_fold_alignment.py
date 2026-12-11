@@ -1,3 +1,5 @@
+# 中文说明
+# 验证期权评估中的时间对齐仅保留验证窗口数据的回归测试。
 """Regression tests for validation-only temporal alignment in options evaluation."""
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ JOIN_COLS = ["timestamp", "symbol"]
 
 
 def _load_alignment_function():
+    # 中文说明
+    # 加载用于对齐的纯函数，无需执行笔记本。
     """Load the pure alignment functions without executing the notebook."""
     tree = ast.parse(NOTEBOOK.read_text())
     wanted = {
@@ -62,6 +66,12 @@ def _synthetic_splits() -> list[dict]:
 
 
 def test_validation_alignment_keeps_only_dates_inside_a_validation_window() -> None:
+    # 中文说明
+    # 每个日期与股票代码组合只有一个值，且只保留至少有一折对其评分的日期。
+    #
+    # `04_model_based_features` 按计划重新拟合模型，因此无需在各折的估计值之间
+    # 作选择，也没有留出集运行的结果需要排除。仍可能出错的地方是让
+    # 训练日期或留出集日期混入面板。
     """One value per date and symbol, and only the dates some fold scores.
 
     `04_model_based_features` fits on a refit schedule, so there is no per-fold estimate to
@@ -71,10 +81,10 @@ def test_validation_alignment_keeps_only_dates_inside_a_validation_window() -> N
     temporal = pl.DataFrame(
         {
             "timestamp": [
-                date(2018, 6, 4),  # inside fold 1's training window, scored by nobody
-                date(2019, 6, 3),  # fold 1's validation window
-                date(2020, 6, 3),  # fold 0's validation window
-                date(2021, 6, 3),  # the holdout
+                date(2018, 6, 4),  # 位于第 1 折的训练窗口内，没有任何一折对该日评分
+                date(2019, 6, 3),  # 第 1 折的验证窗口
+                date(2020, 6, 3),  # 第 0 折的验证窗口
+                date(2021, 6, 3),  # 留出集
             ],
             "symbol": ["AAA"] * 4,
             "temporal_value": [1.0, 11.0, 20.0, 99.0],
@@ -91,6 +101,14 @@ def test_validation_alignment_keeps_only_dates_inside_a_validation_window() -> N
 
 
 def test_a_date_two_folds_both_score_is_kept_once() -> None:
+    # 中文说明
+    # 在验证窗口重叠处，同一条记录只保留一行，不会每折各留一行。
+    #
+    # 目前案例研究自身的各折互不重叠，因此这里人为构造了重叠窗口。
+    # 在原先按折生成产物的设计中，重叠会让同一日期与股票代码组合出现两行，
+    # 这也是该函数过去要检查同一个键是否被分配多次的原因。按窗口筛选得到的是
+    # 并集，无需再做这项检查。此测试确认该检查确实已无必要，
+    # 并非仅仅漏掉了。
     """Overlapping validation windows contribute one row, not one row per fold.
 
     The case studies' own folds do not currently overlap, so the overlap is constructed:
@@ -125,12 +143,14 @@ def test_a_date_two_folds_both_score_is_kept_once() -> None:
 
     aligned = _load_alignment_function()["build_validation_temporal_panel"](temporal, overlapping)
 
-    # 2020-03-16 falls inside both windows and appears once.
+    # 2020-03-16 位于两个窗口内，只出现一次。
     assert aligned.height == 2
     assert aligned.group_by(JOIN_COLS).len().filter(pl.col("len") > 1).is_empty()
 
 
 def test_validation_alignment_fails_closed_on_a_fold_column() -> None:
+    # 中文说明
+    # 如果有 fold 列，就说明该产物来自本次改动所替换的旧设计。
     """A fold column means the artifact came from the design this change replaced."""
     temporal = pl.DataFrame(
         {
@@ -175,12 +195,14 @@ def test_primary_label_purge_uses_each_rows_actual_expiry() -> None:
 
 
 def test_real_artifact_alignment_is_safe_after_regeneration() -> None:
+    # 中文说明
+    # 用现有的生产产物验证对齐约定。
     """Exercise the alignment contract against the available production artifact."""
-    # Features come from the artifact store and the config from the repo, because they
-    # stopped living under one root on 2026-08-21 when the store moved out of ~/ml4t/code
-    # so that repo could be archived. This test kept the old single root and every path
-    # under it has been absent since, so it has skipped on the workstation too - the only
-    # place it can run, since the artifact store is in no CI job.
+    # 特征取自产物存储区，配置取自代码仓库。自 2026-08-21 起，两者就不再共用根目录：
+    # 为了归档该代码仓库，当天将产物存储区迁出了 ~/ml4t/code。
+    # 这个测试仍沿用原来的单一根目录，而它在该目录下查找的所有路径此后都已不存在，
+    # 因此即使在工作站上也一直跳过该测试。工作站是唯一能运行它的地方，
+    # 因为没有任何 CI 作业包含产物存储区。
     store = Path(
         os.environ.get("ML4T_ARTIFACT_ROOT", Path.home() / "ml4t" / "artifacts" / "case_studies")
     )
@@ -189,8 +211,8 @@ def test_real_artifact_alignment_is_safe_after_regeneration() -> None:
     )
     financial_path = artifact_root / "features/financial.parquet"
     temporal_path = artifact_root / "features/model_based.parquet"
-    # An explicitly-pointed root may carry its own config; otherwise the repo's is the
-    # only copy there is.
+    # 显式指定的根目录可能自带配置，否则就只有代码仓库中的
+    # 那一份配置。
     setup_path = artifact_root / "config/setup.yaml"
     if not setup_path.exists():
         setup_path = Path("case_studies/sp500_options/config/setup.yaml")
@@ -200,27 +222,27 @@ def test_real_artifact_alignment_is_safe_after_regeneration() -> None:
     financial = pl.read_parquet(financial_path)
     temporal = pl.read_parquet(temporal_path)
     setup = yaml.safe_load(setup_path.read_text())
-    # setup_path rather than case_study_id: the buffer above is read from this file, and
-    # case_study_id would take the evaluation section from somewhere else - the repo, or
-    # ML4T_OUTPUT_DIR's seeded copy when one is set. The folds and the buffer that shifts
-    # them have to come from the same config or the artifact is checked against neither.
+    # 这里使用 setup_path 而非 case_study_id，因为上面的缓冲期读自这个文件，
+    # 而 case_study_id 会从别处读取评估配置段，即从代码仓库读取，或者在设置了
+    # ML4T_OUTPUT_DIR 时从其预先填充的副本读取。各折的划分和用于移动窗口的缓冲期
+    # 必须来自同一份配置，否则产物的检验就不符合其中任何一份配置。
     folds = generate_cv_splits(
         financial.select("timestamp"),
         setup_path=setup_path,
         label_buffer=str(setup["labels"]["buffer"]),
-        # Read from the same config as the buffer, for the same reason. The splitter defaults
-        # this to `sessions`, so leaving it out derives 35 sessions from a 35-calendar-day
-        # declaration and checks the artifact against windows nothing produced.
+        # 出于同样的原因，缓冲期单位也从同一份配置读取。划分器的默认单位是
+        # `sessions`，如果省略该参数，就会把声明的 35 个日历日当成 35 个交易日，
+        # 最终用从未用于生成任何产物的窗口来检验该产物。
         buffer_unit=str(setup["labels"].get("buffer_unit", "sessions")),
     )
 
     align = _load_alignment_function()["build_validation_temporal_panel"]
 
     if "fold" in temporal.columns:
-        # The artifact on disk still comes from the per-fold design; `04` has been converted
-        # to a refit schedule but not yet re-executed against the production store. Rejecting
-        # it is the contract, so that is what is asserted - not skipped, because a silent skip
-        # here is how a stale artifact reaches a model.
+        # 磁盘上的产物仍来自按折生成的旧设计。`04` 已改为按计划重新拟合，
+        # 但尚未针对生产存储区重新执行。对齐约定要求拒绝
+        # 这个产物，因此测试会断言它确实被拒绝，而不会跳过检查：如果在此静默跳过，
+        # 过时的产物就可能流入模型。
         with pytest.raises(ValueError, match="fold"):
             align(temporal, folds)
         return
@@ -243,6 +265,12 @@ def test_real_artifact_alignment_is_safe_after_regeneration() -> None:
 
 
 def test_notebook_reads_the_temporal_panel_through_the_alignment_function() -> None:
+    # 中文说明
+    # 按验证窗口筛选面板，绝不通过删除键来合并记录。
+    #
+    # 产物还带有 fold 列时，这项测试防范的是用 `drop("fold").unique` 合并记录。
+    # 现在产物已没有该列，对应的错误做法是只按连接键执行 `unique`，
+    # 完全不按窗口筛选，这会悄无声息地把训练日期和留出集日期纳入面板。
     """The panel is selected by validation window, never collapsed by dropping a key.
 
     `drop("fold").unique` was the collapse this guarded against when the artifact carried a

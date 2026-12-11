@@ -405,7 +405,7 @@ def paired_daily_ic(latent: pl.DataFrame, supervised: pl.DataFrame) -> pl.DataFr
         pl.col("latent_target").rank(method="average").over("timestamp").alias("target_rank"),
     )
     return (
-        # 无需 maintain_order：调用链最后是 .sort("timestamp")，并且 timestamp 是唯一分组键，聚合后不再重复，排序已经唯一确定顺序。对一个顺序已确定的 group_by 再强制排序，会让维护者误以为这里也发生了第 13 章的缺陷：那里有十处无序的 group_bys，导致五个已渲染单元格在不同次执行中顺序变化。本例并无那个问题。
+        # 无需 maintain_order：调用链最后是 .sort("timestamp")，并且 timestamp 是唯一分组键，聚合后不再重复，排序已经唯一确定顺序。此时再要求 group_by 保留分组顺序，会让维护者误以为这里也发生了第 13 章的缺陷：那里有十处无序的 group_bys，导致五个单元格内显示的结果在不同次执行中顺序变化。本例并无那个问题。
         ranked.group_by("timestamp")
         .agg(
             pl.len().alias("n_obs"),
@@ -525,7 +525,7 @@ axes[1].set_ylim(-0.6, comparison.height - 1 + 0.8)
 axes[1].set_xlabel("Latent minus supervised mean daily IC (HAC 95% interval)")
 axes[1].set_ylabel("Case study")
 zero_line(axes[1], axis="x")
-# 显示文字：潜在模型与监督模型的 IC 差值及 HAC 95% 区间
+# 显示文字：潜在模型 IC 减去监督模型 IC 的差值及其 HAC 95% 区间
 add_message_title(axes[1], "Latent minus supervised IC with HAC 95% intervals")
 # 显示文字：两幅上下排列的图中均为每个案例一行。上图在同一日均 IC 横轴上将两个模型表示为配对的点，琥珀色表示选中的监督模型，深蓝色表示潜在模型，二者之间以浅色线连接，零处为虚线。部分案例的两点靠近，另一些则明显分开。下图显示各案例“潜在模型减监督模型”的 IC 差、其 HAC 95% 区间与数值标签，并绘制零虚线。有的区间跨零，有的完全位于零的一侧，每个点都标出具体值。
 show_with_alt(
@@ -557,7 +557,7 @@ show_with_alt(
 # %%
 def mean_daily_score_correlation(left: pl.DataFrame, right: pl.DataFrame) -> float:
     # 中文说明
-    # 在共有预测行上逐日计算 Spearman 相关，再取平均。
+    # 在双方共有的预测记录上，按观测日期分别计算 Spearman 相关系数，再对各日期的相关系数取平均。
     """Average per-date Spearman correlation on common prediction rows."""
     joined = left.join(right, on=["timestamp", "entity"], how="inner")
     ranked = joined.with_columns(

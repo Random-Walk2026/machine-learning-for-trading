@@ -1,3 +1,5 @@
+# 中文说明
+# 共享 TabM 运行器的执行契约测试。
 """Execution-contract tests for the shared TabM runner."""
 
 from __future__ import annotations
@@ -173,6 +175,8 @@ def test_cuda_request_fails_instead_of_silently_falling_back(
 
 
 class _StubStudy:
+    # 中文说明
+    # 仅提供 `_tabm_execution_settings` 读取的信息，即案例研究配置的存放位置。
     """Only what `_tabm_execution_settings` reads: where the case study's config lives."""
 
     def __init__(self, root: Path) -> None:
@@ -190,6 +194,13 @@ def _study_declaring(tmp_path: Path, block: dict | None) -> _StubStudy:
 
 
 def test_declared_tabular_dl_device_reaches_the_runtime_spec(tmp_path: Path) -> None:
+    # 中文说明
+    # 记录的设备必须与声明的设备一致，因为设备是训练标识的一部分。
+    #
+    # `computation.numerics` 会记录设备。如果案例研究声明使用 `cpu`，
+    # 解析器却采用自己的默认值 `cuda`，那么发布的模型成员实际用于拟合的设备
+    # 就会与记录的设备不同。`resolve_torch_device` 无法发现这一问题，
+    # 因为它只会拒绝主机不具备的设备。
     """A declared device must be the one recorded, because it is part of the identity.
 
     `computation.numerics` carries the device, so a case study declaring `cpu` while the
@@ -203,6 +214,8 @@ def test_declared_tabular_dl_device_reaches_the_runtime_spec(tmp_path: Path) -> 
 
 
 def test_undeclared_tabular_dl_execution_keeps_the_defaults(tmp_path: Path) -> None:
+    # 中文说明
+    # 九个案例研究中有八个未声明这一配置块，它们的训练标识必须保持不变。
     """Eight of the nine case studies declare no block, and their identities must not move."""
     study = _study_declaring(tmp_path, None)
 
@@ -213,6 +226,8 @@ def test_undeclared_tabular_dl_execution_keeps_the_defaults(tmp_path: Path) -> N
 
 
 def test_request_override_beats_the_declared_tabular_dl_execution(tmp_path: Path) -> None:
+    # 中文说明
+    # 读者在没有 CUDA 的机器上可以覆盖已声明的设置，从而获得与其设置对应的训练标识。
     """A reader on a machine without CUDA overrides the declaration and gets their own identity."""
     study = _study_declaring(tmp_path, {"device": "cuda", "num_threads": 8})
 
@@ -893,6 +908,15 @@ def test_tabm_selection_rejects_higher_ic_with_partial_decision_time_coverage(
 
 
 def test_tabm_training_runtime_records_cores(monkeypatch):
+    # 中文说明
+    # TabM 辅助函数除了报告耗时秒数，还必须向注册表提供使用的核心数。
+    #
+    # 如果所有训练记录都不含 `cores_used`，`pre_run_gate.py` 就会判定
+    # “本次运行报告了占用的机器资源量”这一检查未通过。只有同时提供
+    # `cpu_s` 和 `elapsed_s`，才会出现该键。这个辅助函数先前漏报了 CPU 耗时，
+    # 因此没有一条 tabular_dl 记录能通过检查。执行契约本身由
+    # `test_training_runtime_records_cores.py` 检验，该测试不依赖 torch，因此可以在 `test-unit` 中运行。
+    # 这里的测试需要 `tabular_dl`，所以放在本文件中。
     """The TabM helper must hand the registry a core count, not just seconds.
 
     `pre_run_gate.py` fails "the run reports how much of the machine it used"

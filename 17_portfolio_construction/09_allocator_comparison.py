@@ -16,20 +16,19 @@
 # %% [markdown]
 # <a id="portfolio-allocator-comparison"></a>
 #
-# # 比较投资组合配置方法
+# # 投资组合配置方法比较
 #
 # **Docker 镜像**：`ml4t`
 #
-# 本篇总结性实验使用完全相同的数据和回测规则，在相同信号上比较等权、波动率倒数、均值–方差优化（MVO）与层次风险平价（HRP），从而单独衡量配置方法的影响。
+# 本篇总结性实验使用相同的数据和回测规程，在一致的条件下比较配置方法，以单独衡量配置选择的影响。在同一组信号上，实验以等权和波动率倒数加权为基准，与均值–方差优化（MVO）和层次风险平价（HRP）进行比较。
 #
 # **学习目标**：
-# - 在受控条件下比较 EW、IV、MVO 和 HRP 四种配置方法
-# - 结合市场状态分组诊断解读向前滚动回测
-# - 从夏普比率、回撤、换手率及稳定性评估配置方法
-# - 理解何时配置方法的选择影响明显，何时信号起主导作用
+# - 在受控条件下比较四种配置方法（EW、IV、MVO、HRP）
+# - 结合按市场状态分组的诊断结果，解读前推回测结果
+# - 从夏普比率、回撤、换手率和稳定性四个方面评估各方法
+# - 理解何时配置方法的选择影响显著，何时信号起主导作用
 #
-# **书中对应内容**：第 17 章第 17.4 节“定义基准配置方法”及第 17.7 节
-# “比较配置方法的表现”
+# **书中对应内容**：第 17 章第 17.4 节“定义基准配置方法”和第 17.7 节“比较配置方法的表现”
 #
 # **先修内容**：`02_mean_variance_optimization`、`06_hierarchical_risk_parity`
 # %% [markdown]
@@ -194,8 +193,7 @@ print(f"Missing from the complete panel: {missing_symbols or 'none'}")
 coverage
 
 # %% [markdown]
-# **资产池局限**：这是把目前固定的教学清单回溯应用到历史，未使用
-# 逐时点的 ETF 成分记录。覆盖表列出缺失标的及成立日期，但比较仍存在幸存者偏差和数据可得性偏差。
+# **资产池局限**：本例把当前固定的教学用 ETF 名单回溯应用于历史时期，没有使用记录各历史时点资产池包含哪些 ETF 的名单。数据覆盖表列出了缺失的标的和基金成立日期，但比较结果仍受幸存者偏差和数据可得性偏差影响。
 
 
 # %%
@@ -998,8 +996,7 @@ comparison_df.style.format(
 ).hide(axis="index")
 
 # %% [markdown]
-# **交易含义**：夏普的改善须与为此增加的换手一起权衡。
-# 这张表只报告换手，尚未计入相应成本，第 18 章将为它定价。
+# **交易含义**：评估夏普比率的提升时，需要权衡为此增加的换手。表中列出了换手率，尚未计入相应的交易成本。第 18 章将估算这部分成本。
 
 # %% [markdown]
 # <a id="practitioner-interpretation"></a>
@@ -1258,7 +1255,7 @@ fig.update_layout(
     yaxis_title="Relative Return",
     height=400,
 )
-# 显示文字：三条曲线分别给出各优化配置的累计净值与等权净值之比，虚线表示两者相等。留出期大部分时间三条线均高于平价线，最小方差的比值最高。
+# 显示文字：三条曲线以日期为横轴，分别表示各优化配置的累计净值与等权配置累计净值之比。虚线表示比值为 1。留出期的大部分时间里，三条曲线都高于这条虚线，其中最小方差配置的比值最高。
 show_plotly_with_alt(
     fig,
     "Three ratio curves against date, each optimized allocation's cumulative return divided by "
@@ -1457,7 +1454,7 @@ selected_html_path = (
 selected_tear_sheet.save_html(selected_html_path, include_plotlyjs="cdn")
 # 显示文字：留出期绩效报告已保存至 ML4T 输出目录：`{selected_html_path.name}`
 print(f"Holdout tear sheet saved under the ML4T output directory: {selected_html_path.name}")
-# 显示文字：已内嵌的图形数：`{list(selected_tear_sheet.figures.keys())}`
+# 显示文字：已嵌入的图形：`{list(selected_tear_sheet.figures.keys())}`
 print(f"  Figures embedded: {list(selected_tear_sheet.figures.keys())}")
 
 # %% [markdown]
@@ -1697,19 +1694,19 @@ print("this notebook does not attribute the return difference to individual mech
 #
 # | 方法 | 用途 |
 # |----------|----------|
-# | **按权重模拟** | 选择方法、快速比较、单独衡量配置效应 |
-# | **ml4t-backtest** | 建模执行成本、诊断成交、验证策略 |
+# | **基于权重的模拟** | 选择方法、快速比较、单独衡量配置方法的影响 |
+# | **ml4t-backtest** | 执行成本建模、成交诊断、策略验证 |
 #
-# 本例的受控比较适合按权重模拟，原因包括：
+# 基于权重的模拟适合本例的受控比较，原因如下：
 # - 所有方法采用相同的执行假设
-# - 目的是单独衡量配置方法的作用
-# - 同时比较多种方法时运行较快
+# - 比较的目的是单独衡量配置方法的影响
+# - 比较多种方法时运行更快
 #
-# 若要验证成交与执行，则采用 ml4t-backtest，因为它支持：
-# - 基于实际 OHLCV 价格柱的成交建模
-# - 衡量佣金及滑点影响
-# - 跟踪仓位与管理风险
-# - 为以后接入实盘系统提供路径
+# 验证策略时，若需考虑交易执行，应使用 ml4t-backtest，原因如下：
+# - 可基于实际 OHLCV 行情柱对交易执行建模
+# - 可计入佣金和滑点的影响
+# - 可跟踪仓位并管理风险
+# - 为接入实盘系统提供了路径
 
 # %% [markdown]
 # <a id="key-takeaways"></a>

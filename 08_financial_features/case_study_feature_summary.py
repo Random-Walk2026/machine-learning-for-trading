@@ -496,7 +496,7 @@ from case_studies.utils.analytics import DATASET_META, load_best_ic_per_family
 from case_studies.utils.paired_metrics import _retired_prediction_hashes
 
 if evaluated:
-    # 调用原本漏传了 `exclude_prediction_hashes`。`load_best_ic_per_family` 自身的文档字符串说明，通常当某代预测已退役时，需要传入这个参数；“恰恰是已退役的那一代，很可能占据高覆盖率的记录”。候选项所在的覆盖率门槛取自整个总体的最大值，因此，已被取代但在每个决策日都打过分的一代预测，可以跨过门槛，再凭 IC 获胜。2026-09-18 实测，九个案例中有三个的首位由已退役的预测集占据：cme_futures（0.0443，而当前在用的是 0.0430）、fx_pairs（0.0150 对 0.0149）以及 us_equities_panel。最后一个案例甚至改变了报告的配置：原报告为 gbm/leaves_63_huber，IC 为 0.0343，而在用配置是 gbm/leaves_63_mae，IC 为 0.0311。下方的信息比率估计也以这些数值计算，因此三项估计的偏差幅度相同。
+    # 这次调用漏传了 `exclude_prediction_hashes`。`load_best_ic_per_family` 的文档字符串说明，排除已退役的预测集是传入该参数的常见原因，而且“已退役的那一代预测，恰恰很可能就是覆盖率很高的那条记录”。函数依据全部候选记录中的最高覆盖率设定门槛，再对达到门槛的记录进行排名。因此，已被取代的一代预测如果在每个决策日都给出过评分，就能达到门槛，继而凭 IC 胜出。2026-09-18 实测，九个案例中有三个排在首位的是已退役的预测集：cme_futures（IC 为 0.0443，在用预测集为 0.0430）、fx_pairs（0.0150 对 0.0149）和 us_equities_panel。最后一个案例连报告的配置也变了：退役配置 gbm/leaves_63_huber 的 IC 为 0.0343，在用配置 gbm/leaves_63_mae 的 IC 为 0.0311。下方的信息比率估计以这些 IC 为输入，因此三个案例的估计值也都带有相应的偏差。（译注：原文末句写作“by the same amount”。上列三组数值是 IC，各组差值不同；本段未给出重新计算的信息比率，无法据此断定三个案例的信息比率偏差相等。）
     #
     # 按（训练运行、检查点）展开已退役的预测，而不直接采用记录的哈希值。原因是预测标识本身包含数据划分，而退役记录针对验证集。`populate_paired_metrics` 和 `20_strategy_synthesis/01_aggregate_synthesis` 都调用了辅助函数 `_retired_prediction_hashes`，因此这里与另两处从实现上就保持一致，无需人工逐项比对。
     _retired = frozenset().union(*(_retired_prediction_hashes(cs) for cs in CASE_STUDIES))

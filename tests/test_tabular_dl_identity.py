@@ -1,3 +1,10 @@
+# 中文说明
+# TabM 运行器声明的版本及其所代表的拟合结果。
+#
+# 每个 TabM 训练标识都包含 ``TABM_RUNNER_VERSION``，以此替代
+# ``tabular_dl.py`` 的 SHA-256 摘要。使用摘要不可行，因为哪怕只改一条注释、一行日志，
+# 或在调用链中传递一个溯源字段，六个案例研究中已登记的 46 条 TabM 记录就会全部失效。
+# 不过，声明的版本是否可信，取决于是否有相应的检验，这正是本文件的作用。
 """The TabM runner's declared version, and the fitted result it stands for.
 
 ``TABM_RUNNER_VERSION`` sits in every TabM training identity in place of a SHA-256 of
@@ -26,23 +33,23 @@ from utils.modeling import seed_everything
 PINNED_RUNNER_VERSION = 2
 PINNED_TABM_STATE_VERSION = 2
 
-# The architecture, as the exact integers a build cannot change: every parameter tensor
-# by name and shape, and the total parameter count.
+# 用不随构建版本改变的精确整数刻画模型架构：逐一按名称列出每个参数张量的形状，
+# 并记录参数总数。
 #
-# This replaced a SHA-256 of the forward pass. That digest passed locally and failed in
-# `test-unit-image`, because the pinned bytes are floating-point output and the two
-# environments run different torch builds - a CUDA build here, a CPU-only build in
-# `ml4t/ml4t:latest` - which select different kernels for the same seeded init and give
-# results that differ in the last bits. A pin that only holds on the machine it was
-# taken on does not guard the architecture; it reports the environment.
+# 这些基准值取代了前向传播输出的 SHA-256 摘要。原来的摘要校验在本地通过，却在
+# `test-unit-image` 中失败，因为用作基准的字节来自浮点输出，而两个环境运行的
+#  torch 构建版本不同。本地使用 CUDA 版本，`ml4t/ml4t:latest` 使用纯 CPU 版本。
+# 即使初始化时使用相同的种子，两个版本也会选择不同的计算内核，
+# 导致结果的最低几位不同。如果一个基准值只在采集它的机器上成立，
+# 它反映的就只是运行环境，无法检验架构是否发生变化。
 #
-# What the float digest was standing in for is here instead, and none of it is
-# build-dependent: an added layer, a changed width, a renamed module or a different
-# member count all move these, and a torch rebuild does not.
+# 这里直接记录了原先由浮点摘要间接表示的架构信息，这些信息均与构建版本无关。
+# 新增一层、改变层宽、重命名模块或改变成员数量，都会使记录的内容发生变化，
+# 而重新构建 torch 不会。
 #
-# Written out as literals, not derived from `TabMModel`. Building the model to produce
-# the expected value and then comparing it against itself is a tautology that passes
-# whatever the architecture becomes, which is the failure this file exists to prevent.
+# 这些基准值直接写成字面量，不从 `TabMModel` 推导。如果通过构建模型来生成期望值，
+# 再让模型与自身比较，断言就会恒为真，无论架构变成什么样，测试都会通过。
+# 本文件正是为了防止这种漏检。
 PINNED_PARAMETER_SHAPES = {
     "hidden.0.weight": (8, 6),
     "hidden.0.input_adapter": (3, 6),
@@ -70,6 +77,8 @@ def _digest(array: np.ndarray) -> str:
 
 @pytest.fixture
 def fold() -> dict[str, np.ndarray]:
+    # 中文说明
+    # 一个小型的确定性回归数据折。对数据形状的唯一要求是保持固定。
     """A small deterministic regression fold. Shape matters only in that it stays fixed."""
     rng = np.random.default_rng(0)
     x_train = rng.standard_normal((120, N_FEATURES))
@@ -80,13 +89,15 @@ def fold() -> dict[str, np.ndarray]:
         "y_train": x_train @ weights + 0.1 * rng.standard_normal(120),
         "X_val": x_val,
         "y_val": x_val @ weights + 0.1 * rng.standard_normal(40),
-        # Two validation dates, so the per-date IC the runner computes is defined.
+        # 设置两个验证日期，使运行器逐日计算的 IC 有定义。
         "val_dates": np.repeat(np.array([0, 1]), 20),
     }
 
 
 class TestWhatEntersTheIdentity:
     def test_the_identity_declares_versions_rather_than_source_digests(self) -> None:
+        # 中文说明
+        # 如果这里出现长度为 64 的十六进制字符串，就说明又启用了对源码求哈希的方案。
         """A 64-character hex string here means the source-hashing scheme came back."""
         identity = _tabm_source_identity()
 
@@ -94,15 +105,23 @@ class TestWhatEntersTheIdentity:
         assert not any(isinstance(value, str) and len(value) == 64 for value in identity.values())
 
     def test_it_covers_the_runner_and_the_state_a_checkpoint_restores(self) -> None:
+        # 中文说明
+        # 读回预测时要用到持久化状态，因此该状态也是结果的一部分。
         """A prediction is read back from persisted state, so that state is part of the result."""
         assert {"tabm_runner", "tabm_state"} == set(_tabm_source_identity())
 
     def test_it_does_not_depend_on_where_the_file_lives(self) -> None:
+        # 中文说明
+        # 使用摘要会使标识取决于检出的源码，而非运行器的实际行为。
         """The digest scheme made the identity a property of the checkout, not of the behaviour."""
         assert _tabm_source_identity() == _tabm_source_identity()
 
 
 class TestTheDeclaredVersion:
+    # 中文说明
+    # 如果下列某个基准值发生变化，TabM 运行器生成的结果就与当前版本下登记的每条记录所声明的结果不同。
+    # 请递增 ``TABM_RUNNER_VERSION`` 的版本号（位于
+    # ``case_studies/utils/tabular_dl.py``），并在同一次提交中更新基准值。
     """If a pin below moves, the TabM runner produces different results than every row registered
     under the current version claims. Bump ``TABM_RUNNER_VERSION`` in
     ``case_studies/utils/tabular_dl.py`` and update the pin in the same commit."""
@@ -112,6 +131,13 @@ class TestTheDeclaredVersion:
         assert TABM_STATE_VERSION == PINNED_TABM_STATE_VERSION
 
     def test_the_architecture_keeps_its_declared_shape(self) -> None:
+        # 中文说明
+        # 检验共享权重矩阵、各成员的适配器和偏置项。
+        #
+        # 这里校验张量形状和参数总数，不使用前向传播输出的摘要。
+        # 该摘要取自浮点结果，会因 torch 构建版本而异，因此摘要校验
+        # 在这里通过，却在建模镜像中失败。形状的各个维度和参数总数均为整数，
+        # 只有架构变化时才会改变。
         """Covers the shared weight matrices, the per-member adapters and the biases.
 
         Shapes and a parameter count rather than a digest of the forward pass: the
@@ -131,6 +157,13 @@ class TestTheDeclaredVersion:
         assert sum(t.numel() for t in model.state_dict().values()) == PINNED_PARAMETER_COUNT
 
     def test_the_forward_pass_is_reproducible_under_a_fixed_seed(self) -> None:
+        # 中文说明
+        # 固定摘要在不同环境中实际能够保证的性质。
+        #
+        # 在同一进程中使用同一个构建版本和相同的种子，两次构建模型所得的输出必须
+        # 逐位一致。运行器声明的版本所代表的正是这种性质：拟合结果可以复现。
+        # 与预存的摘要不同，无论测试在哪里运行，这一性质都应成立。
+        # 如果初始化时未设置种子，或使用了非确定性计算内核，测试就会失败。
         """What the pinned digest could actually promise across environments.
 
         Two constructions under the same seed, in one process against one build, must
@@ -155,6 +188,8 @@ class TestTheDeclaredVersion:
         )
 
     def test_a_fixed_fold_reproduces_its_pinned_checkpoint_predictions(self, fold) -> None:
+        # 中文说明
+        # 检验训练循环本身，包括优化器、损失函数和检查点的轮次安排。
         """Covers the training loop itself - optimizer, loss, and the checkpoint grid."""
         seed_everything(42)
         model = TabMModel(

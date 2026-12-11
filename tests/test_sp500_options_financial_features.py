@@ -1,3 +1,5 @@
+# 中文说明
+# 标普 500 期权金融特征的回归测试。
 """Regression tests for S&P 500 options financial features."""
 
 from __future__ import annotations
@@ -122,6 +124,20 @@ def test_notebook_pins_chronology_horizons_and_actual_vrp_transforms() -> None:
 
 
 def test_notebook_code_cells_respect_publication_line_limit() -> None:
+    # 中文说明
+    # 对 T6 条款涵盖的单元格，执行该条款规定的 40 行硬性上限。
+    #
+    # T6 针对的是读者作为一个步骤来阅读的单元格：“每个代码单元格最多定义一个函数或类”，
+    # 应“在加载、转换、计算、可视化等步骤的自然分界处拆分”。
+    # 开头的导入代码不属于这些步骤。它没有自然的拆分点，读者通常会跳过它，
+    # 拆开也只会得到两个导入单元格，而不是两个步骤。
+    #
+    # 如果把导入代码也算进去，就只有这个笔记本遵循这条规则。main 分支上的 196 个
+    # 案例研究笔记本中，有 18 个的开头代码超过 40 行，其中
+    # `nasdaq100_microstructure/20_strategy_analysis` 达到 63 行。其他笔记本都没有对此设置断言。
+    # 本例中，当前阶段新增的覆盖率报告需要五行导入代码，
+    # 使开头代码达到 43 行，触发了检查，而该条款实际涵盖的每个单元格
+    # 都在行数限制之内。
     """Clause T6's hard max of 40 lines, over the cells the clause is about.
 
     T6 is about a cell a reader follows as a step: "at most one function or class per
@@ -145,6 +161,13 @@ def test_notebook_code_cells_respect_publication_line_limit() -> None:
 
 
 def _code_cells() -> list[str]:
+    # 中文说明
+    # 按原顺序返回笔记本的代码单元格，滤除 Markdown 单元格。
+    #
+    # 下面两个测试必须对哪个单元格是第零个单元格有一致的认定。此前两者并不一致：一个按
+    # `# %%` 拆分后取索引为 1 的元素，另一个则先滤除 Markdown 单元格。因此，
+    # 当笔记本以 Markdown 单元格开头时，两者指向不同的单元格，
+    # 而针对开头代码的测试读到的是一段说明文字，经导入语句过滤规则处理后什么也没剩下。
     """The notebook's code cells, in order, with the markdown ones dropped.
 
     Both tests below have to agree on which cell is cell zero. They did not: one split on
@@ -157,6 +180,19 @@ def _code_cells() -> list[str]:
 
 
 def _preamble_violations(cell: str) -> list[str]:
+    # 中文说明
+    # ``cell`` 中除绑定名称外还执行其他操作的顶层语句。
+    #
+    # 豁免的是开头的设置单元格，其中包含导入语句、警告策略，
+    # 以及笔记本后续代码读取的模块常量。这些设置之间没有自然的拆分点。
+    # 凡是执行计算的语句，包括函数定义、类定义、循环，以及将结果绑定到小写名称的语句，
+    # 都算一个步骤，应放入受行数限制的单元格。
+    #
+    # 警告策略仅豁免 `apply_notebook_warning_policy()` 这一确切的无参数调用，
+    # 因此从第零列开始的其他调用仍算一个步骤。
+    #
+    # 只将从第零列开始的行视为语句。括号内的导入续行带有缩进，
+    # 以 `(` 或 `,` 结尾的行则表示这条语句刚刚开始或仍在延续。
     """Top-level statements in ``cell`` that do more than bind a name.
 
     The exempted cell is a setup preamble: imports, the warning policy, and the module
@@ -189,6 +225,11 @@ def _preamble_violations(cell: str) -> list[str]:
 
 
 def test_the_preamble_is_the_cell_the_line_limit_skips() -> None:
+    # 中文说明
+    # 上述豁免仅适用于一个单元格，本测试确保豁免的正是那个单元格。
+    #
+    # 没有这项检查，`code_cells[1:]` 看起来就像随意选取的偏移量，下次编辑时
+    # 如果在顶部插入一个执行步骤的单元格，该步骤就会被悄然豁免。
     """The exemption above is one cell wide, and this is what pins it to that cell.
 
     Without it, `code_cells[1:]` reads as an arbitrary offset and the next edit that
@@ -199,6 +240,13 @@ def test_the_preamble_is_the_cell_the_line_limit_skips() -> None:
 
 
 def test_the_preamble_check_rejects_a_cell_that_computes() -> None:
+    # 中文说明
+    # 上述检查对该笔记本能够通过，本测试验证它也确实能检出问题。
+    #
+    # 过滤规则会跳过缩进行、注释和续行，而这几类行合起来占了单元格的大部分，
+    # 一段说明文字经过滤后也几乎不剩什么。遇到执行某个步骤的单元格时，
+    # 检查必须报告该步骤，同时仍须放行实际开头设置中
+    # 包含的三类代码行。
     """The check above passes on the notebook; this is what says it could fail.
 
     Its filters skip indented lines, comments and continuations, which between them cover

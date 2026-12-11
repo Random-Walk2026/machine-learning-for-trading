@@ -1,3 +1,5 @@
+# 中文说明
+# 按时间顺序重新标记已存储的折编号，无需重新拟合。
 """Relabeling stored fold ids onto the chronological numbering, without refitting."""
 
 from __future__ import annotations
@@ -96,8 +98,8 @@ def test_permutation_reverses_a_newest_first_fold_list() -> None:
 
 
 def test_permutation_refuses_a_fold_id_set_with_a_gap() -> None:
-    # A preview that ran folds 0 and 2 cannot be ranked into contiguous ids: the window it
-    # skipped still exists, so position in the surviving list is not the new id.
+    # 如果预览只运行了折 0 和折 2，就不能按排序结果给它们分配连续编号：
+    # 跳过的窗口仍然存在，因此折在剩余列表中的位置并不是它的新编号。
     partial = [NEWEST_FIRST[0], {**NEWEST_FIRST[2], "fold": 2}]
     with pytest.raises(FoldRenumberRefusal, match="not 0..n-1"):
         derive_fold_permutation(partial)
@@ -114,8 +116,8 @@ def test_relative_path_keeps_the_padding_each_producer_wrote() -> None:
     assert remap_relative_path(PurePosixPath("models/fold_0.joblib"), permutation) == PurePosixPath(
         "models/fold_9.joblib"
     )
-    # `fold_08` and `fold_3` both occur inside one registry, so normalizing the width here
-    # would leave a reader globbing for the shape its producer wrote.
+    # 同一个注册表中既有 `fold_08`，也有 `fold_3`。如果在这里统一编号宽度，
+    # 读取程序仍会按写入程序原来的命名格式做通配匹配，因而可能找不到文件。
     assert remap_relative_path(
         PurePosixPath("models/cfg/fold_08/epoch_0050.pt"), permutation
     ) == PurePosixPath("models/cfg/fold_01/epoch_0050.pt")
@@ -140,8 +142,8 @@ def test_json_remap_moves_fold_ids_and_leaves_epoch_keys_alone() -> None:
         document, {0: 1, 1: 0}, identity_renames={"aaaaaaaaaaaa": "bbbbbbbbbbbb"}
     )
     assert remapped["fold_id"] == 1
-    # Keyed by checkpoint, not by fold: a rule that moved every small-integer key would
-    # silently rewrite these.
+    # 这里的键是检查点编号，而非折编号。如果规则重新映射所有取值较小的整数键，
+    # 就会悄然改写这些键。
     assert remapped["checkpoint_metrics"] == document["checkpoint_metrics"]
     assert remapped["files"] == {"fold_1.joblib": "digest-a", "fold_0.joblib": "digest-b"}
     assert remapped["nested"] == [{"fold": 0, "config": "bbbbbbbbbbbb"}]
@@ -158,7 +160,7 @@ def test_spec_scan_finds_the_fold_keyed_dict_a_name_search_misses() -> None:
         "imbalance": {"effective_class_weights_by_fold": {"0": [1.0], "1": [1.0], "2": [1.0]}}
     }
     paths = spec_fold_reference_paths(spec, [0, 1, 2])
-    # Neither of these carries "fold" in a value; both are found by the key-set rule.
+    # 这两个字典的值都不含 "fold"，但根据键集合都能找到它们。
     assert "$.computation.task.imbalance.effective_class_weights_by_fold" in paths
     assert "$.computation.model.effective_params_by_fold" in paths
 
@@ -169,7 +171,7 @@ def test_remap_moves_the_identity_and_every_value_derived_from_the_folds() -> No
     target = remap_training_spec(spec, permutation, eligible_keys=_eligible_keys(NEWEST_FIRST))
     computation = target["computation"]
     assert [fold["fold"] for fold in computation["cv"]["folds"]] == [0, 1, 2]
-    # Fold 0 is now the earliest window rather than the most recent one.
+    # 折 0 现在对应最早的窗口，而非最近的窗口。
     assert computation["cv"]["folds"][0]["val_end"] == "2014-02-28 00:00:00"
     assert computation["cv"]["identity"] == value_digest(pl.DataFrame(computation["cv"]["folds"]))
     assert computation["cv"]["identity"] != spec["computation"]["cv"]["identity"]
@@ -177,7 +179,7 @@ def test_remap_moves_the_identity_and_every_value_derived_from_the_folds() -> No
         computation["expected_prediction_keys"]["digest"]
         != spec["computation"]["expected_prediction_keys"]["digest"]
     )
-    # The parameters fitted on the 2013 window are still the parameters of that window.
+    # 在 2013 年窗口上拟合得到的参数仍归属于该窗口。
     assert computation["model"]["effective_params_by_fold"]["0"] == {"alpha": 2.0}
     assert training_hash_from_spec(target) != training_hash_from_spec(spec)
 
@@ -206,9 +208,9 @@ def test_remap_refuses_when_anything_outside_the_fold_fields_moved() -> None:
 
     def _drop_seed(candidate):
         reduced = original(candidate)
-        # Stand in for a spec whose non-fold content differs between source and target: the
-        # first call is the source and the second the target, so they disagree by construction
-        # rather than by whatever the allocator happened to do.
+        # 模拟源规格和目标规格在折相关字段以外存在差异的情形。
+        # 第一次调用处理源规格，第二次处理目标规格，因此两者的差异由测试刻意构造，
+        # 不取决于分配器碰巧如何分配内存。
         seen.append(1)
         reduced["computation"]["numerics"]["seed"] = len(seen)
         return reduced
@@ -222,7 +224,7 @@ def test_remap_refuses_when_anything_outside_the_fold_fields_moved() -> None:
 
 
 def test_cohort_member_digest_matches_the_one_the_registry_stores() -> None:
-    # Duplicated rather than imported, so this is what stops the copy drifting.
+    # 这里复制了实现，没有直接导入原函数，因此靠这个测试防止副本与原实现产生偏差。
     from case_studies.utils.uncertainty import cohort_member_digest as stored
 
     members = ["cc", "aa", "bb", "aa"]
@@ -259,9 +261,9 @@ def test_plan_refuses_a_registry_whose_stored_hash_does_not_reproduce(tmp_path) 
 
 
 def test_relative_path_renames_a_snapshot_named_by_its_prediction_hash() -> None:
-    # `_snapshots/<date>-<name>/<prediction_hash>.conformal_widths.parquet` leads with the
-    # identity rather than being a directory named by it, so a rule that matched only whole
-    # components would carry a retired hash into the migrated tree.
+    # 在 `_snapshots/<date>-<name>/<prediction_hash>.conformal_widths.parquet` 中，标识位于文件名开头，
+    # 并非单独用作目录名。因此，只匹配完整路径分量的规则
+    # 会把已停用的哈希值带入迁移后的目录树。
     assert remap_relative_path(
         PurePosixPath("_snapshots/2026-08-30-widths/aaaaaaaaaaaa.conformal_widths.parquet"),
         {0: 1},
@@ -270,9 +272,9 @@ def test_relative_path_renames_a_snapshot_named_by_its_prediction_hash() -> None
 
 
 def test_the_no_fold_sentinel_survives_a_renumber() -> None:
-    # `conformal.py` writes fold_id -1 for a holdout row that belongs to no fold. Permuting it
-    # would turn "no fold" into a fold id, and refusing it would block the migration over a
-    # convention the registry declares.
+    # 对于留出集中不属于任何一折的行，`conformal.py` 会将 fold_id 写为 -1。
+    # 对它应用置换会把“不属于任何折”变成一个折编号；拒绝这个值，
+    # 又会因为注册表自身声明的约定而阻断迁移。
     assert remap_json_document({"fold_id": -1, "fold": 0}, {0: 1, 1: 0}) == {
         "fold_id": -1,
         "fold": 1,
@@ -280,6 +282,12 @@ def test_the_no_fold_sentinel_survives_a_renumber() -> None:
 
 
 def test_stored_fold_ids_move_and_the_sentinel_stays(tmp_path) -> None:
+    # 中文说明
+    # 测试注册表自身的 fold_id 列，其中包含一行不属于任何折的数据。
+    #
+    # 这个测试直接针对数据库，而非单独测试纯函数，因为它要防止重现的缺陷出在两遍更新中：
+    # 第一遍无条件地加上用于避免主键冲突的偏移量，
+    # 第二遍却只从大于或等于该偏移量的值中减去它，结果哨兵值 -1 变成了 999999。
     """The registry's own fold_id columns, including a row that belongs to no fold.
 
     Written against a database rather than the pure helper because the bug it pins was in the
@@ -309,19 +317,25 @@ def test_stored_fold_ids_move_and_the_sentinel_stays(tmp_path) -> None:
             db.execute(
                 "INSERT INTO fold_metrics (prediction_hash, fold_id, computed_at, ic) "
                 "VALUES (?,?,?,?)",
-                # Keyed by the identity the rows still carry: fold ids are renumbered before
-                # the identities are renamed, so this runs against the pre-migration hash.
+                # 使用各行仍带有的标识作为键。折编号先重新分配，标识随后才重命名，
+                # 因此这里使用迁移前的哈希值。
                 ("cccccccccccc", fold_id, "2026-01-01T00:00:00+00:00", float(fold_id)),
             )
         _renumber_fold_ids(db, plan)
         db.commit()
         moved = dict(db.execute("SELECT ic, fold_id FROM fold_metrics").fetchall())
-    # Each row keeps its measurement and takes the id its window now carries; -1 keeps its own.
+    # 每行保留原有测量值，并采用所属窗口的新编号；-1 保持原值。
     assert moved == {0.0: 2, 1.0: 1, 2.0: 0, -1.0: -1}
 
 
 @pytest.mark.parametrize("legacy", [False, True])
 def test_the_key_digest_is_recomputed_under_the_rendering_that_produced_it(legacy) -> None:
+    # 中文说明
+    # 测试计算已存储覆盖范围摘要时可能使用的两种格式。
+    #
+    # `completeness` 先将时间键统一为微秒精度的 UTC 时间，再将其格式化。
+    # 在此之前注册的行只做了普通的字符串转换。如果重算时用错格式，
+    # 摘要就会因与折编号无关的原因而改变。
     """Both renderings a stored coverage digest can have been taken under.
 
     `completeness` normalizes a temporal key to microsecond UTC before rendering it; rows
@@ -341,6 +355,8 @@ def test_the_key_digest_is_recomputed_under_the_rendering_that_produced_it(legac
 
 
 def _coverage_registry(tmp_path, *, legacy: bool):
+    # 中文说明
+    # 一个包含一项预测、对应的覆盖情况记录及磁盘上相应 Parquet 文件的注册表。
     """A registry holding one prediction, its coverage row, and its parquet on disk."""
     import sqlite3
 

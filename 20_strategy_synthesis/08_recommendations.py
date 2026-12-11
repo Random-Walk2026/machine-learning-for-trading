@@ -310,7 +310,7 @@ def classify_exclusions():
             and ho_sharpe is not None
             and ho_sharpe <= 0
         ):
-            # 曾有信号且验证期夏普比率良好，但在留出期崩塌
+            # 有预测信号，验证期夏普比率也为正，但留出期表现崩塌。
             pass  # 将由下方的 holdout_collapse 捕捉
 
         # 留出期表现崩塌

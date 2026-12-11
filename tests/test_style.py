@@ -1,3 +1,18 @@
+# 中文说明
+# 共享图表样式模块的测试。
+#
+# 这些测试确保两项无法靠其他机制保证的约束始终成立。
+#
+# 在包含子图的图表中，各面板的标签在视觉上必须从属于整幅图的标题。
+# Plotly 将 ``subplot_titles`` 写成注释，显式指定字号为 16pt。
+# 显式值优先于模板在 ``annotationdefaults`` 中设置的任何值，所以
+# 一旦在模板中调小 ``title.font.size``，仓库里所有含子图的图表都可能在没有提示的情况下
+# 出现标题层级颠倒的问题。
+#
+# 此外，``COLOR_CYCLER`` 中的六种颜色必须让读者无论在彩色页面上，
+# 还是在转成灰度的页面上，都能一一区分。第六种颜色原本是 ``slate``，也是一种
+# 藏青色，因此书中每幅含六个数据系列的图表，其首尾两个系列看起来都像同一条线，
+# 而当时没有任何检查发现这一点。
 """Tests for the shared figure style module.
 
 These pin two invariants nothing else can enforce.
@@ -43,9 +58,9 @@ from utils.style import (  # noqa: E402
     style_subplot_titles,
 )
 
-# Only the Plotly template tests need Plotly. Guarding the whole module on it, as this
-# file used to, would let the palette tests below disappear without a word on any
-# machine that happened not to have it.
+# 只有 Plotly 模板测试才需要 Plotly。这个文件过去把 Plotly 作为运行整个模块的前提，
+# 这样一来，只要某台机器恰好没有安装 Plotly，下面的调色板测试也会被跳过，
+# 不会有任何提示。
 requires_plotly = pytest.mark.skipif(
     importlib.util.find_spec("plotly") is None, reason="plotly is not installed"
 )
@@ -64,11 +79,16 @@ def make_subplots(*args, **kwargs):
 
 
 # =============================================================================
-# THE PALETTE: six series, six colours
+# 调色板：六个系列，六种颜色
 # =============================================================================
 
 
 def _lab(hexcolor: str) -> np.ndarray:
+    # 中文说明
+    # 求出 *hexcolor* 的 CIE L*a*b* 坐标，使颜色间的距离反映人眼感知的色差。
+    #
+    # RGB 距离并非如此：在 RGB 空间中，``blue`` 与 ``slate`` 的距离比
+    # ``amber`` 与 ``copper`` 的距离更大，读者分不清的却是前一对。
     """CIE L*a*b* for *hexcolor*, so distance means what an eye would call distance.
 
     Distance in RGB does not: ``blue`` and ``slate`` sit further apart in RGB than
@@ -89,16 +109,18 @@ def _distance(a: str, b: str) -> float:
 
 
 def _gray(hexcolor: str) -> float:
+    # 中文说明
+    # 0-255，即对印刷页面做简单灰度转换得到的灰度值范围。
     """0-255, what a naive grayscale reduction of a printed page gives."""
     rgb = np.array([int(hexcolor.lstrip("#")[i : i + 2], 16) / 255 for i in (0, 2, 4)])
     linear = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
     return 255 * float(linear @ np.array([0.2126, 0.7152, 0.0722])) ** (1 / 2.2)
 
 
-# 20 sits above the 12.9 that `blue`/`slate` scored, which is the pair a reader could
-# not separate, and below the 25.7 of `amber`/`copper`, which the palette has always
-# shipped and which reads as two colours. It is a floor on the defect, not a re-pick
-# of the palette.
+# 20 高于 `blue`/`slate` 的色差 12.9，读者分不清这两种颜色；
+# 同时又低于 `amber`/`copper` 的色差 25.7，这两种颜色一直都在调色板中，
+# 看起来也确实是两种不同的颜色。设置这个下限是为了防止已知缺陷再现，
+# 无需重新挑选整套配色。
 SEPARABLE = 20.0
 
 
@@ -111,6 +133,12 @@ def test_six_series_get_six_colours_a_reader_can_separate():
 
 
 def test_the_sixth_series_is_not_a_second_navy():
+    # 中文说明
+    # 直接检验缺陷本身：分别在彩色和灰度下比较索引为 5 和 0 的两项。
+    #
+    # 两项测量都必不可少。即使把灰度差门槛设为 20，``slate`` 也能通过，
+    # 但它的彩色色差只有 12.9，未能达标。如果只按灰度差挑选颜色，
+    # 选出来的可能只是深浅不同的另一种藏青色。
     """The defect itself: entry 5 against entry 0, in colour and in gray.
 
     Both readings are needed. ``slate`` failed on colour at 12.9 while clearing any
@@ -119,13 +147,15 @@ def test_the_sixth_series_is_not_a_second_navy():
     """
     navy, sixth = COLOR_CYCLER[0], COLOR_CYCLER[-1]
     assert _distance(navy, sixth) >= SEPARABLE
-    # 26 is the tightest gap GRAY_CYCLER itself ships, so it is this file's own
-    # standing answer to "how far apart is far enough in gray".
+    # 26 是 GRAY_CYCLER 自身配色中的最小灰度差，因此对于“灰度差多大才够”，
+    # 这个文件本来就有现成的答案。
     assert abs(_gray(navy) - _gray(sixth)) >= 26
     assert sixth != COLORS["slate"]
 
 
 def test_a_six_series_chart_draws_six_different_colours():
+    # 中文说明
+    # 沿实际绘图流程进行验收测试。
     """The acceptance test, through the path a figure actually takes."""
     apply_book_style("color")
     fig, ax = plt.subplots()
@@ -139,6 +169,8 @@ def test_a_six_series_chart_draws_six_different_colours():
 
 
 def _matplotlibrc_cycle() -> list[str]:
+    # 中文说明
+    # 直接调用 `plt.subplots()` 时，仓库根目录下的 `matplotlibrc` 提供的颜色。
     """The colours repo-root `matplotlibrc` hands a bare `plt.subplots()`."""
     text = (Path(__file__).resolve().parents[1] / "matplotlibrc").read_text()
     line = next(
@@ -150,6 +182,17 @@ def _matplotlibrc_cycle() -> list[str]:
 
 
 def test_every_cycle_in_the_repo_is_the_same_cycle():
+    # 中文说明
+    # 四个文件各自手工排列一份调色板，其中三份仍是旧版。
+    #
+    # `apply_book_style("color")` 设置的是 `COLOR_CYCLER`，本书的绘图脚本
+    # 读取的也是它。这项修复的第一版只修正了这一份。但实际绘图几乎都不用它：
+    # 直接调用 `plt.subplots()` 时使用的是 `matplotlibrc`，
+    # 直接调用 `go.Figure()` 时使用的是 Plotly 模板的配色序列，
+    # 而绘图技能要求笔记本调用的是 `ml4t_palette(categorical=True)`。
+    # 这三份配色都还保留着 `slate`，分别排在第四、第三和第三位。
+    # 因此，绘制这里几乎所有图表的流程，分别在画到第四个系列、第三条轨迹和
+    # 第三个类别时就出现了两种藏青色难以区分的问题，根本不用等到第六个。
     """Four palettes ordered by hand in four files, and three of them held a stale one.
 
     `COLOR_CYCLER` is what `apply_book_style("color")` sets and what the book-figure
@@ -176,6 +219,8 @@ def test_the_plotly_colorway_is_the_same_cycle():
 
 
 def test_a_bare_matplotlib_figure_draws_six_different_colours():
+    # 中文说明
+    # 笔记本实际使用的配色：不调用样式函数，仅使用 `matplotlibrc`。
     """What a notebook actually gets: no style call, just `matplotlibrc`."""
     with plt.rc_context({"axes.prop_cycle": cycler(color=_matplotlibrc_cycle())}):
         fig, ax = plt.subplots()
@@ -189,6 +234,8 @@ def test_a_bare_matplotlib_figure_draws_six_different_colours():
 
 
 def test_the_degradation_cyclers_still_cover_every_hue():
+    # 中文说明
+    # 图表失去颜色后就靠这些样式区分各系列，因此每套备用样式都必须够用。
     """A figure that loses its colour falls back on these, so they cannot run short."""
     for fallback in (GRAY_CYCLER, LINESTYLE_CYCLER, MARKER_CYCLER):
         assert len(fallback) >= len(COLOR_CYCLER)
@@ -197,6 +244,12 @@ def test_the_degradation_cyclers_still_cover_every_hue():
 
 
 def test_a_long_subtitle_does_not_widen_the_figure():
+    # 中文说明
+    # #248 中不发出警告的那一半问题：`savefig.bbox="tight"` 会按副标题所需的空间扩展画布。
+    #
+    # 副标题不换行时，即使比坐标区还宽，也不会被裁切，更不会触发警告。
+    # 保存的画布反而被拉宽，结果图只占整张图像左侧的四分之一，
+    # 其余四分之三只有一行 9pt 的灰色文字。
     """#248's silent half: `savefig.bbox="tight"` pays for whatever the subtitle asks.
 
     Unwrapped, a subtitle wider than the axes did not clip and did not warn - it
@@ -205,6 +258,8 @@ def test_a_long_subtitle_does_not_widen_the_figure():
     """
     fig, ax = plt.subplots(figsize=(5.833, 3.0))
     ax.plot([0, 1], [0, 1])
+    # 显示文字：每个特征族读取的数据窗口都在决策前结束
+    # 显示文字：各已声明特征族的回看期和信息滞后期，以交易日计；覆盖全样本，未扣除成本，采用主标签的再平衡日程及其设定的五个交易日的数据剔除间隔
     add_message_title(
         ax,
         "Every family reads a window that closes before the decision",
@@ -229,6 +284,12 @@ def test_a_long_subtitle_does_not_widen_the_figure():
 
 
 def test_the_source_note_does_not_land_on_the_x_axis_label():
+    # 中文说明
+    # `figure.text` 创建的图形对象不参与布局，因此约束布局没有为它预留空间。
+    #
+    # 18_transaction_costs/01_cost_taxonomy 发布的四幅图中，来源说明都盖住了
+    # x 轴标签；如果刻度标签经过旋转，来源说明还会
+    # 盖住这些刻度标签。
     """`figure.text` is not a laid-out artist, so constrained layout reserved nothing.
 
     All four figures of 18_transaction_costs/01_cost_taxonomy shipped with the source
@@ -237,7 +298,10 @@ def test_the_source_note_does_not_land_on_the_x_axis_label():
     """
     fig, ax = plt.subplots(figsize=(5.833, 3.0))
     ax.plot([0, 1], [0, 1])
+    # 显示文字：毛阿尔法（基点/年）
     ax.set_xlabel("Gross alpha (bps/year)")
+    # 显示文字：净阿尔法与毛阿尔法的关系
+    # 显示文字：基于上述情景假设，非市场样本
     add_message_title(
         ax,
         "Net alpha against gross alpha",
@@ -259,12 +323,14 @@ def test_the_source_note_does_not_land_on_the_x_axis_label():
 
 
 # =============================================================================
-# THE PLOTLY TEMPLATE
+# Plotly 模板
 # =============================================================================
 
 
 @requires_plotly
 def test_panel_labels_stay_below_the_figure_title():
+    # 中文说明
+    # 这个辅助函数要确保的标题层级。
     """The hierarchy this helper exists to enforce."""
     assert _template_title_size() > SUBPLOT_TITLE_SIZE
 
@@ -273,9 +339,9 @@ def test_panel_labels_stay_below_the_figure_title():
 def test_style_subplot_titles_restyles_panel_labels():
     fig = make_subplots(rows=2, cols=2, subplot_titles=["A", "B", "C", "D"])
 
-    # Plotly's hardcoded default, which the template cannot override. It is also
-    # part of the selector's signature, so this failing means the helper has
-    # gone blind rather than merely that a number moved.
+    # 这是 Plotly 硬编码的默认值，模板无法覆盖。它也是
+    # 选择器识别子图标题的特征之一，因此这项断言失败意味着辅助函数已经
+    # 认不出子图标题了，不只是某个数值发生了变化。
     assert {a.font.size for a in fig.layout.annotations} == {_PLOTLY_SUBPLOT_TITLE_SIZE}
 
     style_subplot_titles(fig)
@@ -287,6 +353,8 @@ def test_style_subplot_titles_restyles_panel_labels():
 
 @requires_plotly
 def test_style_subplot_titles_leaves_other_annotations_alone():
+    # 中文说明
+    # 直接调用 update_annotations() 会连这些注释的样式也一起改掉，而它们的样式必须保留。
     """A bare update_annotations() would restyle these too - it must not."""
     fig = make_subplots(rows=1, cols=2, subplot_titles=["A", "B"])
     fig.add_annotation(
@@ -298,7 +366,7 @@ def test_style_subplot_titles_leaves_other_annotations_alone():
         showarrow=True,
         font={"size": 22, "color": "#ff0000"},
     )
-    # A paper-referenced, arrowless note - the case a naive xref check would miss.
+    # 这条无箭头注释使用 paper 坐标，简单检查 xref 会漏掉这种情况。
     fig.add_annotation(
         text="source",
         x=0,
@@ -321,6 +389,11 @@ def test_style_subplot_titles_leaves_other_annotations_alone():
 
 @requires_plotly
 def test_style_subplot_titles_spares_a_note_sharing_the_paper_signature():
+    # 中文说明
+    # 这条注释几乎会被误判：使用 paper 坐标，无箭头，底部锚定，水平居中。
+    #
+    # 除了 Plotly 的 16pt 字号，它具备子图标题的所有特征。仅凭
+    # 参考坐标系和锚点匹配的选择器会把它的样式也改掉。
     """The near-miss: paper-referenced, arrowless, bottom-anchored, centered.
 
     Everything a subplot title has except Plotly's 16pt. A selector built on the
@@ -349,6 +422,8 @@ def test_style_subplot_titles_spares_a_note_sharing_the_paper_signature():
 
 @requires_plotly
 def test_style_subplot_titles_applies_once():
+    # 中文说明
+    # 调整过样式的标签不再具有 16pt 这一特征，因此第二次调用不会产生任何变化。
     """A restyled label loses the 16pt signature, so a second call does nothing."""
     fig = make_subplots(rows=1, cols=2, subplot_titles=["A", "B"])
     style_subplot_titles(fig)

@@ -1,3 +1,11 @@
+# 中文说明
+# 跨案例研究的洞见表必须只对当前有效的代次进行排名，不能把注册表中的全部历史记录都排进去。
+#
+# 注册表保留每一代，因为哪些记录曾被取代，本身就是证据。取代关系记录在上一层的 ``official_populations`` 中。因此，读取程序将 ``training_runs`` 与 ``prediction_metrics`` 连接后，会同时看到已退役行和当前有效行，而且无法仅凭数值区分两者，因为如果重新拟合时只是重新声明了某项输入，所得指标就会逐比特相同。
+#
+# 把这些行放在一起排名，会造成有方向性的偏差。某一代之所以要重新拟合，通常是因为它覆盖的时间太短或范围太窄。范围较窄的样本更容易取得高分，因此过时的行往往排在*前列*。2026-09-18 在 ``cme_futures`` 上的实测结果表明，已退役的 ``deep_learning`` 代次仅覆盖所声明的 38,262 个（实体，交易时段）对中的 27,326 个，占 71.4%，排名却高于取代它的、覆盖完整的重新拟合结果。本书表 14.3 中有两个单元格的数据来自已退役行。
+#
+# 这里测试了为这些表读取数据的两个程序，因为它们使用不同的查询路径：``insight_chapter._raw_primary_candidates``（第 12、13、14 章）和 ``model_analysis.load_metrics_from_registry``（第 12、13、14 章的监督学习部分）。
 """A cross-case-study insight table must rank the live generation, not the registry's history.
 
 A registry keeps every generation because the record of what was superseded is evidence, and
@@ -38,7 +46,7 @@ from case_studies.utils.registry import (
     register_training_run,
 )
 
-RETIRED_IC = 0.40  # the easier, shorter generation: it wins on score alone
+RETIRED_IC = 0.40  # 这一代覆盖的时间更短，更容易取得高分：只看得分，它就会胜出
 LIVE_IC = 0.12
 
 
@@ -135,7 +143,7 @@ def test_the_shared_metrics_loader_drops_a_retired_generation(tmp_path, monkeypa
 
     assert metrics["prediction_hash"].to_list() == [live]
     assert metrics.sort("ic_mean", descending=True)["ic_mean"][0] == LIVE_IC
-    # Without the filter the retired row wins on score, which is the defect.
+    # 不做筛选时，已退役行会凭得分排在第一，这正是缺陷所在。
     history = load_metrics_from_registry("test", families=["deep_learning"], include_retired=True)
     assert set(history["prediction_hash"].to_list()) == {retired, live}
     assert history.sort("ic_mean", descending=True)["prediction_hash"][0] == retired
@@ -159,6 +167,12 @@ def test_the_rank1_selector_drops_a_retired_generation(tmp_path, monkeypatch) ->
 def test_the_rank1_selector_drops_a_refit_a_stale_case_wide_snapshot_still_lists(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 即使另一个名称下仍列有已退役成员，也不能让它重新参与排名。
+    #
+    # 重新拟合时，模型族自身的成员集合会更新。后续阶段发布的案例级集合不会随之更新，因此在该阶段重新运行之前，其当前快照仍将被重新拟合取代的那一代与其他模型族的有效预测集并列列出。正因为快照中还有这些有效预测集，不能简单地忽略它。如果按各名称下成员的并集判定退役状态，已退役的拟合结果仍能参与排名，而且不会报出任何异常。
+    #
+    # 2026-10-16，在 TabM 重新拟合后对 ``fx_pairs`` 进行测量：取并集的方法找到了 180 个已退役预测集，按名称分别判定的方法找到了 252 个。前者漏掉的 72 个属于已被取代的那一代 TabM，是 ``fx_pairs:validation-predictions`` 在九月冻结的。第 12 章中 fx_pairs 的 TabM 单元格用的就是这一代，``tabm_s`` 的得分为 +0.00554，而当前有效的 ``tabm_l`` 得分为 +0.00119。
     """A second name listing the retired member must not return it to the ranking.
 
     The family's own population advances on a refit. A case-wide population published by a
@@ -195,6 +209,10 @@ def test_the_rank1_selector_drops_a_refit_a_stale_case_wide_snapshot_still_lists
 def test_a_case_wide_snapshot_that_advanced_too_still_ranks_the_live_generation(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 反向自检：如果两个名称下发布的都是同一代，规则就不能将这一代判为退役。
+    #
+    # 如果模型族的笔记本也更新了案例级集合，就像 crypto_perps_funding 那样，两个名称就都指向新一代。只有旧一代退役，选择器读出的结果与之前相同。如果规则只要在任一名称下发现任何取代关系就判为退役，那么在这里也会把当前有效的拟合结果排除在外。
     """The negative selftest: the rule must not retire a generation both names publish.
 
     Where the family notebook advances the case-wide population as well - what
@@ -230,6 +248,10 @@ def test_a_case_wide_snapshot_that_advanced_too_still_ranks_the_live_generation(
 def test_the_rank1_selector_carries_the_auc_columns_the_book_tables_print(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 第 11 章的“原生 AUC”和第 12 章的“分类器 -> AUC”用的就是这些列。
+    #
+    # 这些列与 IC 位于 ``prediction_metrics`` 的同一行。查询指定了七个 ``ic_*`` 列，却没有指定五个 ``auc_*`` 列中的任何一个，因此两个笔记本都发布了一列无法从各自输出中复现的数据。
     """Chapter 11's "Native AUC" and Chapter 12's "Classifier -> AUC" are these columns.
 
     They sit in the same ``prediction_metrics`` row as the IC. The query named the seven
@@ -250,6 +272,8 @@ def test_the_rank1_selector_carries_the_auc_columns_the_book_tables_print(
 
 
 def _declare(case_dir: Path, mapping: dict[str, str]) -> None:
+    # 中文说明
+    # 写入自动发现标签对时要读取的 `labels.classification_eval_label` 配置块。
     """Write the `labels.classification_eval_label` block the discovery reads."""
     config = case_dir / "config"
     config.mkdir(parents=True, exist_ok=True)
@@ -280,6 +304,10 @@ def _register_pair(case_dir: Path, regression: str, direction: str, domain: list
 
 
 def test_symmetry_pairs_are_discovered_and_a_skip_is_named(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 手写的配对清单无法报告自身漏掉了哪些配对。
+    #
+    # 2026-07-31 恢复章节目录树时，第 12 章硬编码的清单丢失了 ``us_firm_characteristics`` 条目，却仍然报告“3 个单元格中有 3 个匹配”。就清单本身而言，这个结果属实，就全部案例而言却不属实。现在用自动发现取代这份清单。对于三分类标签，程序会检查其实际取值、将其排除并报告其名称，而不是让它直接从清单中消失。
     """A hand-written pair list cannot report what has gone missing from it.
 
     Chapter 12's literal lost its ``us_firm_characteristics`` entry in the 2026-07-31
@@ -303,6 +331,10 @@ def test_symmetry_pairs_are_discovered_and_a_skip_is_named(tmp_path, monkeypatch
 def test_two_direction_labels_on_one_regression_label_are_both_examined(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 加密货币案例中的标签映射说明了为什么发现配对时要读取声明，而不能仅凭名称推断。
+    #
+    # ``crypto_perps_funding`` 将 ``fwd_dir_8h`` 和 ``fwd_dir_8h_3c`` 都映射到 ``fwd_ret_8h``。如果根据回归标签的后缀构造方向标签名，就只能找到二分类标签，根本看不到三分类标签，因此也无法报告跳过了后者。这个函数正是为了解决这种遗漏不报的问题。
     """Crypto's shape, and the reason discovery reads the declaration and not the names.
 
     ``crypto_perps_funding`` maps both ``fwd_dir_8h`` and ``fwd_dir_8h_3c`` onto
@@ -339,6 +371,12 @@ def test_a_direction_label_with_no_surface_on_disk_is_named_not_dropped(
 def test_discovery_can_return_nothing_and_the_shared_table_schema_still_renders(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 空结果也必须能够渲染，不能抛出异常。此测试锁定的是笔记本自身使用的表结构。
+    #
+    # 两个笔记本都用 ``pl.DataFrame(sym_rows, schema=SYMMETRY_TABLE_SCHEMA)`` 构建对称性表，然后选择 ``short_name``、``reg_label`` 和 ``dir_label``。如果从空列表构建数据框，只为数值列指定 ``schema_overrides``，就像 2026-09-18 之前那样，数据框中就没有字符串列，选择这些列时便会抛出 ``ColumnNotFoundError``。这样一来，恰恰在跳过原因构成全部输出的那条路径上，运行会中止。
+    #
+    # 这里直接针对笔记本导入的共享常量做断言，不使用副本，因此一旦从中删去某个字符串列，测试就会在这里失败，无须等到渲染时才发现。
     """An empty result must render, not raise, and this pins the notebooks' own schema.
 
     Both notebooks build their symmetry table as
@@ -359,7 +397,7 @@ def test_discovery_can_return_nothing_and_the_shared_table_schema_still_renders(
     assert pairs == {}
     assert len(skipped) == 1
 
-    # The notebooks' construction, verbatim, on the empty result discovery just returned.
+    # 对自动发现刚返回的空结果，原样使用笔记本中的构造代码。
     sym_df = pl.DataFrame([], schema=SYMMETRY_TABLE_SCHEMA)
     rendered = sym_df.select(
         "short_name",
@@ -373,12 +411,16 @@ def test_discovery_can_return_nothing_and_the_shared_table_schema_still_renders(
     assert sym_df.is_empty()
     assert [f"{r['short_name']} · {r['dir_label']}" for r in sym_df.iter_rows(named=True)] == []
 
-    # The construction it replaced, as the negative control.
+    # 用被替换的旧构造方式作为阴性对照。
     with pytest.raises(pl.exceptions.ColumnNotFoundError):
         pl.DataFrame([], schema_overrides={"cls_score_ic": pl.Float64}).select("short_name")
 
 
 def test_the_shared_table_schema_covers_every_column_both_notebooks_select() -> None:
+    # 中文说明
+    # 任一笔记本要渲染的列都必须包含在表结构中，否则遇到空结果时运行就会中止。
+    #
+    # 直接从笔记本源码读取列名，不在这里另列清单。如果再列一份，就会形成列集合的第三份副本，下次新增列时它就会过时。
     """A column either notebook renders has to be in the schema, or an empty run dies.
 
     Read from the notebook sources rather than listed here: a list would be a third copy

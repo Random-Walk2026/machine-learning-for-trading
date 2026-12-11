@@ -840,8 +840,13 @@ def run_model_population(
             raise ValueError("preview execution requires every request to declare its reductions")
 
     if plan is not None:
-        # 应执行计划本身。如果在这里逐一解析计划背后的请求，就会丢掉计划已经携带的数据，并为每个配置重新加载一次建模数据集。在 nasdaq100_microstructure 的分钟面板上，实测每次约需 12.5s，一棵树都还没开始训练，就已耗完预览的全部时间预算。此外，每个配置还会各自占用一套已准备好的分折。`run_official_models` 记录了正式运行分支将未解析请求交给批量运行器的这两方面原因，本分支原先的实现已偏离了这一做法。
-        # from that policy while sitting in the same function.
+        # 直接执行计划本身，而不是逐个执行计划中的请求。此前，在这里逐个解析请求会丢弃计划携带的数据，
+        # 并为每个配置重新加载一次建模数据集。在 nasdaq100_microstructure 分钟级面板数据上，
+        # 实测每次加载耗时 ~12.5s，一棵树都还没开始训练，就已耗尽预览的全部时间预算。
+        # 此外，每个配置还要在内存中保留一套准备好的交叉验证折。
+        # `run_official_models` 说明了正式执行分支为何将尚未解析的请求交给批处理执行器，
+        # 其中既有重复加载的时间开销，也有逐配置保留数据的内存开销。
+        # 预览分支虽与正式执行分支位于同一函数中，此前却已偏离了这一做法。
         declared = plan.expected_prediction_hashes
         execution = plan.run()
     else:

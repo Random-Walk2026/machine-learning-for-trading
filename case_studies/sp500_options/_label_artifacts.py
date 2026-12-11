@@ -1,3 +1,5 @@
+# 中文说明
+# 为标普 500 期权案例构建始终追踪同一合约的标签文件。
 """Build same-contract label artifacts for the S&P 500 options case study."""
 
 from __future__ import annotations
@@ -24,6 +26,8 @@ def ensure_label_artifacts(
     force_rebuild: bool = False,
     save_prices: bool = False,
 ) -> dict[str, Path]:
+    # 中文说明
+    # 确保构造标签所需的同一合约期权文件已存在。
     """Ensure same-contract option artifacts exist for label construction."""
     case_dir = get_case_study_dir(case_study_id)
     labels_dir = case_dir / "labels"
@@ -34,11 +38,7 @@ def ensure_label_artifacts(
     prices_path = labels_dir / "prices.parquet"
 
     required = [contract_returns_path, hedge_path_path]
-    # A cached artifact was built over whatever window the run that wrote it saw, so the
-    # scope is recorded beside it and the cache is only reused for the same request.
-    # Without that, a narrower run returns the full panel and leaves the reduction
-    # silently unapplied, and the reduced files a narrower run writes are then accepted
-    # by the next default run as if they covered everything.
+    # 缓存文件只覆盖生成它的那次运行所读取的窗口，因此同时保存其范围，仅在请求相同时复用。否则，缩小范围的运行可能直接返回完整面板，让缩减请求静默失效；而缩减运行写出的文件又可能在下次默认运行中被当成完整历史使用。
     scope_path = labels_dir / "contract_returns.scope.json"
     scope = {"max_symbols": max_symbols, "start_date": start_date}
     cached_scope = json.loads(scope_path.read_text()) if scope_path.exists() else None
@@ -53,24 +53,14 @@ def ensure_label_artifacts(
     if start_date is not None:
         straddles = straddles.filter(pl.col("timestamp") >= pl.lit(start_date).str.to_date())
 
-    # Horizons are counted in market sessions, so the calendar comes from the whole panel
-    # and `max_symbols` thins only the entries it is applied to. Deriving the offsets from
-    # a symbol subset instead would drop every session none of those symbols was quoted
-    # on, and the exit dates would then be that many sessions further out than declared.
+    # 期限按市场交易日计数，因此日历取自整个面板，`max_symbols` 仅缩减它所应用的入场观测。如果按某个证券子集生成偏移，一旦某个交易日该子集全部没有报价，这一天就会被漏掉，使实际退出日期比声明的期限推迟相应的交易日数。
     trading_dates = straddles["timestamp"].unique().sort().to_list()
     entry_rows = straddles
     if max_symbols > 0:
-        # `top_entities` and not a local sort: it breaks the tie on the symbol, and this
-        # reduction has to agree with the one the feature and modelling stages make on the
-        # same panel. A symbol the labels kept and the features dropped joins to nulls.
+        # 采用 `top_entities` 而不在本地排序：该方法以证券代码打破并列，可以使这里的缩减结果与同一面板的特征及建模阶段一致。若标签保留某只股票，特征却删掉了它，连接后便只剩空值。
         entry_rows = straddles.filter(pl.col("symbol").is_in(top_entities(straddles, max_symbols)))
 
-    # A signal date qualifies once the panel has a session to enter on; how far past
-    # that the panel has to run is a property of each horizon, so every offset column
-    # runs off the end of the panel as a null rather than shortening the frame. Sizing
-    # one frame for the longest horizon instead trims the five-session labels by the
-    # ten-session one, and drops signal dates from the hold-to-expiry label, which
-    # needs only an entry price and an expiration.
+    # 只要面板里有可用于入场的交易日，信号日就符合条件。还要往后覆盖多远由每个期限自己决定，因此各偏移列在用完面板数据时自然取空值，无需截短整张表。若按最长期限裁剪共用面板，就会用十日标签的要求裁掉五日标签，还会误删持有至到期标签的信号日，尽管后者只需要入场价格和到期日。
     def _shifted(step: int) -> list[object]:
         return trading_dates[step:] + [None] * step
 
@@ -254,6 +244,12 @@ def ensure_label_artifacts(
 def accrued_hedge_pnl(
     hedge_path: pl.DataFrame, horizons: tuple[int, ...] = HORIZONS
 ) -> pl.DataFrame:
+    # 中文说明
+    # 计算各期限累计的对冲损益，同时记录有观测的日数。
+    #
+    # 每次收盘都重新平衡对冲，因此持有期第 ``d`` 天的对冲损益，等于第 ``d-1`` 天设定的 Delta 乘以当日标的价格变动。若合约当日没有报价，则不贡献损益，并单独*统计*可观察的天数。有缺口的路径累加得到的只是部分对冲损益；调用者可用天数发现缺口，将标签设为空，而不会误称它已完整对冲。
+    #
+    # 按日期顺序求和。无序并行求和会改变浮点加法的结合顺序，导致相同输入在不同运行中的标签最后一位及内容摘要发生变化。
     """Hedge P&L accrued over each horizon, with the number of days it was observed on.
 
     The hedge is rebalanced at each close, so the P&L on holding day ``d`` is the delta
@@ -295,6 +291,8 @@ def summarize_label_artifacts(
     *,
     case_study_id: str = "sp500_options",
 ) -> dict[str, int]:
+    # 中文说明
+    # 返回已持久化的同一合约文件行数。
     """Return row counts for persisted same-contract artifacts."""
     case_dir = get_case_study_dir(case_study_id)
     labels_dir = case_dir / "labels"

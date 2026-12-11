@@ -1,3 +1,9 @@
+# 中文说明
+# `us_equities_panel` 的阶段 04 输出的值一经生成就不能再变。
+#
+# 笔记本中需要拟合的两种变换，即 Wasserstein 市场状态聚类和个股 GARCH 波动率，都由 `walk_forward_feature` 驱动。因此，每个交易日的特征值取决于该日之前的历史数据，以及严格早于该日估计出的参数。单看输出文件无法验证这两点：使用未来数据拟合出的值与未使用未来数据的值看起来并无区别，文件也没有记录估计窗口。因此，这里用合成序列检验二者唯一可观察的区别，即后续观测到来时，先前的值是否会改变。
+#
+# 这些函数直接从笔记本源码中提取，不另行实现。如果复制一份逻辑，即使笔记本后来偏离了这份副本，测试仍会通过。
 """`us_equities_panel` stage 04 emits a value that cannot move once it is emitted.
 
 The notebook's two fitted transforms - the Wasserstein regime clustering and the per-stock
@@ -47,14 +53,20 @@ SETUP = (
     / "setup.yaml"
 )
 
-# The declared schedule, mirrored from `config/setup.yaml`. A change there is meant to change
-# what the notebook fits; it is not meant to change whether the values are causal, which is
-# what this module asserts, so the numbers are restated rather than read.
+# 这里复写了 `config/setup.yaml` 中声明的拟合计划。修改该文件应当改变笔记本的拟合安排，但不应改变特征值的因果性。本模块断言的是后者，因此这里直接写出这些数值，而不从文件读取。
 REGIME = dict(window=21, overlap=5, n_clusters=2, burnin=756, refit_every=63)
 GARCH = dict(burnin=504, refit_every=63)
 
 
 def _garch_kwargs() -> dict:
+    # 中文说明
+    # 笔记本构造的 `arch_model` 关键字参数，取值与笔记本读取的值相同。
+    #
+    # *键名*直接从笔记本解析，而不在这里另写一遍，因为这些键是结构上的依赖，并非本模块要检验的数值。笔记本的拟合闭包按键读取 `GARCH_KW`，因此如果测试桩漏掉它用到的某个键，便会在向前滚动过程中触发 `KeyError`。`walk_forward_feature` 按 `on_fit_error="skip"` 的设置逐块拟合，因此会吞掉这个异常，整个滚动过程没有任何输出。直到两条断言之后，才会报出“较短的滚动过程没有输出波动率”，既未指出缺少哪个键，也未指明涉及哪个笔记本。
+    #
+    # 笔记本新增 `o` 时，手动复写键名就造成了上述问题。直接解析键名可确保列表不再与笔记本脱节。参数值来自笔记本读取的配置声明，因此测试桩会按案例研究声明的模型规格进行拟合。
+    #
+    # 这里不对声明的模型规格是否恰当做断言，只验证测试桩与笔记本的调用参数一致。实际修改配置进行检验时，在 `o: 1` 下，这里的六项测试仍有五项通过。第六项失败是因为在本模块的合成序列上，二十四次 GJR 拟合中有两次未收敛而被跳过。这表明笔记本正确拒绝了未收敛的拟合，并非已有特征值发生了变化。
     """The `arch_model` keywords the notebook builds, with the values it would read.
 
     The *keys* are parsed from the notebook rather than restated, because they are a structural
@@ -96,11 +108,7 @@ def _garch_kwargs() -> dict:
     return {key: declared[key] for key in keys}
 
 
-# What the notebook composes, not what it imports. The Wasserstein estimator moved into
-# `case_studies.utils.temporal` beside the HMM helpers, so it is injected below the way
-# `walk_forward_feature` and `garch11_conditional_volatility` already were: these tests are
-# about whether a value reads the sessions before it, and that is a property of the walk the
-# notebook builds rather than of the estimator it calls.
+# 这里只列出笔记本用来组合计算流程的函数，不包括它导入的函数。Wasserstein 估计器已移入 `case_studies.utils.temporal`，与 HMM 辅助函数放在一起，因此下方沿用 `walk_forward_feature` 和 `garch11_conditional_volatility` 已有的注入方式来注入它。这些测试检验的是，计算一个值时是否读取了它之前的交易日数据。这一性质取决于笔记本构造的向前滚动流程，而非它调用的估计器。
 DEFINITIONS = (
     "fit_regime_centroids",
     "assign_regime_features",
@@ -109,6 +117,8 @@ DEFINITIONS = (
 
 
 def _load(arch_model) -> dict:
+    # 中文说明
+    # 在由测试桩提供全局名称的环境中执行笔记本的变换函数定义。
     """The notebook's transform definitions, executed against a stub of its globals."""
     body = [
         node
@@ -148,6 +158,10 @@ def notebook_functions() -> dict:
 
 @pytest.fixture(scope="module")
 def returns() -> np.ndarray:
+    # 中文说明
+    # 两千个日收益率观测值，方差在序列的三分之二处发生突变。
+    #
+    # 正是这次突变使测试有机会检出错误。在同方差序列上，后续观测几乎不会改变重新拟合的结果，因此即使一种实现泄露了未来信息，另一种遵循因果顺序，两者的结果也能一致到小数点后好几位。
     """Two thousand daily returns with a variance break two-thirds of the way through.
 
     The break is what makes the test able to fail: on a homoskedastic series a later
@@ -159,6 +173,10 @@ def returns() -> np.ndarray:
 
 
 def _sessions(n: int) -> list:
+    # 中文说明
+    # 每行对应一个交易日，交易日严格递增。
+    #
+    # `walk_forward_feature` 要求满足这一条件，且不能仅凭数组就认定条件成立。单看一个形状为 `(n_obs, n_features)` 的数据块，无法区分数据框是否已排序，也无法区分单个实体的序列和两个实体拼接而成的序列。
     """One strictly increasing session per row.
 
     `walk_forward_feature` requires this and will not take the array's word for it: a
@@ -249,6 +267,12 @@ def test_freezing_stops_estimation_without_stopping_emission(notebook_functions,
 
 
 def test_a_fit_the_optimizer_did_not_converge_on_is_not_an_estimate(returns):
+    # 中文说明
+    # 无论优化搜索是否成功，`arch` 都会返回结果，未收敛时也只发出警告。
+    #
+    # `show_warning=False` 会屏蔽警告，因此如果不显式检查，就会拿优化器尚未收敛时得到的参数向量向前滤波，并将算出的特征值写入输出文件。正确做法必须是让该数据块保持为空。
+    #
+    # 测试桩提供的是一个*可用*的结果，访问它时不会抛出异常。如果测试桩抛出异常，`on_fit_error="skip"` 就会捕获它，留下的恰好是下方断言要求的空拟合列表和 NaN 值。这样即使删掉收敛性检查，测试也会通过。这里的测试桩给出的系数完全可以用于向前滤波，同时会记录读取过的每个字段。因此，只有收敛性检查本身才能让整个滚动过程没有输出。
     """`arch` returns a result whatever the search did, and only warns.
 
     `show_warning=False` swallows the warning, so without an explicit check a parameter
@@ -308,6 +332,14 @@ def test_a_fit_the_optimizer_did_not_converge_on_is_not_an_estimate(returns):
 
 
 def test_every_payload_consumer_takes_what_the_producer_builds():
+    # 中文说明
+    # GARCH 的载荷在一处构造，在多处解包。
+    #
+    # `garch_walk` 接受一个元组，上面的测试直接调用它，因此这里没有测试覆盖构造这些元组的模块级循环，也没有覆盖读回元组并统计计划拟合次数的逻辑。`timestamps` 成为必需参数、载荷增加了第四个元素后，`_scheduled_blocks` 推导式仍按三个元素解包。于是，只要载荷列表非空，就会在拟合任何一只股票之前触发 `ValueError: too many values to unpack`，而当时没有一项测试发现这个问题。
+    #
+    # 这与当时正在修复的缺陷属于同一类：生成端发生了变化，使用端却没有跟上。这里采用静态检查，因为该循环需要有面板数据才能运行。
+    #
+    # 两类使用端都要检查：一类是读回 `payloads` 的推导式，另一类是自行构造元组的调用点。市场层面的滚动计算就是后一种，它在进程池外运行。
     """The GARCH payload is built in one place and unpacked in several.
 
     `garch_walk` takes a tuple, and the tests above call it directly, so nothing here
@@ -347,11 +379,7 @@ def test_every_payload_consumer_takes_what_the_producer_builds():
         and node.iter.id == "payloads"
         and isinstance(node.target, ast.Tuple)
     }
-    # And every payload built at a call site rather than by the loop. The market-level
-    # walk at the bottom of Section 4 runs outside the ProcessPoolExecutor and writes its
-    # own tuple, so a change that touches only the loop leaves it raising "not enough
-    # values to unpack" - found by agents-72, whose second fixture run failed there after
-    # the first got past the regime walk.
+    # 还要检查每个由调用点自行构造、未经上述循环构造的载荷。第 4 节末尾的市场层面滚动计算在 ProcessPoolExecutor 外运行，自行构造元组，因此如果只修改循环，这里仍会报出“可供解包的值不足”。agents-72 发现了这个问题：第一次运行测试夹具时通过了市场状态滚动计算，第二次运行时则在这里失败。
     consumed |= {
         (node.lineno, len(arg.elts))
         for node in ast.walk(tree)

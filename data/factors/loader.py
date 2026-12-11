@@ -1,3 +1,5 @@
+# 中文说明
+# Fama-French 和 AQR 因子数据加载器。
 """Fama-French and AQR factor loaders."""
 
 from pathlib import Path
@@ -15,6 +17,17 @@ def load_ff_factors(
     start_date: str | None = None,
     end_date: str | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 加载 Fama-French 因子收益率。
+    #
+    # 参数:
+    #     dataset: "ff3"（3 因子模型）、"ff5"（5 因子模型）或 "mom"（动量因子）
+    #     frequency: "daily" 或 "monthly"
+    #     start_date: 用于筛选数据的可选起始日期（YYYY-MM-DD 格式）
+    #     end_date: 用于筛选数据的可选结束日期（YYYY-MM-DD 格式）
+    #
+    # 返回值:
+    #     包含因子收益率和一个时间戳/日期列的 DataFrame。
     """Load Fama-French factor returns.
 
     Args:
@@ -38,7 +51,7 @@ def load_ff_factors(
 
     df = pl.read_parquet(path)
 
-    # Normalize to canonical schema
+    # 将数据转换为标准表结构
     if "date" in df.columns and "timestamp" not in df.columns:
         df = df.rename({"date": "timestamp"})
     if "timestamp" in df.columns and df["timestamp"].dtype != pl.Date:
@@ -56,6 +69,18 @@ def load_ff_factors(
 def load_aqr_factors(
     dataset: Literal["qmj", "bab", "hml_devil", "vme"] = "qmj",
 ) -> pl.DataFrame:
+    # 中文说明
+    # 加载 AQR 因子收益率。
+    #
+    # 参数:
+    #     dataset: 因子数据集
+    #         - "qmj": 优质股减劣质股
+    #         - "bab": 押注低贝塔股跑赢高贝塔股
+    #         - "hml_devil": HML Devil（经质量调整的价值因子）
+    #         - "vme": 各市场的价值与动量因子
+    #
+    # 返回值:
+    #     包含各地区因子收益率的 DataFrame
     """Load AQR factor returns.
 
     Args:
@@ -68,7 +93,7 @@ def load_aqr_factors(
     Returns:
         DataFrame with factor returns across geographies
     """
-    # Files have inconsistent naming - use lookup
+    # 文件命名不统一，使用映射表查找文件名
     file_map = {
         "qmj": "qmj_factors.parquet",
         "bab": "bab_factors.parquet",

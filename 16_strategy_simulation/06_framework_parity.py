@@ -329,7 +329,7 @@ context_df = pl.DataFrame(weight_records).with_columns(pl.col("timestamp").cast(
 etf_long = etf_long.with_columns(pl.col("timestamp").cast(pl.Datetime("us")))
 
 # %% [markdown]
-# 下面运行顺序模拟。它给出两个计数，分别回答不同的问题。`num_fills` 统计成交笔数。`trades` 列表的长度并不等于成交笔数：引擎只在平仓、反向开仓或减仓时追加交易记录，并在最后一个交易日将所有未平仓头寸按市价计值后记入列表。因此，开仓和加仓操作都不会出现在列表中。
+# 下面运行顺序模拟。它给出两项计数，分别回答不同的问题。`num_fills` 统计成交笔数。`trades` 列表记录的是另一类事件：引擎在平仓、头寸反向或减仓时追加交易记录，并在最后一个交易日将每个仍未平仓的头寸按市价计值后记入列表。因此，开仓和加仓操作本身都不会出现在列表中。
 
 # %%
 feed = DataFeed(prices_df=etf_long, context_df=context_df)

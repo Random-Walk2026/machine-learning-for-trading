@@ -1,3 +1,7 @@
+# 中文说明
+# 将 `download_all.py --report` 发布到 GitHub Actions 的运行摘要中。
+#
+# `Reader install` 会访问七个第三方数据源。任一来源中断，任务都会以错误码结束，但诊断的关键在于哪些数据集失败。只有一个来源失败，通常可以等待该来源恢复；若七个都失败，则指向运行器的对外网络连接，这应由我们排查。过去，这一区别只记录在步骤日志里。一旦无法再取回日志，就没有任何证据留存，例如对运行 33988501549 执行 `gh run view --log` 就什么也没返回。步骤摘要属于本次运行自身的记录，API 可以单独提供它，不依赖日志。
 """Publish `download_all.py --report` to the GitHub Actions run summary.
 
 `Reader install` reaches seven third-party sources. When one of them is down the job
@@ -46,6 +50,7 @@ def render(report: dict[str, object]) -> str:
 def main(argv: list[str]) -> int:
     report_path = Path(argv[1]) if len(argv) > 1 else Path("download-report.json")
     if not report_path.is_file():
+        # 显示文字：`{report_path}` 处没有下载报告，本次没有可发布的内容。
         print(f"No download report at {report_path}; nothing to publish.")
         return 0
 

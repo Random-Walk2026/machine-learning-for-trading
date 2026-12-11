@@ -1,3 +1,5 @@
+# 中文说明
+# 从包含多个交易标的池的注册表中选择预测结果。
 """Selecting predictions from a registry that holds more than one traded universe."""
 
 from __future__ import annotations
@@ -9,6 +11,17 @@ from case_studies.utils.registry import resolve_best_predictions
 
 
 def _build_registry(case_dir) -> None:
+    # 中文说明
+    # 两组预测都在满足成本约束的标的池上做过批量回测，其中只有一组也在完整标的池上做过批量回测。
+    #
+    # ``mixed`` 体现了 ``nasdaq100_microstructure`` 两轮批量回测产生的记录形式：第 1 轮
+    # 在满足成本约束的标的池上为每组符合条件的预测评分，第 2 轮在完整标的池上
+    # 重新回测得分最高的几组预测。``feasible_only`` 始终未进入第 2 轮。
+    # 在 ``mixed`` 的两条记录中，完整标的池上的得分较低。因此，忽略标的池差异的排名
+    # 会凭借一个从未在完整标的池回测中取得的分数，把 ``mixed`` 排在首位。
+    #
+    # ``spelled_full`` 含有 sp500_options 的分级成本筛选流程写入的字符串字面量 ``"full"``，
+    # 这是同一个标的池的另一种写法。
     """Two predictions, both swept cost-feasible, only one also swept on the full universe.
 
     ``mixed`` is the shape ``nasdaq100_microstructure``'s two-pass sweep produces: pass 1
@@ -88,20 +101,20 @@ def _build_registry(case_dir) -> None:
                 (prediction_hash,),
             )
 
-        # (backtest_hash, prediction_hash, universe as the spec carries it, sharpe)
+        # (backtest_hash, prediction_hash, 规格中记录的标的池, sharpe)
         backtests = [
             ("bt_mixed_feasible", "mixed", "cost_feasible", 3.0),
             ("bt_mixed_full", "mixed", None, 0.5),
             ("bt_feasible_only", "feasible_only", "cost_feasible", 2.0),
-            # The sp500_options spelling of the same universe: an explicit "full"
-            # rather than an absent key. Scored below `mixed` so a ranking that
-            # reads only one of the two spellings is visible in the order.
+            # sp500_options 对同一个标的池的写法是显式指定 "full"，
+            # 而非省略该键。这里将得分设得低于 `mixed`，这样，如果排名时
+            # 只识别两种写法中的一种，就能从排名结果中看出来。
             ("bt_spelled_full", "spelled_full", "full", 0.25),
         ]
         for backtest_hash, prediction_hash, universe, sharpe in backtests:
             signal: dict[str, object] = {"method": "equal_weight_top_k", "top_k": 5}
-            # The absent key, not an explicit null: `14_backtest` writes
-            # `universe_filter` only when a filter applies.
+            # 这里省略该键，而非显式指定 null：`14_backtest` 只在实际应用筛选条件时
+            # 才写入 `universe_filter`。
             if universe is not None:
                 signal["universe_filter"] = universe
             db.execute(
@@ -131,7 +144,7 @@ def test_unscoped_ranking_mixes_the_two_universes(tmp_path) -> None:
     case_dir = tmp_path / "case"
     _build_registry(case_dir)
 
-    # Documented, not endorsed: this is why a caller sweeping one universe must say so.
+    # 这里只记录这种行为，并不表示认可：正因如此，调用方只在一个标的池上做批量回测时，必须明确指定该标的池。
     assert _ranking(case_dir) == [
         ("mixed", 3.0),
         ("feasible_only", 2.0),
@@ -153,9 +166,9 @@ def test_full_universe_selects_the_rows_carrying_no_filter(tmp_path) -> None:
     case_dir = tmp_path / "case"
     _build_registry(case_dir)
 
-    # The whole point: `feasible_only` has no full-universe backtest and must not appear,
-    # and `mixed` must carry the Sharpe its full-universe row earned rather than its best.
-    # `spelled_full` comes along because the absent key and the literal "full" name one
-    # universe, which is what separates this from a plain equality on the JSON value.
+    # 关键在于，`feasible_only` 没有完整标的池上的回测记录，绝不能出现在排名中；
+    # `mixed` 必须采用其完整标的池回测所得的夏普比率，而非其最高夏普比率。
+    # `spelled_full` 也会入选，因为省略该键与使用字面量 "full" 表示的是同一个
+    # 标的池，这正是该筛选与简单比较 JSON 值是否相等的区别。
     assert _ranking(case_dir, universe_filter="full") == [("mixed", 0.5), ("spelled_full", 0.25)]
     assert _ranking(case_dir, universe_filter="none") == _ranking(case_dir, universe_filter="full")

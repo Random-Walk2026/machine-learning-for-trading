@@ -94,9 +94,9 @@ DEFENSIVE_MIX = {"AGG": 0.60, "TLT": 0.40}
 # **为什么采用中位数而不是固定水平？** 两种状态均根据各自统计量历史值的中位数定义。如果采用预设的固定波动率阈值，2017 年几乎全部交易日可能归入同一状态，2020 年几乎全部交易日又归入另一状态。如此划分衡量的更像是所处年份，难以刻画市场条件。用扩展窗口的历史中位数，可以把统计量与自身过去的水平相比较，且无须使用未来信息。
 
 # %%
-# 显示文字：策略：按 `{MOMENTUM_LOOKBACK}` 个交易日的风险调整动量，在 `{len(ETF_SYMBOLS)}` 只 ETF 中选择排名前 `{TOP_N}` 的品种
+# 显示文字：策略：从 `{len(ETF_SYMBOLS)}` 只 ETF 中选出排名前 `{TOP_N}` 的品种，排名依据为过去 `{MOMENTUM_LOOKBACK}` 个交易日的
 print(f"Strategy:     top {TOP_N} of {len(ETF_SYMBOLS)} ETFs on {MOMENTUM_LOOKBACK}-session")
-# 显示文字：每月调仓，于次一交易日开盘成交
+# 显示文字：风险调整动量，每月调仓，于下一交易日开盘时成交
 print("              risk-adjusted momentum, rebalanced monthly at the next open")
 print(f"Defensive:    {', '.join(f'{w:.0%} {s}' for s, w in DEFENSIVE_MIX.items())}")
 # 显示文字：增加风险敞口的条件：10Y-2Y 利差超过 `{YIELD_CURVE_THRESHOLD:.2%}`
@@ -180,7 +180,7 @@ yield_curve = macro_frame.select(
 ).drop_nulls()
 
 # %% [markdown]
-# 下方行数只能说明在第一个 ETF 日期之前，国债序列已经开始。向后按时点连接总能给每个后续日期找到某个早期数据点；即便美联储有一段时间没有发布数据，连接也只会延用旧值，不会报告缺口。要发现这种缺口，应看每个日期匹配的观测值距当天有多久，并与输出结果前就已声明的容许期限比较。
+# 下方的行数只能说明，最迟在首个 ETF 日期当天，国债序列就已有观测值。向后按时点连接会为此后每个日期找到一个匹配值。即使美联储有一段时间没有发布数据，连接也会沿用最近一次观测值，缺口不会体现在行数上。要发现这种缺口，需要计算每个 ETF 日期距其匹配的国债观测日期有多少天，并与输出结果前就已设定的容许天数比较。
 
 # %%
 MAX_SLOPE_AGE_DAYS = 4

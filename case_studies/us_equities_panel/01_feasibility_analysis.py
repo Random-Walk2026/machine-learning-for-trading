@@ -14,44 +14,42 @@
 # ---
 
 # %% [markdown]
-# # US Equities Panel: Feasibility Analysis
+# <a id="us-equities-panel-feasibility-analysis"></a>
 #
-# Before building a trading strategy it is worth asking whether the data can support one at all.
-# This notebook does that and nothing else: it fits no model and makes no forecast.
+# # 美国股票面板：可行性分析
 #
-# The strategy being checked is described in `config/setup.yaml`. It trades the broad US stock
-# market, sorts the stocks it is allowed to hold once a day, buys the tenth that rank highest and
-# sells the tenth that rank lowest. That file says how often positions change, what a trade is
-# assumed to cost, and how the history is divided between designing the strategy and testing it.
-# This notebook checks each of those assumptions against the data and reports what it finds.
+# 构建交易策略前，先问数据究竟能否支撑它。本笔记本只检验可行性，不拟合模型，也不进行预测。
 #
-# ## Learning objectives
+# 待检查的策略在 `config/setup.yaml` 中描述：它面向广泛的美国股票市场，每日为当时允许持有的股票排序一次，买入最高十分之一，卖空最低十分之一。该文件规定调仓频率、交易成本假设，以及历史如何划分为策略设计期和测试期。本笔记本逐项用实际数据核查这些假设并报告结果。
 #
-# By the end of this notebook you will be able to:
+# <a id="learning-objectives"></a>
 #
-# - Decide which stocks a strategy was allowed to hold on a given date using only information that
-#   existed before that date, and count how many that leaves on each date it trades
-# - Tell an adjusted price from the price that printed, and use each for what it is right for:
-#   returns from the adjusted series, and the price and volume screen from what actually traded
-# - Compare two ways of charging for a trade - a fraction of the price, and a fixed number of cents
-#   per share - and decide which one a price distribution this wide can support
-# - Read off one chart what fraction of price moves are larger than the cost of trading them
-# - Measure how much of one day's return carries into the next, computing the correlation inside
-#   each stock rather than across thousands of stocks stacked into one series
-# - Check that a walk-forward split of the history fits the sample available and leaves the test
-#   period unread
+# ## 学习目标
 #
-# ## Book reference
+# 完成本笔记本后，你将能够：
 #
-# Chapter 6, Sections 6.2-6.6. This notebook reads the daily US equity panel and
-# `config/setup.yaml`, and writes nothing.
+# - 仅凭某一日期之前已知的信息，确定策略在当日允许持有哪些股票，并统计各交易日实际有多少只可选
+# - 区分复权价与当时真实成交的行情价格；用前者计算收益，用实际成交数据筛选价格和成交量
+# - 比较按成交金额比例计费与按每股固定美分数计费，判断价格跨度如此大的股票池能支持哪种假设
+# - 从一张图读出，价格变动中有多大比例超过捕捉它们所需的交易成本
+# - 在每只股票内部计算相关系数，衡量一天的收益有多少会延续至下一天，避免把数千只股票首尾堆成一列再算相关
+# - 核实样本长度能否支持向前滚动划分，并使测试期保持未读
 #
-# ## Prerequisites
+# <a id="book-reference"></a>
 #
-# None beyond what the sections below define. A reader who has not built a point-in-time universe
-# or split a sample for walk-forward evaluation will find both explained where they are first used.
+# ## 书中对应内容
+#
+# 第 6 章第 6.2 至 6.6 节。本笔记本读取美国股票日频面板及 `config/setup.yaml`，不写入任何文件。
+#
+# <a id="prerequisites"></a>
+#
+# ## 先修知识
+#
+# 除下文将定义的概念外，没有其他要求。即使读者从未构建按时点可得的股票池，也未做过向前滚动评估，这两种方法都会在首次使用时说明。
 
 # %%
+# 中文说明
+# 美国股票面板案例：可行性分析。
 """US Equities Panel Case Study - Feasibility Analysis."""
 
 import warnings
@@ -76,40 +74,26 @@ warnings.filterwarnings("ignore")
 # %% tags=["parameters"]
 CASE_STUDY_ID = "us_equities_panel"
 START_DATE = "1990-01-01"
-END_DATE = "2018-03-31"  # the archive's last session
+END_DATE = "2018-03-31"  # 归档中的最后一个交易日
 MIN_PRICE = 5.0
 MIN_ADV_USD = 1_000_000
 ADV_WINDOW = 21
 
 # %% [markdown]
-# ## Configuration
+# <a id="configuration"></a>
 #
-# Everything the strategy assumes is declared in `config/setup.yaml`, and this notebook reads those
-# values rather than repeating them, so the two can never disagree. Four groups of settings matter
-# here, and each one decides something the sections below test.
+# ## 配置
 #
-# **How the history is divided.** The archive runs from 1990 to the end of the first quarter of
-# 2018. The last two years and a quarter are the *holdout*: a stretch of history that is not looked
-# at while the strategy is being designed, so that when it is finally evaluated there, the result is
-# not a rehearsal of choices already tuned on the same data. Everything computed in this notebook
-# uses the earlier part, called the development period, and `holdout_start` is where the line falls.
+# 策略的所有假设均在 `config/setup.yaml` 声明，本笔记本直接读取这些值，避免两份定义不一致。这里有四组设置，每组都会决定下文要检验的一项条件。
 #
-# **What the strategy trades.** Not every stock in the archive, and the rule deciding which is not
-# in `setup.yaml`: it is three thresholds declared in the parameters cell above - a minimum price, a
-# minimum daily turnover, and the number of sessions the turnover is averaged over. Section B.2
-# explains what each one is for and applies them. What `setup.yaml` does fix is how many positions
-# have to be filled: the sort takes as many as fifty positions on each side, so at least a hundred
-# stocks have to pass the screen on any date the strategy trades.
+# **如何划分历史。** 归档从 1990 年开始，到下列年份的第一季度末：
+# 2018. 最后两年零一个季度为*留出期*。设计策略时不查看这段历史，以免最终评估沦为对已用同一数据调好选择的再次演练。本笔记本所有计算都使用此前的开发期，`holdout_start` 标明分界线。
 #
-# **What a trade is assumed to cost.** A round trip is charged as a fraction of the money traded,
-# from a per-leg range that `setup.yaml` states as a band rather than a point; the midpoint of that
-# band, doubled for the two legs, is what gets charged. A second way of charging - a fixed number of
-# cents per share - is carried alongside as a comparison, and Section B.3 is where the two are put
-# against each other.
+# **策略交易什么。** 并非归档中的所有股票都可交易，筛选规则也不在 `setup.yaml` 中，而在上方参数单元中声明了三个阈值：最低价格、最低日均成交额，以及计算成交额均值的交易日数。B.2 节解释并应用各条件。`setup.yaml` 确实固定了需要建立的持仓数：排序两侧最多各五十只，所以每个策略交易日必须至少有一百只股票通过筛选。
 #
-# **What is being predicted.** The return over the next trading day, with variants looking five and
-# twenty-one days ahead. The one-day horizon is the primary one, and it sets both how often
-# positions change and how wide a gap has to separate training data from validation data.
+# **交易成本如何假设。** 完整往返按交易金额的一定比例收费，`setup.yaml` 为每一侧给出一个范围，而非固定单点。实际采用区间中点，再乘二计入买卖两侧。同时列出另一种每股固定美分数的收费方式作为对照，B.3 节将比较两者。
+#
+# **预测什么。** 主要预测未来一个交易日的收益，同时设五日与二十一日变体。单日期限既决定头寸改变频率，也决定训练与验证数据间须预留多宽的间隔。
 
 # %%
 CASE_DIR = get_case_study_dir(CASE_STUDY_ID)
@@ -131,26 +115,35 @@ HALF_SPREAD_USD = HALF_SPREADS[len(HALF_SPREADS) // 2]
 PER_SHARE = SETUP["costs"]["per_share"]
 CALENDAR = SETUP["evaluation"]["calendar"]
 
+# 显示文字：归档范围：`{START_DATE}` 至 `{END_DATE}`
 print(f"Archive: {START_DATE} to {END_DATE}")
+# 显示文字：以下各项使用的开发期：`{START_DATE}` 至 `{HOLDOUT_START}`
 print(f"  Development period, used everywhere below:  {START_DATE} to {HOLDOUT_START}")
+# 显示文字：本笔记本不读取的留出期：`{HOLDOUT_START}` 至 `{HOLDOUT_END}`
 print(f"  Holdout, not read by this notebook:         {HOLDOUT_START} to {HOLDOUT_END}")
+# 显示文字：股票池：归档中有 `{SETUP['universe']['n_assets']:,}` 只股票，每日重新筛选
 print(f"Universe: {SETUP['universe']['n_assets']:,} stocks in the archive, screened down each day")
+# 显示文字：某只股票当日实际收盘价须超过 `{MIN_PRICE:.0f}` 美元，过去 `{ADV_WINDOW}` 个交易日平均每天成交额须超过 `{MIN_ADV_USD / 1000000.0:.0f}` 百万美元
 print(
     f"  A stock qualifies on a date when it printed above ${MIN_PRICE:.0f} and traded more than "
     f"${MIN_ADV_USD / 1e6:.0f}M a day on average over the previous {ADV_WINDOW} sessions"
 )
+# 显示文字：同时最多买入 `{BREADTH_FLOOR // 2}` 只并卖空 `{BREADTH_FLOOR // 2}` 只，所以每日至少需有 `{BREADTH_FLOOR}` 只合格股票才能配足仓位
 print(
     f"  Up to {BREADTH_FLOOR // 2} bought and {BREADTH_FLOOR // 2} sold at once, so at least "
     f"{BREADTH_FLOOR} must qualify on a date for the book to be filled"
 )
+# 显示文字：成本假设：单边为交易金额的 `{PER_LEG_RANGE[0]}` 至 `{PER_LEG_RANGE[1]}` 个基点；按区间中点计算，往返为 `{COST_BPS:.0f}` 个基点
 print(
     f"Assumed cost: {PER_LEG_RANGE[0]} to {PER_LEG_RANGE[1]} basis points of the money traded per "
     f"leg, so {COST_BPS:.0f} bps for a round trip at the midpoint of that band"
 )
+# 显示文字：对照每股计费方式：每股每边承担 `{HALF_SPREAD_USD}` 美元价差与 `{PER_SHARE}` 美元佣金
 print(
     f"  Compared against a per-share charge of ${HALF_SPREAD_USD} of spread plus ${PER_SHARE} of "
     f"commission per share, per leg"
 )
+# 显示文字：预测期限如下：`{', '.join((f'{h} day' if h == 1 else f'{h} days' for h in HORIZONS))}`；其中 `{PRIMARY_HORIZON}` 日为主期限，并决定调仓频率。交易日历为 `{CALENDAR}`。
 print(
     f"Forecast horizons: {', '.join(f'{h} day' if h == 1 else f'{h} days' for h in HORIZONS)} "
     f"ahead; the {PRIMARY_HORIZON}-day horizon is the primary one and sets how often positions "
@@ -158,62 +151,48 @@ print(
 )
 
 # %% [markdown]
-# ## A. Orientation
+# <a id="a-orientation"></a>
 #
-# ### What the archive holds
+# ## A. 案例概览
 #
-# One row per stock and trading day, for every US common stock that was trading into the first
-# quarter of 2018 - including the ones that stopped trading along the way, because they were
-# acquired, went private or failed. That inclusion is what makes a universe formed on a past date
-# the universe that existed on it. An archive holding only the survivors would let a strategy be
-# tested on a list nobody could have written at the time.
+# <a id="what-the-archive-holds"></a>
 #
-# Each row carries two versions of the price. The **printed price** is what the exchange quoted that
-# day. The **adjusted price** is the same series rescaled backwards so that a stock split or a
-# dividend payment does not appear as a price move: a two-for-one split halves the price overnight
-# without making anybody poorer, and an unadjusted return would record that as a fall of half.
-# Differences of the adjusted series are therefore returns, and differences of the printed series
-# are not.
+# ### 归档包含什么
 #
-# The two are used for different things below, and swapping them is a mistake that runs silently in
-# both directions. Returns come from the adjusted series. The screen in Section B.2 comes from the
-# printed one, because whether a stock was worth more than five dollars on a date in 1997 is a fact
-# about that date, and the adjusted price for that date is a number computed from everything that
-# happened afterwards.
+# 每只股票每个交易日一行，涵盖截至 2018 年第一季度期间曾交易的美国普通股，也包括中途因被收购、私有化或倒闭而停止交易者。只有包括它们，按历史某日构建的股票池才会等于当时真正存在的股票池。若归档只收录幸存者，策略回测就会获得一张当时没人能够列出的名单。
 #
-# ### Why sorting stocks against each other is a strategy
+# 每行有两种价格。**实际报价**是交易所当日记录的价格。**复权价**将同一序列向历史回溯调整，不让拆股与派息表现为价格涨跌。例如一拆二使股价隔夜减半，却不会使任何人的财富减半，未复权收益率却会把它记为下跌一半。因此应从复权序列的变化计算收益，不能直接用实际报价的变化替代。
 #
-# The strategy takes no view on the market as a whole. Once a day it sorts the stocks it is allowed
-# to hold by some measure of their recent behaviour, splits the sorted list into ten equal groups -
-# **deciles** - buys the top group and sells the bottom one. Selling a stock the portfolio does not
-# own means borrowing the shares in order to sell them, and paying a fee to whoever lent them, which
-# is a cost the long side does not carry; `setup.yaml::costs` declares an assumption for it.
+# 下文两种价格各有用途，颠倒使用在两个方向都可能悄悄出错。收益用复权序列。B.2 节的筛选用实际报价，因为某只股票在 1997 年某日是否高于五美元，是当日就能确认的事实；而该日的复权价包含之后所有公司行动的影响。
 #
-# What the strategy is betting on is that the ordering carries: that a stock near the top today is
-# more likely than not to be above average tomorrow. Whether that is true is a question for
-# Chapter 7 onwards. What this notebook asks is whether the data could support the attempt.
+# <a id="why-sorting-stocks-against-each-other-is-a-strategy"></a>
 #
-# A strategy of that shape needs breadth. Sorting fifty stocks into deciles leaves five per group,
-# and the result is then a story about five companies rather than about the ordering, so it matters
-# more that many stocks qualify at once than that any one of them is a good name to hold.
+# ### 为什么给股票相互排序可以形成策略
 #
-# ### The three questions this notebook asks
+# 该策略不判断整个市场的方向。每日用某种近期表现指标给允许持有的股票排序，均分为十组，即**十分位组**，买入最高组、卖空最低组。卖出本来不持有的股票，需要先借入股票，并向出借者付费；多头没有这一成本。`setup.yaml::costs` 为借券费用作出假设。
 #
-# 1. **Is the tradable universe wide enough on the dates the strategy acts?** Positions change every
-#    day, so both ends of the sort have to be fillable on each of them.
-# 2. **Is a typical price move worth more than it costs to capture?** Every round trip pays two
-#    legs, and the two ways of charging for those legs disagree sharply about cheap stocks.
-# 3. **Is there enough history to evaluate this honestly?** Enough to split into training and
-#    validation periods many times over, with the holdout left untouched.
+# 策略押注的是排名能延续：今天靠前的股票，明天跑赢均值的可能性更高。这是否属实是第 7 章及以后要研究的问题。此处先问数据具不具备检验它的条件。
+#
+# 这种策略需要广度。若仅将五十只股票分成十组，每组只有五只，结果就更像五家公司的故事，难以说明排序本身。因此同一时点合格股票是否足够多，比某一只是否值得长期持有更重要。
+#
+# <a id="the-three-questions-this-notebook-asks"></a>
+#
+# ### 本笔记本提出的三个问题
+#
+# 1. **策略行动时，可交易股票池够宽吗？** 头寸每日变化，每日都须能在排名两端配足持仓。
+# 2. **典型价格变动是否大于捕捉它所需的成本？** 往返要支付买卖两侧费用，两种计费方式对低价股票的影响截然不同。
+# 3. **历史是否足够长，能进行可信评估？** 需要反复划分训练与验证窗口，同时保留完全未看的留出期。
 
 # %% [markdown]
-# ## B. Universe and cost feasibility
+# <a id="b-universe-and-cost-feasibility"></a>
 #
-# ### B.1 Load the data and look at the universe
+# ## B. 股票池与成本的可行性
 #
-# The loader returns one row per stock and session over the whole archive, and everything computed
-# below is taken from the development period alone. One property is checked before anything else:
-# that the panel holds no more stocks than `setup.yaml` declares.
+# <a id="b1-load-the-data-and-look-at-the-universe"></a>
+#
+# ### B.1 加载数据并考察股票池
+#
+# 加载器读出整个归档，每只股票每个交易日一行。下方所有计算只取开发期。先核实一个基本条件：面板股票数不能超过 `setup.yaml` 声明的数量。
 
 # %%
 panel = load_us_equities(start_date=START_DATE, end_date=END_DATE)
@@ -223,6 +202,7 @@ research = panel.filter(pl.col("timestamp") < pl.lit(HOLDOUT_START).str.to_date(
 
 n_declared = SETUP["universe"]["n_assets"]
 assert panel["symbol"].n_unique() <= n_declared, "the panel holds more stocks than setup.yaml"
+# 显示文字：归档 `{panel['symbol'].n_unique():,}` 只股票，声明 `{n_declared:,}` 只；开发期 `{research['symbol'].n_unique():,}` 只股票、`{len(research):,}` 根日线、`{research['timestamp'].n_unique():,}` 个日期，截至 `{research['timestamp'].max()}`
 print(
     f"{panel['symbol'].n_unique():,} stocks against {n_declared:,} declared | development period "
     f"{research['symbol'].n_unique():,} stocks, {len(research):,} daily bars, "
@@ -230,17 +210,9 @@ print(
 )
 
 # %% [markdown]
-# Three thousand tickers are a list, not a description. The property that matters most for
-# everything below is how far apart these stocks are in price, because both the screen in
-# Section B.2 and the cost comparison in Section B.3 turn on it. The table groups the universe by
-# each stock's median printed price over the development period, and shows how much money changed
-# hands in a typical day at each level.
+# 三千个股票代码只是一张名录，还算不上描述。对后文最重要的是这些股票的价格相差多远，因为 B.2 节的筛选和 B.3 节的成本比较都取决于它。表格按每只股票在开发期的实际收盘价中位数分组，并列出各价位在典型交易日有多少资金换手。
 #
-# *Turnover* is the number of shares that traded multiplied by the price, so it measures money
-# rather than shares, and it is the quantity the liquidity part of the screen reads. Read the table
-# for the size of the gap: the cheapest group trades a small fraction of what the dearest group
-# trades, so a charge quoted in cents per share falls on it very differently. That is the
-# observation Section B.3 turns into a chart.
+# 这里的*成交额*是成交股数乘以价格，因此衡量的是资金而非股数，正是流动性筛选所用的量。阅读表格时，重点是差距有多大：最便宜组的成交额只是最高价组的一小部分，以每股几美分计价的费用对它们负担很不相同。B.3 节将这一事实画成图。
 
 # %%
 price_band = (
@@ -273,37 +245,20 @@ with pl.Config(tbl_rows=bands.height, tbl_cols=bands.width):
     display(bands)
 
 # %% [markdown]
-# ### B.2 How many stocks the strategy is allowed to hold when it trades
+# <a id="b2-how-many-stocks-the-strategy-is-allowed-to-hold-when-it-trades"></a>
 #
-# Not every stock in the archive could have been bought on every date it appears. Two thresholds
-# decide, and both are read from information that existed before the date they apply to - a rule
-# built that way is called **point-in-time**, and it is the difference between a backtest and a
-# rehearsal.
+# ### B.2 策略交易时有多少只股票可选
 #
-# The first threshold is a price floor. A stock trading below a few dollars moves in increments that
-# are a large fraction of its own price, and the strategy holds a hundred positions rather than
-# betting on one, so admitting them buys noise. The floor is read off the price that printed, for
-# the reason Section A gave.
+# 归档中一只股票某日有记录，不代表策略当日一定可以买入。用两个门槛判断，并只读取在相应决策时点前已经可得的信息，这称为**按时点可得（point-in-time）**。它关系到回测是否真正还原了当时的决策环境。
 #
-# The second is a turnover floor. A position the portfolio wants to open has to be small relative to
-# what trades that day, or the act of buying moves the price against the buyer. Turnover is averaged
-# over a window of recent sessions rather than read off a single day, because one unusual day is not
-# evidence a stock can absorb a position. That average is only an average over a window when the
-# window's rows are consecutive sessions, so a stock returning from a trading halt does not qualify
-# on volume from before the halt: the sessions are numbered, and a stock qualifies only where the
-# window it spans is unbroken. This also means the screen cannot decide anything until the archive
-# is that many sessions old.
+# 第一个门槛是价格下限。股价低于数美元的股票，其最小价格变动会占股价很大比例；而策略要分散持有一百个头寸，纳入这些股票往往只带来额外噪声。按 A 节所述，筛选读取当时的实际报价。
 #
-# The count that matters is the one taken on each date the strategy acts, not a total over the
-# sample. An average taken over every date hides whether the book could have been filled on the
-# dates that decide the result.
+# 第二个门槛是成交额下限。拟开仓金额相对于当日成交必须足够小，否则买入行为本身就会推高成本。与仅看单日不同，这里用近期多个交易日的平均成交额，避免把某个异常活跃日当成股票能长期承接仓位的证据。只有窗口中的行对应连续交易日，这个均值才真正覆盖指定窗口。因此先给交易日编号，仅允许窗口连续的股票通过，防止复牌股票凭停牌前的成交量入选。这也意味着归档开始后必须先积累满这段历史，筛选才有意义。
+#
+# 要数的是策略每次实际行动时的合格股票数。在整个样本求平均，可能掩盖恰好在决定最终表现的日期无法配足持仓的问题。
 
 # %% [markdown]
-# One preliminary. The archive carries stray prints on dates the exchange did not hold a session,
-# and a date that is not a session is not a date the strategy can act on. `get_sessions` maps each
-# timestamp to the session that settles it, so a date mapping to itself is one the exchange held.
-# Numbering those dates in order gives a session counter, which is what makes "twenty-one sessions
-# back" mean sessions rather than rows.
+# 先处理一个基础问题：归档有少量休市日的零星成交，但策略不可能在这些日期行动。`get_sessions` 将时间戳映射到相应交易日；日期映射回自身，代表当天交易所确实开市。依次给这些日期编号，建立交易日计数器，才使“往前二十一个交易日”真正表示交易日而非行。
 
 # %%
 dates = research.select("timestamp").unique().sort("timestamp")
@@ -314,11 +269,7 @@ mapped = pl.Series(
 ).cast(pl.Date)
 calendar = dates.filter(mapped == pl.col("timestamp")).with_row_index("session")
 
-# That filter answers one direction: which dates in the archive the exchange never held. The
-# other direction is a session the exchange did hold that the archive never printed, which
-# leaves no row to test and so passes in silence. This archive is missing exactly one,
-# `2017-11-08`, upstream - it is the only NYSE session of 14,156 absent between 1962 and 2018 -
-# and it is declared so that a second one refuses instead of being absorbed.
+# 这项筛选能识别归档包含但交易所没开市的日期，却无法识别交易所确已开市、归档整天漏报的情形，因为根本没有相应记录可以测试。归档上游确实恰好缺少一天，即 `2017-11-08`，是 1962 至 2018 年间共 14,156 个纽约证券交易所交易日中唯一的缺口。显式声明这一天，使之后若发现第二个缺口会拒绝继续，而不是悄悄接受。
 KNOWN_ABSENT_SESSIONS = [date(2017, 11, 8)]
 _declared = assert_sessions_complete(
     calendar["timestamp"].to_list(),
@@ -326,15 +277,14 @@ _declared = assert_sessions_complete(
     known_absent=KNOWN_ABSENT_SESSIONS,
     source="01_feasibility_analysis session index",
 )
+# 显示文字：共 `{calendar.height:,}` 个 `{CALENDAR}` 交易日，涵盖 `{calendar['timestamp'].min()}` 至 `{calendar['timestamp'].max()}` 所有开市日，仅缺 `{_declared}`
 print(
     f"{calendar.height:,} {CALENDAR} sessions, every one the exchange held between "
     f"{calendar['timestamp'].min()} and {calendar['timestamp'].max()} except {_declared}"
 )
 
 # %% [markdown]
-# The screen itself. `covered` marks the rows whose trailing window is unbroken, `eligible` marks
-# the rows that also clear both thresholds, and `breadth` counts the eligible stocks on each date
-# the screen can decide.
+# 筛选本身：`covered` 标记回看窗口连续的行，`eligible` 标记同时通过两个阈值的行，`breadth` 在每个可作判断的日期统计合格股票数。
 
 # %%
 dollar_volume = (pl.col("close") * pl.col("volume")).rolling_mean(ADV_WINDOW)
@@ -358,6 +308,7 @@ tradable = screened.filter("eligible")
 
 # %%
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
+# 显示文字：通过筛选的股票数
 ax.plot(
     breadth["timestamp"],
     breadth["n_eligible"],
@@ -365,6 +316,7 @@ ax.plot(
     linewidth=0.8,
     label="stocks passing the screen",
 )
+# 显示文字：多空两侧合计须建立的持仓数
 ax.axhline(
     BREADTH_FLOOR,
     color=COLORS["copper"],
@@ -375,11 +327,14 @@ ax.axhline(
 ax.set_ylabel("Stocks passing the screen")
 ax.set_ylim(0, None)
 ax.legend(frameon=False, fontsize=8, loc="upper left")
+# 显示文字：合格股票数远多于策略要建立的持仓数
+# 显示文字：各日期达到价格与成交额门槛的股票数量
 add_message_title(
     ax,
     "Far more stocks qualify than the strategy has positions to fill",
     subtitle="Stocks clearing the price and turnover thresholds, counted on each date",
 )
+# 显示文字：折线展示每个日期通过筛选的股票数，在样本期总体上升，2008 年危机期间急跌，之后回升至最高点，并在最后两年回落。图底部附近的水平虚线标出策略须建立的持仓数，整个样本中合格股票数都远高于它。
 show_with_alt(
     fig,
     "A single line traces how many stocks pass the screen on each date across the sample. "
@@ -390,20 +345,13 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ### B.3 What a round trip costs, and what a move is worth
+# <a id="b3-what-a-round-trip-costs-and-what-a-move-is-worth"></a>
 #
-# `setup.yaml::costs.model` charges a round trip as a fraction of the money traded, and carries a
-# per-share charge alongside it as a comparison: a half-spread plus a commission, both quoted in
-# cents per share. The two are different kinds of assumption, not different levels of the same one.
-# A fraction of the money traded costs the same on a five-dollar stock and a five-hundred-dollar
-# one. A fixed number of cents per share is a hundred times heavier on the first than on the second,
-# and Section B.1 showed that this universe spans exactly that range.
+# ### B.3 一次往返成本是多少，一次价格变动又值多少
 #
-# The chart converts the per-share charge into the same unit as the proportional one - **basis
-# points**, one hundredth of one percent - by dividing it by each stock's own median price, and
-# draws the result against the declared proportional round trip. The vertical axis is logarithmic
-# because the curve spans several orders of magnitude, which is itself the finding: one number
-# quoted in cents cannot describe this universe.
+# `setup.yaml::costs.model` 按交易金额比例计收往返成本，并列出按股计费的对照假设，后者包括各以每股美分数计的半边价差与佣金。它们是两种不同类型的假设。按金额比例收费时，五美元与五百美元的股票承担相同费率；按每股固定美分数收费，前者相对于股价的负担则是后者的一百倍。B.1 节显示本股票池恰好横跨这样的价格区间。
+#
+# 下图将每股费用除以各股实际价格中位数，转换成与按比例计费相同的单位，即**基点**（百分之一的百分之一），再与声明的按比例往返费率对照。取对数纵轴是因为曲线跨越好几个数量级，这本身就是结果：一个固定的每股美分数描述不了整个股票池。
 
 # %%
 per_share_leg = HALF_SPREAD_USD + PER_SHARE
@@ -416,19 +364,26 @@ cost = (
 )
 
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
+# 显示文字：按股计费
 ax.plot(range(len(cost)), cost["per_share_bps"], color=COLORS["blue"], lw=1.6, label="per share")
+# 显示文字：声明的按比例往返成本
 ax.axhline(
     COST_BPS, color=COLORS["copper"], ls="--", lw=1.5, label="declared proportional round trip"
 )
 ax.set_yscale("log")
+# 显示文字：股票按实际价格中位数从高到低排列
 ax.set_xlabel("Stocks, ordered from the highest median printed price to the lowest")
+# 显示文字：往返成本（基点，对数刻度）
 ax.set_ylabel("Round-trip cost (bps, log scale)")
 ax.legend(frameon=False, fontsize=8, loc="upper left")
+# 显示文字：对低价股票，固定每股费用的相对成本高出数个数量级
+# 显示文字：将配置中的每股价差与佣金折算为相对各股价格中位数的比例
 add_message_title(
     ax,
     "The per-share charge costs low-priced stocks orders of magnitude more",
     subtitle="The configured per-share spread and commission over each stock's median price",
 )
+# 显示文字：以对数纵轴显示按基点计的往返成本，股票按实际价格中位数从高到低排列。曲线在左下角几乎垂直上升，在区间中段的大部分位置渐平，接近右端又向上急升。水平虚线是声明的按比例往返费率；曲线在约三分之二处穿过它，末端比它高出一个数量级。
 show_with_alt(
     fig,
     "Round-trip cost in basis points on a logarithmic axis, against stocks ordered from "
@@ -440,30 +395,16 @@ show_with_alt(
 )
 
 # %% [markdown]
-# That is why the production cost model is the proportional one. One proportional number is wrong
-# for every stock by a bounded amount; one per-share number is wrong for the cheap end by orders of
-# magnitude, and the cheap end is where a broad screen admits the most names.
+# 这解释了生产环境为何采用按比例成本模型。对每只股票使用一个比例虽也有误差，但影响范围有限；统一的每股费用则可能在低价端错出数个数量级，而广泛筛选的股票池在这一端恰好会纳入许多股票。
 #
-# With one cost line to compare against, moves at each candidate horizon go on one axis. The chart
-# below is an **exceedance curve**, and it reads from the right: for each move size on the
-# horizontal axis, the curve gives the fraction of moves at least that large. Where a curve crosses
-# the cost line is the fraction of moves bigger than the cost of trading them.
+# 确定一条成本线后，将各候选期限的价格变动画在同一横轴上。下图是**超越概率曲线**：对于横轴上的任一变动幅度，读取其右侧尾部，即所有变动中至少达到该幅度的比例。曲线与成本线相交处给出价格变动大于交易成本的比例。
 #
-# It is drawn over the stock-dates the screen admits, not over every row of the panel. A move in a
-# stock the strategy was not allowed to hold that day was never an opportunity, and counting it
-# would overstate how often a move covers its own cost.
+# 图只统计通过筛选的股票与日期。策略当天不能持有某只股票，它的价格变动就不是可交易机会，算入会高估变动足以覆盖其成本的频率。
 #
-# One thing this chart is not. It is the distribution of how far prices move, ignoring direction. It
-# is not the return a strategy would earn: nothing here is signed, nothing waits a day to enter, and
-# nothing decides which side of a move a position would have been on. Whether the strategy can pick
-# that side is the question Chapter 7 onwards asks. This is only whether the moves are large enough
-# to be worth trying.
+# 这张图衡量的是不分方向的价格变动幅度，不能解读为策略收益。这里没有确定头寸方向，没有延迟一天入场，也没有决定投资者处于行情哪一侧。能否选对方向是第 7 章及以后才问的问题，这里只看幅度是否大到值得尝试。
 
 # %% [markdown]
-# The forward return has to be counted in sessions, not in rows. A stock's rows are the sessions it
-# traded, so a stock that was halted for a week has rows five sessions apart, and reading five rows
-# ahead would return a move over a longer stretch of calendar than the label describes. The session
-# counter built above is what says which pairs of rows really are the declared horizon apart.
+# 前瞻收益须以交易日计量。某股票若停牌一周，相邻两行可能相隔五个交易日；简单向后读取五行，就会覆盖比标签定义更长的日历时段。上方构建的交易日计数器可以确定哪些行对确实相隔所声明的期限。
 
 # %%
 ahead = {h: pl.col("session").shift(-h) - pl.col("session") == h for h in HORIZONS}
@@ -479,18 +420,25 @@ styles = ((COLORS["blue"], "-"), (COLORS["amber"], "-"), (COLORS["neutral"], "-.
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
 for h, (color, ls) in zip(HORIZONS, styles, strict=True):
     magnitude, fraction = exceedance_curve(moves[f"h{h}"].abs().drop_nulls().to_numpy() * 1e4)
+    # 显示文字：`{h}` 日变动
     ax.plot(magnitude, fraction, color=color, ls=ls, lw=1.6, label=f"{h}-day move")
+# 显示文字：往返成本
 ax.axvline(COST_BPS, color=COLORS["slate"], ls=":", lw=1.8, label="round-trip cost")
 ax.set_xscale("log")
 ax.set_xlim(1, 2e4)
+# 显示文字：绝对变动（基点，对数刻度）
 ax.set_xlabel("Absolute move (bps, log scale)")
+# 显示文字：至少达到该幅度的变动比例
 ax.set_ylabel("Fraction of moves at least this large")
 ax.legend(frameon=False, fontsize=8, loc="lower left")
+# 显示文字：每个期限的大多数价格变动都大于相应交易成本
+# 显示文字：按复权价计算的绝对收益，对照配置的往返成本
 add_message_title(
     ax,
     "Most moves at every horizon are larger than the cost of trading them",
     subtitle="Absolute returns from the adjusted price, against the configured round trip",
 )
+# 显示文字：三条曲线分别表示在一日、五日与二十一日期限上，绝对变动至少达到横轴指定基点数的比例。横轴采用对数刻度。曲线均从一降至零，期限越长，曲线越靠右。竖点线标出往返成本，三条曲线在该处均仍接近面板顶部。
 show_with_alt(
     fig,
     "Three curves show the fraction of absolute moves at least as large as the value on a "
@@ -501,23 +449,15 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ### B.4 How much of one day's return carries into the next
+# <a id="b4-how-much-of-one-days-return-carries-into-the-next"></a>
 #
-# Changing positions every day is only worth the trading it causes if something about a stock's
-# recent behaviour says something about the day ahead. The cheapest version of that question is
-# whether a stock's own return predicts its next one.
+# ### B.4 一日收益有多少会延续到下一天
 #
-# The measurement is an **autocorrelation**: the correlation between a stock's return on one day and
-# its return some number of days later. Plotted against that number of days, it shows how much of
-# the series its own past accounts for, and how quickly that fades.
+# 只有当个股近期表现对次日有一定指示作用，每日调仓带来的交易才值得。最简单的检验是问该股票自己的收益能否预测下一期收益。
 #
-# It is computed inside each stock and then averaged across stocks. Stacking thousands of stocks
-# into one long series and correlating that returns a number too, and the number is wrong: at every
-# point where one stock's history ends and the next begins, it correlates two unrelated companies. A
-# stock contributes a curve only when it has a year of sessions behind it, since a correlation from
-# a handful of observations is mostly noise. The shaded region shows how much the result varies from
-# stock to stock, and the band around zero shows how large a correlation could plausibly be if a
-# stock's returns carried no information about their own past at all.
+# 用**自相关**衡量：即某只股票某日收益与若干日后自身收益之间的相关性。将其对间隔天数作图，可观察序列自身历史能解释多少，以及这种联系衰减得多快。
+#
+# 先在每只股票内部计算，再跨股票平均。把数千只股票首尾相接后求相关也会得到一个数，但每当一只股票的历史结束、下一只开始，就会将两家无关公司的收益拿来配对，结果是错的。只有至少具备一年交易日历史的股票才贡献曲线，因为寥寥几个观测算出的相关大多是噪声。阴影区显示股票间结果分散程度，零附近的带状区间则说明若收益完全不包含关于自身历史的信息，合理的随机相关可能有多大。
 
 # %%
 acf = panel_acf(
@@ -529,6 +469,7 @@ acf = panel_acf(
 ).filter(pl.col("lag") > 0)
 
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
+# 显示文字：无信息条件下的预期范围
 ax.axhspan(
     -acf["band"][0],
     acf["band"][0],
@@ -537,6 +478,7 @@ ax.axhspan(
     zorder=0,
     label="range expected from no information",
 )
+# 显示文字：股票横截面的第 10 至第 90 百分位数
 ax.fill_between(
     acf["lag"],
     acf["acf_p10"],
@@ -546,14 +488,19 @@ ax.fill_between(
     label="10th to 90th percentile across stocks",
 )
 ax.bar(acf["lag"], acf["acf"], color=COLORS["blue"], width=0.6, zorder=2, label="average")
+# 显示文字：两次收益相隔的天数
 ax.set_xlabel("Days between the two returns")
+# 显示文字：日收益自相关
 ax.set_ylabel("Autocorrelation of the daily return")
 ax.legend(frameon=False, fontsize=8, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.16))
+# 显示文字：只有一日滞后超出参考带，且方向向下
+# 显示文字：各股票内计算后再平均，对照无信息时的预期范围
 add_message_title(
     ax,
     "Only the one-day lag clears the band, and it points down",
     subtitle="Averaged within each stock, over the range expected from no information",
 )
+# 显示文字：柱体给出滞后一至二十一天时的平均日收益自相关。水平阴影带是无信息时的预期范围，另一块较宽阴影表示股票间第十至第九十百分位区间。只有滞后一天的柱子向下突破无信息带；其余柱子都很短，留在带内。
 show_with_alt(
     fig,
     "Bars give the average autocorrelation of the daily return at each lag from one to "
@@ -565,6 +512,7 @@ show_with_alt(
 
 # %%
 beyond_one = acf.filter(pl.col("lag") > 1)["acf"].abs().max()
+# 显示文字：滞后一天的平均值 `{acf['acf'][0]:+.4f}`，参考带 `{acf['band'][0]:.4f}`，个股第 10 至第 90 百分位范围 `{acf['acf_p90'][0] - acf['acf_p10'][0]:.4f}`；超过一日的滞后中最大平均绝对值 `{beyond_one:.4f}`，共测量 `{acf['n_entities'][0]:,}` 只股票
 print(
     f"Lag one average {acf['acf'][0]:+.4f} against a band of {acf['band'][0]:.4f}, over a "
     f"per-stock 10th-90th spread of {acf['acf_p90'][0] - acf['acf_p10'][0]:.4f}\n"
@@ -573,27 +521,20 @@ print(
 )
 
 # %% [markdown]
-# One day back is the only lag whose average clears the band, and it points down: a weak tendency
-# for a day's move to be partly given back the next day. It is small next to the spread across
-# stocks behind it, so it is not something a book can be built on by itself. Every longer lag sits
-# inside the band. Whatever the sort ends up reading therefore has to come from the cross-section -
-# from how a stock compares to the others on the same day - rather than from its own last return.
+# 只有滞后一天的平均相关突破参考带，方向为负，意味着前一日变动有轻微的次日回吐倾向。和背后的个股差异相比，它很小，单凭这点不足以建立组合。更长的滞后全部留在带内。因此最终的排序如有信息，应来自同一天个股与其他股票之间的横截面比较，而不能仅靠自身上一日收益。
 #
-# ### B.5 Move size against cost
+# <a id="b5-move-size-against-cost"></a>
 #
-# Two numbers summarise what B.3 drew. The first is the median absolute move over one rebalancing
-# interval divided by the declared round trip, which says how much larger a typical move is than a
-# typical cost. The second is the share of moves larger than that round trip, which is where the
-# exceedance curve crosses its cost line.
+# ### B.5 价格变动幅度与成本的比较
 #
-# Neither says the strategy earns anything. Both count a move down exactly as they count a move up,
-# and both legs of the round trip are paid whichever way the move went. What they rule out is the
-# case where the design fails immediately, because a typical move is smaller than the cost of
-# capturing it.
+# 两个数字概括 B.3 节的图。第一，单次调仓间隔的价格绝对变动中位数除以声明的往返成本，说明典型变动是典型成本的多少倍。第二，变动超过往返成本的比例，即超越概率曲线与成本线交点的读数。
+#
+# 二者都不能证明策略赚了钱。上涨与下跌被同等计数，无论价格朝哪一边变动，往返两侧都要付费。能排除的只是这样一种立即失去可行性的设计：典型价格变动还小于捕捉它所需的成本。
 
 # %%
 move_bps = moves[f"h{PRIMARY_HORIZON}"].abs().drop_nulls() * 1e4
 per_share = cost["per_share_bps"]
+# 显示文字：声明的按比例往返成本为 `{COST_BPS:.0f}` 基点；`{PRIMARY_HORIZON}` 日绝对变动中位数为 `{move_bps.median():.0f}` 基点，即往返成本的 `{move_bps.median() / COST_BPS:.1f}` 倍，超过成本的比例为 `{(move_bps > COST_BPS).mean():.3f}`。同一股票池按股计费的往返成本从 `{per_share.min():.2f}` 至 `{per_share.max():.0f}` 基点，中位数 `{per_share.median():.1f}` 基点。
 print(
     f"Declared proportional round trip {COST_BPS:.0f} bps\n"
     f"Median absolute {PRIMARY_HORIZON}-day move {move_bps.median():.0f} bps, "
@@ -604,64 +545,51 @@ print(
 )
 
 # %% [markdown] tags=["results"]
-# The median absolute one-day move is 116 bps against a declared round trip of 25 bps, a ratio of
-# 4.6 times, and 0.867 of one-day moves are larger than it. Charged per share instead, the same
-# round trip runs from 0.01 bps on the highest-priced stock in the eligible universe to 112 bps on
-# the lowest, with a median of 23.8 bps.
+# 单日绝对变动中位数为 116 基点，声明的往返成本为 25 基点，两者相差 4.6 倍，0.867 的单日变动超过这个成本。若改按股收费，同样的往返交易在合格池最高价股票上只需 0.01 基点，在最低价股上则需 112 基点，中位数为 23.8 基点。
 
 # %% [markdown]
-# ## C. Design decisions
+# <a id="c-design-decisions"></a>
 #
-# The sections above are evidence. This section is where that evidence meets the choices recorded in
-# `setup.yaml`, and says what each one rests on.
+# ## C. 设计决策
 #
-# ### C.1 How often to rebalance
+# 前面各节给出了证据。这里将证据与 `setup.yaml` 记录的选择对照，说明每项选择的依据。
 #
-# `setup.yaml::decision.cadence` sorts the stocks at the close and trades at the next open.
-# Section B.3 supports trading that often: moves over one day are several times larger than the
-# round trip, so cost is not what would force a slower schedule. Section B.4 is why the sort is also
-# labelled at five and twenty-one days. A stock's own last return accounts for almost none of its
-# next one, so there is no fast-fading tendency that a daily schedule exists to catch, and a longer
-# holding period may well suit whatever the sort ends up reading better than a daily one.
+# <a id="c1-how-often-to-rebalance"></a>
 #
-# ### C.2 What would send this design back
+# ### C.1 多久调仓一次
 #
-# `setup.yaml::kill_conditions` declares four thresholds, and each is measured where its evidence
-# exists rather than here. Two are about whether the sort works at all: whether it has any
-# cross-sectional relationship to the returns that follow it, and whether the strategy's return per
-# unit of risk stays above its floor once the borrow fee on the short leg is charged. Two are about
-# whether it works where it can be traded: whether the return per unit of risk is large enough
-# relative to what trading costs, and whether the result is concentrated in the least liquid fifth
-# of the universe, which would mean the strategy is being paid for taking positions it could not
-# have taken at size.
+# `setup.yaml::decision.cadence` 在收盘时给股票排序，下一次开盘交易。B.3 节支持以如此频率尝试交易：单日变动幅度是往返成本的数倍，成本本身不会迫使策略降低频率。B.4 节则解释为何还构建五日与二十一日排序标签。个股上一日收益几乎解释不了下一日，说明没有一个必须靠日频节奏才能抓住的迅速消退趋势；较长持有期完全可能更适合排序最终捕获的内容。
 #
-# The one this notebook could have produced is a cost failure, if a typical move had been smaller
-# than the round trip needed to capture it. Section B.5 is that measurement, and Chapter 18 repeats
-# it against the trades a backtest actually places rather than against raw moves.
+# <a id="c2-what-would-send-this-design-back"></a>
 #
-# ### C.3 What the strategy does with the ordering
+# ### C.2 哪些结果会使设计退回重做
 #
-# `setup.yaml::mapping.class` sorts the eligible stocks into deciles and holds the top group against
-# the bottom one. Holding both ends uses the whole ordering: the bottom of a sort carries as much
-# information as the top, and a long-only version would discard half of what the sort says.
+# `setup.yaml::kill_conditions` 声明四个门槛，各自留到相应证据可用的阶段测量。前两个问排序到底是否有效：与随后收益在横截面上是否有关，以及计入空头借券费后，单位风险收益能否维持在下限之上。另两个问它能否在真正可交易的范围内有效：相对于交易成本，单位风险收益是否足够高；成果是否集中在流动性最低的五分之一股票中。如果是后者，策略可能只是靠建立在目标规模下无法真实取得的仓位而获得报酬。
 #
-# Each stock held gets an equal share of the money inside its group. A weighting optimised for risk
-# would fold an estimate of how the stocks move together into the result, and the ordering's own
-# contribution could no longer be separated from that estimate's. Chapter 17 compares the
-# alternatives with the ordering held fixed.
+# 本笔记本本可发现一种成本上的失败：典型行情幅度比捕捉它所需的往返成本更小。B.5 节测量的就是此项。第 18 章还会对实际回测成交重新测量，而不只看原始价格变动。
+#
+# <a id="c3-what-the-strategy-does-with-the-ordering"></a>
+#
+# ### C.3 策略如何使用排序
+#
+# `setup.yaml::mapping.class` 将合格股票分成十个等份，持有最高组多头与最低组空头。两侧都持有可利用完整顺序，底部与顶部携带同样多的排序信息；仅做多会舍弃一半。
+#
+# 每个持仓在所属组中平分资金。若按风险优化权重，结果将混入对股票共同变动方式的估计，便无法单独识别排序本身的贡献。第 17 章固定排序来比较不同配置方法。
 
 # %% [markdown]
-# ## D. Walk-forward structure
+# <a id="d-walk-forward-structure"></a>
 #
-# ### D.1 How much an evaluation has to spend
+# ## D. 向前滚动结构
 #
-# A panel of this size looks like a large sample, but a strategy that changes its positions once a
-# day does not get to treat every row as an independent opportunity. What it spends is decision
-# dates. A wider cross-section on one date buys precision in what that date says; it does not buy
-# another date.
+# <a id="d1-how-much-an-evaluation-has-to-spend"></a>
+#
+# ### D.1 一次评估能够使用多少样本
+#
+# 这样的面板看似样本庞大，但每日只调仓一次的策略，不能把每行都当独立机会。真正逐次消耗的是决策日期。在同一天扩大横截面，能够更精确地衡量当天的现象，却不会多出另一个决策日期。
 
 # %%
 eligible_per_date = breadth["n_eligible"]
+# 显示文字：归档共 `{len(dates):,}` 个日期，其中 `{len(calendar):,}` 个交易日，可作筛选判断的有 `{len(breadth):,}` 个；每日合格股票平均 `{eligible_per_date.mean():.0f}` 只，最少 `{eligible_per_date.min():,}`，最多 `{eligible_per_date.max():,}`，其中低于需建立的 `{BREADTH_FLOOR}` 个仓位的日期共 `{(eligible_per_date < BREADTH_FLOOR).sum()}` 个
 print(
     f"Sessions {len(calendar):,} of {len(dates):,} dates in the archive, of which the screen can "
     f"decide on {len(breadth):,}\n"
@@ -672,42 +600,21 @@ print(
 )
 
 # %% [markdown]
-# ### D.2 The folds
+# <a id="d2-the-folds"></a>
 #
-# A model is fitted on one stretch of history and evaluated on the stretch that follows it, then the
-# pair moves forward and the process repeats. Each fit-then-evaluate pair is a **fold**, and
-# evaluating this way is called **walk-forward**, because the split always runs in the direction
-# time does.
+# ### D.2 验证折
 #
-# One detail decides whether the evaluation is honest. The return being predicted lands one day
-# ahead, so a training row dated on the last day of its block is labelled with a price from after
-# the block ends. Validating on the day immediately after training would score the model on data it
-# had partly seen already. The fix is to leave a gap between the two, at least as wide as the
-# horizon, and that gap is called **purging**. Its width comes from `labels.buffer` in `setup.yaml`.
-# The two longer variants declare wider gaps of their own in `labels.variant_buffers`, and every
-# stage that generates folds resolves the gap for the label it is about to train on, so the timeline
-# below is the primary label's design rather than one design shared by all three.
+# 先在一段历史上拟合模型，再在紧接着的一段历史上评估，然后将这对窗口向前推进，重复操作。每组“先拟合、后评估”的训练和验证窗口叫作一个**折**。由于划分始终沿时间向前推进，这种评估称为**向前滚动验证**。
 #
-# The splitter is given the whole archive, holdout included, and applies the holdout boundary itself
-# from `evaluation.holdout_start`, which is what every later stage does too. It is handed dates and
-# no prices, so nothing the holdout contains reaches a number computed above.
+# 决定评估是否可信的一项细节是：预测的是未来一天的收益，故训练块末日那一行的标签使用了块结束后的价格。如果隔天直接验证，就会在模型已间接看过的数据上评分。解决办法是在训练与验证之间留出至少一个预测期限的间隔，称为**清除间隔（purging）**。宽度取自 `setup.yaml` 中的 `labels.buffer`。较长期的两个变体分别在 `labels.variant_buffers` 中声明自己的较宽间隔，每个生成验证折的阶段都按要训练的标签解析间隔。因此下方时间轴只表示主标签的设计，三个标签并非共用一套设计。
 #
-# Each fold carries an id from the splitter, and every later stage prints and keys its tables on
-# that same id - so the id is the fold's name across the whole case study, and relabelling the rows
-# by their position here would make this figure's "Fold 0" a different fold from the one the rest of
-# the case study reports.
+# 划分器收到包括留出期在内的归档日期，自行按 `evaluation.holdout_start` 应用留出期边界，后续各阶段也采用同一做法。传入的是日期而没有价格，因此上方的统计不会接触留出期的具体表现。
 #
-# The figure draws the rows earliest-first down the axis, so the picture runs forward in time as the
-# eye moves down whatever the ids do, and labels each row with its own id. Which end of the sample
-# carries the low ids is the splitter's convention rather than something this notebook chooses, so
-# the line below reads it off the boundaries rather than stating it here - a sentence naming a
-# direction goes silently false if the convention changes, and the ids are what the rest of the
-# case study joins on.
+# 每折的标识由划分器生成。后续所有阶段打印这个标识，也用它当作连接键，所以这个标识就是该折贯穿整个案例的名称。若在此按行的位置另行编号，图中的“第 0 折”就可能不再是其他阶段所报告的那一折。
 #
-# The two assertions check what the figure cannot show at this scale: that the number of folds is
-# the number `setup.yaml` declares, and that no validation window reaches into the holdout. The
-# figure then draws the boundaries the splitter returned rather than recomputing them, so the
-# picture and the folds cannot disagree.
+# 图中从上到下按最早窗口优先排列，所以读者目光向下移动时，时间总是向前推进，无论折标识本身如何排序；每行显示原有标识。较小标识到底属于样本哪一端取决于划分器的约定。因此下方从返回的边界读出编号方向，不把它写死。否则一旦约定改变，文字会悄悄出错，而后续各阶段仍要按这些标识连接数据。
+#
+# 两个断言检查这种图示尺度下看不清的条件：实际折数等于 `setup.yaml` 声明的折数，且没有验证窗口伸入留出期。图中直接使用划分器返回的边界，不另行重算，因此图与实际折不会不一致。
 
 # %%
 splits = generate_cv_splits(
@@ -719,13 +626,13 @@ splits = generate_cv_splits(
 last_val = max(split["val_end"] for split in splits)
 assert len(splits) == SETUP["evaluation"]["n_splits"], "fold count differs from setup.yaml"
 assert str(last_val.date()) < HOLDOUT_START, "a fold reaches into the holdout"
-# Read the numbering direction off the boundaries rather than asserting it: the fold whose training
-# window opens earliest, against the fold whose validation window ends latest.
+# 根据边界读出编号方向：对照训练窗口最早开启的折，以及验证窗口最晚结束的折。
 _by_date = sorted(splits, key=lambda split: split["train_start"])
 _earliest_fold, _latest_fold = _by_date[0]["fold"], _by_date[-1]["fold"]
 _direction = (
     "ascend with time" if _earliest_fold < _latest_fold else "descend as the folds move forward"
 )
+# 显示文字：共 `{len(splits)}` 折，每折训练期 `{SETUP['evaluation']['train_size']}`、验证期 `{SETUP['evaluation']['val_size']}`，清除间隔由 labels.buffer 指定为 `{LABEL_BUFFER}`；各变体声明 `{', '.join((f'{k} at {v}' for (k, v) in VARIANT_BUFFERS.items()))}`。折标识 `{_direction}`：最早窗口为第 `{_earliest_fold}` 折，留出期前最后窗口为第 `{_latest_fold}` 折。末次验证结束于 `{last_val.date()}`，留出期始于 `{HOLDOUT_START}`。
 print(
     f"{len(splits)} folds | training {SETUP['evaluation']['train_size']} and validation "
     f"{SETUP['evaluation']['val_size']} each, purged by labels.buffer {LABEL_BUFFER}; the variants "
@@ -737,13 +644,17 @@ print(
 
 fig, ax = plt.subplots(figsize=FIGSIZE["single_tall"])
 fold_timeline(ax, splits, holdout=(HOLDOUT_START, HOLDOUT_END))
+# 显示文字：日期
 ax.set_xlabel("Date")
+# 显示文字：各折向前滚动，并在留出期之前停止
+# 显示文字：边界直接采用 generate_cv_splits 返回的结果；`{LABEL_BUFFER}` 的清除间隔只有一个交易日，在图中窄到看不见
 add_message_title(
     ax,
     "Folds roll forward and stop short of the holdout",
     subtitle=f"Boundaries as generate_cv_splits returned them; the {LABEL_BUFFER} purge is one "
     "session and too narrow to see",
 )
+# 显示文字：每行一个向前滚动折，从上到下按时间先后排列。最上方是最早的第 `{_earliest_fold}` 折，最下方是留出期前最后的第 `{_latest_fold}` 折。每行由较长深色训练条和紧随其后的较短浅色验证条组成。向下看，两个条形同时向后推移，展示窗口如何沿样本向前滚动。右端阴影为留出期，没有任何折的验证条伸入其中。
 show_with_alt(
     fig,
     "One horizontal row per walk-forward fold, drawn earliest-first down the axis so the top row "
@@ -755,25 +666,28 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## E. What this notebook hands on
+# <a id="e-what-this-notebook-hands-on"></a>
 #
-# Nothing. The screen in Section B.2 is a rule over the panel rather than a table, so each later
-# notebook applies it to the rows it is working with rather than reading a list from here.
+# ## E. 本笔记本移交什么
+#
+# 没有输出文件。B.2 节的筛选是针对面板的规则；后续笔记本会在各自处理的行上应用规则，无需从此处读取某张名单。
 
 # %% [markdown]
-# ## F. What the evidence says about each setting
+# <a id="f-what-the-evidence-says-about-each-setting"></a>
 #
-# One row per setting: the evidence behind it, and the condition under which a reader working on
-# their own data would choose differently.
+# ## F. 各项设置背后的证据
 #
-# | Setting | Evidence | Choose differently when |
+# 每个设置占一行，给出支撑它的证据，以及读者用自己的数据时应在什么条件下作不同选择。
+#
+# | 设置 | 证据 | 何时应另作选择 |
 # |---|---|---|
-# | `universe.n_assets` | B.1 the archive against the declared count, B.2 stocks passing the screen on each date | fewer stocks qualify than both ends of the sort need to fill |
-# | `costs.model` | B.3, the per-share charge converted to the same unit and drawn across the universe | quotes per stock and era replace the assumption, or prices stop spanning orders of magnitude |
-# | `decision.cadence`, `labels.primary` | B.3 move sizes against cost, B.4 how much of a day's return carries, B.5 the ratio | moves stop covering the round trip, or a longer horizon earns more than the trading it saves |
-# | `evaluation.n_splits` | D.1 decision dates available, D.2 fold boundaries | the folds no longer fit ahead of the holdout |
+# | `universe.n_assets` | B.1 将归档与声明数量比较，B.2 统计每个日期通过筛选的股票数 | 合格股票数量不足以配足排序两端的仓位时 |
+# | `costs.model` | B.3 将按股收费换算为相同单位，并在整个股票池上绘图 | 可以用各股票各时期的实际报价代替假设，或价格不再跨越多个数量级时 |
+# | `decision.cadence`、`labels.primary` | B.3 比较变动幅度与成本，B.4 测量日收益的延续程度，B.5 计算两者比值 | 变动不再足以覆盖往返成本，或更长期限的收益增益超过所节省的交易成本时 |
+# | `evaluation.n_splits` | D.1 可用的决策日期，D.2 验证折边界 | 在留出期前再也排不下所需验证折时 |
 
 # %%
+# 显示文字：universe.n_assets 为 `{SETUP['universe']['n_assets']:,}`，各决策日合格股票为 `{eligible_per_date.min():,}` 至 `{eligible_per_date.max():,}` 只，需配足 `{BREADTH_FLOOR}` 个仓位；costs.model 为 `{SETUP['costs']['model']}`，往返 `{COST_BPS:.0f}` 基点；decision.cadence 为 `{SETUP['decision']['cadence']}`，labels.primary 为 `{PRIMARY_LABEL}`；evaluation.n_splits 为 `{SETUP['evaluation']['n_splits']}`，实际生成 `{len(splits)}` 折，最后验证结束于 `{last_val.date()}`，未触及留出期
 print(
     f"universe.n_assets {SETUP['universe']['n_assets']:,}, eligible per decision date "
     f"{eligible_per_date.min():,} to {eligible_per_date.max():,} against {BREADTH_FLOOR} positions "
@@ -785,40 +699,26 @@ print(
 )
 
 # %% [markdown] tags=["results"]
-# The number of stocks passing the screen runs from 290 at its narrowest to 2,693 at its widest,
-# against the 100 positions the sort has to fill across both sides, and no date the screen can
-# decide on falls below that. Sixteen folds are generated from the declared design, the last
-# validation window ending 2015-12-30, and the holdout is untouched.
+# 通过筛选的股票数最少 290 只、最多 2,693 只；相比之下，多空两侧总计仅需 100 个头寸。凡是筛选能作出判断的日期，都没有低于这一需求。按声明设计生成了十六折，最后验证窗口结束于 2015-12-30，留出期未被查看。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Decide what a strategy was allowed to hold from information that existed before the date the
-#    decision applies to.** A screen applied to the whole sample at once admits exactly the stocks
-#    that turned out to stay liquid, and a backtest run on that universe is measuring a choice
-#    nobody could have made at the time.
-# 2. **Take returns from the adjusted series and the screen from the printed one.** An unadjusted
-#    return records a two-for-one split as a fall of half, and an adjusted price for a date in the
-#    past is a number computed from everything that happened after it.
-# 3. **Count in sessions, not in rows.** A stock's rows are the sessions it traded, so a fixed
-#    number of rows back is a fixed number of sessions back only where the stock traded every one of
-#    them - which a halt, a suspension or a late listing breaks.
-# 4. **Check a per-share cost assumption against the price distribution before adopting it.** A
-#    fixed number of cents is a different fraction of every stock, and across a universe spanning
-#    two orders of magnitude in price it is wrong at the cheap end by the same factor.
-# 5. **Compute a panel autocorrelation inside each entity, then average.** Stacking entities into
-#    one series measures the joins between them.
+# ## 要点回顾
 #
-# ### Known limitations
+# 1. **根据相应决策时点之前已经存在的信息来确定可持仓股票。** 一次性在全样本筛选，会把后来一直保持流动性的股票选进来。在这样的股票池上回测，衡量的是当时没人能够作出的事后选择。
+# 2. **用复权序列算收益，用原始报价筛选。** 未复权收益会把一拆二记成股价跌掉一半；但历史日期的复权价又包含后来发生的一切公司行动。
+# 3. **按交易日计数。** 个股的记录只覆盖实际参与交易的日期。回溯固定行数只有在每个交易日均有交易时才等于回溯固定交易日数，停牌、交易暂停或较晚上市都会打破这一对应。
+# 4. **采用每股成本假设前，先对照价格分布。** 固定美分数在各只股票上占股价的比例不同。当股票池价格横跨两个数量级时，低价端的相对误差也可以达到相应倍数。
+# 5. **在每个实体内部计算自相关，再取平均。** 把多个实体首尾相接，会把实体边界的虚假配对也测进去。
 #
-# - The archive ends in the first quarter of 2018, so the holdout is the most recent history
-#   available and there is nothing after it to check against.
-# - Cost is one proportional assumption for every stock and every date. Spreads were far wider
-#   before decimalization in 2001 than after it, which `setup.yaml::costs.era_dependent` records
-#   without applying.
-# - The borrow fee on the short leg is a flat annual assumption, and in practice it is neither flat
-#   across stocks nor stable through time - it rises exactly on the names most people want to sell.
-# - The price and turnover thresholds are fixed dollar amounts that are not adjusted for inflation,
-#   so the screen is stricter at the start of the sample than at the end.
+# <a id="known-limitations"></a>
 #
-# **Next**: labels at the declared horizons, built on this development period.
+# ### 已知局限
+#
+# - 归档止于 2018 年第一季度，因此留出段就是最近的可用历史，其后没有额外样本可用来复查。
+# - 对每只股票和每个日期都采用同一个比例成本假设。2001 年报价十进制化以前，价差比后来宽得多。`setup.yaml::costs.era_dependent` 记录了这一事实，却没有实际将其纳入计算。
+# - 空头侧借券费采用固定年费率。实践中各股票的费率不同，也不随时间保持稳定；越是市场最想卖空的股票，借券费用反而越可能升高。
+# - 股价与成交额门槛是固定美元数额，未按通胀调整，因此筛选在样本早期比晚期更为严格。
+#
+# **下一步**：在这个开发期上构造所声明各预测期限的标签。

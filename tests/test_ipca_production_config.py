@@ -9,10 +9,7 @@ CASE_STUDIES = (
     "us_firm_characteristics",
 )
 ITERATION_BUDGETS = {
-    # Lower than its neighbours because it was measured rather than inherited: the eight ETF folds
-    # converge between 53 and 110 alternations, so 1000 clears the slowest by roughly nine times
-    # while still bounding a stuck fold to about 13 minutes at ~0.76s each. See the reasoning in
-    # `git log -1 140b536c`.
+    # 这里的迭代上限低于相邻配置，因为它取自实测，而非沿用现成值：ETF 的八个折各经 53 到 110 次交替迭代后收敛，因此 1000 次的上限约为最慢一折所需次数的九倍。同时，按每次迭代 ~0.76s 计算，即使某一折迟迟不收敛，也只会耗时约 13 分钟。依据见 `git log -1 140b536c`。
     "etfs": 1000,
     "sp500_equity_option_analytics": 10000,
     "us_equities_panel": 10000,

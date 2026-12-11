@@ -1,4 +1,44 @@
 #!/usr/bin/env python3
+# 中文说明
+# 下载 CFTC 交易者持仓报告（COT）数据。
+#
+# CFTC 每周发布 COT 报告（周二记录持仓，周五发布），
+# 按交易者类别列出期货持仓情况（金融期货的类别包括交易商、资产管理机构和
+# 杠杆资金，商品期货的类别包括商业交易者和管理资金）。
+# 这些数据可免费获取，适合用于构建市场情绪和持仓特征。
+#
+# 本下载器使用 ``ml4t.data.cot.COTFetcher``（该类封装了
+# ``cot_reports`` 库）逐个获取品种的面板数据，并将每个品种的数据分别写入一个 Parquet 文件，
+# 路径为 ``$ML4T_DATA_PATH/futures/positioning/cot/{product}.parquet``。
+# ``data/futures/loader.py`` 中的 ``load_cot()`` 加载器读取这些文件。
+#
+# ``$ML4T_DATA_PATH/futures/positioning/cot/`` 下的输出文件布局::
+#
+#     {PRODUCT}.parquet    每个品种代码对应一个 Parquet 文件（例如 ES.parquet）
+#
+# 数据结构（具体列随报告类型而异，但都包含以下列）：
+#
+#     product              交易所品种代码（ES、CL、GC、…）
+#     report_type          该行数据所出自的 CFTC 报告
+#     report_date          记录持仓的日期（周二）
+#     open_interest        未平仓合约总数
+#     <trader>_long        各类交易者的多头头寸
+#     <trader>_short       各类交易者的空头头寸
+#     <trader>_net         各类交易者的净头寸（多头头寸 − 空头头寸）
+#
+# 用法::
+#
+#     # 默认下载 PRODUCT_MAPPINGS 中的所有品种，年份为 2020–当前年份
+#     python data/futures/positioning/cot_download.py
+#
+#     # 仅下载指定品种
+#     python data/futures/positioning/cot_download.py --products ES,NQ,CL,GC
+#
+#     # 扩大年份范围
+#     python data/futures/positioning/cot_download.py --start-year 2010 --end-year 2024
+#
+#     # 覆盖默认输出根目录
+#     python data/futures/positioning/cot_download.py --data-path /tmp/ml4t-data
 """Download CFTC Commitment of Traders (COT) data.
 
 CFTC publishes weekly COT reports (Tuesday snapshot, released Friday) showing
@@ -88,6 +128,7 @@ def main() -> int:
         products = [p.strip().upper() for p in args.products.split(",") if p.strip()]
         unknown = [p for p in products if p not in PRODUCT_MAPPINGS]
         if unknown:
+            # 显示文字：错误：未知品种代码：`{', '.join(unknown)}`
             print(f"ERROR: unknown product code(s): {', '.join(unknown)}")
             print(f"Available: {', '.join(sorted(PRODUCT_MAPPINGS.keys()))}")
             return 1
@@ -108,6 +149,7 @@ def main() -> int:
 
     print()
     print(f"Output:       {output_dir}")
+    # 显示文字：年份：        `{config.start_year}`–`{config.end_year}`
     print(f"Years:        {config.start_year}–{config.end_year}")
     print(f"Products:     {len(products)} ({', '.join(products)})")
     print()
@@ -126,6 +168,7 @@ def main() -> int:
 
         if df.is_empty():
             empty += 1
+            # 显示文字：未返回任何数据行
             print(" no rows returned")
             continue
 
@@ -135,8 +178,10 @@ def main() -> int:
         print(f" {len(df):,} rows → {out_path.name}")
 
     print()
+    # 显示文字：已写入：        `{written}` 个 Parquet 文件
     print(f"Wrote:        {written} parquet(s)")
     if empty:
+        # 显示文字：结果为空：        `{empty}` 个品种未返回任何数据行
         print(f"Empty:        {empty} product(s) returned no rows")
     if failed:
         print(f"Failed:       {len(failed)} — {', '.join(failed)}")

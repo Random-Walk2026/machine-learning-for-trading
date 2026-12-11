@@ -131,6 +131,7 @@ def main() -> None:
     series_map = collect_series(config)
 
     if args.list:
+        # 显示文字：已配置的宏观经济序列：
         print("Configured macro series:")
         for symbol, meta in series_map.items():
             print(f"  {symbol:10s} ({meta['frequency']:9s}) {meta['description']}")
@@ -157,6 +158,7 @@ def main() -> None:
     if args.series:
         series_id = args.series.upper()
         if series_id not in series_map:
+            # 显示文字：错误：未知序列 `{series_id}`
             print(f"ERROR: unknown series {series_id}")
             sys.exit(1)
         requested = {series_id: series_map[series_id]}
@@ -166,6 +168,7 @@ def main() -> None:
     print_section("MACRO DATA DOWNLOAD (FRED)")
     print(f"Config: {args.config}")
     print(f"Output: {aligned_path}")
+    # 显示文字：日期范围：`{start_date}` 至 `{end_date}`
     print(f"Date range: {start_date} to {end_date}")
     print(f"Series: {len(requested)}")
 
@@ -195,6 +198,7 @@ def main() -> None:
     raw_frames: list[pl.DataFrame] = []
     failed: list[str] = []
 
+    # 显示文字：正在下载已配置的序列...
     print("\nDownloading configured series...\n")
     for series_id, meta in requested.items():
         frequency = meta["frequency"]
@@ -225,14 +229,17 @@ def main() -> None:
                     pl.lit(series_col).alias("series")
                 )
             )
+            # 显示文字：成功 (`{len(frame):,}` 行) [`{description}`]
             print(f"OK ({len(frame):,} rows) [{description}]")
         except Exception as exc:
+            # 显示文字：错误 (`{exc}`)
             print(f"ERROR ({exc})")
             failed.append(series_id)
 
     provider.close()
 
     if not daily_frames:
+        # 显示文字：错误：未下载到任何宏观经济序列
         print("ERROR: no macro series downloaded")
         sys.exit(1)
 

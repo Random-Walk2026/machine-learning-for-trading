@@ -1,3 +1,16 @@
+# 中文说明
+# 来源记录：用于按数据划分分别构建并冻结交易成本可行的证券范围。
+#
+# 从仓库根目录运行（``uv run python case_studies/nasdaq100_microstructure/_build_cost_feasible_universe.py``）。
+#
+# 正式名单存于 ``config/setup.yaml::universe.cost_feasible.{validation,holdout}``，回测流程通过 ``strategy.signal.universe_filter='cost_feasible'`` 使用它们（见 ``case_studies/utils/backtest_runner.py::_apply_cost_feasible_filter``）。本脚本记录名单的生成方法，供需要时重新构建。
+#
+# 每个数据划分使用各自冻结的投资范围快照；画像只用当时可见的信息，不按全样本筛选，也不在每个再平衡日滚动重选。
+#
+# - 验证投资范围：按往返成本代理指标选出成本最低的 50 只，仅用验证窗口开始**之前**的报价柱计算（2020-01-01 至 2020-06-30，即首个扩展窗口训练区间）。验证期流动性不会泄漏进选股步骤。
+# - 留出投资范围：根据留出期前的 liquidity_profile.parquet 选择前 50 只。01_feasibility_analysis.py 将数据限定为 < HOLDOUT_START（2021-07-01），因此在留出期边界上符合时间因果顺序。
+#
+# 往返成本代理：2*(per_share/mean_price)*1e4 + 2*median_half_spread_bps。打印验证集与留出集的名单重叠度，以便记录稳定性。
 """Provenance: builder for the frozen, per-split cost-feasible universe.
 
 Run from the repo root (``uv run python
@@ -96,9 +109,11 @@ def main() -> None:
     val_univ = val_prof.head(TOP_N)["symbol"].to_list()
     ho_univ = top50_from_existing()
     val_set, ho_set = set(val_univ), set(ho_univ)
+    # 显示文字：重叠：共有 `{len(val_set & ho_set)}`/`{TOP_N}` 个相同证券代码
     print(f"OVERLAP: {len(val_set & ho_set)}/{TOP_N} symbols common", flush=True)
     (OUT / "universe_validation.json").write_text(json.dumps(val_univ, indent=2))
     (OUT / "universe_holdout.json").write_text(json.dumps(ho_univ, indent=2))
+    # 显示文字：已写出 universe_{validation,holdout}.json，请复制到 config/setup.yaml::universe.cost_feasible
     print(
         "Wrote universe_{validation,holdout}.json — copy into "
         "config/setup.yaml::universe.cost_feasible",

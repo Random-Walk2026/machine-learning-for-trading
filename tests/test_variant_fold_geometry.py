@@ -1,3 +1,11 @@
+# 中文说明
+# 变体标签的每一折都必须等到主标签对应折的训练结束后才能开始验证。
+#
+# 阶段 04 的*按折生成*的产物包含一套折划分，其时间边界由主标签确定。用变体标签训练的模型按 ``fold`` 编号读取该产物，因此它在折 F 中读到的值，是用截至*主标签* ``train_end`` 的数据拟合得到的。变体的验证窗口必须在此之后才开始。
+#
+# 2026-08-09 对八个案例的阶段 04 进行了检查：共 20 个变体标签，无一违规。即使有违规，代码也检测不到。八个案例中有五个没有任何断言，而 fx_pairs 的断言只比较整个时间跨度的两个外边界，从不读取 ``val_start``。
+#
+# 如果某个案例的阶段 04 已改用重新拟合计划，就完全不会写入折编号列，这个问题也随之消失：每个 (entity, timestamp) 对应的值供所有标签共用，因此没有两套折划分需要对齐。下面针对案例集的测试会跳过这种产物，不会对它并不具备的列做断言。
 """A variant label's fold must validate after the primary's fold stops training.
 
 A *fold-scoped* stage-04 artifact carries one fold set, built on the primary label's
@@ -44,6 +52,8 @@ def _splits(spec: list[tuple[str, str, str, str]]) -> list[dict]:
 
 @pytest.fixture
 def geometries(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict]]:
+    # 中文说明
+    # 每个标签对应一套折划分，由生成产物时也会使用的推导函数返回。
     """One fold set per label, returned by the derivation the producers also use."""
     store: dict[str, list[dict]] = {}
     monkeypatch.setattr(cv_window, "_derive_modeling_splits", lambda _cs, label: store.get(label))
@@ -56,6 +66,8 @@ def geometries(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict]]:
 
 
 def test_a_variant_validating_before_the_fit_ends_is_refused(geometries) -> None:
+    # 中文说明
+    # 泄漏发生在这里：折 0 的特征用截至 20 日的数据拟合，变体却在 15 日的数据上评分。
     """The leak: fold 0's features were fit through the 20th, the variant scores the 15th."""
     geometries["primary"] = _splits([("2020-01-01", "2020-06-20", "2020-06-25", "2020-12-31")])
     geometries["variant"] = _splits([("2020-01-01", "2020-06-10", "2020-06-15", "2020-12-31")])
@@ -65,6 +77,10 @@ def test_a_variant_validating_before_the_fit_ends_is_refused(geometries) -> None
 
 
 def test_the_outer_span_holding_is_not_enough(geometries) -> None:
+    # 中文说明
+    # fx_pairs 的断言在这种时间划分下也能通过。这正是问题所在。
+    #
+    # train_start >= 主标签的对应值和 val_end <= 主标签的对应值这两个条件都成立，但变体评分所用的交易日仍与该折特征拟合所用的交易日有重叠。
     """fx_pairs' assertion passes on this geometry. That is the point of the issue.
 
     train_start >= primary's and val_end <= primary's both hold, and the variant is
@@ -100,6 +116,10 @@ def test_a_clean_geometry_returns_the_gap_per_fold(geometries) -> None:
 
 
 def test_the_comparison_is_at_full_resolution_not_by_date(geometries) -> None:
+    # 中文说明
+    # nasdaq100_microstructure 的折 0，如果只按日期判断，就会被视为违规。
+    #
+    # 这里用的是分钟线：拟合截至 15:22，变体验证始于 15:38，两者都在 2020-12-29。将时间戳截断到日期会误报数据泄漏。
     """nasdaq100_microstructure fold 0, which reads as a violation at date granularity.
 
     The bars are minutes: the fit closes 15:22 and the variant's validation opens
@@ -135,12 +155,16 @@ def test_the_comparison_is_at_full_resolution_not_by_date(geometries) -> None:
 
 
 def test_a_variant_with_no_label_parquet_is_skipped(geometries) -> None:
+    # 中文说明
+    # 生成产物时也会跳过这个变体，因此检查不能据此误报失败。
     """The producers skip it too, so the check must not invent a failure."""
     geometries["primary"] = _splits([("2020-01-01", "2020-06-20", "2020-06-25", "2020-12-31")])
     assert assert_variant_folds_are_out_of_sample("cs", "primary") == []
 
 
 def test_a_variant_fold_with_no_counterpart_is_a_violation(geometries) -> None:
+    # 中文说明
+    # 产物中没有某个折编号，应判定为缺失，不能据此认定该折安全。
     """A fold id the artifact does not carry is read as missing, not as safe."""
     geometries["primary"] = _splits([("2020-01-01", "2020-06-20", "2020-06-25", "2020-12-31")])
     geometries["variant"] = _splits(
@@ -159,6 +183,10 @@ def test_a_missing_primary_geometry_raises_rather_than_passing(geometries) -> No
 
 
 def _tiny_case_study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, splits: list[dict]):
+    # 中文说明
+    # 一个包含一个主标签、一个变体和一份带折编号的产物的案例。
+    #
+    # 这个案例小到一眼就能看懂，又足够完整，使 ``load_modeling_dataset`` 能走与建模笔记本相同的代码路径。
     """A case study with one primary label, one variant, and a fold-tagged artifact.
 
     Small enough to be read at a glance and complete enough that
@@ -221,13 +249,17 @@ def _tiny_case_study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, splits: li
     return modeling
 
 
-# The whole fold: the artifact's fold 0 covers it, so coverage has nothing to say.
+# 这里取整折：产物中的折 0 覆盖整个区间，因此覆盖范围检查发现不了问题。
 _WHOLE_YEAR = _splits([("2020-01-01", "2020-06-20", "2020-06-25", "2020-12-31")])
 
 
 def test_loading_a_variant_whose_validation_opens_inside_the_fit_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 生产代码中原先没有调用这项检查的地方，因此实际加载数据时从未执行过它。
+    #
+    # ``validate_temporal_fold_coverage`` 在这里会通过，因为产物覆盖了窗口内的每个日期。单查覆盖范围根本发现不了这个问题。
     """The guard had no production call site, so nothing ran it on a real load.
 
     ``validate_temporal_fold_coverage`` passes here - the artifact covers every date
@@ -258,8 +290,7 @@ def test_loading_a_variant_whose_validation_opens_after_the_fit_is_allowed(
 
     mds = modeling.load_modeling_dataset("cs", "variant")
     assert mds.label_col == "variant"
-    # The check hangs off the fold-tagged artifact, so a fixture that loaded no
-    # artifact would pass this file vacuously.
+    # 这项检查由带折编号的产物触发，因此如果测试夹具没有加载任何产物，本文件中的测试即使通过，也没有实际检验这一行为。
     assert mds.temporal_by_fold is not None
     assert mds.splits == variant_splits
     assert mds.temporal_artifact_splits == primary_splits
@@ -310,6 +341,10 @@ def test_loading_preserves_intraday_temporal_artifact_boundaries(
 def test_loading_the_primary_label_does_not_check_itself(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 产物是按主标签自身的折划分构建的，因此加载主标签时无须检查。
+    #
+    # 存储中保留的变体折划分存在数据泄漏，但主标签仍能成功加载：检查只针对正在加载的标签，不会在每次加载时遍历所有已配置的标签。
     """The artifact is built on the primary's own geometry, so there is nothing to check.
 
     The variant geometry left in the store leaks, and loading the primary still
@@ -471,11 +506,7 @@ def test_corpus_temporal_fold_geometry_covers_resolved_validation_windows(
 
     artifact = _available_corpus_artifact(case_study)
     if "fold" not in pl.read_parquet_schema(artifact):
-        # A converted case study bounds a fitted feature by its declared refit schedule
-        # rather than by a fold, so it writes one row per (entity, timestamp) and there is
-        # no fold geometry for this test to check. That is the property
-        # ``04_model_based_features`` asserts at its own write, which is where it belongs -
-        # here the artifact simply has nothing to say.
+        # 改用重新拟合计划的案例，按声明的计划确定拟合特征的适用范围，不再按折确定。因此，每个 (entity, timestamp) 只写一行，本测试没有折边界可查。``04_model_based_features`` 在写入时就断言这一性质，那里正是执行这项检查的地方。对这里的折边界检查而言，该产物没有可供检验的内容。
         pytest.skip(f"{case_study} writes a fold-free model-based artifact")
     primary_label = cv_window.configured_labels(case_study)[0]
     resolved = cv_window.temporal_artifact_fold_boundaries(
@@ -534,23 +565,14 @@ def test_sp500_options_corpus_uses_financial_timeline_geometry() -> None:
         outcome_horizon=resolve_label_horizon(case_study, primary_label, setup),
         date_col="timestamp",
     )
-    # The claim in this test's name, and it needs no `fold` column: the boundaries the corpus
-    # resolves against come from the financial timeline, not from the label one. Measured
-    # 2026-09-11 on the canonical artifact - resolved train_starts 2017-02-02 and 2018-01-05
-    # against 2017-01-05 and 2018-01-04 derived from the labels.
+    # 测试名称所说的是：案例数据解析出的边界取自金融特征的时间轴，而非标签的时间轴。验证这一点不需要 `fold` 列。2026-09-11 在标准产物上测得，解析出的 train_starts 分别是 2017-02-02 和 2018-01-05，而根据标签推导出的日期分别是 2017-01-05 和 2018-01-04。
     assert any(
         _comparable_timestamp(actual["train_start"])
         != _comparable_timestamp(from_label["train_start"])
         for actual, from_label in zip(resolved, label_derived, strict=True)
     )
 
-    # The second half needs one, and sp500_options writes a fold-free artifact now - one row
-    # per (symbol, timestamp), bounded by the refit schedule its sidecar records rather than by
-    # a fold. There is no per-fold start to compare, and the artifact's own first session
-    # (2018-01-04) is not a resolved train_start, so there is no fold-free restatement of this
-    # assertion either. What replaces it is asserted where the values are written:
-    # `case_studies/sp500_options/04_model_based_features.py:411` and `:1470` require every
-    # block's `fit_end` to precede the session it speaks for.
+    # 测试的后半部分需要折编号列，而 sp500_options 现在写出的产物不带折编号：每个 (symbol, timestamp) 对应一行，适用范围由配套元数据文件中记录的重新拟合计划确定，不再按折划分。没有各折的起点可供比较，而且产物自身的首个交易日（2018-01-04）也不是解析出的 train_start，因此这个断言也无法改写成不依赖折编号的形式。替代它的断言位于写入这些值的位置：`case_studies/sp500_options/04_model_based_features.py:411` 和 `:1470` 要求每个数据块的 `fit_end` 都早于该块所对应的交易日。
     if "fold" not in pl.read_parquet_schema(artifact):
         return
 

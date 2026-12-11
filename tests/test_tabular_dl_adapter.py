@@ -244,6 +244,8 @@ def test_tabm_classification_resolves_targets_imbalance_and_preview_checkpoints(
 
 
 def _entity_keyed_dataset(entity: str) -> tuple[pl.DataFrame, SimpleNamespace, list[dict]]:
+    # 中文说明
+    # 构建覆盖四个交易日的面板数据，并为实体列使用给定的规范名称。
     """Build a four-session panel whose entity column carries the given canonical name."""
     frame = pl.DataFrame(
         {
@@ -349,6 +351,8 @@ def test_tabm_resolver_rejects_an_unsupported_entity_key(tmp_path, monkeypatch) 
 
 @pytest.mark.parametrize("entity", ["symbol", "product"])
 def test_tabm_publishes_predictions_under_the_expected_key_names(monkeypatch, entity) -> None:
+    # 中文说明
+    # 运行器输出读者使用的实体键，注册表的接口约定要求该键名为 `symbol`。
     """The runner emits the reader-facing entity key; the registry contract expects `symbol`."""
     from case_studies.utils import tabular_dl
 

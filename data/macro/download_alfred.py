@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# 中文说明
+# 生成并保存 ALFRED 中市场状态指标的首次发布值。
 """Materialize ALFRED initial-release market-state observations."""
 
 from __future__ import annotations
@@ -39,6 +41,8 @@ def _json_request(endpoint: str, params: dict[str, Any]) -> dict[str, Any]:
 
 
 def fetch_vintage_dates(series_id: str, api_key: str) -> list[str]:
+    # 中文说明
+    # 返回指定序列在 ALFRED 中的所有版本日期。
     """Return every ALFRED vintage date for a series."""
     dates: list[str] = []
     offset = 0
@@ -62,6 +66,8 @@ def fetch_vintage_dates(series_id: str, api_key: str) -> list[str]:
 
 
 def fetch_initial_release_series(series_id: str, api_key: str) -> pl.DataFrame:
+    # 中文说明
+    # 获取 ALFRED 为每个观测日期记录的第一个值。
     """Fetch the first value ALFRED recorded for each observation date."""
     vintage_dates = fetch_vintage_dates(series_id, api_key)
     if not vintage_dates:
@@ -70,6 +76,7 @@ def fetch_initial_release_series(series_id: str, api_key: str) -> pl.DataFrame:
     rows: list[dict[str, Any]] = []
     for start in range(0, len(vintage_dates), 1500):
         chunk = vintage_dates[start : start + 1500]
+        # 显示文字：版本日期从 `{chunk[0]}` 至 `{chunk[-1]}`
         print(
             f"    vintages {chunk[0]} through {chunk[-1]}",
             flush=True,
@@ -123,6 +130,8 @@ def build_aligned_panel(
     series_ids: list[str],
     derived: list[dict[str, str]],
 ) -> pl.DataFrame:
+    # 中文说明
+    # 构建完整的日频面板，不向前回填各源序列覆盖范围之前的数据。
     """Build a complete daily panel without backfilling before source coverage."""
     source_columns = [series_id.lower() for series_id in series_ids]
     wide = raw.pivot(
@@ -201,6 +210,7 @@ def main() -> None:
         print(f"  {series_id}...", flush=True)
         frame = fetch_initial_release_series(series_id, api_key)
         frames.append(frame)
+        # 显示文字：已成功获取 `{frame.height:,}` 条观测记录 (`{frame['timestamp'].min()}` 至 `{frame['timestamp'].max()}`)
         print(
             f"    OK {frame.height:,} observations "
             f"({frame['timestamp'].min()} through {frame['timestamp'].max()})",

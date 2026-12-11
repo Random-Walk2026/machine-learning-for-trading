@@ -82,9 +82,9 @@ from agent_schemas import (
     TokenUsage,
 )
 
-# 本模块位于 ``notebooks/utils/``，但固定的轨迹样本与笔记本相邻，存放在
-# ``notebooks/forecast_traces/`` 中，因此解析路径时要从包目录向上一级
-# from the package directory.
+# 本模块位于 ``notebooks/utils/``，但固定版本的追踪记录样本保存在
+# ``notebooks/forecast_traces/`` 中，与笔记本文件相邻，因此解析路径时
+# 要从包目录向上一级。
 TRACES_DIR = Path(__file__).resolve().parent / "forecast_traces"
 
 # 使用进程内共享的单调递增计数器，使*不同*跟踪器捕获的调用

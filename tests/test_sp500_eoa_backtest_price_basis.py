@@ -1,3 +1,23 @@
+# 中文说明
+# 股票期权回测面板使用与标签相同的价格序列为头寸估值。
+#
+# `load_sp500_daily_bars` 给出实际成交的收盘价，并单独保存累计价格调整因子。
+# 因此，直接用该收盘价构建面板，会把每次拆股、
+# 合股和现金分红都计入损益。`02_labels` 在每个 `sec_id` 内用
+# `close * adj_factor` 构建所有标签，导致标签和回测
+# 使用两个不同的价格序列计算收益率。
+#
+# 其中三个测试断言的是生产数据摘录的**绝对**数量特征：重叠窗口
+# 超过 50,000 行，股票代码重新分配 15 次，2019 年的面板超过 100,000
+# 行。`ml4t/third-edition-test-data` 随附的精简数据足以让
+# `load_sp500_daily_bars` 成功运行，却远达不到上述数量，因此
+# 不会触发 `DataNotFoundError` 检查，这些测试在本地会因数据量不足而失败。在 CI 中，
+# 由于完全没有授权行情数据，这些测试会被跳过：没人看的地方亮绿灯，
+# 大家都看的地方却亮红灯。这些测试带有 `@pytest.mark.production_extract` 标记，CI 会将其排除，
+# 本地则用真实数据验证。数据存在性检查仍需保留：它判断数据是否存在，
+# 标记则区分测试是否要求生产数据摘录。检出的工作副本如果没有授权行情数据，
+# 仍需要前一项检查。本文件中的其他测试断言的是对任何数据摘录都成立的关系，
+# CI 作业可以用这些测试把关。
 """The equity-option backtest panel marks positions on the series the labels use.
 
 `load_sp500_daily_bars` prints the close as it traded and carries the cumulative
@@ -46,6 +66,8 @@ def _bars(rows: list[tuple[str, int, str, float, float, int]]) -> pl.DataFrame:
 
 
 def _adjusted(bars: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 对数据框做复权，前提是它确实包含其中每个股票代码的完整历史。
     """Adjust a frame that IS the complete history for the tickers it holds."""
     return continuous_adjusted_panel(bars, scale=adjustment_scale(bars))
 
@@ -56,8 +78,8 @@ def _returns(frame: pl.DataFrame, symbol: str) -> list[float]:
 
 
 def test_a_subdivision_is_not_a_price_move():
-    # AAPL's 4-for-1 on 2020-08-31: the printed close falls 499.23 -> 129.04
-    # while adj_factor rises by the same 4x, so the adjusted move is +3.4%.
+    # AAPL 于 2020-08-31 进行 1 拆 4，实际收盘价下跌：499.23 -> 129.04，
+    # 而 adj_factor 同步变为原来的 4x，因此复权后的涨跌幅为 +3.4%。
     panel = _adjusted(
         _bars(
             [
@@ -71,7 +93,7 @@ def test_a_subdivision_is_not_a_price_move():
 
 
 def test_a_reverse_split_is_not_a_price_move():
-    # GE's 1-for-8 on 2021-08-02: the printed close rises 12.96 -> 100.60.
+    # GE 于 2021-08-02 进行 8 合 1，实际收盘价上涨：12.96 -> 100.60。
     panel = _adjusted(
         _bars(
             [
@@ -85,8 +107,8 @@ def test_a_reverse_split_is_not_a_price_move():
 
 
 def test_a_ticker_reassignment_contributes_no_return():
-    # The factor restarts at 1.0 with the new security, so multiplying without
-    # splicing would fabricate a jump where the ticker changed hands.
+    # 新证券的调整因子从 1.0 重新开始，因此如果只将价格乘以因子而不拼接序列，
+    # 就会在股票代码转给新证券时制造一次虚假的价格跳变。
     panel = _adjusted(
         _bars(
             [
@@ -104,7 +126,7 @@ def test_a_ticker_reassignment_contributes_no_return():
 
 
 def test_each_security_keeps_its_own_returns_across_a_reassignment():
-    # Splicing rescales a segment; it must not change any return inside one.
+    # 拼接会按比例缩放整段价格，但不得改变段内的任何收益率。
     rows = [
         ("IR", 5122670, "2020-02-28", 129.04, 1.578133, 1_000_000),
         ("IR", 5122670, "2020-03-02", 130.00, 1.578133, 1_000_000),
@@ -131,16 +153,16 @@ def test_dollar_volume_survives_the_adjustment():
 
 
 def test_the_anchor_is_the_close_that_printed():
-    # The series is back-adjusted, not an index: the last row a ticker has keeps
-    # its quoted level, so whole-share sizing sees the price the market showed.
+    # 该序列以最新价格为基准做前复权，并非指数：每个股票代码的最后一行保留
+    # 当时的市场报价，因此按整股确定持仓数量时用的是市场实际显示的价格。
     rows = [
         ("AAPL", 33449, "2020-08-28", 499.23, 8.100549, 44_260_263),
         ("AAPL", 33449, "2020-08-31", 129.04, 32.402197, 210_249_674),
     ]
     panel = _adjusted(_bars(rows)).sort("timestamp")
     assert panel["close"].to_list()[-1] == pytest.approx(129.04)
-    # ...and the session before it is 499.23 carried through the ratio of the two
-    # factors, which is the 4-for-1 plus the dividend that accrued with it.
+    # ……前一交易日的复权价则是 499.23 乘以两个调整因子的比值，
+    # 该比值反映了 1 拆 4 以及同期应计的股息。
     assert panel["close"].to_list()[0] == pytest.approx(499.23 * 8.100549 / 32.402197, abs=1e-12)
     assert panel["close"].to_list()[0] == pytest.approx(499.23 / 4.0, rel=1e-4)
 
@@ -151,8 +173,8 @@ def test_a_restarting_factor_without_a_lineage_column_is_refused():
 
 
 def test_a_scale_that_does_not_cover_the_panel_is_refused():
-    # The failure mode this guards is a scale resolved over a narrower frame than
-    # the panel it is applied to, which is how the window dependence got in.
+    # 这项检查防范的是用范围较窄的数据框计算缩放系数，再将其应用于范围较广的面板。
+    # 先前的结果正是因此依赖于所选窗口。
     bars = _bars(
         [
             ("GE", 33645, "2021-07-30", 12.96, 8.0, 80_000_000),
@@ -165,6 +187,12 @@ def test_a_scale_that_does_not_cover_the_panel_is_refused():
 
 
 def test_a_null_close_at_a_segment_boundary_is_refused():
+    # 中文说明
+    # 计算拼接比例时需要读取前一段的最后一个收盘价，该值可能为空。
+    #
+    # 如果沿用首段空值的填充方式，就会漏掉这次拼接，
+    # 使后续每一段都带有错误的偏移，而这个错误只会在损益中显现。缩放系数根据
+    # 完整历史计算，因此遇到这种情况必须明确报错，不能让错误悄然发生。
     """The splice ratio reads the previous segment's last close, which may be null.
 
     Filling that null the way a first segment's is filled would drop the splice and
@@ -188,6 +216,12 @@ def test_a_null_close_at_a_segment_boundary_is_refused():
 
 
 def test_a_null_close_that_ends_a_ticker_is_not_refused():
+    # 中文说明
+    # 随附数据摘录中的 10 个实例都属于这种情况，必须仍能正常处理。
+    #
+    # 对 `daily_bars.parquet` 的统计表明，10 个区段存在空收盘价，每个空值都位于
+    # 某个已退市股票代码的最后一行，该代码只有一个 `sec_id`，没有一个空值位于
+    # 区段交接处。它们后面都没有区段需要拼接，因此不得触发上述检查。
     """The 10 in the shipped extract are all of this shape and must keep working.
 
     Measured on `daily_bars.parquet`: 10 segments carry a null close, every one the
@@ -211,6 +245,14 @@ def test_a_null_close_that_ends_a_ticker_is_not_refused():
 
 
 def test_two_windows_of_one_series_agree_about_the_dates_they_share():
+    # 中文说明
+    # 这项回归测试防止缩放系数再次以传入的数据框为锚点。
+    #
+    # 留出集处理流程将分别加载的验证集和留出集拼接起来，为基于滚动波动率的
+    # 配置器提供预热期。如果以每个*窗口*的最后一行为锚点，
+    # 两部分的价格尺度就会不同，拼接处也会出现
+    # 虚假的收益率。GE 的例子尤其明显：它的 8 合 1 发生在
+    # 留出集所在年份，因此两个窗口的价格尺度会相差 8 倍。
     """The regression guard for a scale anchored on the frame it was handed.
 
     The holdout path concatenates a validation load and a holdout load to give the
@@ -239,8 +281,8 @@ def test_two_windows_of_one_series_agree_about_the_dates_they_share():
     assert shared.height == 1
     assert shared["close"][0] == pytest.approx(shared["close_holdout"][0], abs=1e-12)
 
-    # And the seam itself: concatenating the two halves must reproduce the return
-    # the whole series gives, not an 8x step.
+    # 还要检查拼接处本身：将两部分拼接后，必须复现完整序列给出的收益率，
+    # 不能出现 8x 的价格跳变。
     seam = pl.concat([validation, holdout]).unique(subset=["symbol", "timestamp"]).sort("timestamp")
     whole = continuous_adjusted_panel(history, scale=scale).sort("timestamp")
     assert seam["close"].to_list() == pytest.approx(whole["close"].to_list(), abs=1e-12)
@@ -249,6 +291,12 @@ def test_two_windows_of_one_series_agree_about_the_dates_they_share():
 
 @pytest.mark.production_extract
 def test_two_real_loads_agree_about_the_dates_they_share():
+    # 中文说明
+    # 通过 `load_backtest_prices` 对留出集流程实际使用的窗口执行同一项检查。
+    #
+    # 案例研究的留出集笔记本将分别加载的验证集和
+    # 留出集拼接起来，因此这两个数据框必须能连续衔接。GE
+    # 于 2021-08-02 进行的 8 合 1 就在留出集窗口内。
     """The same guard through `load_backtest_prices`, on the windows holdout actually uses.
 
     A case study's holdout notebook concatenates a validation load and a
@@ -279,6 +327,8 @@ def test_two_real_loads_agree_about_the_dates_they_share():
 
 @pytest.mark.production_extract
 def test_the_real_panel_carries_no_corporate_action_as_a_price_move():
+    # 中文说明
+    # 通过回测实际调用的加载器读取随附的 2017-2021 年数据摘录。
     """The shipped 2017-2021 extract, through the loader the backtest calls."""
     try:
         load_sp500_daily_bars(symbols=["AAPL"])
@@ -294,13 +344,13 @@ def test_the_real_panel_carries_no_corporate_action_as_a_price_move():
         .with_columns((pl.col("close") / pl.col("close").shift(1).over("symbol") - 1).alias("r"))
         .drop_nulls("r")
     )
-    # On the printed close, 92 sessions move more than 30% on a corporate action
-    # alone. What survives here is the market, not the adjustment: the largest
-    # single-session move in the extract is a real one.
+    # 按实际收盘价计算，有 92 个交易日仅因公司行动，价格变动幅度就超过了 30%。
+    # 复权后保留下来的是市场本身的波动，调整产生的变动已被消除：数据摘录中最大的
+    # 单日价格变动也是真实的市场波动。
     extreme = moves.filter(pl.col("r").abs() > 0.60)
     assert extreme.height == 0, extreme.sort(pl.col("r").abs(), descending=True).head(10)
 
-    # The 15 ticker reassignments contribute no return rather than a spliced-in jump.
+    # 15 次股票代码重新分配对应的收益率均为零，拼接不会在这些位置引入价格跳变。
     boundaries = (
         load_sp500_daily_bars(start_date="2017-01-01", end_date="2021-12-31")
         .sort("symbol", "timestamp")
@@ -320,6 +370,8 @@ def test_the_real_panel_carries_no_corporate_action_as_a_price_move():
 
 
 def test_the_real_panel_keeps_prices_at_the_level_positions_are_sized_against():
+    # 中文说明
+    # `execution.share_type` 为 `integer`，因此价格水平会实际影响持仓股数。
     """`execution.share_type` is `integer`, so the level is not cosmetic."""
     try:
         bars = load_sp500_daily_bars(start_date="2017-01-01", end_date="2021-12-31")
@@ -341,6 +393,8 @@ def test_the_real_panel_keeps_prices_at_the_level_positions_are_sized_against():
 
 @pytest.mark.production_extract
 def test_the_real_panel_matches_the_price_basis_the_labels_use():
+    # 中文说明
+    # `02_labels` 在每个 `sec_id` 内用 `close * adj_factor` 构建所有标签。
     """`02_labels` builds every label from `close * adj_factor` within a `sec_id`."""
     try:
         bars = load_sp500_daily_bars(start_date="2019-01-01", end_date="2019-12-31")

@@ -1,3 +1,5 @@
+# 中文说明
+# 供读者使用的加密货币永续合约资金费案例研究工作流辅助函数。
 """Reader-facing workflow helpers for the crypto perpetual-funding case study."""
 
 from __future__ import annotations
@@ -34,6 +36,8 @@ CLASSIFICATION_LABELS = tuple(label for label in ALL_LABELS if label not in REGR
 
 
 def open_study(*, execution_tier: str, workspace: str | Path | None = None) -> Study:
+    # 中文说明
+    # 打开研究，按正式流程重新生成结果，或供读者在独立工作区中预览。
     """Open canonical regeneration or an isolated reader preview."""
     if execution_tier == "canonical":
         if workspace is None:
@@ -56,6 +60,14 @@ def model_request_catalog(
     labels: Iterable[str] = ALL_LABELS,
     config_prefix: str | tuple[str, ...] | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 以 Polars 目录表的形式返回所有已声明的标签与配置组合。
+    #
+    # 如果 ``config_prefix`` 没有匹配任何配置，就会抛出异常。过去只用
+    # ``startswith`` 匹配前缀，因此当某个前缀与所有已声明的配置都不匹配时，得到的集合会悄然缩小，
+    # 却不会报错。只有结果集合*完全*为空时，才会检测到问题。
+    # 因此，如果某个前缀只在部分标签下匹配到配置，就只会拟合匹配到的子集，
+    # 而不会给出任何提示。`load_model_configs` 对 `config_names` 也采用了这一检查尺度。
     """Return the declared label/config population as a Polars catalog.
 
     A ``config_prefix`` that matches nothing raises. It used to be applied with a bare
@@ -107,6 +119,8 @@ def model_requests(
     overrides: dict[str, Any] | None = None,
     preview_reductions: dict[str, Any] | None = None,
 ) -> tuple[ModelRequest, ...]:
+    # 中文说明
+    # 将目录中的每个可见行转换为一个采用共用格式、尚待解析的模型请求。
     """Build every visible catalog row into a shared, still-unresolved model request."""
     required = {"family", "label", "config_name"}
     missing = required - set(request_catalog.columns)
@@ -124,6 +138,8 @@ def model_requests(
 
 
 def declared_menu() -> set[tuple[str, str, str]]:
+    # 中文说明
+    # 已发布的训练配置清单中声明的所有 `(family, label, config_name)` 组合。
     """Every `(family, label, config_name)` the published training menus declare."""
     return {
         (family, label, str(config["config_name"]))
@@ -134,6 +150,14 @@ def declared_menu() -> set[tuple[str, str, str]]:
 
 
 def unsupported_requests() -> set[tuple[str, str, str]]:
+    # 中文说明
+    # 共享执行器无法按原配置执行的已声明成员。
+    #
+    # 训练配置清单为方向标签列出了序列模型配置，但序列模型执行器一律将任务解析为回归任务，
+    # 遇到方向标签时会抛出异常，提示“序列模型执行器目前仅支持回归标签”
+    # （`case_studies/utils/deep_learning.py`）。根据这条规则确定排除项，无须逐一列出成员，
+    # 即使清单变更，排除项也仍然准确。这样还可以明确看出哪些成员被排除，
+    # 避免将排除逻辑藏在标签筛选条件中。
     """Declared members the shared runners cannot execute as written.
 
     The training menus list sequence configs for the direction labels, but the sequence runner
@@ -150,6 +174,8 @@ def unsupported_requests() -> set[tuple[str, str, str]]:
 
 
 def official_model_requests(study: Study) -> tuple[ModelRequest, ...]:
+    # 中文说明
+    # 构建本案例研究声明的完整正式模型集合。
     """Build the complete canonical model population this case study declares."""
     declared = (
         (model_request_catalog("linear"), {}),
@@ -190,6 +216,8 @@ def plan_model_catalog(
     overrides: dict[str, Any] | None = None,
     preview_reductions: dict[str, Any] | None = None,
 ) -> ModelPlan:
+    # 中文说明
+    # 解析目录中每次训练运行和每个检查点的标识，无须拟合模型。
     """Resolve every training and checkpoint identity in the catalog without fitting."""
     return plan_models(
         study,
@@ -204,16 +232,22 @@ def plan_model_catalog(
 
 
 def plan_official_models(study: Study) -> ModelPlan:
+    # 中文说明
+    # 解析每次正式训练运行和每个正式检查点的标识，无须拟合模型。
     """Resolve every canonical training and checkpoint identity without fitting."""
     return plan_models(study, requests=official_model_requests(study))
 
 
 def plan_specs(plan: ModelPlan) -> tuple[dict[str, Any], ...]:
+    # 中文说明
+    # 按计划顺序返回每个已声明检查点对应的、已解析的计算规格。
     """Return the resolved computation behind every declared checkpoint, in plan order."""
     return tuple(json.loads(member.spec_json) for member in plan.members)
 
 
 def declared_contracts(plan: ModelPlan) -> pl.DataFrame:
+    # 中文说明
+    # 将冻结的计划转换为表格，每个已声明的检查点显示为一行。
     """Project a frozen plan to one visible row per declared checkpoint."""
     rows = []
     for member, spec in zip(plan.members, plan_specs(plan), strict=True):
@@ -233,11 +267,11 @@ def declared_contracts(plan: ModelPlan) -> pl.DataFrame:
                 "prediction_hash": member.prediction_hash,
             }
         )
-    # Declared, not inferred. continuous_eval_label is null for regression rows and a label
-    # name for classification ones, and the plan emits every regression config before any
-    # classification config: gbm puts its first string at row 300, past the window polars
-    # infers from, and the frame fails to build. linear and tabular_dl happen to place theirs
-    # inside it, so they build -- on row order rather than on anything declared.
+    # 列类型需显式声明，不能靠推断。continuous_eval_label 在回归行中为 null，在分类行中为标签名，
+    # 而计划会先输出所有回归配置，再输出分类配置。
+    # gbm 的第一个字符串出现在第 300 行，已超出 polars 用来推断类型的行范围，
+    # 导致数据帧构建失败。linear 和 tabular_dl 的第一个字符串恰好出现在该范围内，
+    # 因此能成功构建数据帧，但这依赖的是行顺序，并没有显式的类型声明作保证。
     return pl.DataFrame(
         rows,
         schema={
@@ -247,8 +281,8 @@ def declared_contracts(plan: ModelPlan) -> pl.DataFrame:
             "task": pl.String,
             "continuous_eval_label": pl.String,
             "checkpoint_kind": pl.String,
-            # null for families that checkpoint once (linear), an iteration count for those
-            # that checkpoint through training (gbm, tabular_dl).
+            # 对于只保存一次检查点的模型族（linear），该值为 null；对于在训练过程中多次保存检查点的模型族
+            # （gbm、tabular_dl），该值为迭代次数。
             "checkpoint_value": pl.Int64,
             "eligible_rows": pl.Int64,
             "training_hash": pl.String,
@@ -260,6 +294,14 @@ def declared_contracts(plan: ModelPlan) -> pl.DataFrame:
 def freeze_official_model_population(
     study: Study, *, supersedes: str | None = None
 ) -> OfficialPopulation:
+    # 中文说明
+    # 在首次拟合开始前记录所有正式模型检查点。
+    #
+    # *supersedes* 指定本快照所替代的集合的哈希值。只要成员相较上次快照有所变化，
+    # 例如新增检查点或模型标识发生变化，就必须提供此值，因为读者通过集合名称只能解析到一个快照，
+    # 而注册表不允许两个快照同时作为当前版本。其他每个案例研究都从笔记本参数传入该值，
+    # 唯独本案例原先没有这样做。因此，这里的检查一旦触发，调用方就无法提供所需的值，
+    # 三个模型笔记本中的任何一个都无法重新运行。
     """Record every canonical model checkpoint before the first fit starts.
 
     *supersedes* names the population hash this snapshot replaces. It is required whenever
@@ -277,6 +319,23 @@ def freeze_official_model_population(
 def preview_prediction_candidates(
     study: Study, *, labels: Iterable[str], limit: int
 ) -> pl.DataFrame:
+    # 中文说明
+    # 预览运行中待回测的验证集预测，每个标签分别设定数量上限。
+    #
+    # 预览运行不应读取已发布的集合。它应回测的是本轮运行中由自己的模型笔记本
+    # 写入自身工作区的预测。这些预测在生成时就属于预览层级，
+    # 因此应按执行层级筛选，无须依赖名称。
+    #
+    # 如果改读正式目录，变化的不仅是范围，还有运行类型。
+    # `run_backtests` 根据所解析的预测确定计划的执行层级，因此若向预览研究传入正式预测，
+    # 它就会构建正式计划，并尝试向共享注册表写入正式集合。
+    # `OfficialPopulation.create` 会拒绝这一操作，说明防护检查正常起效。
+    # 问题出在发起了这个请求。
+    #
+    # 数量上限按标签分别计算，并非对整个数据帧设一个总上限。如果先按标签排序，再只取整个数据帧的前几行，
+    # 排在最前的标签就会占用名额，使后面的标签所得数量不足，甚至一行也没有。
+    # 下面的检查可以发现数量降为零的标签；如果标签仍有结果，只是数量低于配额，
+    # 检查便无法发现，问题也就无从察觉。
     """The preview validation predictions to backtest, capped per label.
 
     A preview run has no business reading the released population. The predictions it should
@@ -323,6 +382,19 @@ def preview_prediction_candidates(
 def _preview_traded_backtests(
     study: Study, label: str, stages: tuple[str, ...] = ("signal", "allocation")
 ) -> pl.DataFrame:
+    # 中文说明
+    # 本工作区针对单个标签生成的基准和配置结果，剔除全程空仓的组合。
+    #
+    # 从未建仓的组合在每个交易时段的收益都恰为零，因而报告的夏普比率为 0.0。
+    # 如果缩小后的测试数据使参评策略全都亏损，空仓组合就会胜过所有亏损策略。
+    # `14_portfolio_management` 只接纳在每个已声明的验证折中都发生过交易的结果，从而将这种组合排除在正式筛选流程之外。
+    # 预览运行没有可用的验证折时间表，因此只能执行这条规则中可检查的部分，剔除从未交易的组合。
+    #
+    # 实测中，缩小规模的 `conformal_weighted` 运行因历史数据太少，无法校准区间宽度，
+    # 因而全程空仓，记录的交易笔数为 0。按夏普比率排名，它在所属标签中位居第一，
+    # 但叠加任何风控措施后，结果的每一位数字都与原结果相同。于是 `15_risk_management`
+    # 触发了用于检查引擎是否漏装风控措施的防护机制。对于空仓组合，风控措施确实无从发挥作用，
+    # 但由此判定引擎漏装了风控措施就是误判。
     """This workspace's own baseline and allocation results for one label, minus the flat ones.
 
     A book that never opened a position books a return of exactly zero on every session, so it
@@ -349,6 +421,16 @@ def _preview_traded_backtests(
 
 
 def allocation_pool(study: Study, *, label: str, canonical: bool) -> list[str]:
+    # 中文说明
+    # 针对单个标签，`crypto-signal-allocation-{label}` 接纳的回测标识。
+    #
+    # 在正式运行中，这些标识就是冻结集合的成员。预览运行没有冻结集合，因为候选集属于正式层级，
+    # 而 `CandidateSet.create` 会拒绝预览成员。因此，预览运行使用的是本工作区生成的基准回测
+    # 和组合配置回测的结果。
+    #
+    # `15_risk_management` 除了需要胜出结果，还需要整个候选池，因为它要将每项风控叠加结果
+    # 与其对应的未加保护结果配对。如果配对时使用另一代运行的结果，算出的差值就成了
+    # 两项不同研究之间的差异。
     """The backtest identities `crypto-signal-allocation-{label}` admits, for one label.
 
     On a canonical run that is the frozen set's own membership. On a preview run there is no
@@ -374,6 +456,23 @@ def allocation_pool(study: Study, *, label: str, canonical: bool) -> list[str]:
 
 
 def selected_final_result(study: Study, *, label: str, canonical: bool):
+    # 中文说明
+    # `16_costs` 针对单个标签测算成本的配置，即风险管理阶段的胜出配置。
+    #
+    # 筛选按阶段依次进行，因此应对上一阶段选出的配置评估成本敏感性。
+    # 这里的上一阶段是风险管理阶段，而非组合配置阶段。如果改用组合配置阶段的胜出者，那么只要叠加风控措施
+    # 改善了未加保护组合的表现，所测算的就是本案例最终没有采用的配置。这个错误不会显现，
+    # 因为成本结果行不进入候选池，所以下游不会出现与现有排名相矛盾的结果。`cme_futures` 的实测结果中，
+    # 两者确有差异：叠加风控前，胜出者的夏普比率为 1.209；经过风险管理后，排名第 1 的配置为 1.274。
+    #
+    # `crypto-final-validation-{label}` 是 `15_risk_management` 冻结的集合，同时包含
+    # 基准结果、组合配置结果和风控叠加结果，因此其中表现最好的成员就是经过全部筛选阶段后胜出的配置。
+    # **未加保护的组合也完全可以胜出**：集合也接纳未叠加风控措施的结果。
+    # 如果某个标签下的最佳成员没有风控模块，说明没有哪项风控措施改善了表现，
+    # 并不意味着这个标签失败了。
+    #
+    # 预览运行没有冻结集合。它使用本轮的 13、14 和 15 写入本工作区的结果作为等价集合，
+    # 采用相同的排名方式，并在并列时按相同的标识确定先后。
     """The configuration `16_costs` prices, for one label: the winner out of risk management.
 
     The funnel is sequential, so cost sensitivity belongs on the configuration the stage before
@@ -413,6 +512,17 @@ def selected_final_result(study: Study, *, label: str, canonical: bool):
 def selected_allocation_results(
     study: Study, *, label: str, canonical: bool, top_n: int = 1
 ) -> tuple:
+    # 中文说明
+    # `15_risk_management` 针对单个标签叠加风控措施时使用的配置。
+    #
+    # ``top_n`` 对应 `backtest.sweep.top_n_predictions.risk_overlay`，本案例研究将其声明为 1。
+    # 直到 2026-09-20，它才成为参数。此前，代码在这里写死了只取最优的一项，
+    # 因此无法读取声明的筛选数量，也无法在启动运行时扩大搜索范围，
+    # 尽管已有其他四个案例研究这样做。在 ``top_n=1`` 时，本函数与它所替代的单结果函数
+    # ``selected_allocation_result`` 按同一排名返回相同的结果。
+    #
+    # 排序沿用冻结集合自身的验证集夏普比率排名，并列时按标识确定先后，因此增加选取数量
+    # 只会在原有结果之后追加成员，原有成员的顺序不变。
     """The configurations `15_risk_management` puts its overlays on, for one label.
 
     ``top_n`` is `backtest.sweep.top_n_predictions.risk_overlay`, which this case study declares
@@ -453,6 +563,14 @@ def run_model_plan(
     population_name: str | None = None,
     supersedes: str | None = None,
 ) -> ModelExecution:
+    # 中文说明
+    # 冻结计划中的检查点集合，然后严格按该集合执行。
+    #
+    # ``supersedes`` 指定本次运行将替代 ``population_name`` 的哪一代集合。如果已有同名集合但成员不同，
+    # 除非本次运行明确声明替代关系，否则请求会被拒绝；拒绝时会打印应在此处传入的哈希值。
+    # 替代关系须由调用方声明，不能靠推断。集合是在工作开始前作出的声明，
+    # 因此本次运行必须事先明确声明要替代哪个集合，
+    # 不能等到事后才发现这一关系。
     """Freeze the planned checkpoint population, then execute exactly that population.
 
     ``supersedes`` names the generation of ``population_name`` this run replaces. A name that
@@ -489,6 +607,8 @@ def run_model_catalog(
     overrides: dict[str, Any] | None = None,
     preview_reductions: dict[str, Any] | None = None,
 ) -> ModelExecution:
+    # 中文说明
+    # 为已声明的完整集合制订计划，将集合冻结，然后执行。
     """Plan a complete declared population, freeze it, then execute it."""
     return run_model_plan(
         plan_model_catalog(
@@ -509,6 +629,8 @@ def target_positions(
     long_count: int = 1,
     short_count: int = 1,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 在每个决策时点，按确定性规则将评分映射为目标多头/空头头寸。
     """Map scores to deterministic long/short target positions at each decision time."""
     if long_count < 1 or short_count < 1:
         raise ValueError("long_count and short_count must be positive")
@@ -547,6 +669,8 @@ def publish_exploratory_positions(
     short_count: int = 1,
     cadence: str = "8h",
 ) -> DecisionArtifact:
+    # 中文说明
+    # 发布一项可立即回测的非正式 Python 交易决策。
     """Publish an immediately backtestable, non-canonical Python decision."""
     return DecisionArtifact.publish(
         study,
@@ -567,5 +691,7 @@ def publish_exploratory_positions(
 
 
 def target_positions_source_digest() -> str:
+    # 中文说明
+    # 返回该决策生成器在重放后升为正式版本时使用的摘要值。
     """Return the digest used when this decision generator is promoted after replay."""
     return hashlib.sha256(inspect.getsource(target_positions).encode()).hexdigest()

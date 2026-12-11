@@ -1,3 +1,15 @@
+# 中文说明
+# 对连续期货序列的历史价格按比例回溯调整时使用的换月因子。
+#
+# 连续序列在相邻两行之间从旧合约切换到新合约。
+# 换月时，回溯调整因子必须根据同一时刻的新旧合约价格计算，
+# 因为两者此时的价格比正好反映换月引入的价格跳变。如果两行数据在时间上并不相邻，
+# 用新合约的首个价格除以旧合约的最后一个价格，就会混用两个时刻的价格。
+# 如果换月跨越周末，这个因子就会把整个周末的价格变动也算进去，
+# 导致持仓者实际获得的收益在调整后的序列中显示为零。
+#
+# 同一时刻的配对价格可从同一品种的其他期限序列中取得：在近月合约换月的那个小时，
+# 接替它的合约通常已有报价，列在次近月合约项下。
 """Roll factors for ratio back-adjustment of continuous futures series.
 
 A continuous series switches from one contract to the next between two consecutive rows. The
@@ -21,6 +33,24 @@ DIFFERENT_TIMES = "different_times"
 
 
 def roll_factors(hourly: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 对每个 (product, tenor) 序列，每次换月返回一行。
+    #
+    # ``hourly`` 存储连续合约的小时 K 线，包含 ``product``、``tenor``、``timestamp``、
+    # ``instrument_id``、``open`` 和 ``close``。如果某行的 ``instrument_id``
+    # 与同一序列上一行的值不同，该行即为换月行。结果中的 ``timestamp`` 是该行的时间戳，
+    # 也是应用 ``ratio`` 的分界点：在此之前的 K 线价格都要乘以这个比率。
+    #
+    # 该比率等于同一小时内新合约的收盘价除以旧合约的收盘价，所用价格可取自
+    # 该品种的任一期限序列：
+    #
+    # - 如果新合约在旧合约于序列中的最后一根 K 线所在的小时内有成交，就采用该小时的收盘价；
+    #   此时，跨越换月时点的收益率等于新合约的收益率；
+    # - 否则，如果旧合约在新合约首根 K 线所在的小时内有成交，就采用该小时的收盘价；
+    #   此时，跨越换月时点的收益率等于旧合约的收益率；
+    # - 否则，``hourly`` 中没有同一小时的配对价格，改用新合约的首个开盘价
+    #   除以旧合约的最后一个收盘价来计算比率，并将 ``basis`` 设为
+    #   ``"different_times"``，用 ``gap_hours`` 表示这两个价格在时间上相隔多少小时。
     """Return one row per contract switch in each (product, tenor) series.
 
     ``hourly`` holds continuous hourly bars with ``product``, ``tenor``, ``timestamp``,

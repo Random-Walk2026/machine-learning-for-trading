@@ -1,4 +1,14 @@
 #!/usr/bin/env python3
+# 中文说明
+# 从 Ken French 数据库下载 Fama-French 因子数据。
+#
+# 无需 API 密钥，可从以下地址免费获取数据：
+# https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html
+#
+# 用法：
+#     uv run python data/factors/ff_download.py               # 下载本书所需的数据集
+#     uv run python data/factors/ff_download.py --all         # 下载所有数据集的全部频率版本
+#     uv run python data/factors/ff_download.py --dataset ff5 --frequency daily
 """
 Download Fama-French factor data from Ken French's Data Library.
 
@@ -18,9 +28,9 @@ from pathlib import Path
 
 from utils.downloading import load_dotenv, resolve_data_dir
 
-# Datasets the book + case studies actually consume.
-# Kept explicit so a vanilla `python data/factors/ff_download.py` produces
-# every file the chapter notebooks and case study analytics expect.
+# 本书和案例研究实际使用的数据集。
+# 在此逐项列出，以便不带参数运行 `python data/factors/ff_download.py` 时，
+# 即可生成各章笔记本和案例分析所需的全部文件。
 BOOK_ESSENTIALS = [
     ("ff3", "daily"),
     ("ff3", "monthly"),
@@ -68,29 +78,33 @@ def main():
     print("FAMA-FRENCH FACTOR DATA DOWNLOAD")
     print("=" * 60)
     print()
+    # 显示文字：来源：Ken French 数据库
     print("Source: Ken French Data Library")
     print("URL: https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html")
     print(f"Output: {output_dir}")
     print()
 
-    # Initialize provider with caching to output directory
+    # 初始化数据提供器，并将缓存保存在输出目录中
     provider = FamaFrenchProvider(cache_path=output_dir, use_cache=True)
 
-    # List datasets
+    # 列出数据集
     if args.list:
+        # 显示文字：可用的数据集类别：
         print("Available dataset categories:")
         for category, datasets in FF_CATEGORIES.items():
             print(f"\n  {category}:")
-            for ds in datasets[:5]:  # Show first 5
+            for ds in datasets[:5]:  # 显示前 5 项
                 print(f"    - {ds}")
             if len(datasets) > 5:
+                # 显示文字：... 另有 `{len(datasets) - 5}` 个数据集
                 print(f"    ... and {len(datasets) - 5} more")
         print()
         print("Use --dataset <name> to download specific dataset")
+        # 显示文字：使用 --all 下载全部数据
         print("Use --all to download everything")
         return
 
-    # Build (dataset, frequency) job list.
+    # 按（数据集，频率）组合构建任务列表。
     if args.dataset:
         frequencies = [args.frequency] if args.frequency else ["daily", "monthly"]
         jobs = [(args.dataset, freq) for freq in frequencies]
@@ -99,13 +113,14 @@ def main():
         frequencies = [args.frequency] if args.frequency else ["daily", "monthly"]
         jobs = list(product(all_datasets, frequencies))
     else:
-        # Default: book essentials. Honour --frequency if user asked for one.
+        # 默认下载本书所需的数据集。如果用户通过 --frequency 指定了频率，就按该频率下载。
         if args.frequency:
             unique_datasets = list(dict.fromkeys(ds for ds, _ in BOOK_ESSENTIALS))
             jobs = [(d, args.frequency) for d in unique_datasets]
         else:
             jobs = list(BOOK_ESSENTIALS)
 
+    # 显示文字：正在下载 `{len(jobs)}` 个（数据集，频率）组合：
     print(f"Downloading {len(jobs)} (dataset, frequency) pairs:")
     print()
 
@@ -114,24 +129,30 @@ def main():
         print(f"  {dataset} [{frequency}]...", end=" ", flush=True)
         try:
             df = provider.fetch(dataset, frequency=frequency)
+            # 显示文字：成功（`{len(df)}` 行）
             print(f"OK ({len(df)} rows)")
             success_count += 1
         except Exception as e:
+            # 显示文字：错误（`{e}`）
             print(f"ERROR ({e})")
 
     print()
+    # 显示文字：已下载 `{success_count}`/`{len(jobs)}` 个组合
     print(f"Downloaded {success_count}/{len(jobs)} pairs")
+    # 显示文字：数据已保存至：`{output_dir}`
     print(f"Data saved to: {output_dir}")
     print()
 
-    # List saved files
+    # 列出已保存的文件
     parquet_files = list(output_dir.glob("*.parquet"))
     if parquet_files:
+        # 显示文字：已创建的文件（`{len(parquet_files)}` 个）：
         print(f"Files created ({len(parquet_files)}):")
         for f in sorted(parquet_files)[:10]:
             size_kb = f.stat().st_size / 1024
             print(f"  {f.name} ({size_kb:.1f} KB)")
         if len(parquet_files) > 10:
+            # 显示文字：... 另有 `{len(parquet_files) - 10}` 个文件
             print(f"  ... and {len(parquet_files) - 10} more")
 
     if success_count < len(jobs):

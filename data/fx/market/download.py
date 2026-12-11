@@ -112,6 +112,7 @@ def main() -> None:
 
     api_key = os.getenv("OANDA_API_KEY")
     if not api_key:
+        # 显示文字：错误：未设置 OANDA_API_KEY
         print("ERROR: OANDA_API_KEY not set")
         sys.exit(1)
 
@@ -134,6 +135,7 @@ def main() -> None:
     print_section("FX DATA DOWNLOAD (OANDA)")
     print(f"Config: {args.config}")
     print(f"Output: {output_path}")
+    # 显示文字：日期范围：`{start_date}` 至 `{end_date}`
     print(f"Date range: {start_date} to {end_date}")
     print(f"Pairs: {len(pairs)}")
 
@@ -162,6 +164,7 @@ def main() -> None:
             failed: list[str] = []
         else:
             request_start = incremental_start
+            # 显示文字：正在追加自 `{request_start}` 起的 `{args.frequency}` 周期 K 线数据...
             print(f"\nAppending {args.frequency} bars from {request_start}...")
             frames: list[pl.DataFrame] = []
             failed = []
@@ -174,8 +177,10 @@ def main() -> None:
                     else:
                         frame = frame.with_columns(pl.lit(pair).alias("symbol"))
                     frames.append(frame)
+                    # 显示文字：成功（`{len(frame):,}` 行）
                     print(f"OK ({len(frame):,} rows)")
                 except Exception as exc:
+                    # 显示文字：错误（`{exc}`）
                     print(f"ERROR ({exc})")
                     failed.append(pair)
             new_df = pl.concat(frames, how="vertical_relaxed") if frames else pl.DataFrame()
@@ -200,6 +205,7 @@ def main() -> None:
                 failed.append(pair)
 
         if not frames:
+            # 显示文字：错误：未下载到任何外汇数据
             print("ERROR: no FX data downloaded")
             sys.exit(1)
 
@@ -211,6 +217,7 @@ def main() -> None:
         )
 
     if df.is_empty():
+        # 显示文字：错误：没有可用的外汇数据
         print("ERROR: no FX data available")
         sys.exit(1)
 

@@ -1,3 +1,26 @@
+# 中文说明
+# 测试 case_studies/utils/feature_engineering.py 中第 03 阶段共用的绘图辅助函数。
+#
+# 这些测试验证以下行为：
+# - plot_coverage_through_time：第 03 阶段的笔记本传入的数据框中，覆盖率从零开始，
+#   此时高覆盖率区段在坐标轴上边框下方仍清晰可见。如果传入的数据框本就稠密，
+#   辅助函数仍会按设计放大显示。
+# - plot_persistence：左侧子图比右侧宽，右侧子图的 x 轴标签完整地绘制在图内，
+#   不会被图的边缘截断。
+# - plot_persistence：即使特征名和案例研究中实际使用的一样长，
+#   滞后子图也能保持其宽度。
+# - _bootstrap_median_interval：区间带由数值本身决定，
+#   与数值的传入顺序无关。
+# - _cycle：任意两个序列的颜色和线型组合都不同，六个序列各用一种颜色，
+#   读者在页面上和灰度显示下都能分辨。
+# - plot_persistence：传入的面板数据可以使用任意精度的时间戳，
+#   不限于 Python datetime 所用的微秒精度。
+# - plot_timing_contract：无论登记表声明哪些特征族，图例都不会遮挡任何条形。
+# - plot_redundancy_clusters：截断阈值上方的连线可以与绘制各个簇时
+#   可能用到的每一种颜色区分开来。
+#
+# 八个 03_financial_features 笔记本都会绘制这两种图，因此这里一旦出现回归，
+# 就会同时影响八个渲染页面。
 """Tests for the shared stage-03 figure helpers in case_studies/utils/feature_engineering.py.
 
 Pins:
@@ -40,6 +63,8 @@ import case_studies.utils.feature_engineering as fe
 
 @pytest.fixture
 def captured(monkeypatch) -> list[Figure]:
+    # 中文说明
+    # 截获辅助函数原本要显示的图，以便测量。
     """Intercept the figure the helper would display, so it can be measured."""
     figures: list[Figure] = []
     monkeypatch.setattr(fe, "show_with_alt", lambda fig, alt: figures.append(fig))
@@ -58,8 +83,8 @@ def _coverage(warmups: dict[str, int], n: int = 400) -> pl.DataFrame:
 
 
 def test_coverage_leaves_the_dense_stretch_visible_below_the_spine(captured) -> None:
-    # What the stage-03 notebooks pass: the panel before the null policy, so every family
-    # starts at zero. A fixed 1.0005 ceiling drew the flat stretch under the top spine.
+    # 第 03 阶段的笔记本传入的是应用空值处理策略前的面板数据，因此每个特征族的覆盖率
+    # 都从零开始。上限固定为 1.0005 时，平坦区段会被坐标轴上边框遮住。
     fe.plot_coverage_through_time(
         _coverage({"momentum": 21, "volatility": 63, "flow": 252}),
         title="t",
@@ -72,8 +97,8 @@ def test_coverage_leaves_the_dense_stretch_visible_below_the_spine(captured) -> 
 
 
 def test_coverage_still_zooms_when_the_frame_is_already_dense(captured) -> None:
-    # The case the helper's scaling exists for: a matrix 99% dense everywhere must not
-    # draw as one flat line at the top of a full 0-1 axis.
+    # 辅助函数调整坐标轴范围就是为了处理这种情况：如果矩阵各处的密度都达到 99%，
+    # 就不能让它在完整的 0-1 坐标轴顶端显示成一条水平线。
     n = 400
     frame = pl.DataFrame({"timestamp": _dates(n), "momentum": [0.99] * n, "flow": [0.995] * n})
     fe.plot_coverage_through_time(frame, title="t", alt="a")
@@ -109,9 +134,9 @@ def test_persistence_gives_the_lag_panel_the_greater_width(captured) -> None:
 
 
 def test_persistence_draws_its_right_hand_axis_label_inside_the_figure(captured) -> None:
-    # Feature names of the length the case studies actually use. They are the right panel's
-    # y-tick labels, so they set how little width the x-axis label has left - which is why
-    # this was seen in cme_futures and not in a two-short-column sketch.
+    # 这里的特征名与案例研究中实际使用的一样长。它们用作右侧子图的 y 轴刻度标签，
+    # 因此决定了 x 轴标签还能分到多少宽度。这就是为什么 cme_futures 中出现了这个问题，
+    # 而只有两个短列名的示例图中没有出现。
     panel, columns, schedule = _panel(
         columns=[
             "realised_vol_63d",
@@ -140,12 +165,12 @@ LONG_NAMES = [
 
 
 def test_persistence_keeps_the_lag_panel_wide_under_long_feature_names(captured) -> None:
-    # `tight_layout` packs each axes together with its decorations. A legend of feature
-    # names centred under the left panel is much wider than that panel, so the column was
-    # sized to the legend and the axes shrank into what was left - measured at 27% of the
-    # figure for the lag panel against 43% with the legend owned by the figure instead.
-    # crypto_perps_funding, whose names are these lengths, reported it as both panels
-    # squeezed into the left half.
+    # `tight_layout` 会将每个绘图区及其附属元素一起排版。列出特征名的图例
+    # 在左侧子图下方居中，比子图本身宽得多，因此这一列按图例宽度分配空间，
+    # 绘图区被挤进剩余空间。实测滞后子图仅占整幅图宽度的 27%，
+    # 而将图例归入整幅图时则占 43%。
+    # crypto_perps_funding 中的特征名就是这样的长度，报告的问题是两个子图
+    # 都挤在整幅图的左半边。
     panel, columns, schedule = _panel(columns=LONG_NAMES)
     fe.plot_persistence(
         panel, columns, entity="symbol", max_lag=10, decision_dates=schedule, title="t", alt="a"
@@ -160,12 +185,12 @@ def test_persistence_keeps_the_lag_panel_wide_under_long_feature_names(captured)
 
 @pytest.mark.parametrize("unit", ["us", "ms", "ns"])
 def test_persistence_draws_a_panel_stamped_at_any_precision(captured, unit) -> None:
-    # Both lag maps go through `replace_strict`, which types its output from the Python
-    # objects it was handed rather than from the column it replaces - and a Python
-    # datetime is microseconds. On a millisecond panel the join that follows raised
-    # outright, so the figure could not be drawn at all: Binance stamps in milliseconds,
-    # so every crypto_perps_funding frame is `datetime[ms]`. Its notebook cast the frame
-    # it passed and nothing else, which is a fix for one caller and no fix for the helper.
+    # 两个滞后映射都使用 `replace_strict`，它根据传入的 Python 对象确定输出类型，
+    # 而不沿用被替换列的类型。Python 的 datetime 精度为微秒。
+    # 对于时间戳精度为毫秒的面板数据，随后的连接操作会直接抛出异常，
+    # 导致整幅图都无法绘制。Binance 使用毫秒时间戳，
+    # 因此 crypto_perps_funding 的每个数据框都使用 `datetime[ms]`。该案例的笔记本仅转换了
+    # 自己传入的数据框，这只解决了一个调用方的问题，辅助函数本身的问题依然存在。
     panel, columns, schedule = _panel()
     panel = panel.with_columns(
         pl.col("timestamp").cast(pl.Datetime(time_unit=unit, time_zone="UTC"))
@@ -184,10 +209,10 @@ def test_persistence_draws_a_panel_stamped_at_any_precision(captured, unit) -> N
 
 
 def test_timing_contract_keeps_its_legend_clear_of_every_bar(captured) -> None:
-    # The register declares the families and the axes grow a row per family, so the more
-    # a case study declares the further its bottom row reaches under a legend pinned to
-    # the axes' lower left. At the eight of us_firm_characteristics the entry crossed the
-    # `interaction` bar and touched the tick labels beneath it.
+    # 登记表声明特征族，绘图区为每个特征族增加一行。案例研究声明的特征族越多，
+    # 最底行伸入图例下方的部分就越多，因为图例固定在绘图区左下角。
+    # us_firm_characteristics 有八个特征族，此时图例项横跨
+    # `interaction` 条形，还碰到了下方的刻度标签。
     families = [
         fe.FeatureFamily(
             name=name,
@@ -216,8 +241,8 @@ def test_timing_contract_keeps_its_legend_clear_of_every_bar(captured) -> None:
         assert not legend.overlaps(bar), "the legend is drawn on top of a family's bar"
     assert legend.y1 <= axes.get_window_extent(renderer).y0, "the legend is inside the axes"
 
-    # The same corner, and the same failure: at a fixed -0.45 this label sat inside the
-    # bottom row's bar, which spans 0.55, and how far in depended on the family count.
+    # 同一个角落也出现了同样的问题：位置固定为 -0.45 时，这个标签落在最底行高度为 0.55 的条形内，
+    # 重叠程度取决于特征族的数量。
     decision = next(t for t in axes.texts if t.get_text() == "decision")
     label = decision.get_window_extent(renderer)
     for bar in bars:
@@ -225,9 +250,9 @@ def test_timing_contract_keeps_its_legend_clear_of_every_bar(captured) -> None:
 
 
 def test_bootstrap_interval_does_not_depend_on_the_order_of_its_values() -> None:
-    # The callers read these out of a `group_by`, whose row order Polars does not
-    # guarantee, and `rng.choice` draws by index. So the same entities in a different
-    # order gave the same seed a different ribbon, and F6 moved on every re-run (#329).
+    # 调用方从 `group_by` 的结果中读取这些值，Polars 不保证结果的行序，
+    # 而 `rng.choice` 按索引抽样。因此，同一批实体只要顺序不同，即使用同一个随机种子，
+    # 得到的区间带也会不同，F6 中的区间带每次重新运行都会移动 (#329)。
     values = np.array([0.9, 0.1, 0.55, 0.42, 0.7, 0.33, 0.61, 0.28, 0.84, 0.05, 0.5, 0.47])
     first = fe._bootstrap_median_interval(values, seed=42)
     assert first == fe._bootstrap_median_interval(values[::-1], seed=42)
@@ -237,15 +262,15 @@ def test_bootstrap_interval_does_not_depend_on_the_order_of_its_values() -> None
 
 
 def test_cycle_never_draws_two_series_the_same_way() -> None:
-    # Six hues over four styles is 24 combinations. Twenty is well past what any
-    # coverage figure in the corpus needs; the most is eleven.
+    # 六种色相搭配四种线型，共有 24 种组合。二十种就已远超这批材料中任何一幅
+    # 覆盖率图的需要，其中用得最多的也只有十一种。
     assert len(set(fe._cycle(24))) == 24
 
 
 def test_cycle_tells_six_families_apart_on_hue_alone() -> None:
-    # The first six series carry the whole palette and nothing repeats, so a reader
-    # separates them without consulting a line style. It took a style to do that while
-    # COLOR_CYCLER ended in `slate`, a second navy; the palette now ends in `recede`.
+    # 前六个序列用遍整套调色板，颜色互不重复，因此读者无需查看线型
+    # 就能区分它们。以前 COLOR_CYCLER 的最后一种颜色是 `slate`，也是深蓝色，
+    # 当时必须借助线型才能区分。现在调色板的最后一种颜色是 `recede`。
     from utils.style import COLORS
 
     six = fe._cycle(6)
@@ -255,7 +280,7 @@ def test_cycle_tells_six_families_apart_on_hue_alone() -> None:
 
 
 def test_cycle_parts_a_seventh_family_from_the_first() -> None:
-    # Past the palette the hues repeat, so the style has to carry the difference.
+    # 用完整套调色板后，色相会重复，因此必须靠线型区分序列。
     seven = fe._cycle(7)
     assert seven[6][0] == seven[0][0]
     assert seven[6][1] != seven[0][1]
@@ -270,11 +295,11 @@ def test_redundancy_clusters_draw_above_the_cut_unlike_any_cluster() -> None:
     def distance(a: str, b: str) -> float:
         return float(np.linalg.norm(np.array(to_rgb(a)) - np.array(to_rgb(b))))
 
-    # Everything below the cut is a cluster and carries meaning; everything above it is
-    # background. The background was `neutral`, #334155, which sits 0.13 away from `slate`
-    # and 0.29 from `blue` - so the links above the cut, a navy cluster and a slate cluster
-    # were one indistinguishable mass, and the structure the figure exists to show was not
-    # visible. The palette is five hues for the same reason: the sixth is that second navy.
+    # 截断阈值以下的部分都属于有实际含义的簇，阈值以上的部分都是
+    # 背景。背景原先使用 `neutral`，色值为 #334155，与 `slate` 的距离为 0.13，
+    # 与 `blue` 的距离为 0.29。因此，阈值上方的连线、深蓝色的簇和石板色的簇
+    # 混在一起难以分辨，图中本要展示的结构也看不出来。
+    # 调色板只用五种色相也是出于同一原因：第六种就是另一种深蓝色。
     cluster_colors = [color for color, _ in fe._cycle(5)]
     assert len(set(cluster_colors)) == 5
     assert COLORS["slate"] not in cluster_colors

@@ -1,4 +1,36 @@
 #!/usr/bin/env python3
+# 中文说明
+# 基于抽象语法树（AST）的导入扫描器，用于 ML4T 一书的代码库。
+#
+# 遍历源码树中的每个 ``.py`` 文件，提取导入的第三方顶层模块名，
+# 并按 Docker 镜像（ml4t / py312 /
+# benchmark / rapids）分类。扫描结果是
+# ``test_all_imports.py`` 和 ``tests/test_import_coverage.py`` 检查依赖变化的依据。
+# 如果新章节引入了某个依赖，而读者构建的镜像中没有安装它，
+# 扫描器就会将其标出。
+#
+# 扫描器会自动识别项目自身的模块（仓库目录树中，任何 ``.py`` 文件去掉扩展名后的名称，以及任何包含 ``__init__.py`` 的包目录名，
+# 都视为本地模块名并予以排除）。
+# 标准库模块通过 ``sys.stdlib_module_names`` 过滤。
+#
+# 用法
+# -----
+#
+# 作为库使用::
+#
+#     from envs.scan_imports import scan_repo, classify, IMAGE_OVERRIDES
+#
+#     external = scan_repo()                 # 第三方导入模块名的集合，类型为 set[str]
+#     groups = classify(external)            # {image_id: set[str]}
+#
+# 作为命令行工具使用（在 Docker 容器内或本机运行）::
+#
+#     python envs/scan_imports.py                    # 测试 ml4t 镜像
+#     python envs/scan_imports.py --image py312      # 仅测试 py312 的包
+#     python envs/scan_imports.py --list             # 仅列出包，不执行导入
+#     python envs/scan_imports.py --verbose          # 显示所有成功导入的包
+#
+# 退出码：所有预期导入均成功时为 0，否则为 1。
 """AST-based import scanner for the ML4T book codebase.
 
 Walks every ``.py`` file in the source tree, extracts the third-party
@@ -44,7 +76,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# Directories to skip entirely (virtualenvs, caches, archives, .git)
+# 整目录跳过（虚拟环境、缓存、归档、.git）
 SKIP_DIRS: frozenset[str] = frozenset(
     {
         ".venv",
@@ -61,20 +93,20 @@ SKIP_DIRS: frozenset[str] = frozenset(
     }
 )
 
-# Python stdlib — auto-filtered using 3.10+ API
+# Python 标准库——使用 3.10+ 的 API 自动过滤
 STDLIB: frozenset[str] = frozenset(sys.stdlib_module_names)
 
-# Docker-image classification for packages that are NOT in the default ml4t
-# image. Anything not listed here defaults to ``ml4t``.
+# 为默认 ml4t 镜像未包含的包指定其所属的 Docker 镜像。
+# 此处未列出的包默认归入 ``ml4t``。
 #
-# When adding a new image or dependency, extend this dict. The coverage
-# test (tests/test_import_coverage.py) enforces that everything the scanner
-# discovers is either importable in the current image or classified out.
+# 添加新镜像或依赖时，请扩充此字典。覆盖测试
+# （tests/test_import_coverage.py）要求扫描器发现的每个模块
+# 要么能在当前镜像中导入，要么已归入其他类别。
 IMAGE_OVERRIDES: dict[str, str] = {
-    # py312 (Python 3.12 image — packages without 3.14 wheels)
+    # py312（Python 3.12 镜像——用于没有 3.14 版 wheel 分发包的库）
     "signatory": "py312",
     "gensim": "py312",
-    # benchmark (Ch2/Ch3 storage-layer comparison — database clients)
+    # benchmark（第 2 章/第 3 章存储层比较所用的数据库客户端）
     "arcticdb": "benchmark",
     "clickhouse_connect": "benchmark",
     "duckdb": "benchmark",
@@ -83,7 +115,7 @@ IMAGE_OVERRIDES: dict[str, str] = {
     "pykx": "benchmark",
     "questdb": "benchmark",
     "tables": "benchmark",
-    # optional — broker / market-data SDKs readers may skip
+    # optional——读者可以跳过的券商或行情数据 SDK
     "databento": "optional",
     "voyageai": "optional",
 }
@@ -92,6 +124,11 @@ VALID_IMAGES: tuple[str, ...] = ("ml4t", "py312", "benchmark", "rapids", "option
 
 
 def _first_party_names(root: Path) -> set[str]:
+    # 中文说明
+    # 扫描目录树，自动识别项目自身的模块名。
+    #
+    # 如果 ``root`` 下存在 ``{name}.py`` 文件，或有包目录包含 ``{name}/__init__.py``，
+    # 则相应名称属于项目自身的模块（扫描时遵循 SKIP_DIRS）。
     """Auto-detect first-party module names by scanning the tree.
 
     A name is first-party if any ``{name}.py`` file or ``{name}/__init__.py``
@@ -100,9 +137,9 @@ def _first_party_names(root: Path) -> set[str]:
     names: set[str] = set()
     for path in root.rglob("*.py"):
         parts = path.relative_to(root).parts
-        # Repository scripts remain first-party even when their directory is
-        # excluded from dependency scanning. Tests import these modules after
-        # adding .github/scripts to sys.path.
+        # 即使依赖扫描跳过了仓库脚本所在的目录，
+        # 这些脚本仍属于项目自身的模块。测试会先将 .github/scripts 添加到 sys.path，
+        # 再导入这些模块。
         if any(p in SKIP_DIRS - {".github"} for p in parts):
             continue
         names.add(path.stem)
@@ -115,6 +152,15 @@ def _first_party_names(root: Path) -> set[str]:
 
 
 def extract_imports_from_file(path: Path) -> set[str]:
+    # 中文说明
+    # 通过 AST 从 ``.py`` 文件中提取所有绝对导入的顶层模块名。
+    #
+    # 遍历整棵语法树，包括函数、``try`` 块
+    # 和 ``TYPE_CHECKING`` 条件判断内的导入。这些导入同样代表实际依赖，
+    # 目标环境必须能够解析它们。
+    #
+    # 忽略相对导入（``from . import X``），
+    # 因为它们指向项目自身的代码。
     """Extract every absolute top-level import name from a ``.py`` file via AST.
 
     Walks the whole tree (including imports inside functions, ``try`` blocks,
@@ -140,6 +186,11 @@ def extract_imports_from_file(path: Path) -> set[str]:
 
 
 def scan_repo(root: Path | None = None) -> set[str]:
+    # 中文说明
+    # 返回仓库代码中导入的外部（第三方）顶层模块名集合。
+    #
+    # 外部模块既不属于 Python 标准库，也不属于本仓库自身的代码。
+    # 仓库自身的模块通过文件目录树自动识别。
     """Return the set of external (third-party) top-level imports used in the repo.
 
     External means: not in the Python standard library, not first-party
@@ -157,6 +208,11 @@ def scan_repo(root: Path | None = None) -> set[str]:
 
 
 def classify(imports: set[str]) -> dict[str, set[str]]:
+    # 中文说明
+    # 使用 ``IMAGE_OVERRIDES`` 将 ``imports`` 按 Docker 镜像分组。
+    #
+    # 返回以镜像 ID 为键的字典，并预先为每个已知镜像建立条目，
+    # 以便下游代码可以直接使用所有这些键。
     """Partition ``imports`` by Docker image using ``IMAGE_OVERRIDES``.
 
     Returns a dict keyed by image id, with every known image pre-populated
@@ -169,6 +225,12 @@ def classify(imports: set[str]) -> dict[str, set[str]]:
 
 
 def try_import(module_name: str) -> tuple[bool, str]:
+    # 中文说明
+    # 尝试执行 ``importlib.import_module(module_name)``。
+    #
+    # 遇到 FileNotFoundError / NotADirectoryError 时视为导入成功。
+    # 包本身能正常导入，但为它配置的数据目录在本地不存在时，就会出现这些异常，
+    # 这不属于环境配置故障。
     """Attempt ``importlib.import_module(module_name)``.
 
     Treats FileNotFoundError / NotADirectoryError as success — those happen
@@ -216,8 +278,11 @@ def main() -> int:
     groups = classify(external)
     expected = sorted(groups[args.image])
 
+    # 显示文字：ML4T 导入扫描器——镜像：`{args.image}`
     print(f"ML4T import scanner — image: {args.image}")
+    # 显示文字：扫描整个仓库，共发现 `{len(external)}` 项外部导入
     print(f"  scanned {len(external)} external imports across the repo")
+    # 显示文字：其中 `{len(expected)}` 项归入 `{args.image!r}` 镜像
     print(f"  {len(expected)} classified for the {args.image!r} image")
 
     if args.list:
@@ -240,12 +305,15 @@ def main() -> int:
             print(f"  ok   {pkg}")
 
     if failures:
+        # 显示文字：导入失败的模块：
         print("\nFailed imports:")
         for pkg, err in failures:
             print(f"  FAIL {pkg}: {err[:120]}")
+        # 显示文字：失败 `{len(failures)}` 项，共有 `{len(expected)}` 项预期导入
         print(f"\n{len(failures)} failure(s) out of {len(expected)} expected imports")
         return 1
 
+    # 显示文字：全部 `{len(expected)}` 项导入均已在 `{args.image!r}` 镜像中成功完成。
     print(f"\nAll {len(expected)} imports succeeded in the {args.image!r} image.")
     return 0
 

@@ -1,3 +1,8 @@
+# 中文说明
+# ML4T 数据基础设施的自定义异常。
+#
+# 当数据缺失或不可用时，提供清晰的错误消息，说明如何处理。
+# 所有异常都会指引读者查阅相应的文档。
 """Custom exceptions for ML4T data infrastructure.
 
 Provides clear, actionable error messages when data is missing or unavailable.
@@ -11,6 +16,8 @@ _DATA_ROOT_VARIABLE = "ML4T_DATA_PATH"
 
 
 def _dotenv_data_path(repo_root: Path) -> str | None:
+    # 中文说明
+    # 返回 .env 中指定的数据路径；若未指定，则返回 None。
     """Return the data path assigned in .env, or None when it assigns none."""
     env_file = repo_root / ".env"
     try:
@@ -25,6 +32,13 @@ def _dotenv_data_path(repo_root: Path) -> str | None:
 
 
 def _resolved_data_root() -> tuple[Path, str] | None:
+    # 中文说明
+    # 返回所有加载器读取数据时使用的根目录及其配置来源。
+    #
+    # `utils.config` 只解析一次数据根目录，依次取用环境变量、.env 中的设置，
+    # 最后使用仓库自带的 `data/` 目录。指出实际生效的来源，读者才能区分
+    # “尚未下载这份数据”和“当前指向的目录中没有这份数据”这两种情况，
+    # 并采取相应的处理措施。
     """Return the data root every loader reads under, and where it came from.
 
     `utils.config` resolves the root once, from the environment, then .env, then the
@@ -38,8 +52,8 @@ def _resolved_data_root() -> tuple[Path, str] | None:
         return None
 
     root = Path(ML4T_DATA_PATH)
-    # utils.config loads .env into the environment, so a set variable proves nothing
-    # about which source set it. Compare against .env to tell them apart.
+    # utils.config 会将 .env 中的设置载入环境，因此仅凭变量已有值无法判断
+    # 该值的来源。将变量值与 .env 中的设置进行比较即可区分来源。
     from_dotenv = _dotenv_data_path(Path(REPO_ROOT))
     if os.environ.get(_DATA_ROOT_VARIABLE) is None:
         return root, (
@@ -52,6 +66,30 @@ def _resolved_data_root() -> tuple[Path, str] | None:
 
 
 class DataNotFoundError(FileNotFoundError):
+    # 中文说明
+    # 找不到所需的数据集时抛出此异常。
+    #
+    # 提供清晰的说明，指导读者获取缺失的数据。
+    #
+    # 参数:
+    #     dataset_name: 便于读者识别的数据集名称（例如 "ETF Universe"）
+    #     path: 数据应在的路径
+    #     download_script: 下载脚本的名称（例如 "yfinance_etfs.py"）
+    #     requires_api_key: 所需 API 密钥的名称（如适用）
+    #     instructions: 自定义多行说明（覆盖 download_script 模板）
+    #     download_url: 托管数据的下载 URL（例如 AlgoSeek S3 存储桶的地址）
+    #     derivation_notebook: 生成此数据集的笔记本路径或不含扩展名的文件名，
+    #         供希望了解派生数据集计算过程的读者使用
+    #     readme: 数据集本地 README 相对于仓库根目录的路径，该文件包含完整的
+    #         下载说明（例如 "data/equities/fundamentals/README.md"）。
+    #         未设置时使用 "data/README.md"。
+    #
+    # 示例:
+    #     >>> raise DataNotFoundError(
+    #     ...     dataset_name="ETF Universe",
+    #     ...     path=Path("/data/etfs/market/etf_universe.parquet"),
+    #     ...     download_script="yfinance_etfs.py"
+    #     ... )
     """Raised when a required dataset is not found.
 
     Provides clear instructions for obtaining the missing data.
@@ -101,6 +139,12 @@ class DataNotFoundError(FileNotFoundError):
         super().__init__(message)
 
     def _data_root_lines(self) -> list[str]:
+        # 中文说明
+        # 指出解析数据预期位置时所用的数据根目录。
+        #
+        # 缺少这项说明时，即使读者已将数据存放在其他驱动器上，错误消息也会提示
+        # 读者重新下载，而且不会指出可以通过哪个变量将数据路径指向
+        # 已有的副本。
         """Name the data root the expected location was resolved under.
 
         Without this, a reader whose data sits on another drive is told to download
@@ -186,6 +230,16 @@ class DataNotFoundError(FileNotFoundError):
 
 
 class DownloadError(RuntimeError):
+    # 中文说明
+    # 数据下载失败时抛出此异常。
+    #
+    # 下载脚本使用此异常明确报告失败，避免在数据为空或不完整时
+    # 仍以成功状态退出而不给出任何提示。
+    #
+    # 参数:
+    #     dataset_name: 便于读者识别的数据集名称
+    #     reason: 下载失败的原因
+    #     suggestion: 解决问题的建议（可选）
     """Raised when a data download fails.
 
     Used by download scripts to provide clear failure messages instead of
@@ -240,6 +294,15 @@ class DownloadError(RuntimeError):
 
 
 class MissingDependencyError(ImportError):
+    # 中文说明
+    # 未安装所需的依赖包时抛出此异常。
+    #
+    # 提供清晰的安装说明。
+    #
+    # 参数:
+    #     package: 缺失的包名
+    #     install_command: 安装该包的命令
+    #     purpose: 需要该包的具体用途
     """Raised when a required dependency is not installed.
 
     Provides clear installation instructions.

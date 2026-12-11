@@ -14,38 +14,27 @@
 # ---
 
 # %% [markdown]
-# # US Firm Characteristics: Allocator Sweep
+# <a id="us-firm-characteristics-allocator-sweep"></a>
 #
-# **Chapter 17 - Portfolio Construction**
+# # 美国公司特征：扫描资产配置器
 #
-# The backtest notebook weighted every selected name equally. That is a choice, not
-# an absence of one: equal weighting throws away the model's own ranking inside the
-# selected set, on the argument that the ranking is too noisy to size with. This
-# notebook tests that argument by sizing positions three ways and comparing what
-# each earned.
+# **第 17 章：投资组合构建**
 #
-# An **allocator** turns a set of selected names into weights. Two are declared for
-# this case study. **Score weighting** sizes each position by the model's own
-# predicted score, so a name the model is more confident about gets more capital.
-# **Conformal weighting** sizes by an interval rather than a point estimate: it
-# calibrates, on data the model did not fit, how wide each prediction's error
-# distribution is, and gives less capital to names whose predictions have been less
-# reliable. The two disagree exactly where a large score comes with a wide interval.
+# 回测笔记本为每只入选股票分配相同权重。等权本身也是一种选择：它舍弃入选集合内部的模型排名，理由是排名噪声太大，不宜据以配置资金。本笔记本以三种方式确定头寸并比较收益，检验这一理由。
 #
-# The sweep crosses those allocators with the concentration levels the backtest
-# notebook already swept, so the comparison holds concentration fixed within each
-# cell rather than confounding it with the sizing rule.
+# **配置器**将一组入选股票转换成权重。本案例声明了两种。**分数加权**按模型自身的预测分数定仓，信心较高的股票取得更多资金。**保形加权**按区间定仓：在模型未参与拟合的数据上校准各预测误差分布的宽度，对历史预测可靠性较低的股票减少配置。高分同时伴随宽区间时，两种方法会作出不同判断。
 #
-# Sections 1-2 write allocation backtests to the registry. Section 3 is read-only:
-# it queries the registry through `BacktestExplorer` and can be re-run without
-# re-running the sweep.
+# 扫描把两种配置器与回测笔记本已测试的集中度水平交叉组合，因此可在相同集中度下比较定仓规则，避免混淆两种影响。
 #
-# **Book Reference:** Chapter 17, Sections 17.2-17.8
+# 第 1–2 节将资产配置回测写入登记库。第 3 节只通过 `BacktestExplorer` 查询，可单独重跑，无需重新扫描。
 #
-# **Prerequisites:** the Chapter 16 backtest notebook, whose registered baselines
-# decide which predictions advance to here.
+# **书中对应内容：** 第 17 章，第 17.2–17.8 节。
+#
+# **前置条件：** 第 16 章的回测笔记本；它登记的基线决定哪些预测进入本阶段。
 
 # %%
+# 中文说明
+# 美国公司特征：投资组合与配置器扫描。
 """US Firm Characteristics: Portfolio: Allocator Sweep."""
 
 import time
@@ -80,19 +69,12 @@ CASE_STUDY_ID = "us_firm_characteristics"
 LABEL = ""
 MAX_SYMBOLS = 0
 TOP_N_PREDICTIONS = None
-# Both names stay bound here although nothing below reads them: that is what makes the harness
-# force preview and supply a workspace - `_declares_tier_and_workspace` in `tests/pm_helpers.py`
-# looks for exactly this pair. Without them the canonical branch regenerates in place, which
-# needs symlinks a CI checkout does not have.
+# 即使下文不直接读取，这两个名称也要保留绑定。测试框架正是据此强制预览并提供工作区；`tests/pm_helpers.py` 中的 `_declares_tier_and_workspace` 明确寻找这一对。缺失它们时正式分支会就地重新生成结果，依赖 CI 检出目录没有的符号链接。
 EXECUTION_TIER = "canonical"
 WORKSPACE: str = ""
 
 # %% [markdown]
-# The study is opened before anything resolves a path or reads the registry. Under the preview
-# tier, opening it activates a workspace and rewrites `ML4T_OUTPUT_DIR` process-wide, and every
-# later `get_case_study_dir` call resolves against that. A `CASE_DIR`, a candidate index or a
-# `BacktestExplorer` built first would address the released registry while this notebook writes
-# to the preview one, and the two never meet.
+# 在解析路径或读取登记库前先打开案例。预览层级下，打开案例会激活工作区并在整个进程内改写 `ML4T_OUTPUT_DIR`，随后所有 `get_case_study_dir` 调用都据此解析。若先建立 `CASE_DIR`、候选索引或 `BacktestExplorer`，它们将指向发布版登记库，而笔记本会写入预览版，二者将彼此错开。
 
 # %%
 study = open_study(CASE_STUDY_ID, execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
@@ -106,17 +88,15 @@ CHECKPOINTS_PER_CONFIG = get_checkpoints_per_config(CASE_STUDY_ID)
 if not LABEL:
     LABEL = bt_config.primary_label
 
+# 显示文字：案例：`{CASE_STUDY_ID}`，标签：`{LABEL}`
 print(f"Case study: {CASE_STUDY_ID}, label: {LABEL}")
 
 # %% [markdown]
-# ## 1. Which predictions advance
+# <a id="1-which-predictions-advance"></a>
 #
-# Allocation is swept over the predictions that ranked highest at the equal-weight
-# baseline rather than over all of them, because the sweep is multiplicative:
-# every prediction carried forward is multiplied by the concentration grid and
-# again by the allocator menu. That selection is itself a source of the overfitting
-# the strategy analysis notebook has to correct for, and it is recorded here as a
-# step rather than treated as neutral.
+# ## 1. 哪些预测进入下一阶段
+#
+# 只对等权基线中排名靠前的预测继续做配置扫描，因为工作量会成倍增长：每个晋级预测都要乘上集中度网格大小，再乘上配置器数量。筛选本身也会带来过拟合，策略分析笔记本需要对此校正，所以这里明确记录这一选择步骤。
 
 # %%
 top_preds = resolve_best_predictions(
@@ -127,28 +107,14 @@ top_preds = resolve_best_predictions(
     top_n=TOP_N_PREDICTIONS,
     checkpoints_per_config=CHECKPOINTS_PER_CONFIG,
 )
+# 显示文字：按等权基线夏普比率排名前 `{len(top_preds)}` 的预测来源：
 print(f"Top {len(top_preds)} prediction sources by equal-weight baseline Sharpe:")
 print(top_preds.select(["source", "sharpe"]))
 
 # %%
 prices = load_backtest_prices_for(CASE_STUDY_ID, LABEL, split="validation", max_symbols=MAX_SYMBOLS)
 
-# `MAX_SYMBOLS` reduces the price panel, and until the run says so in its own specification
-# that reduction did not reach `backtest_hash`: a reduced run and the full run over the same
-# predictions hashed alike, so the second was served the first's result and the reduction
-# bought nothing. Declaring it here, before anything is hashed,
-# gives a reduced run an identity of its own; `run_backtest` checks the panel against the
-# declaration and narrows the predictions to it, so the sweep ranks the cross-section this
-# says it ranks and `n_assets` above describes that same set. A full run declares nothing and
-# is byte-identical to before.
-# A reduced run is a preview run. Refused on the canonical tier so a narrowed result can
-# never land in the registry the book's numbers come from, and so the two can never sit in
-# one registry to be ranked against each other: `resolve_best_predictions` takes MAX(sharpe)
-# over every backtest of a prediction, and a Sharpe earned over a handful of names would
-# advance a configuration ahead of one earned over the whole panel. `us_equities_panel` 16
-# through 19 already refuse the parameter this way, and `canonically_refused_parameters`
-# reads the refusal out of the source, so the canonical fixture path drops the name rather
-# than handing the notebook something its first cell raises on.
+# `MAX_SYMBOLS` 缩小价格面板，但过去若运行规格没有声明这种缩减，`backtest_hash` 就无法识别它：缩小版和完整版在相同预测下得到相同哈希，后跑的一项会读到前者的结果，缩减起不到作用。因此在计算任何哈希前就声明缩减，使预览运行拥有自己的标识。`run_backtest` 会核对面板与声明，再据此缩小预测范围，使排名的横截面和上文 `n_assets` 所描述的集合一致。完整运行不作声明，与以往逐字节相同。缩小版属于预览，正式层拒绝它，既避免缩小范围的结果进入书中数据所在的登记库，也避免两种范围在同一登记库中竞争：`resolve_best_predictions` 对一组预测的全部回测取 MAX(sharpe)，少数股票上的高夏普比率有可能挤掉覆盖整个面板的配置。`us_equities_panel` 16 至 19 已经这样拒绝该参数；`canonically_refused_parameters` 从源代码读取这项约束，因此正式测试夹具会省略这个参数，以免一传入就让笔记本首个单元格报错。
 if EXECUTION_TIER == "canonical" and MAX_SYMBOLS:
     raise ValueError(
         "MAX_SYMBOLS narrows the universe this run trades, which makes it a different "
@@ -159,69 +125,42 @@ if EXECUTION_TIER == "canonical" and MAX_SYMBOLS:
 TRADED_UNIVERSE = traded_universe_declaration(prices) if MAX_SYMBOLS else None
 
 n_assets = prices["symbol"].n_unique()
+# 显示文字：价格：`{len(prices):,}` 行，`{n_assets}` 个资产
 print(f"Prices: {len(prices):,} rows, {n_assets} assets")
 
 # %% [markdown]
-# ## 2. Allocation Sweep
+# <a id="2-allocation-sweep"></a>
 #
-# Each cell of the grid is one prediction, one concentration and one allocator, run
-# through the same `run_backtest()` the baseline used. The allocation config enters
-# the strategy spec, so the spec hash separates these runs from the equal-weight
-# baselines rather than overwriting them, and both stages stay readable side by side.
+# ## 2. 资产配置扫描
 #
-# The concentration grid is printed below with the universe it was resolved against.
-# A small value concentrates capital in the names the model ranked highest; a large
-# one spreads it across names the model ranked lower, so the grid trades conviction
-# against diversification.
+# 网格中的每个格子对应一个预测、一个集中度和一个配置器，均经由与基线相同的 `run_backtest()` 运行。资产配置设定纳入策略规格，因此规格哈希会区别这些运行与等权基线，两阶段的结果都可并列读取。
 #
-# The declared menu is score weighting and conformal weighting. Four allocators the
-# other case studies sweep are absent, for two different reasons; `setup.yaml` states
-# both, above its `execution:` block.
+# 下面打印集中度网格及用于确定网格的股票池。较小的取值把资金集中到排名靠前的股票，较大取值把资金摊给更多排名靠后的股票，因此该网格展示了集中押注与分散投资的取舍。
 #
-# Hierarchical risk parity and mean-variance optimisation estimate a correlation or
-# covariance matrix over the held names from a rolling window. The window here is
-# twelve monthly bars, so the matrix has rank at most eleven, while a long-short book
-# holds twice the concentration level - ten names at the narrowest grid point below and
-# a hundred at the widest. Both are therefore identified at the narrowest point and
-# unidentified at the other three. Shrinkage does not change that: the case-study
-# lookback is injected as the MVO window, so it is twelve observations there too.
+# 声明的选项为分数加权和保形加权。其他案例扫描的四个配置器在这里缺席，原因有两类，均见 `setup.yaml` 中 `execution:` 区块上方的说明。
 #
-# Inverse-volatility and risk-parity weighting need no matrix. Each weights by a
-# per-asset rolling standard deviation, which twelve observations do estimate, if
-# noisily. They are absent by decision rather than by identification: this case study
-# keeps the allocation stage to the equal-weight baseline and the two alternatives that
-# need no lookback at all.
+# 层次风险平价和均值–方差优化都需要利用滚动窗口估计持有股票之间的相关或协方差矩阵。这里的窗口有十二个按月观测，矩阵的秩最多为十一；多空组合持股数为集中度设置的两倍，从最窄网格点的十只到最宽处的一百只。因此只有最窄点的两种估计可识别，其余三个点均不可识别。收缩估计也不改变这一点：案例的回看长度直接传给 MVO，所以其中也只有十二个观测。
 #
-# A backtest hash covers the whole strategy spec, so a cell already registered under
-# the same spec is served from the registry rather than recomputed. The summary below
-# reports two separate facts. What the stage contains is what a reader needs, and it is
-# the same number whether this execution was cold or warm. What this execution did is
-# what a maintainer needs. Reported as one number they are indistinguishable, and a
-# warm re-run publishes a page claiming eighty backtests it did not run.
+# 逆波动率和风险平价加权不需要矩阵。这两种方法按个股的滚动标准差定权，十二个观测虽有较多噪声，仍能估计该值。它们缺席是主动选择：本案例只保留等权基线和两种完全不需要回看窗口的替代方案。
 #
-# The three execution counts sum to the cells attempted. `n_done` counts attempts, so a
-# failure has to come out of the computed figure or it is reported twice - once as
-# computed and once as failed.
+# 回测哈希涵盖完整策略规格。同规格的格子若已登记，就从登记库读取。下面分别报告该阶段包含多少结果（冷启动与已缓存时相同，是读者所需）以及本次实际做了多少工作（是维护者所需）。只给一个数字会混淆两者，甚至让一次缓存重跑声称执行了八十次它并未实际运行的回测。
 #
-# The reuse count is taken against the hashes that were already complete AND had their
-# returns file on disk before the sweep, which are the two conditions `run_backtest`
-# checks before serving from the registry. A snapshot of merely registered hashes is
-# not the same test - a row with no returns file is recomputed and would be counted as
-# reused, which is wrong in the direction that hides work.
+# 三项执行计数之和等于尝试的格数。`n_done` 统计尝试次数，因此计算成功数要扣掉失败项，否则每次失败会在“已计算”和“失败”中各算一次。
 #
-# `run_backtest` fills allocator defaults inside the call - a conformal spec gains its
-# calibration version and minimum calibration count there - so a hash built from the
-# spec this notebook holds is not the registered one. The set is therefore keyed on
-# the hash the runner returns.
+# 复用计数以扫描开始前已经完成且磁盘上有对应收益文件的哈希为准，正是 `run_backtest` 从登记库提供结果前检查的两个条件。仅对已登记哈希做快照会把缺少收益文件、实际需要重算的行误报为复用，低估实际工作量。
+#
+# `run_backtest` 在调用内填入配置器默认值，例如保形规格会在此获得校准版本和最少校准观测数。因此要用运行器返回的实际登记哈希作为集合的键，而不能从笔记本当前持有的规格自行计算。
 
 # %%
 TOP_K_VALUES = get_top_k_values_for(CASE_STUDY_ID, LABEL, n_assets)
+# 显示文字：TOP_K 网格：`{TOP_K_VALUES}`（股票池：`{n_assets}` 项资产）
 print(f"TOP_K grid: {TOP_K_VALUES} (universe: {n_assets} assets)")
 
 ALLOC_CONFIGS = get_allocators(CASE_STUDY_ID)
 ADVANCED_HASHES = top_preds["prediction_hash"].to_list()
 
 n_total = len(top_preds) * len(TOP_K_VALUES) * len(ALLOC_CONFIGS)
+# 显示文字：回测总数：`{len(top_preds)}` 个预测 × `{len(TOP_K_VALUES)}` 个 top_k × `{len(ALLOC_CONFIGS)}` 个配置器 = `{n_total}`
 print(
     f"Total backtests: {len(top_preds)} preds x {len(TOP_K_VALUES)} top_k x "
     f"{len(ALLOC_CONFIGS)} allocs = {n_total}"
@@ -283,6 +222,7 @@ for top_k in TOP_K_VALUES:
 
                 if result.backtest_hash in reusable_before:
                     n_reused += 1
+                # 显示文字：[`{n_done}`/`{n_total}`] k=`{top_k}`，`{source}` × `{alloc_name}`：夏普比率=`{result.metrics.get('sharpe', 0):.3f}`
                 print(
                     f"  [{n_done}/{n_total}] k={top_k} {source} x {alloc_name}: "
                     f"Sharpe={result.metrics.get('sharpe', 0):.3f}"
@@ -290,13 +230,16 @@ for top_k in TOP_K_VALUES:
             except Exception as error:
                 n_failed += 1
                 failures[f"{type(error).__name__}: {error}"] += 1
+                # 显示文字：[`{n_done}`/`{n_total}`] k=`{top_k}`，`{source}` × `{alloc_name}`：失败 — `{type(error).__name__}`：`{error}`
                 print(
                     f"  [{n_done}/{n_total}] k={top_k} {source} x {alloc_name}: "
                     f"FAILED - {type(error).__name__}: {error}"
                 )
 
 stage_total = len(load_existing_backtest_hashes(CASE_STUDY_ID, stage="allocation"))
+# 显示文字：配置阶段：已登记 `{stage_total}` 次回测。
 print(f"\nAllocation stage: {stage_total} backtests registered.")
+# 显示文字：本次执行：`{reuse_disclosure(n_done - n_reused - n_failed, n_reused, n_failed)}`，尝试 `{n_done}` 格，耗时 `{(time.monotonic() - sweep_start) / 60:.1f}` 分钟。
 print(
     f"This execution: {reuse_disclosure(n_done - n_reused - n_failed, n_reused, n_failed)}, "
     f"over {n_done} cells attempted in "
@@ -306,31 +249,18 @@ for reason, count in failures.most_common():
     print(f"  {count:>4} x {reason[:150]}")
 
 # %% [markdown]
-# ## 3. Allocation Analysis
+# <a id="3-allocation-analysis"></a>
 #
-# This section is **read-only**: it queries the registry through `BacktestExplorer`
-# and can be re-run without re-running the sweep.
+# ## 3. 资产配置分析
 #
-# The question the sweep was run to answer is whether sizing by the model's own
-# scores earns more than sizing every selected name equally. There are two ways for
-# the answer to be no, and they mean different things. If the allocators land close
-# to the baseline, the ranking inside the selected set carries little information
-# beyond membership, and equal weighting was the right default. If they land well
-# below it, sizing by score actively concentrates capital into the noisiest part of
-# the ranking.
+# 本节**只读**，通过 `BacktestExplorer` 查询登记库，可以单独重跑而无需重新扫描。
+#
+# 扫描要回答的是，按模型分数定仓能否胜过等权。若各配置器接近基线，表示入选后的内部排名几乎没有额外信息，等权是合理默认。若显著低于基线，则表明分数加权主动把资金集中到了排名中噪声最大的部分。
 
 # %% [markdown]
-# Every query below is restricted to this label and to the ten predictions section 1
-# advanced. The registry accumulates: the Chapter 16 sweep registered a baseline for
-# every prediction at every concentration, this case study declares three labels, and a
-# re-run of this section adds nothing while reading everything. Unrestricted, the tables
-# would describe that accumulation rather than this sweep, and would keep reporting a
-# number after the sweep that produced it had been superseded.
+# 下面所有查询都限定为当前标签和第 1 节晋级的十组预测。登记库里的数据会累积：第 16 章已在所有集中度上为每个预测登记基线，本案例还声明了三个标签。单独重跑本节不会增加数据，却会读取所有符合查询条件的数据。若不限定，表中会混入历史扫描，产生某个数值的扫描已被替换后还会继续报告该值。
 #
-# `best` returns neither the allocator nor the concentration - the two dimensions this
-# notebook varies. Both are in the backtest spec, so they are read back out of it and
-# joined on `backtest_hash`. Both stages are read in one pass, because the equal-weight
-# baseline needs the same two columns.
+# `best` 既不返回配置器，也不返回集中度，这正是本笔记本改变的两个维度。两者都在回测规格内，因此从中读回并按 `backtest_hash` 连接。等权基线也需要这两列，所以一次读取两个阶段。
 
 # %%
 from case_studies.utils.backtest_explorer import BacktestExplorer
@@ -349,13 +279,9 @@ grid = (
 )
 
 # %% [markdown]
-# Two frames carry every table below. The baseline is restricted to the concentrations
-# this sweep used as well as to the advanced predictions, so each equal-weight run is
-# the counterpart of a pair of allocation runs rather than one of the whole Chapter 16
-# sweep.
+# 下面所有表格都来自两个数据框。等权基线除限定晋级预测外，也限定在本次扫描使用的集中度上，如此每次等权运行都与一对配置运行对应，而不是泛指第 16 章整轮扫描中的一个运行。
 #
-# There is one spelling for the baseline's row label below, because the figure title compares
-# against it and a second copy would let the two drift into disagreeing about which row it is.
+# 下面统一使用一个基线行标签。图标题把结果与此行比较，复制两份名称可能使它们日后指向不同的行。
 
 # %%
 EQUAL_WEIGHT_LABEL = "equal_weight (ch16 baseline)"
@@ -373,23 +299,13 @@ baseline_runs = (
 every_run = pl.concat([baseline_runs, alloc_runs], how="vertical_relaxed")
 
 # %% [markdown]
-# ### How many paths went bankrupt
+# <a id="how-many-paths-went-bankrupt"></a>
 #
-# A long-short book can lose more than its capital in a single period. The long leg
-# cannot lose more than it cost, but a squeeze on a concentrated short costs more than
-# the account holds. The engine has no margin call, so equity compounds through zero and
-# every later period is arithmetic on a negative balance, which inverts the sign of
-# gains and losses. A `max_drawdown` worse than a total loss is exactly that: the trough
-# is negative, so its ratio to the peak falls below minus one.
+# ### 多少条路径破产
 #
-# The count comes before any average, since a mean taken across a bankrupt path
-# describes none of the runs in it. It covers the baseline as well as the two
-# allocators, so what follows compares measured rates rather than a measured rate
-# against an expectation, and it is split by concentration, because concentration is
-# what a reader chooses. Every row is printed rather than polars' default ten: the
-# levels that produced no bankrupt path are as much of the answer as any level that
-# produced one, and eliding them leaves a clean grid indistinguishable from an
-# unprinted one.
+# 多空组合在一期之内就可能损失超过本金。多头损失最多为其成本，但集中空头若遭轧空，损失可能超过整个账户。引擎没有追加保证金机制，因此净值可以跌穿零，随后的各期都在负余额上复利，收益和损失的符号会颠倒。若 `max_drawdown` 显示亏损超过全部本金，正是谷值为负使其相对峰值的跌幅低于负一。
+#
+# 应先统计破产数，再计算任何均值，因为把破产路径混入平均，得出的数值无法描述其中任何一项运行。统计同时覆盖基线和两个配置器，从而能按集中度比较实测破产率；集中度正是读者可选的参数。这里覆盖 Polars 默认显示十行的限制，给出所有行：没有破产的水平也是结果，不能让无破产与该行未打印混为一谈。
 
 # %% tags=["results"]
 insolvency = (
@@ -401,36 +317,19 @@ with pl.Config(tbl_rows=insolvency.height):
     print(insolvency)
 
 # %% [markdown]
-# ### By allocator
+# <a id="by-allocator"></a>
 #
-# Sharpe averaged over every concentration level and prediction: one row per allocator,
-# plus the equal-weight baseline averaged over the same predictions at the same
-# concentrations. Equal weighting is not an allocator and its specs carry no allocation
-# block, so it is averaged here alongside them rather than read from the allocator
-# table, over exactly the runs the count above covered.
+# ### 按配置器比较
 #
-# Averaging is the point: a single high cell says which combination happened to land
-# highest, and the average says whether the sizing rule helped across the grid. A
-# difference between rows that is small next to the spread within any of them is not
-# evidence that one rule did better than another.
+# 将各集中度和预测的夏普比率取平均，每个配置器一行，另列相同预测和相同集中度上的等权基线。等权不属于配置器，规格没有配置区块，因此不从配置器表读取，而在此以与上述计数完全相同的运行范围并列汇总。
 #
-# **Every statistic below is computed over the solvent runs only**, and the count of
-# insolvent runs is carried beside them rather than folded into them. Once equity has
-# compounded through zero, the later periods are arithmetic on a negative balance: the
-# sign of every gain and loss is inverted, so the return series is not a return series
-# and its mean, its standard deviation and their ratio are not the quantities their names
-# claim. The drawdown is the clearest case - a ratio to a negative trough, unbounded, and
-# it dominates whatever it is averaged with - but the Sharpe is no more meaningful, and
-# ranking allocators on it would be ranking them on arithmetic none of them performed.
+# 重点在平均值。某一个高分格只能说明该组合恰好排名最高；均值才能说明这种定仓规则在整个网格中是否有帮助。行间差异若远小于任一行的内部离散程度，很难据此判断哪种规则更好。
 #
-# Averaging over every run and disclosing it under the table would not do instead: a note
-# does not make the number above it mean anything, and a reader following the method
-# rather than the caveat would reproduce the ranking. Where a run cannot be measured, it
-# is counted, not averaged.
+# **以下统计只计算仍有偿付能力的运行**，同时单列破产次数。权益一旦跌穿零，后续期间在负余额上运算，盈亏的符号都会反转。此时序列不再具有通常的收益含义，均值、标准差及其比率也失去应有意义。回撤尤其明显：负谷值产生的比例没有下界，能压倒一起平均的其他结果。夏普比率同样没有经济意义，用它排名等于在比较实际上无法发生的交易。
 #
-# `insolvent` is therefore the column to read first. An allocator whose average is taken
-# over the few paths that survived is not being compared on the same footing as one whose
-# paths all survived, and the two counts are what say so.
+# 把全部运行一并平均，事后在表下注明，也无法补救这个问题。脚注不能赋予数值意义，读者若照着方法做仍会重复错误的排名。无法衡量的运行应计数，不能参与平均。
+#
+# 因此应先看 `insolvent`。某配置器只有少数路径生存，按这几条路径得出的平均值与全部路径均生存的配置器基础不同；旁列的两项计数让读者看到这一点。
 
 # %% tags=["results"]
 SOLVENT = pl.col("max_drawdown") > -1.0
@@ -443,9 +342,7 @@ allocator_comparison = (
         best_sharpe=pl.col("sharpe").filter(SOLVENT).max(),
         avg_max_dd=pl.col("max_drawdown").filter(SOLVENT).mean(),
     )
-    # An allocator whose runs all went insolvent has no average to rank, and polars would
-    # otherwise sort its null to the top and hand the comparison to the one row that
-    # measured nothing.
+    # 若某配置器所有运行都破产，就没有可排名的均值。否则，Polars 可能把空值排在首位，使一个什么都没测出的行排第一。
     .sort("avg_sharpe", descending=True, nulls_last=True)
 )
 print(allocator_comparison)
@@ -453,11 +350,11 @@ print(allocator_comparison)
 # %%
 import matplotlib.pyplot as plt
 
-# Only the allocators that have an average to draw. One whose runs all went insolvent
-# carries a null here, and a bar of no length is indistinguishable from a bar of zero.
+# 只画出有均值可画的配置器。所有运行都破产的配置器此处取空值，绘成无长度的柱会与零值的柱无法区分。
 plottable = allocator_comparison.filter(pl.col("avg_sharpe").is_not_null())
 unplotted = allocator_comparison.height - plottable.height
 if unplotted:
+    # 显示文字：`{unplotted}` 个配置器无一运行保持偿付能力，因此未在图中显示
     print(f"{unplotted} allocator(s) had no solvent run and are absent from the chart")
 
 if not plottable.is_empty():
@@ -467,13 +364,15 @@ if not plottable.is_empty():
         plottable["avg_sharpe"].to_list(),
         color=COLORS["blue"],
     )
-    # barh fills from the bottom, so without this the frame's descending order
-    # arrives on the page ascending and the figure contradicts the table above it.
+    # barh 从下往上绘制；若不调整，数据框的降序在图上会显示为升序，与上表矛盾。
     ax.invert_yaxis()
+    # 显示文字：各集中度和预测的平均夏普比率
     ax.set_xlabel("Sharpe, averaged over concentration and prediction")
-    # Derived from the frame rather than asserted, so the title cannot outlive the
-    # ordering it describes. The leader is the first row because the frame is sorted.
+    # 从数据框生成标题，避免标题与排序发生偏离。数据框已排序，因此第一行就是领先者。
     leader = plottable["allocator"][0]
+    # 显示文字：`{leader}` 在整个网格上的平均表现最高
+    # 显示文字：两种定仓规则在整个网格的平均表现都未胜过等权
+    # 显示文字：仅计仍有偿付能力的验证期运行，跨集中度与预测取平均，已扣除所声明的佣金和滑点
     add_message_title(
         ax,
         (
@@ -486,6 +385,7 @@ if not plottable.is_empty():
             "net of the declared commission and slippage"
         ),
     )
+    # 显示文字：横向柱状图显示各种入选股票定仓方式在未破产运行中的平均验证期夏普比率，最长柱位于最上方。请结合上表阅读，上表在相同均值旁列出了未计入均值的破产运行数。
     show_with_alt(
         fig,
         "Horizontal bar chart of average validation Sharpe over the solvent runs, for "
@@ -495,23 +395,13 @@ if not plottable.is_empty():
     )
 
 # %% [markdown]
-# ### The upper tail of the allocation grid
+# <a id="the-upper-tail-of-the-allocation-grid"></a>
 #
-# The ten highest allocation-stage Sharpes among the solvent runs, with the
-# concentration and allocator behind each. Read it against the table above rather than
-# on its own: this is the tail of a grid, so the top row is the largest of eighty draws
-# and is inflated by that count. What is worth reading here is whether one allocator or
-# one concentration fills the tail, which would be a pattern, or whether the tail is
-# mixed, which would say the grid found no reliable ordering.
+# ### 配置网格的上尾
 #
-# Insolvent runs are excluded here for the same reason they are excluded from the
-# averages, and the exclusion is a guard rather than a correction of this table. A path
-# that compounds through zero has its later gains and losses inverted, so its Sharpe is
-# arithmetic on a book that lost everything and can land anywhere, the top of the ranking
-# included. Whether any such row would have reached these ten depends on the run, and a
-# tail is where a single one would do the most damage, so the filter is applied whether
-# or not it removes anything. The grid is ranked first and filtered second, so ten rows
-# still appear wherever ten solvent runs exist.
+# 列出仍有偿付能力的运行中，配置阶段排名前十的夏普比率及对应集中度与配置器。结合上表解读：首行是八十次尝试中的最大值，会因尝试次数而偏高。值得看的是，一种配置器或集中度是否占据了上尾，呈现某种规律；若上尾杂陈，则说明网格没有找到可靠的排序。
+#
+# 这里也要排除破产运行，以预防错误，而非针对这张表作事后修正。跌穿零的路径在后续会颠倒盈亏，其夏普比率来自一个已经赔光的账户，可以落在任何位置，甚至名列第一。此类行能否闯入前十取决于具体运行，但上尾只需混入一项就可能严重失真，因此无论本次是否实际剔除记录，都执行过滤。网格先排序再筛选，只要有十个仍有偿付能力的运行就会显示十行。
 
 # %% tags=["results"]
 top10 = (
@@ -527,28 +417,14 @@ top10 = (
 print(top10.select("source", "allocator", "names_per_side", "sharpe", "cagr", "max_drawdown"))
 
 # %% [markdown]
-# ## What this notebook establishes, and what it does not
+# <a id="what-this-notebook-establishes-and-what-it-does-not"></a>
 #
-# The sweep answers a narrow question: holding the prediction and the concentration
-# fixed, does sizing positions by the model's score or by a conformal interval earn
-# more than sizing them equally? The comparison is clean in the sense that every
-# allocator saw the same selected names at the same concentration.
+# ## 本笔记本能确立什么，又有哪些问题仍待回答
 #
-# It is not clean in a second sense, and that carries forward. The predictions that
-# entered were the ones that ranked highest at the equal-weight baseline, so this
-# stage inherits that selection and adds a grid of its own on top. Both counts feed
-# the trial count the strategy analysis notebook has to deflate by, and neither
-# number is visible in a Sharpe read off the table above.
+# 扫描回答一个有限的问题：保持预测与集中度不变，按模型分数或保形区间定仓，收益是否超过等权？各个配置器面对完全相同的入选股票和集中度，因此在这个意义上可以公平比较。
 #
-# Every Sharpe here is already net of the commission and slippage `setup.yaml`
-# declares, charged on turnover at each rebalance. What has not been tested is
-# whether that one cost assumption is the right one. That matters more at this stage
-# than at the last, because the allocators differ in how much they trade: a rule that
-# re-sizes every position each month turns over more than one that only changes which
-# names are held, so a cost assumption that is too low flatters the more active rule
-# specifically. A comparison run at a single cost level cannot show that.
+# 不过，进入本阶段的是此前等权基线排名最高的预测，所以本阶段继承了那次筛选的影响，又加上了自己的网格。两阶段的尝试数都需纳入策略分析笔记本的选择偏差折减，而直接从表中读出的夏普比率看不出这两个计数。
 #
-# **Next:** [`13_risk_management`](13_risk_management.ipynb), which tries leaving
-# positions early. The costs notebook runs after it, on the one configuration this case
-# study reports - selected across the baseline, this grid and the risk stage together -
-# and reads how fast that configuration's Sharpe decays as the charge rises.
+# 这里每个夏普比率都已按每次再平衡的换手量扣除 `setup.yaml` 声明的佣金和滑点。尚未检验的是这个成本假设是否正确；这在此阶段尤其重要，因为各配置器交易量不同。每月调整每只股票的头寸，比只更换持仓股票产生更多换手。低估成本会特别有利于更活跃的规则，而单一成本水平下的比较揭示不了这一点。
+#
+# **下一步：** [`13_risk_management`](13_risk_management.ipynb) 测试提前退出头寸。随后的成本笔记本基于本案例最终报告的一个配置（从基线、本次网格及风险阶段共同选出），考察成本上升时夏普比率的衰减速度。

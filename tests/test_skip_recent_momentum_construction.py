@@ -1,3 +1,12 @@
+# 中文说明
+# 在整个仓库中检查跳过最近一个月的动量（12-1）的构造方法。
+#
+# 收益率按复利累积，因此跳过最近一个月的动量由价格比值计算，
+# 即 ``P[t-21] / P[t-252] - 1``。从 12 个月收益率中减去 1 个月收益率，
+# 只能得到一阶近似值，并不对应任何时间窗口的收益率。
+# 这种简化算法在被发现之前已随三个案例研究一同发布，因此本测试
+# 扫描每个案例研究的特征工程笔记本，查找这种写法，
+# 而非只检查一个手工挑选的文件。
 """Repository-wide guard on skip-recent (12-1) momentum construction.
 
 Returns compound, so momentum that skips the most recent month is the price
@@ -25,6 +34,8 @@ def _feature_sources() -> list[Path]:
 
 
 def _references_column(node: ast.AST) -> bool:
+    # 中文说明
+    # 如果表达式读取 DataFrame 的列，例如 ``pl.col("ret_21d")``，则返回 True。
     """True if the expression reads a DataFrame column, e.g. ``pl.col("ret_21d")``."""
     return any(
         isinstance(child, ast.Call)
@@ -35,6 +46,12 @@ def _references_column(node: ast.AST) -> bool:
 
 
 def _subtraction_aliases(source: Path) -> list[str]:
+    # 中文说明
+    # 返回通过两列相减构造的、跳过最近一个月的动量列的别名。
+    #
+    # 正确的构造方法也以 ``- 1`` 结尾，用于将价格比值转换为收益率，
+    # 因此仅凭减法运算不足以判定有误：
+    # 只有两个操作数都读取了列，才应标记。
     """Return skip-momentum aliases built by subtracting one column from another.
 
     The correct construction ends in ``- 1`` to turn a price ratio into a
@@ -75,6 +92,8 @@ def test_skip_momentum_is_not_a_difference_of_returns(source: Path) -> None:
 
 
 def test_guard_detects_the_original_defect(tmp_path: Path) -> None:
+    # 中文说明
+    # 扫描必须能够检出已发布版本中实际使用过的错误构造方式。
     """The scan must actually fire on the construction that shipped."""
     bad = tmp_path / "bad_features.py"
     bad.write_text(

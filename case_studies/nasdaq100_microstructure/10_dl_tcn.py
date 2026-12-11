@@ -14,45 +14,30 @@
 # ---
 
 # %% [markdown]
-# # Temporal convolutional network - NASDAQ-100 Microstructure
+# <a id="temporal-convolutional-network---nasdaq-100-microstructure"></a>
 #
-# A temporal convolutional network slides small filters along the window, then
-# stacks layers whose filters skip an increasing number of steps between the
-# points they read - a spacing called dilation. Each layer sees a wider stretch
-# of history than the one below it, so a few layers reach across the whole window
-# while every filter stays small. The convolutions are causal: a position is
-# computed only from positions at or before it, never from later ones.
+# # 时间卷积网络 - NASDAQ-100 市场微观结构
 #
-# The result is a model that looks at several time scales at once - the last few
-# observations, the last few dozen - without reading the window step by step. On
-# order-flow features that is a plausible shape, because a burst of signed volume
-# and a slower drift in spread are different scales of the same window.
+# 时间卷积网络让小卷积核沿窗口滑动，再将卷积层堆叠起来。层数越深，卷积核在相邻取样点之间跳过的时间步就越多，这种拉开取样间距的方式称为空洞卷积。每一层看到的历史都比下一层更长，因此只需几层就能覆盖整个窗口，同时每个卷积核仍然很小。卷积具有因果性：每个位置的输出都只用该位置及之前的数据计算，绝不使用之后的数据。
 #
-# The label looks 15 minutes ahead on a one-minute grid, so consecutive windows
-# overlap heavily and neighbouring rows are far from independent. That shapes
-# everything below: how windows are built, where folds are cut, and how much of
-# the training set is sampled.
+# 这样，模型无需逐步读取窗口，就能同时考察多个时间尺度，既能看到最近几个观测值，也能看到最近几十个观测值。这种结构可能适合订单流特征，因为带符号成交量的突增和买卖价差较慢的漂移，反映的是同一窗口内不同时间尺度的变化。
 #
-# **Learning Objectives**:
-# - Fit a convolutional sequence model on a panel by declaring one request rather
-#   than assembling folds and windows in the notebook
-# - Read a learning curve across training epochs and say what it shows about
-#   capacity and noise
-# - Check that a fitted model produced predictions on every fold it was asked
-#   for, before any of those predictions are used
+# 标签按一分钟的时间间隔构造，每个标签都向前看 15 分钟，因此相邻窗口高度重叠，相邻数据行远非相互独立。这影响着下文的每一步：如何构建窗口、在哪里划分各折，以及从训练集中抽取多少样本。
 #
-# **Book Reference**: Chapter 13
+# **学习目标**：
+# - 通过声明一个请求，在面板数据上拟合卷积序列模型，无需在笔记本中手动划分各折、构建窗口
+# - 阅读学习曲线随训练轮次的变化，说明曲线反映了怎样的模型容量和噪声情况
+# - 在使用任何预测结果之前，检查拟合后的模型是否已在每个指定的折上生成预测
 #
-# **Prerequisites**: [`05_evaluation`](05_evaluation.ipynb)
+# **对应章节**：第 13 章
 #
-# **What it writes**: one training run per label and one complete validation prediction set per
-# label and checkpoint, in `run_log/registry.db` and under `run_log/training/` and
-# `run_log/predictions/`, grouped under a population this notebook alone publishes.
-# [`13_model_analysis`](13_model_analysis.ipynb) reads that population beside the other
-# families. **It selects nothing**: selection is validation backtest Sharpe in
-# [`14_backtest`](14_backtest.ipynb).
+# **先决条件**：[`05_evaluation`](05_evaluation.ipynb)
+#
+# **写入内容**：每个标签对应一次训练运行，每个标签与检查点的组合对应一个完整的验证预测集。结果写入 `run_log/registry.db` 以及 `run_log/training/` 和 `run_log/predictions/` 目录下，统一归入仅由本笔记本发布的预测集集合。[`13_model_analysis`](13_model_analysis.ipynb) 会一并读取该集合和其他模型族的集合。**本笔记本不做筛选**：筛选在 [`14_backtest`](14_backtest.ipynb) 中进行，依据是验证期回测的夏普比率。
 
 # %%
+# 中文说明
+# 在前向滚动划分的各折上，拟合所声明的 NASDAQ-100 市场微观结构时间卷积网络集合。
 """Fit the declared NASDAQ-100 microstructure temporal convolutional network population on the walk-forward folds."""
 
 import plotly.graph_objects as go
@@ -87,34 +72,21 @@ study = open_study(
 )
 
 # %% [markdown]
-# ## 1. Which labels, and which model
+# <a id="1-which-labels-and-which-model"></a>
 #
-# The labels are the ones whose training menu declares `deep_learning`, and fitting all of them
-# in one run is what makes this population comparable against the linear and gradient boosting
-# ones: the families differ, the targets do not. `fwd_ret_15m` is the return over the fifteen
-# minutes after the decision minute and the horizon the strategy chapters trade; `fwd_ret_5m`
-# and `fwd_ret_60m` are the same construction at shorter and longer horizons.
+# ## 1. 使用哪些标签，选用哪种模型
 #
-# The classification label `fwd_dir_15m` is absent, and not by oversight. The sequence runner
-# refuses a non-regression label outright - `case_studies/utils/deep_learning.py`, "sequence
-# runner currently supports regression labels only" - so that label declares `linear` and `gbm`
-# and nothing else.
+# 这里使用训练菜单中声明了 `deep_learning` 的所有标签。在一次运行中对所有这些标签分别拟合，所得集合就可以与线性模型和梯度提升模型的集合比较：模型族不同，预测目标相同。`fwd_ret_15m` 表示决策分钟之后十五分钟的收益率，这也是后续策略章节采用的交易期限。`fwd_ret_5m` 和 `fwd_ret_60m` 的构造方式相同，只是期限分别更短和更长。
+#
+# 这里没有分类标签 `fwd_dir_15m`，这是有意为之。序列训练程序会直接拒绝非回归标签，`case_studies/utils/deep_learning.py` 中的提示是“序列训练程序目前仅支持回归标签”，因此该标签只声明了 `linear` 和 `gbm`。
 
 # %%
 declared_labels(study, "deep_learning")
 
 # %% [markdown]
-# `tcn` is this notebook's slice of the declared family. The menu declares four
-# architectures and each has its own notebook, because each is a different claim about what
-# structure in the window matters. They resolve against the same menu, the same folds and the
-# same windows, so a difference between their results is a difference between architectures.
+# 在所声明的模型族中，本笔记本负责 `tcn`。菜单声明了四种架构，每种都有独立的笔记本，因为它们对窗口内哪些结构重要各有不同的假设。四种架构的请求都依据相同的菜单、折和窗口解析，因此结果的差异反映的是架构的差异。
 #
-# `lookback` is how many prior one-minute observations enter a window - 60 gives the model the
-# trailing hour - and it is the same across all four, so the sample they are measured on is the
-# same. `n_epochs` and `checkpoint_interval` are declared with the architecture rather than
-# passed in here, because together they decide how many prediction sets each configuration owes:
-# 100 epochs saved every 5 is 20, and a run that quietly trained for fewer would publish a
-# different population under the same name.
+# `lookback` 指定每个窗口纳入多少个过去的一分钟观测值。取 60 时，模型能看到过去一小时的数据。四种架构的取值相同，因此评估样本也相同。`n_epochs` 和 `checkpoint_interval` 随架构一起声明，无需在此传入，因为两者共同决定每种配置应生成多少个预测集：训练 100 轮，每 5 轮保存一次，就有 20 个预测集。如果某次运行在没有提示的情况下少训练了几轮，就会以同一名称发布一个不同的集合。
 
 # %%
 SEQUENCE_CONFIG = "tcn"
@@ -128,20 +100,14 @@ configs = load_model_configs(
 configs
 
 # %% [markdown]
-# `LABELS` and `CONFIG_NAMES` narrow the run below this notebook's own slice, and a narrowed run
-# declares a different member set than the published population does. A population is immutable
-# once written, so such a run must publish under its own name.
+# `LABELS` 和 `CONFIG_NAMES` 可在本笔记本负责的范围内进一步缩小运行范围。缩小范围后，所声明的成员就会与已发布集合的成员不同。集合一经写入便不可更改，因此这样的运行必须使用自己的名称发布集合。
 #
-# The device is checked in the same cell, because it is inside the training identity rather than
-# beside it: a network trained on a GPU and the same network trained on a CPU accumulate their
-# sums in different orders and reach different weights. The runner refuses to substitute a CPU
-# for a requested GPU rather than publishing a different model under the published name, so on a
-# machine with no NVIDIA card this notebook stops at the next cell; set `DEVICE="cpu"` and pass a
-# `POPULATION_NAME` to fit the same grid there.
+# 同一个单元格还会检查设备，因为设备也是训练标识的一部分：同一个网络在 GPU 和 CPU 上训练时，求和的累加顺序不同，最终得到的权重也不同。如果请求使用 GPU，训练程序会拒绝用 CPU 替代，以免在已发布的名称下写入另一个模型。因此，在没有 NVIDIA 显卡的机器上，本笔记本会在下一个单元格停止。要在该机器上拟合同一组参数组合，请设置 `DEVICE="cpu"` 并传入 `POPULATION_NAME`。
 
 # %%
 PUBLISHED_DEVICE = "gpu"
 device = DEVICE or PUBLISHED_DEVICE
+# 显示文字：训练设备：`{device}`
 print(f"training device: {device}")
 
 narrows = set(zip(configs["label"], configs["config_name"], strict=True)) != set(
@@ -155,40 +121,19 @@ if (narrows or device != PUBLISHED_DEVICE) and not POPULATION_NAME:
     )
 
 # %% [markdown]
-# ## 2. Binding the declarations to the data
+# <a id="2-binding-the-declarations-to-the-data"></a>
 #
-# A menu entry says which network to fit. It does not say which feature columns exist today,
-# where the walk-forward folds fall, or which symbol-minute pairs have both a feature row and a
-# label - nor, for a sequence model, which of those have sixty prior observations behind them.
-# **Resolving** a request goes and finds all of that, and fits nothing, so the plan can be read
-# before any training starts.
+# ## 2. 将声明与数据对应起来
 #
-# Three things to check in it.
+# 菜单条目指定要拟合哪个网络。它没有说明当前有哪些特征列、前向滚动的各折在哪里划分，也没有说明哪些股票代码与分钟的组合同时具有特征行和标签。对于序列模型，还需知道其中哪些组合已有此前的六十个观测值。**解析**请求会查明所有这些信息，但不会拟合模型，因此在任何训练开始前就能查看计划。
 #
-# - **`eligible_rows` is below what the linear and gradient boosting families report on the same
-#   label.** A prediction needs a full, gap-free window behind it, so what drops out is a name
-#   too new to have accumulated one, or a stretch where the session boundary falls inside the
-#   window. Comparing a sequence result against a tabular one is therefore comparing measurements
-#   on different samples, which [`13_model_analysis`](13_model_analysis.ipynb) has to account for.
-# - **`folds` is the same everywhere** and equals the walk-forward splits `05_evaluation`
-#   established.
-# - **`validation_start` and `validation_end` bracket the development sample.** The held-out tail
-#   must not appear; it is scored once, at the end of the case study.
+# 计划中有三项需要检查。
 #
-# **How far apart the training windows sit is declared, not left to the tier.** Every row of this
-# panel could start a window, and the panel is minute bars, so an unspaced fold would build about
-# four million near-identical overlapping sequences - neighbouring windows would share 59 of their
-# 60 observations. `modeling.dl.train_sequence_stride_horizons` in `config/setup.yaml` declares
-# the spacing instead: one window per label horizon, so consecutive windows of a symbol carry
-# labels that do not overlap. [`02_labels`](02_labels.ipynb) takes the decision on the bar
-# closing at t, enters on the next bar's VWAP and holds for the horizon from that fill, so two
-# decisions H observations apart have return intervals that abut rather than share bars - the
-# exit of one is the entry of the next. It is declared in horizons rather than in windows because the
-# horizon differs by label: `fwd_ret_5m` strides 5 observations, `fwd_ret_15m` 15 and
-# `fwd_ret_60m` 60, each spacing its own labels exactly, where a single window count could only
-# have been right for one of them. The spacing travels in the training identity; **how many
-# windows it yields is derived at run time** from the eligible rows of each fold rather than
-# declared, and is printed below.
+# - **`eligible_rows` 应小于线性模型族和梯度提升模型族在同一标签上报告的行数。** 每次预测都需要此前有一个完整且没有缺口的窗口，因此，历史太短、尚未积累出完整窗口的股票，以及窗口跨越交易时段边界的那些数据段，都会被排除。比较序列模型和表格模型的结果，实际比较的是不同样本上的测量结果，[`13_model_analysis`](13_model_analysis.ipynb) 必须考虑这一点。
+# - **所有请求的 `folds` 均相同**，与 `05_evaluation` 确定的前向滚动划分一致。
+# - **`validation_start` 和 `validation_end` 标明开发样本的起止边界。** 末尾的留出集不得出现在这里，只在案例研究结束时评估一次。
+#
+# **训练窗口的间距由显式声明指定，不由执行级别决定。** 面板中的每一行都可以作为窗口起点，而面板使用分钟 K 线，因此如果不设置间距，一折就会构建约四百万个几乎相同的重叠序列：相邻窗口的 60 个观测值中有 59 个相同。实际间距由 `config/setup.yaml` 中的 `modeling.dl.train_sequence_stride_horizons` 声明：每隔一个标签期限取一个窗口，因此同一股票相邻窗口的标签所覆盖的区间互不重叠。[`02_labels`](02_labels.ipynb) 在 K 线于 t 时刻收盘时做出决策，按下一根 K 线的成交量加权平均价（VWAP）入场，从成交时起持有一个标签期限。因此，相隔 H 个观测值的两次决策，其收益区间首尾相接，没有共用的 K 线：前一次的出场点就是后一次的入场点。间距以标签期限为单位声明，而不指定固定的窗口数，因为各标签的期限不同：`fwd_ret_5m` 的步长为 5 个观测值，`fwd_ret_15m` 为 15 个，`fwd_ret_60m` 为 60 个，各自都恰好将本标签的收益区间错开。若统一指定窗口数，就只能适合其中一个标签。间距计入训练标识。**由此产生的窗口数在运行时推导**，依据是各折中符合条件的行，而非预先声明的数量，结果会在下方打印。
 
 # %%
 requests = model_requests(
@@ -213,39 +158,24 @@ plan.select(
 )
 
 # %% [markdown]
-# ## 3. Fitting the population
+# <a id="3-fitting-the-population"></a>
 #
-# `run_model_population` fits every resolved request. For one request it walks the folds, and on
-# each one:
+# ## 3. 拟合集合中的模型
 #
-# 1. takes the rows inside that fold's training window and cuts them into overlapping windows of
-#    sixty one-minute observations, each belonging to one stock and ending before the minute it
-#    predicts, up to the declared cap,
-# 2. standardizes each column on the training rows and applies that scale unchanged to the
-#    validation rows, so nothing measured on the validation window reaches the fit,
-# 3. trains for the declared number of epochs, writing the weights to disk at each checkpoint,
-# 4. predicts the fold's validation rows from each saved set of weights.
+# `run_model_population` 会拟合每个已解析请求指定的模型。对于每个请求，它遍历各折，在每一折上执行以下步骤：
 #
-# **A window never crosses a stock, and it reads only what was observable at the minute it
-# predicts.** Hidden state is reset between stocks and between folds. What a window carries is
-# feature values already on the table at that minute, never a label from the interval the
-# prediction covers, so the purge the folds impose is not crossed.
+# 1. 取出该折训练区间内的数据行，切成相互重叠的窗口，窗口数不超过声明的上限。每个窗口由同一只股票的六十个一分钟观测值组成，并在要预测的分钟之前结束。
+# 2. 用训练行计算每一列的标准化参数，并将这些参数原样用于验证行，确保验证区间内测得的任何信息都不会参与拟合。
+# 3. 按声明的轮数训练，在每个检查点将权重写入磁盘。
+# 4. 分别使用每组保存的权重，对该折的验证行进行预测。
 #
-# Step 4 is what makes one training run produce twenty results. Each checkpoint's fold
-# predictions are concatenated into one series covering the whole validation period, and each
-# becomes its own registered prediction set with its own identity.
+# **每个窗口只涵盖一只股票，且只读取在所预测的那一分钟已经可以观察到的信息。** 切换股票或折时都会重置隐藏状态。窗口中只有在该分钟已知的特征值，绝不包含来自预测所覆盖区间的标签，因此不会越过各折通过样本清除设定的边界。
 #
-# **What the call publishes is a population**: a named, immutable list of the prediction sets it
-# will produce, written down before the first fit. Afterwards every member must exist and be
-# complete, which is why a configuration that raises fails the whole call rather than publishing
-# a population one member short. Everything that finished stays registered, and re-running trains
-# only what is missing.
+# 正是步骤 4 使一次训练运行能够产生二十个结果。对于每个检查点，各折的预测会拼接成一条覆盖整个验证期的序列，每条序列都注册为一个具有独立标识的预测集。
 #
-# `SUPERSEDES_POPULATION` names the population hash this run replaces. Anything that moves a
-# training identity - a changed epoch schedule, lookback, sequence cap or device as much as a
-# changed menu - produces a different population under the same name, and the registry refuses to
-# write it without being told which snapshot it supersedes. It refuses before the first fit, so
-# the cost of forgetting it is seconds rather than the run.
+# **该调用发布的是一个预测集集合**：首次拟合之前，就会写下即将生成的所有预测集的清单，为其命名，之后便不可更改。运行结束后，每个成员都必须存在且完整，因此，只要有一种配置抛出异常，整个调用就会失败，以免发布一个缺少成员的集合。已完成的结果都会保留在注册表中，重新运行时只训练缺失的部分。
+#
+# `SUPERSEDES_POPULATION` 指定本次运行要替代的集合的哈希值。任何会改变训练标识的改动，无论是调整训练轮次安排、回看长度、序列数量上限或设备，还是修改菜单，都会在同一名称下产生不同的集合。如果没有指明所替代的快照，注册表就会拒绝写入。检查发生在首次拟合之前，因此即使忘记指定快照，也只会损失几秒钟，无需付出整次运行的时间。
 
 # %%
 population_name = POPULATION_NAME or "nasdaq100_microstructure-tcn-validation-v1"
@@ -257,32 +187,27 @@ execution, population = run_model_population(
 )
 
 reused = sum(1 for item in execution.diagnostics if item.get("reused"))
+# 显示文字：共 `{len(execution.runs)}` 种配置：本次训练 `{len(execution.runs) - reused}` 种，读取已有结果 `{reused}` 种
 print(
     f"{len(execution.runs)} configurations: {len(execution.runs) - reused} trained, {reused} read"
 )
+# 显示文字：集合 `{population.name}`：`{len(population.members)}` 个预测集
 print(f"population {population.name}: {len(population.members)} prediction sets")
 
 # %% [markdown]
-# `reused` is not zero on a second run. Every identity is re-derived from the inputs, the
-# registry already holds the matching rows and the saved weights, and the runner returns the
-# stored result rather than training again.
+# 第二次运行时，`reused` 不为零。每个标识都会根据输入重新推导，而注册表中已有匹配的记录和保存的权重，因此训练程序会返回已存储的结果，无需重新训练。
 
 # %% [markdown]
-# ## 4. What came out
+# <a id="4-what-came-out"></a>
 #
-# The learning curve is the information coefficient on the validation rows at each checkpoint,
-# which is a rank correlation between the prediction and the realized return. It is read across
-# checkpoints of one fit rather than across configurations, so it says what more training did to
-# this model rather than what a different model would have done.
+# ## 4. 训练结果
 #
-# The figure is drawn to show how the coefficient moves across checkpoints rather than what level
-# it reaches, and [`13_model_analysis`](13_model_analysis.ipynb) compares the four architectures
-# on the same rows.
+# 学习曲线展示各检查点在验证行上的信息系数，即预测值与实际收益率之间的秩相关系数。读图时比较的是同一次拟合中的不同检查点，而不是不同配置，因此曲线反映的是继续训练对这个模型的影响，不能据此判断换用另一个模型会有什么结果。
+#
+# 这张图着重展示信息系数随检查点的变化，而非它达到的绝对水平。[`13_model_analysis`](13_model_analysis.ipynb) 会在相同的数据行上比较四种架构。
 
 # %% tags=["results"]
-# Scoped to this population's own members. `catalog_rows` is the study's whole prediction
-# table, so an unfiltered height check would compare this run against every sequence row the
-# registry holds and pass or fail for reasons that have nothing to do with it.
+# 检查范围仅限于本集合的成员。`catalog_rows` 是整个研究的预测表，如果直接检查未筛选的行数，就会把本次运行与注册表中的所有序列模型记录进行比较，检查可能因与本次运行无关的原因通过或失败。
 catalog = execution.catalog_rows.filter(
     pl.col("prediction_hash").is_in(list(population.members))
 ).sort("label", "checkpoint_value")
@@ -304,11 +229,15 @@ for _label in catalog["label"].unique().sort().to_list():
         name=_label,
     )
 fig.add_hline(y=0, line_width=1, line_dash="dash", line_color=COLORS["recede"])
+# 显示文字：各检查点的验证集 IC - `{SEQUENCE_CONFIG}`
+# 显示文字：训练轮次
+# 显示文字：信息系数
 fig.update_layout(
     title=f"Validation IC by checkpoint - {SEQUENCE_CONFIG}",
     xaxis_title="training epoch",
     yaxis_title="information coefficient",
 )
+# 显示文字：验证集信息系数随训练轮次的变化，每条曲线对应一个标签，零值处以虚线标示。
 show_plotly_with_alt(
     fig,
     "Validation information coefficient against training epoch, one line per label, with a "
@@ -316,24 +245,14 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **A checkpoint is part of a configuration, not a detail of how it was fitted.** Scoring one
-#    fit at twenty points produces twenty candidates, and keeping whichever of them scores
-#    highest on this page would be a selection decision taken on the wrong statistic: the
-#    curve below is an information coefficient, and selection is validation backtest Sharpe in
-#    [`14_backtest`](14_backtest.ipynb), over the population published here.
+# ## 要点总结
 #
-# 2. **How far apart the training windows sit is part of the model.** On a minute panel the
-#    spacing decides what was fitted, so it is declared in `config/setup.yaml` as one window per
-#    label horizon and travels in the training identity rather than arriving with the invocation.
+# 1. **检查点是配置的一部分，并非拟合过程中的细节。** 在一次拟合的二十个检查点上分别评分，就会得到二十个候选项。如果保留本页得分最高的那个，就用错了筛选统计量：下方曲线展示的是信息系数，而 [`14_backtest`](14_backtest.ipynb) 会根据验证期回测的夏普比率，从这里发布的集合中进行筛选。
 #
-# 3. **A sequence family is measured on fewer rows than a tabular one.** A prediction needs a
-#    full window behind it, so the samples differ and the comparison has to say so.
+# 2. **训练窗口的间距是模型的一部分。** 对于分钟级面板，间距决定哪些样本参与拟合。因此，`config/setup.yaml` 将间距声明为每隔一个标签期限取一个窗口，并将其纳入训练标识，无需在调用时传入。
 #
-# **Known limitations.** The window is fixed at sixty observations, so nothing earlier than the
-# trailing hour reaches the model whatever the architecture can represent. The window spacing is a
-# modelling choice rather than a compute budget - one window per label horizon is what stops two
-# training examples carrying the same return twice - so the number of windows a fold yields
-# follows from how many eligible rows it holds, and a panel of a different size changes the count
-# without changing the declaration.
+# 3. **序列模型族的评估行数少于表格模型族。** 每次预测都需要此前有一个完整窗口，因此两者的评估样本不同，比较时必须说明这一点。
+#
+# **已知局限。** 窗口长度固定为六十个观测值，因此无论架构的表示能力如何，模型都看不到过去一小时之前的数据。窗口间距是一项建模选择，而非由计算预算决定：每隔一个标签期限取一个窗口，可以避免两个训练样本重复包含同一段收益。因此，每一折产生的窗口数取决于其中符合条件的行数。即使声明保持不变，面板大小发生变化，窗口数也会随之改变。

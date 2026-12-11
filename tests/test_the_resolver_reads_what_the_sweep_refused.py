@@ -1,3 +1,9 @@
+# 中文说明
+# 批量扫描与负责选定案例研究所用预测集的解析器依据同一次测量判断预测集是否可用。
+#
+# `prediction_members_in_force` 逐一对照各成员可用的特征面板检查覆盖率，并剔除覆盖不足的成员。`selectable_validation_candidates` 原本无法作出同样的判断：`full_coverage_prediction_sql` 统计的是决策日数，即使某个模型族每天只对资产池中的一半资产评分，统计出的天数也完全相同，实际参与排名的横截面却更窄。因此，两套规则中解析器的规则较宽松，批量扫描拒绝回测的预测集仍可能被选为案例研究的预测集。在 nasdaq100_microstructure 上的实测就发现，固定标签后，选中的是一个覆盖率为 67.4%、IC 为 -0.00125 的预测集。
+#
+# 如果在解析器内重新计算覆盖率，每个策略分析笔记本都要再承担一次批量扫描的启动开销，而且两套实现是否一致仍只能靠人工检查。此前的分歧正是这样产生的。批量扫描记录测量结果，解析器直接读取该记录。
 """The sweep and the carrier resolver answer "admissible" from one measurement.
 
 `prediction_members_in_force` charges every member against the feature panel it was
@@ -33,6 +39,8 @@ SHORTFALL = "covered 67.4% of the cross-section its feature panels offered"
 
 
 def _registry(case_dir: Path, rows: list[tuple[str, str, float]]) -> None:
+    # 中文说明
+    # 每一行都是 ``(backtest_hash, prediction_hash, sharpe)``，所有行均可供选择。
     """Each row is ``(backtest_hash, prediction_hash, sharpe)``, all selectable."""
     db_path = case_dir / "run_log" / "registry.db"
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -105,6 +113,8 @@ class TestTheRecord:
         assert predictions_the_sweep_refused(case_dir) == {}
 
     def test_a_later_sweep_replaces_the_earlier_answer(self, case_dir: Path) -> None:
+        # 中文说明
+        # 覆盖率是产物自身的属性，因此如果重新拟合修复了覆盖不足的问题，就必须清除先前的拒绝记录。
         """Coverage is a property of the artifact, so a refit that fixes it must clear it."""
         record_prediction_admissibility(case_dir, admitted=[], short={"pred_short": SHORTFALL})
         record_prediction_admissibility(case_dir, admitted=["pred_short"], short={})
@@ -112,12 +122,16 @@ class TestTheRecord:
         assert predictions_the_sweep_refused(case_dir) == {}
 
     def test_a_registry_with_no_table_reports_nothing_refused(self, case_dir: Path) -> None:
+        # 中文说明
+        # 绝不能解读为“全部被拒绝”：这份登记库是在该表创建之前扫描的。
         """Never "everything is refused": that is a registry swept before the table existed."""
         assert predictions_the_sweep_refused(case_dir) == {}
 
     def test_a_read_only_registry_reports_rather_than_raising(
         self, case_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # 中文说明
+        # 读者的本地克隆只是在记录扫描结果，不能因为写不进记录就让扫描失败。
         """A reader's clone must not fail the sweep it is only recording the result of."""
         db_path = case_dir / "run_log" / "registry.db"
         db_path.chmod(0o444)
@@ -133,6 +147,8 @@ class TestTheRecord:
 
 class TestTheResolverReadsIt:
     def test_a_refused_prediction_does_not_carry_the_case_study(self, case_dir: Path) -> None:
+        # 中文说明
+        # 这就是纳斯达克案例中的情形：该预测集的夏普比率胜出，批量扫描却拒绝对它进行回测。
         """The nasdaq shape: it wins on Sharpe and the sweep will not backtest it."""
         record_prediction_admissibility(
             case_dir, admitted=["pred_whole"], short={"pred_short": SHORTFALL}
@@ -143,12 +159,16 @@ class TestTheResolverReadsIt:
         assert [row["prediction_hash"] for row in candidates] == ["pred_whole"]
 
     def test_without_a_record_the_same_registry_ranks_both(self, case_dir: Path) -> None:
+        # 中文说明
+        # 对照用例。没有进行测量，因此不会剔除任何候选项，候选池保持原样。
         """The control. Nothing measured, so nothing is dropped and the pool is unchanged."""
         candidates = strategy_analysis.selectable_validation_candidates(CASE_STUDY)
 
         assert [row["prediction_hash"] for row in candidates] == ["pred_short", "pred_whole"]
 
     def test_a_member_recorded_admitted_still_ranks(self, case_dir: Path) -> None:
+        # 中文说明
+        # 只有明确记录了拒绝才会剔除候选项，无须再以获准记录作为第二道筛选条件。
         """Only a positive refusal removes anything; admission is not a second gate."""
         record_prediction_admissibility(case_dir, admitted=["pred_short", "pred_whole"], short={})
 
@@ -159,6 +179,8 @@ class TestTheResolverReadsIt:
     def test_refusing_every_candidate_says_so_rather_than_returning_nothing(
         self, case_dir: Path
     ) -> None:
+        # 中文说明
+        # 候选池为空却不说明原因，会让人以为“这一阶段还没有运行”。
         """An empty pool with no reason reads as "the stage has not run"."""
         record_prediction_admissibility(
             case_dir,

@@ -772,7 +772,7 @@ show_plotly_with_alt(
 # ### 解读月度调仓的敏感性
 
 # %%
-# 显示文字：在 **`{len(SYMBOLS)}` 只 ETF**、**`{len(dates):,}` 个交易时段**的示例中，`{len(commission_tests)}` 套适用股票的收费方案让月度净夏普比率的最高与最低值相差 **`{sharpe_range:.4f}`**。这一差值描述特定固定面板和规则下的结果，不是样本外表现的估计。
+# 显示文字：在这个包含 **`{len(SYMBOLS)}` 只 ETF**、覆盖 **`{len(dates):,}` 个交易时段**的示例中，按月调仓时，`{len(commission_tests)}` 套适用于股票交易的佣金方案所得净夏普比率的最高值与最低值相差 **`{sharpe_range:.4f}`**。该差值仅描述这一固定面板和调仓规则下的结果，不能用来估计样本外表现。
 display(
     Markdown(
         f"Across the {len(commission_tests)} equity-compatible schedules, "

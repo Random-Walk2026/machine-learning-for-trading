@@ -1,3 +1,8 @@
+# 中文说明
+# data/futures/loader.py 中 list_cme_products() 的单元测试。
+#
+# 加载器在导入时就绑定了 ML4T_DATA_PATH（`from utils import
+# ML4T_DATA_PATH`），因此仅临时替换环境变量还不够，我们直接替换模块中的符号。
 """Unit tests for data/futures/loader.py — list_cme_products().
 
 The loader binds ML4T_DATA_PATH at import time (`from utils import
@@ -28,11 +33,13 @@ def _build_individual_fixture(root: Path, products: list[str], include_empty: bo
         pdir.mkdir()
         (pdir / "data.parquet").write_bytes(b"fake-parquet")
     if include_empty:
-        (root / "EMPTY_DIR").mkdir()  # no data.parquet — must be skipped
+        (root / "EMPTY_DIR").mkdir()  # 没有 data.parquet，必须跳过该目录
 
 
 @pytest.fixture
 def isolated_data_path(tmp_path, monkeypatch):
+    # 中文说明
+    # 将加载器已绑定的 ML4T_DATA_PATH 重定向到临时目录。
     """Redirect the loader's bound ML4T_DATA_PATH to a temp directory."""
     monkeypatch.setattr(futures_loader, "ML4T_DATA_PATH", tmp_path)
     return tmp_path

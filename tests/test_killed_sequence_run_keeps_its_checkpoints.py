@@ -1,3 +1,21 @@
+# 中文说明
+# 序列模型拟合失败后，必须在磁盘上保留其检查点。
+#
+# `_fit_sequence_population` 过去将检查点暂存在 `.models.<uuid>.tmp` 中，等所有折都拟合完成后，
+# 再用 `os.replace` 将整个目录树移至正式位置。异常处理程序会调用 `rmtree` 删除
+# 暂存目录树，因此，一次运行若因 Python 层的异常而中止，此前写入的所有检查点都会丢失，
+# 下次尝试时就要重新拟合全部十六折。
+#
+# 这种行为恰好反了：`SIGKILL` 会跳过异常处理程序，留下无人接管的目录树，
+# 所以未被捕获的终止反而比被捕获的异常保留了更多结果。检查 2026-09-13 的机器崩溃现场时发现，
+# 遗留的目录树中有 139 个检查点，涵盖 16 折中的 7 折。
+#
+# 这里用测试锁定两项性质，因为只有第二项成立，
+# 去掉异常处理程序才是安全的：
+#
+# - 运行失败后，暂存目录树及失败前写入的检查点都会保留
+# - 复用已有拟合结果的逻辑只检查 `models/`，看不到暂存目录树，
+#   因而不会把部分拟合误判为完整拟合
 """A failed sequence fit must leave its checkpoints on disk.
 
 `_fit_sequence_population` staged checkpoints in `.models.<uuid>.tmp` and promoted the
@@ -30,6 +48,8 @@ DEEP_LEARNING = REPO / "case_studies" / "utils" / "deep_learning.py"
 
 
 def _stage_and_fail(train_dir: Path, folds_written: int) -> Path:
+    # 中文说明
+    # 模拟暂存和转正代码块的执行顺序：先写入检查点，再在目录转正前抛出异常。
     """The staging/promote block's shape: write checkpoints, then raise before the promote."""
     staging = train_dir / ".models.deadbeef.tmp"
     model_dir = train_dir / "models"
@@ -41,7 +61,7 @@ def _stage_and_fail(train_dir: Path, folds_written: int) -> Path:
         raise RuntimeError("the fit died at the next fold")
         os.replace(staging, model_dir)  # noqa: B012 - unreachable, mirrors the real order
     except RuntimeError:
-        # What the handler used to do here: shutil.rmtree(staging, ignore_errors=True)
+        # 异常处理程序过去在这里执行：shutil.rmtree(staging, ignore_errors=True)
         pass
     return staging
 
@@ -54,16 +74,23 @@ def test_a_failed_fit_leaves_its_checkpoints(tmp_path: Path) -> None:
 
 
 def test_the_surviving_tree_cannot_be_mistaken_for_a_complete_fit(tmp_path: Path) -> None:
+    # 中文说明
+    # 复用已有拟合结果的条件是 `models/` 存在，而这个目录只在暂存目录转正时才会创建。
     """The warm path's gate is `models/`, which only the promote creates."""
     _stage_and_fail(tmp_path, folds_written=7)
 
-    # `reused_fitted_state = model_dir.exists()` in `_fit_sequence_population`.
+    # 对应 `_fit_sequence_population` 中的 `reused_fitted_state = model_dir.exists()`。
     assert not (tmp_path / "models").exists()
-    # And the tree is discoverable for a resume without being reachable by that gate.
+    # 恢复运行时可以找到暂存目录树，但上述检查不会命中它。
     assert [p.name for p in tmp_path.glob(".models.*.tmp")] == [".models.deadbeef.tmp"]
 
 
 def test_the_promote_refuses_to_clobber_a_complete_fit(tmp_path: Path) -> None:
+    # 中文说明
+    # 为什么保留暂存目录树不会破坏已完成的运行结果。
+    #
+    # 训练哈希相同的两次尝试各自使用独立的目录树。第二次尝试调用
+    # `os.replace` 时会抛出异常，不会覆盖第一次尝试已转正的 `models/`。
     """Why keeping staging trees cannot corrupt a finished run.
 
     Two attempts at one training hash each hold their own tree, and the second's
@@ -81,6 +108,8 @@ def test_the_promote_refuses_to_clobber_a_complete_fit(tmp_path: Path) -> None:
 
 
 def _staging_handler() -> ast.ExceptHandler:
+    # 中文说明
+    # `_fit_sequence_population` 中处理暂存阶段拟合异常的 `except` 子句。
     """The `except` guarding the staged fit in `_fit_sequence_population`."""
     tree = ast.parse(DEEP_LEARNING.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
@@ -108,6 +137,11 @@ def _names(node: ast.AST) -> set[str]:
 
 
 def test_the_handler_deletes_nothing() -> None:
+    # 中文说明
+    # 防范上述测试无法捕获的回归问题。
+    #
+    # 上述测试模拟这段代码，本测试直接读取它。如果重新引入 `rmtree`，或在该异常处理程序中加入其他删除操作，
+    # 运行一旦中断，就又得付出重新完成整个拟合的代价。
     """The regression guard the tests above cannot be.
 
     They model the block; this reads it. If the `rmtree` comes back, or any other deletion
@@ -121,5 +155,5 @@ def test_the_handler_deletes_nothing() -> None:
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
     } | _names(handler)
     assert not (called & deleting), f"the staging tree is deleted again by {called & deleting}"
-    # It must still re-raise: swallowing the failure would register a run that never fitted.
+    # 异常处理程序仍须重新抛出异常，否则就会吞掉错误，把一次未完成拟合的运行登记在册。
     assert any(isinstance(n, ast.Raise) for n in ast.walk(handler))

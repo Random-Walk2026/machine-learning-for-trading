@@ -1,3 +1,12 @@
+# 中文说明
+# 预检器读取每一项 ``SUPERSEDES_*`` 声明，也读取每一条当前有效的谱系。
+#
+# ``scripts/check_supersedes_literals.py`` 用于在任务链排队之前，找出注册表会在写入时拒绝的声明，因为等到写入时，拟合成本早已付出。它原先只读取 ``SUPERSEDES_POPULATION`` 和 ``SUPERSEDES_CAUSAL`` 这两个名称，而且只读取值为字符串的声明。
+#
+# 对照已提交的代码，这两项限制都有问题。``case_studies/`` 中有 24 个不同的 ``SUPERSEDES_*`` 名称。候选集声明的值是以集合名称为键的 ``dict``，而字典不属于 ``ast.Constant``，所以无论叫什么名称，所有候选集声明都会被漏掉。2026-09-11，检查器对 ``us_equities_panel`` 报告“已声明的字面量有 0 个，过期的有 0 个”，而 ``06_linear.py`` 实际声明了两个当前有效的字面量。
+#
+# 代价更高的是声明缺失的情况。``us_equities_panel/06_linear`` 运行时使用了 ``SUPERSEDES_SETS = {}``，字面量检查因此没有可供分类的条目。经过 78 分钟的冷启动拟合、在 64 种配置下累计登记了 19.2 h 的拟合耗时之后，这次运行却在注册时被拒绝：``a changed candidate set named 'us-equities-fwd-ret-1d-linear-v1' must explicitly supersedes
+# 454f73021f33``。因此，要让检查值回成本，就得逐一检查当前有效的版本，而不能只逐一检查字面量。
 """The pre-flight checker reads every ``SUPERSEDES_*`` declaration, and every live lineage.
 
 ``scripts/check_supersedes_literals.py`` exists to catch, before a chain is queued, a
@@ -40,6 +49,8 @@ SUPERSEDES_LIVE = checker.SUPERSEDES_LIVE
 
 
 def _registry(tmp_path: Path, rows: list[tuple[str, str, str | None]]) -> Path:
+    # 中文说明
+    # 一个仅包含检查器所读取的候选集谱系表的注册表。
     """A registry holding just the candidate-set lineage table the checker reads."""
     path = tmp_path / "case_studies" / "demo" / "run_log" / "registry.db"
     path.parent.mkdir(parents=True)
@@ -68,10 +79,12 @@ for label_name in LABELS:
 """
 
 
-# --- reading the declaration ----------------------------------------------------------
+# --- 读取声明 ----------------------------------------------------------
 
 
 def test_a_dict_valued_declaration_is_read_whatever_it_is_called() -> None:
+    # 中文说明
+    # 旧读取器漏掉的声明形式：值不是 ast.Constant，名称也不在它识别的两个名称之中。
     """The shape the old reader dropped: not an ast.Constant, and not one of two names."""
     declared = checker._declared_literals(
         'SUPERSEDES_SETS: dict = {"a-v1": "1111"}\n'
@@ -84,6 +97,8 @@ def test_a_dict_valued_declaration_is_read_whatever_it_is_called() -> None:
 
 
 def test_a_declaration_built_at_runtime_is_skipped_not_guessed() -> None:
+    # 中文说明
+    # `literal_eval` 失败时，将该名称报告为缺失，不采纳只读出一部分的结果。
     """`literal_eval` fails and the name is reported absent rather than half-read."""
     assert checker._declared_literals("SUPERSEDES_SETS = {NAME: resolve(NAME)}") == {}
 
@@ -94,17 +109,13 @@ def test_a_dict_states_its_own_lineage_names() -> None:
     assert checker._declared_pairs("") == []
 
 
-# --- classifying a declared hash ------------------------------------------------------
+# --- 对声明的哈希值进行分类 ------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     ("declared", "status"),
     [
-        # `candidate_set_supersedes` offers the hash when it is the head or what the head
-        # replaced (research/comparison.py), but `create` accepts only the head - so the
-        # second of those is `behind`: fine for an unchanged re-run, refused for the run that
-        # moves members. The repair for anything refused is the sentinel, not the head, since
-        # the head moves again at the next publish.
+        # 如果哈希值指向当前版本或被当前版本取代的上一版本，`candidate_set_supersedes` 就会返回该哈希值（research/comparison.py），但 `create` 只接受当前版本的哈希值。因此第二种情况归为 `behind`：原样重跑时没有问题，但如果运行改变了集合成员，就会被拒绝。凡是会遭拒的声明，都应改用哨兵值来修复，不能直接填入当前版本的哈希值，因为下次发布时当前版本还会变。
         ("55d6", "live"),
         ("454f", "behind"),
         ("dead", "stale"),
@@ -130,6 +141,10 @@ def test_a_candidate_set_literal_is_classified_by_the_resolvers_own_rule(
 def test_a_dead_hash_is_answered_with_the_head_because_the_dict_names_the_lineage(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 这里比总体的处理路径多做了一步：即使哈希值已经找不到，键仍能指出该查哪条谱系。
+    #
+    # `fx_pairs/14_portfolio_management.py` 声明了三个这样的哈希值。它们都来自注册表重建之前，不属于表中现存的任何谱系，但每个条目都指明了一个确有当前版本的集合，因此可以打印修复办法，而不必报告为无法解析。
     """More than the population path can do: the key says where to look when the hash is gone.
 
     `fx_pairs/14_portfolio_management.py` declares three of these - hashes from before a
@@ -145,10 +160,12 @@ def test_a_dead_hash_is_answered_with_the_head_because_the_dict_names_the_lineag
     assert "77ab" in findings[0].detail
 
 
-# --- the missing declaration ----------------------------------------------------------
+# --- 缺失的声明 ----------------------------------------------------------
 
 
 def test_a_live_generation_that_nothing_declares_is_reported(tmp_path: Path) -> None:
+    # 中文说明
+    # 这种情况会白费一次拟合。映射为空时，字面量检查没有可读的条目。
     """The half that costs a fit. An empty mapping gives a literal check nothing to read."""
     registry = _registry(tmp_path, [("demo-fwd_ret_5d-linear-v1", "e7b7", None)])
     notebook = tmp_path / "06_linear.py"
@@ -160,8 +177,7 @@ def test_a_live_generation_that_nothing_declares_is_reported(tmp_path: Path) -> 
     assert findings[0].label == "demo-fwd_ret_5d-linear-v1"
     assert findings[0].remedy == SUPERSEDES_LIVE
     assert "e7b7" in findings[0].detail
-    # Attributed through the f-string template, which is the only thing that can name a set
-    # the dict does not: the missing entry is by definition not a key.
+    # 通过 f-string 模板确定集合归属。字典未列出该集合时，只有模板能给出集合名称，因为缺失条目的名称自然不会出现在键中。
     assert findings[0].notebook == "06_linear.py"
 
 
@@ -177,6 +193,12 @@ for label_name in LABELS:
 
 
 def test_a_scalar_sentinel_is_reported_as_unplaceable_not_as_absent(tmp_path: Path) -> None:
+    # 中文说明
+    # 标量 `"live"` 表达了意图，却没有指明名称。把它解读为已覆盖，或解读为没有声明，都不正确。
+    #
+    # `sp500_options/13_portfolio_management` 通过三个标量参数声明候选集，没有使用映射。这种声明既不是名称也不是哈希值，单凭它无法确定覆盖范围。笔记本中的哪个标量与哪个集合的 `name=` 一起传入，要看调用处。
+    #
+    # 若将其视为已覆盖，就会漏掉这项检查专门要捕捉的高成本情形，即拟合结束后才在冻结时遭拒。而笔记本明明有声明，报告却写“本案例研究中没有任何 SUPERSEDES_* 声明指明它的名称或哈希值”，也不符合事实。因此仍要报告当前版本，并在报告中说明实际找到了什么。
     """A scalar `"live"` states intent without stating a name, and both readings are wrong.
 
     `sp500_options/13_portfolio_management` declares its candidate sets through three scalar
@@ -202,6 +224,8 @@ def test_a_scalar_sentinel_is_reported_as_unplaceable_not_as_absent(tmp_path: Pa
 
 
 def test_a_mapping_entry_naming_the_sentinel_is_coverage(tmp_path: Path) -> None:
+    # 中文说明
+    # 这是上一个测试的对照情形：键本身就是集合名称，无须推断。
     """The control for the test above: a key IS the name, so nothing has to be inferred."""
     registry = _registry(tmp_path, [("demo-fwd_ret_5d-linear-v1", "e7b7", None)])
     notebook = tmp_path / "06_linear.py"
@@ -216,6 +240,10 @@ def test_a_mapping_entry_naming_the_sentinel_is_coverage(tmp_path: Path) -> None
 
 
 def test_a_name_with_no_generation_is_not_reported(tmp_path: Path) -> None:
+    # 中文说明
+    # 这是边界情形。在有版本可供取代之前，不作任何声明才是正确的。
+    #
+    # `create` 会拒绝声称要取代已有版本的首个版本。因此，如果规则仅以名称是否出现在源码中为依据，就会把 06_linear 原本正确的那次运行判为失败。
     """The boundary. Declaring nothing is CORRECT until a generation exists to supersede.
 
     `create` refuses a first version that claims to replace one, so a rule keyed on the name
@@ -243,6 +271,8 @@ def test_a_declared_generation_is_not_reported(tmp_path: Path) -> None:
 
 
 def test_a_string_declaration_covers_its_lineage_by_hash(tmp_path: Path) -> None:
+    # 中文说明
+    # 字符串没有指明集合名称，只能根据其中的哈希值确定它属于哪条谱系，这正是此处以哈希值为依据的原因。
     """A string names no set, so only its hash can place it - the reason this keys on hashes."""
     registry = _registry(tmp_path, [("demo-fwd_ret_5d-linear-v1", "e7b7", None)])
     notebook = tmp_path / "06_linear.py"
@@ -251,6 +281,8 @@ def test_a_string_declaration_covers_its_lineage_by_hash(tmp_path: Path) -> None
 
 
 def test_a_notebook_that_only_reads_a_set_is_not_named_as_its_owner(tmp_path: Path) -> None:
+    # 中文说明
+    # 只读方取得当时生效的版本，不取代任何版本。
     """A reader is handed whatever generation is in force and supersedes nothing."""
     registry = _registry(tmp_path, [("demo-fwd_ret_5d-linear-v1", "e7b7", None)])
     reader = tmp_path / "19_strategy_analysis.py"
@@ -263,10 +295,12 @@ def test_a_notebook_that_only_reads_a_set_is_not_named_as_its_owner(tmp_path: Pa
     assert "no notebook states this name as a readable template" in findings[0].detail
 
 
-# --- the degenerate template ----------------------------------------------------------
+# --- 退化的模板 ----------------------------------------------------------
 
 
 def test_a_template_with_no_literal_text_is_dropped() -> None:
+    # 中文说明
+    # `f"{a}-{b}"` 会变成 `%-%`，导致整个注册表都被归到同一个笔记本名下。
     """`f"{a}-{b}"` becomes `%-%` and would attribute the whole registry to one notebook."""
     assert checker._freeze_templates('x = f"{a}-{b}"') == set()
     assert checker._freeze_templates('x = f"{a}-linear-v1"') == set()

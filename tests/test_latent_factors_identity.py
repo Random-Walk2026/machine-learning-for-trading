@@ -1,3 +1,9 @@
+# 中文说明
+# 潜在因子模型运行器声明的版本及其所代表的拟合结果。
+#
+# 每个潜在因子模型的训练标识都使用 ``LATENT_ADAPTER_VERSION`` 和五个模型各自对应的版本号中的相应一项，取代对十四个文件整体计算的 SHA-256 摘要。原来的摘要方案有两处行不通。在 ``panel.py`` 中改一条注释，就会使所有已注册的潜在因子模型记录失效。它还将各模型耦合在一起，以至于改动 SAE 就会引发 IPCA 重新拟合。声明的版本是否可信，取决于如何检验它，本文件就负责这项检验。
+#
+# 下面的测试用各自的拟合结果为 PCA、IPCA、CAE 和 SAE 设定了基准。SDF 没有这样的基准，因为截至撰写时，单次拟合的开销对单元测试来说仍然过高。因此，SDF 的版本虽已声明并在调度时使用，其行为却没有基准约束。即使其行为悄然改变，这里的测试也不会失败。
 """The latent-factor runners' declared versions, and the fitted results they stand for.
 
 ``LATENT_ADAPTER_VERSION`` and the five per-model versions sit in every latent training identity in
@@ -54,6 +60,8 @@ def _digest(array: np.ndarray) -> str:
 
 @pytest.fixture
 def panel() -> dict[str, np.ndarray]:
+    # 中文说明
+    # 一个小型平衡面板。对其形状的唯一要求是保持固定。
     """A small balanced panel. Its shape matters only in that it stays fixed."""
     rng = np.random.default_rng(0)
     loadings = rng.standard_normal((N_CHARS, N_FACTORS))
@@ -76,6 +84,8 @@ def panel() -> dict[str, np.ndarray]:
 
 class TestWhatEntersTheIdentity:
     def test_the_identity_declares_versions_rather_than_source_digests(self) -> None:
+        # 中文说明
+        # 如果这里出现长度为 64 个字符的十六进制字符串，就说明又用上了对源代码计算哈希的方案。
         """A 64-character hex string here means the source-hashing scheme came back."""
         identity = _source_identity("pca")
 
@@ -86,6 +96,8 @@ class TestWhatEntersTheIdentity:
         assert set(_source_identity("ipca")) == {"latent_adapter", "latent_model"}
 
     def test_every_model_the_runner_dispatches_to_declares_a_version(self) -> None:
+        # 中文说明
+        # 如果某个可通过 `_MODEL_RUNNERS` 调用的模型没有声明版本，拟合时使用的标识就不会包含该模型的任何信息。
         """A model reachable through `_MODEL_RUNNERS` with no declared version would fit under an
         identity that describes nothing about it."""
         for model_name in _MODEL_RUNNERS:
@@ -96,6 +108,8 @@ class TestWhatEntersTheIdentity:
             latent_model_version("no_such_model")
 
     def test_bumping_one_models_version_leaves_the_others_untouched(self, monkeypatch) -> None:
+        # 中文说明
+        # 旧方案的缺陷在于对十四个文件共用一个摘要，因此修改 sae.py 也会改变 IPCA 的所有训练标识。两个模型的版本号是否相同并不重要；必须保证的是，更改其中一个模型的版本时，只有它自身的训练标识会改变。
         """The defect this replaces: one digest over fourteen files meant an edit to sae.py moved
         every IPCA identity too. Two models sharing a version number is not the point - what has
         to hold is that changing one of them changes only its own identities."""
@@ -110,6 +124,8 @@ class TestWhatEntersTheIdentity:
 
 
 class TestTheDeclaredVersions:
+    # 中文说明
+    # 如果下面的某个基准值发生变化，就说明相应运行器现在产生的结果与当前版本下每条已注册记录所代表的结果都不同。请提高该模型自身模块中的版本常量，并在同一次提交中更新基准值。
     """If a pin below moves, that runner produces different results than every row registered
     under its current version claims. Bump the version constant in the model's own module and
     update the pin in the same commit."""
@@ -123,6 +139,14 @@ class TestTheDeclaredVersions:
         assert PINNED_VERSIONS["sdf"] == LATENT_MODEL_VERSIONS["sdf"]
 
     def test_pca_forecasts_no_cross_section_on_a_zero_mean_panel(self, panel) -> None:
+        # 中文说明
+        # PCA 没有固定的摘要基准，因为在这组测试数据上没有值得固定的预测值。
+        #
+        # 实测每个预测值都不超过 5.3e-17，整个预测数组由同一行重复而成，标准差为 3.1e-17。这些微小数值只是浮点运算的舍入误差，并非预测信号。这样的结果符合预期，因为 `ExpandingMeanFactorForecaster` 用训练期因子收益率的均值作预测，而测试数据的因子抽自零均值正态分布，因此按此构造，每项资产的期望收益率都为零。
+        #
+        # 直到 2026-08-25，这里还把这些舍入误差的摘要用作固定基准。测试在当前工作树中通过，却在 `test-unit-image` 中未能通过 `'46f3b4d94810ba1f' == '4d62f4ceefc58141'` 这一比较。这正是用不含信号的数值作基准的后果。在 1e-17 这个量级，每一位都来自累积的舍入误差，因此两种 BLAS 实现的结果无法完全一致，但两者都没有错。这种基准也无法检出运行器的改动，因为无论运行器产生的是略有不同的近零值还是原来的近零值，从预测上看都没有区别。
+        #
+        # 现在的断言检验的是这条流水线在这里确实保证的行为：它能够运行，结果可复现，输出形状和掩码正确，且预测不呈现横截面差异。如果让测试数据中的因子具有非零均值，就能得到值得设为基准的实际预测，但也会改变本文件中的其他所有基准，因此这里没有这样做。
         """PCA has no pinned digest, because on this fixture it has nothing to pin.
 
         Measured: every predicted value comes out at 5.3e-17 or below, the whole
@@ -192,6 +216,8 @@ class TestTheDeclaredVersions:
         )
 
     def test_cae_reproduces_its_pinned_predictions(self, panel) -> None:
+        # 中文说明
+        # 神经网络模型的运行器通过 `library_bridge` 调用底层库，因此这项测试既覆盖模型，也覆盖桥接层传递的关键字参数。SAE 此前正是在这里漏传了 `batch_size`，结果把整个面板当作一个批次进行训练。
         """The neural runners reach the library through `library_bridge`, so this covers the
         bridge's keyword arguments as well as the model - which is where the SAE lost its
         `batch_size` and trained on the whole panel in one batch."""
@@ -234,6 +260,8 @@ class TestTheDeclaredVersions:
         )
 
     def test_the_sae_batch_size_reaches_the_library(self, panel) -> None:
+        # 中文说明
+        # sae 条目的版本号为 2，原因是此前有这样一个缺陷。`run_sae_fold_with_library` 构建 `SAEConfig` 时漏传了 `batch_size`，于是采用库的默认值 `None`，把整个面板当作一个批次进行训练。在其中一折，仅内存分配量就达 21.72 GiB，导致一张 24 GB 显卡在训练时显存耗尽。仅靠固定的预测基准无法检出这个参数是否再次漏传，因为测试面板小于默认批量大小，传与不传都会得到相同的训练结果。真正能确保这个关键字参数传到底层库的，是用两种批量大小训练，并要求两者的拟合结果不同。
         """The defect behind the sae entry sitting at 2: `run_sae_fold_with_library` built its
         `SAEConfig` without `batch_size`, so it took the library default of `None` and trained on
         the whole panel in one batch - 21.72 GiB of allocations and an OOM on a 24 GB card at one
@@ -266,6 +294,8 @@ class TestTheDeclaredVersions:
 
 
 class TestBothRegistrationPathsAgree:
+    # 中文说明
+    # 潜在因子模型的拟合结果可经两条路径写入注册表，只有两条路径都携带声明的版本号，版本声明才有意义。迁移后的路径经过 `adapter._source_identity`。旧的 `run_case_study_model` 路径在 `_apply_latent_factor_runtime_spec` 中构建训练规格，此前该规格既不包含运行器版本，也不包含 `batch_size`。使用旧路径的笔记本会匹配到版本提升前的训练哈希，直接从缓存中取出旧的全批量 SAE 预测，而不会重新拟合。恰恰在本该生效的地方，版本提升却不会被察觉。
     """A latent fit reaches the registry by two routes, and a declared version is only worth
     anything if both carry it. The migrated path goes through `adapter._source_identity`; the
     legacy `run_case_study_model` path builds its spec in `_apply_latent_factor_runtime_spec`,
@@ -314,6 +344,8 @@ class TestBothRegistrationPathsAgree:
         )
 
     def test_a_version_bump_moves_both_paths_together(self, monkeypatch) -> None:
+        # 中文说明
+        # 版本声明之所以有意义，是因为两条路径都必须反映每一次版本提升。
         """The property that makes the declaration meaningful: neither route can miss a bump."""
         migrated_before, legacy_before = _source_identity("sae"), self._legacy_spec("sae")
         monkeypatch.setitem(LATENT_MODEL_VERSIONS, "sae", LATENT_MODEL_VERSIONS["sae"] + 1)
@@ -322,6 +354,8 @@ class TestBothRegistrationPathsAgree:
         assert self._legacy_spec("sae") != legacy_before
 
     def test_the_legacy_path_separates_batch_sizes(self) -> None:
+        # 中文说明
+        # `batch_size` 会改变梯度，因此它属于训练标识，并非无关紧要的运行时细节。前面将 IPCA 求解器的控制参数纳入训练标识，也是出于同样的理由。
         """`batch_size` changes the gradients, so it is identity and not runtime trivia - the same
         argument the IPCA solver controls above it are included for."""
         assert self._legacy_spec("sae", batch_size=64) != self._legacy_spec("sae", batch_size=512)

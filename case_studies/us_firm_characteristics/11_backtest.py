@@ -14,39 +14,31 @@
 # ---
 
 # %% [markdown]
-# # US Firm Characteristics: Backtest and Equal-Weight Baseline
+# <a id="us-firm-characteristics-backtest-and-equal-weight-baseline"></a>
 #
-# **Chapter 16 - Strategy Simulation**
+# # 美国公司特征：回测与等权基线
 #
-# The US firm characteristics case study is the academic benchmark for
-# cross-sectional prediction: a wide monthly panel of US stocks described by
-# anomaly characteristics. Every model notebook before this one wrote its
-# validation predictions to the run log. This notebook turns each of those
-# prediction sets into long-short, equal-weight strategies - one per entry
-# scheme - and registers what each earned. The sealed holdout is not read here.
+# **第 16 章：策略模拟**
 #
-# An **entry scheme** is how a ranking becomes a position: take the top *k*
-# names long and the bottom *k* short, equally weighted. Sweeping several values
-# of *k* over the same predictions separates how well a model ranks from how
-# concentrated a portfolio built on that ranking has to be before the ranking
-# pays.
+# 美国公司特征案例是横截面预测的学术基准：一个覆盖众多美股的月度面板，以异象特征描述股票。之前各模型笔记本均已将验证期预测写入运行日志。本笔记本把每组预测转为等权多空策略，每种入场方案一个，并登记各自取得的收益。此处不读取封存的留出期。
 #
-# Three steps:
+# **入场方案**规定如何从排名得到头寸：等权做多前 *k* 只、做空后 *k* 只股票。对同组预测扫描多个 *k*，可以区分两件事：模型排名有多准，按此排名构建的组合又须集中到什么程度才能获得收益。
 #
-# 1. **Plumbing test** - check that a random ranking earns nothing through the
-#    same code path, so a positive result later is not an artefact of the engine
-# 2. **Parametric sweep** - every prediction set against every entry scheme
-# 3. **Baseline surface** - read back what the sweep registered
+# 分三步：
 #
-# Sections 1–2 write to the registry. Section 3 is read-only: it queries the
-# registry through `BacktestExplorer` and can be re-run without re-running the
-# sweep.
+# 1. **流程自检**：让随机排名经过相同代码路径，核实它没有带来收益，以便排除引擎本身产生虚假的正收益。
+# 2. **参数扫描**：对每组预测运行每一种入场方案。
+# 3. **基线结果全貌**：读回扫描登记的结果。
 #
-# **Book Reference:** Chapter 16, Sections 16.4–16.8
+# 第 1–2 节写入登记库。第 3 节只通过 `BacktestExplorer` 查询，可以单独重跑，无需再次扫描。
 #
-# **Prerequisites:** Completed model training (Ch11–15) for this case study.
+# **书中对应内容：** 第 16 章，第 16.4–16.8 节。
+#
+# **前置条件：** 完成本案例第 11–15 章的模型训练。
 
 # %%
+# 中文说明
+# 美国公司特征的第 16 章回测与等权基线。
 """Ch16 backtest and equal-weight baseline for US Firm Characteristics."""
 
 import time
@@ -85,55 +77,32 @@ CASE_STUDY_ID = "us_firm_characteristics"
 LABEL = ""
 SPLIT = "validation"
 TOP_K = 20
-# Reduces the price panel and nothing else. The vectorized backtest computes its
-# return as weight x y_true from the predictions frame, so the universe and the
-# P&L both come from the predictions rather than from these prices; what the price
-# panel supplies is the rebalance calendar, and that is the same 110 month-ends
-# whichever symbols are in it. Measured on this notebook: 300 symbols and the full
-# 3,708 give bit-identical Sharpe, CAGR and drawdown on all 32 backtests of an
-# 8-prediction sweep, in 21 s against 19 s. It is kept because the fleet's
-# notebooks share this parameter, but it does not reduce a run here.
-# TOP_N_PREDICTIONS is the knob that does.
+# 此参数只缩减价格面板。向量化回测从预测数据框按权重 × y_true 计算收益，因此股票池和损益均来自预测。价格面板只提供再平衡日历，无论纳入哪些股票，都是相同的 110 个月末。本笔记本实测，使用 300 只股票和全部 3,708 只股票时，8 组预测的全部 32 次回测得到的夏普比率、CAGR 和回撤逐位相同，耗时分别为 21 秒和 19 秒。所有案例共用这个参数，所以予以保留；在这里实际能缩减运行规模的参数是 TOP_N_PREDICTIONS。
 MAX_SYMBOLS = 0
-FORCE_REBACKTEST = False  # Set True to re-backtest even if a complete backtest_hash exists
+FORCE_REBACKTEST = False  # 设为 True 时，即使已存在完整的 backtest_hash，也重新回测。
 TOP_N_PREDICTIONS = None
-# How far a no-edge Sharpe may land from zero before the plumbing test is read as a
-# failure of the engine rather than as sampling noise. The whole fleet uses 1.5.
+# 无优势信号的夏普比率偏离零多远，才应将流程自检解读为引擎出错，而非抽样噪声。所有案例统一使用 1.5。
 PLUMBING_SHARPE_TOLERANCE = 1.5
-# Both names stay bound here although nothing below reads them: that is what makes the harness
-# force preview and supply a workspace - `_declares_tier_and_workspace` in `tests/pm_helpers.py`
-# looks for exactly this pair. Without them the canonical branch regenerates in place, which
-# needs symlinks a CI checkout does not have.
+# 即使下文不直接读取，这两个名称也要保留绑定。测试框架正是据此强制预览并提供工作区；`tests/pm_helpers.py` 中的 `_declares_tier_and_workspace` 明确寻找这一对。缺失它们时正式分支会就地重新生成结果，依赖 CI 检出目录没有的符号链接。
 EXECUTION_TIER = "canonical"
 WORKSPACE: str = ""
 
 # %% [markdown]
-# The study is opened before anything resolves a path or reads the registry. Under the preview
-# tier, opening it activates a workspace and rewrites `ML4T_OUTPUT_DIR` process-wide, and every
-# later `get_case_study_dir` call resolves against that. A `CASE_DIR`, a prediction index or a
-# `BacktestExplorer` built first would address the released registry while the sweep writes to
-# the preview one, and the two never meet.
+# 在解析路径或读取登记库之前打开案例。预览层级会因此激活工作区，并在整个进程内改写 `ML4T_OUTPUT_DIR`，后续 `get_case_study_dir` 调用均据此解析。如果先构造 `CASE_DIR`、预测索引或 `BacktestExplorer`，它们将指向发布版登记库，而扫描写入预览版，导致读写落到不同位置。
 
 # %%
 study = open_study(CASE_STUDY_ID, execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
 
 # %% [markdown]
-# ## 1. Setup & Plumbing Test
+# <a id="1-setup--plumbing-test"></a>
 #
-# A backtest engine can manufacture a return that no strategy earned - by
-# filling at a price the strategy could not have traded at, by ranking on a
-# column that already knows the outcome, or by compounding a position it never
-# held. None of those show up as an error. They show up as a good Sharpe.
+# ## 1. 设置与流程自检
 #
-# The test that separates them is to send a signal carrying no information
-# through the same code path. The observed validation prices stay fixed, the
-# model scores are replaced by seeded random rankings, and the result goes
-# through the same vectorized backtest the model predictions will use. A random
-# ranking has no edge, so anything it earns came from the engine.
+# 回测引擎可能凭空制造策略没有赚到的收益，例如按无法成交的价格撮合、按已含未来结果的列排序，或对从未持有的头寸计算复利。这些错误不会抛出异常，而会呈现为漂亮的夏普比率。
 #
-# It will not be exactly zero. A finite sample of months gives a Sharpe
-# scattered around zero even with no edge, so the check is against a tolerance
-# rather than against zero, and the tolerance is printed with the result.
+# 将不携带信息的信号送过相同的代码路径，可以检出这些问题。保持实际验证期价格不变，用有固定随机种子的随机排名替代模型分数，再执行模型预测也会采用的向量化回测。随机排名没有优势，若能系统性获利，就应检查引擎。
+#
+# 数值不会精确等于零。即使没有优势，有限月份样本中的夏普比率也会围绕零波动，因此检查设有容差，并与结果一起打印。
 
 # %%
 CASE_DIR = get_case_study_dir(CASE_STUDY_ID)
@@ -144,6 +113,7 @@ if TOP_N_PREDICTIONS is None:
 if not LABEL:
     LABEL = bt_config.primary_label
 
+# 显示文字：=== 回测协议要项 === 案例：`{CASE_STUDY_ID}` 标签：`{LABEL}` 日历：`{bt_config.calendar}` 频率：`{bt_config.cadence}` 佣金：`{bt_config.commission_bps:.1f}` 个基点 滑点：`{bt_config.slippage_bps:.1f}` 个基点 总成本：每条腿 `{bt_config.commission_bps + bt_config.slippage_bps:.1f}` 个基点 多头/空头：`{bt_config.long_short}`
 print(f"""=== Protocol Term Sheet ===
   Case study:    {CASE_STUDY_ID}
   Label:         {LABEL}
@@ -158,22 +128,7 @@ print(f"""=== Protocol Term Sheet ===
 # %%
 prices = load_backtest_prices_for(CASE_STUDY_ID, LABEL, split="validation", max_symbols=MAX_SYMBOLS)
 
-# `MAX_SYMBOLS` reduces the price panel, and until the run says so in its own specification
-# that reduction did not reach `backtest_hash`: a reduced run and the full run over the same
-# predictions hashed alike, so the second was served the first's result and the reduction
-# bought nothing. Declaring it here, before anything is hashed,
-# gives a reduced run an identity of its own; `run_backtest` checks the panel against the
-# declaration and narrows the predictions to it, so the sweep ranks the cross-section this
-# says it ranks and `n_assets` above describes that same set. A full run declares nothing and
-# is byte-identical to before.
-# A reduced run is a preview run. Refused on the canonical tier so a narrowed result can
-# never land in the registry the book's numbers come from, and so the two can never sit in
-# one registry to be ranked against each other: `resolve_best_predictions` takes MAX(sharpe)
-# over every backtest of a prediction, and a Sharpe earned over a handful of names would
-# advance a configuration ahead of one earned over the whole panel. `us_equities_panel` 16
-# through 19 already refuse the parameter this way, and `canonically_refused_parameters`
-# reads the refusal out of the source, so the canonical fixture path drops the name rather
-# than handing the notebook something its first cell raises on.
+# `MAX_SYMBOLS` 缩小价格面板，但过去若运行规格没有声明这种缩减，`backtest_hash` 就无法识别它：缩小版和完整版在相同预测下得到相同哈希，后跑的一项会读到前者的结果，缩减起不到作用。因此在计算任何哈希前就声明缩减，使预览运行拥有自己的标识。`run_backtest` 会核对面板与声明，再据此缩小预测范围，使排名的横截面和上文 `n_assets` 所描述的集合一致。完整运行不作声明，与以往逐字节相同。缩小版属于预览，正式层拒绝它，既避免缩小范围的结果进入书中数据所在的登记库，也避免两种范围在同一登记库中竞争：`resolve_best_predictions` 对一组预测的全部回测取 MAX(sharpe)，少数股票上的高夏普比率有可能挤掉覆盖整个面板的配置。`us_equities_panel` 16 至 19 已经这样拒绝该参数；`canonically_refused_parameters` 从源代码读取这项约束，因此正式测试夹具会省略这个参数，以免一传入就让笔记本首个单元格报错。
 if EXECUTION_TIER == "canonical" and MAX_SYMBOLS:
     raise ValueError(
         "MAX_SYMBOLS narrows the universe this run trades, which makes it a different "
@@ -184,6 +139,7 @@ if EXECUTION_TIER == "canonical" and MAX_SYMBOLS:
 TRADED_UNIVERSE = traded_universe_declaration(prices) if MAX_SYMBOLS else None
 
 n_assets = prices["symbol"].n_unique()
+# 显示文字：价格：`{len(prices):,}` 行，`{n_assets}` 个资产
 print(f"Prices: {len(prices):,} rows, {n_assets} assets")
 
 pred_index = load_prediction_index(
@@ -229,43 +185,45 @@ try:
     )
 
     status = "PASS" if abs(random_sharpe) < PLUMBING_SHARPE_TOLERANCE else "FAIL"
+    # 显示文字：随机信号夏普比率：`{random_sharpe:.3f}`  [`{status}`]
     print(f"Random signal Sharpe: {random_sharpe:.3f}  [{status}]")
+    # 显示文字：容差：|夏普比率| < `{PLUMBING_SHARPE_TOLERANCE}`
     print(f"Tolerance: |Sharpe| < {PLUMBING_SHARPE_TOLERANCE}")
 
     if status == "FAIL":
+        # 显示文字：警告：随机信号产生了不可忽略的夏普比率，请排查流程
         print("WARNING: Random signal produces non-trivial Sharpe - investigate pipeline")
 except ValueError as e:
     if "zero variance" in str(e).lower():
+        # 显示文字：跳过流程自检：`{e}`（资产过少，测试缺乏意义）
         print(f"Plumbing test skipped: {e} (too few assets for meaningful test)")
         random_sharpe = 0.0
     else:
         raise
 
 # %% [markdown]
-# ## 2. Parametric Sweep
+# <a id="2-parametric-sweep"></a>
 #
-# Sweep all prediction and entry-scheme combinations using the **same
-# `run_backtest()` function** as a single backtest. The sweep is pure
-# orchestration, not a separate implementation.
+# ## 2. 参数扫描
 #
-# The prediction index is printed below by family, so the surface being swept is
-# visible before it is swept. Causal DML estimates a treatment effect in a separate
-# registry table and produces no trading predictions, so it is absent by
-# construction rather than by omission. This notebook evaluates the primary label
-# only; the other labels are separate runs rather than hidden dimensions of this
-# surface.
+# 用单次回测使用的**同一 `run_backtest()` 函数**遍历所有预测与入场方案的组合。扫描只负责编排这些调用。
+#
+# 先按模型族打印预测索引，使读者在扫描前知道候选范围。因果 DML 在另一张登记表估计处理效应，不产生交易预测，因而不会出现。这里只评估主标签，其他标签对应独立运行。
 
 # %%
 if TOP_N_PREDICTIONS > 0:
     pred_index = pred_index.head(TOP_N_PREDICTIONS)
 
 n_predictions = len(pred_index)
+# 显示文字：待扫描的预测：`{n_predictions}`
 print(f"Predictions to sweep: {n_predictions}")
 print(pred_index.group_by("family").len().sort("family"))
 ic_min, ic_max = pred_index["ic_mean"].min(), pred_index["ic_mean"].max()
 if ic_min is not None:
+    # 显示文字：IC 范围：`{ic_min:.4f}` 至 `{ic_max:.4f}`
     print(f"  IC range: {ic_min:.4f} to {ic_max:.4f}")
 else:
+    # 显示文字：IC 范围：尚未计算
     print("  IC range: not yet computed")
 
 # %%
@@ -274,21 +232,18 @@ entry_schemes = get_entry_schemes_for(
 )
 n_schemes = len(entry_schemes)
 
+# 显示文字：入场方案（`{n_schemes}`）：
 print(f"\nEntry schemes ({n_schemes}):")
 for es in entry_schemes:
     print(f"  {es['name']}: {es['method']} (top_k={es.get('top_k', '-')})")
 
 total_backtests = n_predictions * n_schemes
+# 显示文字：完整网格：`{n_predictions}` 组预测 × `{n_schemes}` 种方案 = `{total_backtests}` 次回测
 print(
     f"\nTotal grid: {n_predictions} predictions x {n_schemes} schemes = {total_backtests} backtests"
 )
 
-# A grid with no schemes is a configuration error, not a result, and it is silent at the
-# point it happens: `get_entry_schemes_for` drops each declared k that the cross-section
-# cannot realize and returns the empty list, so the sweep below completes in zero seconds
-# reporting zero failures, and every section after it reads a registry this run never wrote
-# to. Refuse here, where the numbers that explain it are still in hand, rather than several
-# cells later on whatever the first empty read happens to raise.
+# 网格没有方案意味着配置有误，却可能静默发生：`get_entry_schemes_for` 丢弃横截面无法实现的每个已声明 k，返回空列表，导致下面的扫描在零秒内完成并报告零次失败，后面各节读取的登记库却没有本次写入的数据。因此应在手头仍有解释原因所需数值时立即拒绝，而非等数个单元格后首次空读时报错。
 if n_schemes == 0:
     raise RuntimeError(
         f"No entry scheme in backtest.sweep.top_k_grid[{LABEL!r}] is feasible on "
@@ -306,6 +261,7 @@ failed = 0
 skipped = 0
 completed_attempts = 0
 existing_hashes = load_existing_backtest_hashes(CASE_STUDY_ID, stage="signal")
+# 显示文字：登记库已有等权基线哈希数：`{len(existing_hashes):,}`
 print(f"Existing equal-weight baseline hashes in registry: {len(existing_hashes):,}")
 
 for pred_row in pred_index.iter_rows(named=True):
@@ -330,10 +286,7 @@ for pred_row in pred_index.iter_rows(named=True):
             prediction_hash=pred_hash,
             initial_cash=bt_config.initial_cash,
             chapter="ch16",
-            # The step this label declares is part of the backtest identity, and it reaches
-            # the spec only through `label=`. Without it the hash below is one no run
-            # registers, so every one of the registry's baseline rows reads as missing and
-            # the sweep recomputes all of them.
+            # 标签声明的步长属于回测标识，仅通过 `label=` 进入规格。若省略，下面计算的哈希就与任何已登记运行都不相符，所有基线行都会被视为缺失，触发全量重算。
             label=LABEL,
             signal=signal,
         )
@@ -344,6 +297,7 @@ for pred_row in pred_index.iter_rows(named=True):
             if completed_attempts % 20 == 0 or completed_attempts == total_backtests:
                 elapsed = time.time() - t0
                 rate = completed_attempts / elapsed if elapsed > 0 else 0
+                # 显示文字：[`{completed_attempts}`/`{total_backtests}`] `{elapsed:.0f}` 秒（每秒 `{rate:.1f}` 次回测）| 失败：`{failed}`
                 print(
                     f"  [{completed_attempts}/{total_backtests}] {elapsed:.0f}s "
                     f"({rate:.1f} bt/s) | failed: {failed}"
@@ -392,10 +346,7 @@ for pred_row in pred_index.iter_rows(named=True):
             if result.backtest_hash:
                 existing_hashes.add(result.backtest_hash)
         except Exception as error:
-            # A backtest that raises is recorded, not lost. Every reason is kept and
-            # counted below: a sweep in which all of them fail otherwise prints a
-            # completion line and a failure count, and section 3 then reads a registry
-            # the sweep never wrote to, with nothing in the notebook saying why.
+            # 回测抛异常时，要记录每个原因并计数。否则即便全部失败，扫描仍会打印完成信息和失败总数，而第 3 节读取的登记库没有写入任何内容，读者也无法知道原因。
             failed += 1
             failures[f"{type(error).__name__}: {error}"] += 1
             results.append(
@@ -427,27 +378,21 @@ for pred_row in pred_index.iter_rows(named=True):
             )
 
 elapsed = time.time() - t0
+# 显示文字：扫描完成，耗时 `{elapsed:.0f}` 秒：`{reuse_disclosure(len(results), skipped, failed)}`
 print(f"\nSweep complete in {elapsed:.0f}s: {reuse_disclosure(len(results), skipped, failed)}")
 for reason, count in failures.most_common():
     print(f"  {count:>5} x {reason[:150]}")
 
 # %% [markdown]
-# ## 3. Equal-Weight Baseline Evaluation
+# <a id="3-equal-weight-baseline-evaluation"></a>
 #
-# This section is **read-only**: it queries the registry via `BacktestExplorer`
-# and does not depend on the sweep having just run. You can re-run this section
-# at any time to analyze existing results.
+# ## 3. 等权基线评估
 #
-# Two questions the sweep can answer: whether the predictions translate into
-# positive validation Sharpe at all, and how tightly a model's rank correlation with
-# the outcome maps onto what a portfolio built from that ranking earned.
+# 本节**只读**，经由 `BacktestExplorer` 查询登记库，无需刚刚运行扫描。可随时重跑本节分析已有结果。
 #
-# The second is worth watching, and it has to be asked *within* a family rather than
-# across all of them at once. Families sit at different levels on both axes, so
-# pooling them produces a positive correlation out of that separation alone, whether
-# or not IC and Sharpe move together inside any one family. This is why the scatter
-# below is coloured: the pooled cloud and the coloured groups can say opposite
-# things, and only the coloured version answers the question that was asked.
+# 本次扫描能回答两个问题：预测能否产生正的验证期夏普比率，以及模型排名与实际结果的相关性，在多大程度上对应于按排名构建的组合所赚取的收益。
+#
+# 第二个问题必须在模型族*内部*考察。各族在两个坐标轴上的位置都可能不同，即使每个族内部的 IC 与夏普比率并不同步，把各族混在一起也会仅因组间差异产生正相关。因此下面的散点图按族着色：整体点云与各颜色组可能给出相反结论，只有分组才能回答这里的问题。
 
 # %%
 from case_studies.utils.backtest_explorer import BacktestExplorer
@@ -456,56 +401,30 @@ explorer = BacktestExplorer(CASE_STUDY_ID)
 print(repr(explorer))
 
 # %% [markdown]
-# ### The upper tail of the surface
+# <a id="the-upper-tail-of-the-surface"></a>
 #
-# The ten strongest solvent runs after each configuration is capped to two slots, with
-# the model that produced each and how many names a side it was traded at. It is not
-# simply the ten highest Sharpes: a configuration's later checkpoints are near-copies of
-# its best, and uncapped they arrive together and fill the table. Read this as the shape
-# of the tail rather than as a selection: these are among the largest draws from a
-# sweep of hundreds, so the largest is biased upward by however many were tried.
-# The deflated Sharpe below is the first correction for that, and the strategy
-# analysis notebook is where the selection is confronted properly. These are already
-# net of the commission and slippage `setup.yaml` declares, charged on turnover at
-# each rebalance; what has not been applied is portfolio construction, any cost
-# assumption other than that one, and a risk overlay. The next three notebooks add
-# those in turn.
+# ### 基线结果的上尾
+#
+# 每个配置最多占两个名额，列出未破产运行中最强的十项、对应模型和每侧持股数。若只取夏普比率最高的十项，一个配置在相邻检查点产生的近似副本就可能占满全表。这展示的是上尾的形态：它们是几百次尝试中最大的若干个，最大值会随尝试次数增加而向上偏。下面的折减夏普比率是初步校正，最终的选择问题在策略分析笔记本处理。数值已按每次再平衡的换手量扣除 `setup.yaml` 中声明的佣金和滑点，尚未采用其他定仓方式、其他成本假设或风险叠加规则；后续三本笔记本将逐步加入这些环节。
 
 # %% tags=["results"]
-# A long-short book can lose more than its capital in one period: the long leg cannot
-# fall past -100%, but the short leg's loss is unbounded, and a squeeze on a
-# concentrated short costs more than the account holds. The engine has no margin call,
-# so equity compounds straight through zero and every later period is arithmetic on a
-# negative balance - which inverts the sign of gains and losses and makes the reported
-# Sharpe meaningless rather than merely bad. `max_drawdown` reaching -100% is exactly
-# that condition: the trough is at or past zero, so the ratio to the peak reaches -1.
-# The boundary counts as ruin - equity of exactly zero earns nothing afterwards - which
-# is the convention notebook 12 applies to the allocation stage.
+# 多空组合单期亏损可能超过本金。多头最多亏损 -100%，但空头损失没有上限，集中的空头被轧时损失可超过账户余额。引擎没有追加保证金机制，权益可直接跌穿零；往后在负余额上复利，盈亏符号颠倒，夏普比率失去意义。`max_drawdown` 达到 -100% 正是此情形：谷值到达或穿过零，相对峰值的回撤达到 -1。恰好位于边界也算破产，因为零权益以后赚不到收益；笔记本 12 的配置阶段使用相同约定。
 all_runs = explorer.best(stage="signal", top_n=9999)
 ruined = all_runs.filter(pl.col("max_drawdown") <= -1.0)
+# 显示文字：权益归零或转负的运行：`{ruined.height}` 项，共 `{all_runs.height}` 项
 print(f"runs whose equity reached zero or went negative: {ruined.height} of {all_runs.height}")
 if ruined.height:
+    # 显示文字：这些运行报告的夏普比率从 `{ruined['sharpe'].min():.2f}` 到 `{ruined['sharpe'].max():.2f}`，其中包含资本耗尽后仍参与收益计算的时期
     print(
         "their reported Sharpe ranges "
         f"{ruined['sharpe'].min():.2f} to {ruined['sharpe'].max():.2f}, computed on periods "
         "with no capital left to earn a return"
     )
 
-# At most this many slots for any one model configuration. A configuration publishes a
-# prediction set per checkpoint, and those checkpoints are near-copies of each other:
-# ranked on Sharpe alone they arrive together, so the strongest configuration takes the
-# table and the reader sees one model's checkpoints where they were promised the best of
-# the sweep. Before this cap, `gbm/leaves_7_mse` held eight of ten slots and two
-# configurations held all ten - no other family appeared at all.
+# 限定同一模型配置最多占用的名额。每个配置按检查点发布预测集，各检查点互为近似副本，只按夏普比率排名就会一同出现。最强配置的多个检查点可能占满全表。设限前，`gbm/leaves_7_mse` 占据十席中的八席，两个配置包揽全部十席，其他模型族完全没有出现。
 MAX_SLOTS_PER_CONFIG = 2
 
-# Ranked among the solvent runs only. An insolvent path still carries a Sharpe, and
-# on a negative balance it can exceed every strategy that held its capital - so
-# ranking the full set would let the table name one of them best. `all_runs` is
-# already ordered by Sharpe descending, so a running count within each source keeps
-# each configuration's best few and drops the rest. The figures below filter on
-# solvency identically; they are distributions over every run, so the cap is not
-# theirs to apply.
+# 仅在未破产的运行中排名。破产路径仍可能有一个夏普比率，负余额甚至可能使它超过所有保住资本的策略。`all_runs` 已按夏普比率降序排列，对同一来源累计计数，保留每个配置最好的几项即可。下图也使用相同的偿付能力筛选，但图展示全部运行的分布，因此不套用名额上限。
 top = (
     all_runs.filter(pl.col("max_drawdown") > -1.0)
     .with_columns(slot=pl.int_range(pl.len()).over("source"))
@@ -514,10 +433,7 @@ top = (
     .head(10)
 )
 
-# `best` reports `signal.method`, which is the same string for every entry scheme in
-# this sweep, so on its own the table cannot tell a five-name portfolio from a fifty-
-# name one - the dimension the sweep exists to vary. The concentration is in the same
-# spec, one key across, and is joined back here.
+# `best` 报告的是 `signal.method`，而本扫描所有入场方案都使用同一字符串，无法凭此区别每侧五只与每侧五十只股票的组合。集中度就在同一规格的相邻键中，在此重新连接回来。
 concentration = (
     explorer.specs("signal")
     .drop("stage")
@@ -535,15 +451,14 @@ _families = top["family"].n_unique()
 _other_best = all_runs.filter(
     (pl.col("max_drawdown") > -1.0) & (pl.col("family") != top["family"][0])
 )["sharpe"].max()
+# 显示文字：每个配置最多 `{MAX_SLOTS_PER_CONFIG}` 席：共 `{top['source'].n_unique()}` 个配置，`{_families}` `{('family' if _families == 1 else 'families')}`。
 print(
     f"At most {MAX_SLOTS_PER_CONFIG} slots per configuration: "
     f"{top['source'].n_unique()} configurations, {_families} "
     f"{'family' if _families == 1 else 'families'}."
 )
-# The cap separates two things that look alike in a ranked table. One configuration's
-# checkpoints filling it is an artefact of ranking near-copies; one family filling it can
-# be a result. Which this is, is checkable rather than asserted: print the best solvent
-# run outside the leading family beside the table's weakest entry.
+# 设限有助于区分两种情况。单个配置的检查点占满全表，是给近似副本排名的产物；单个模型族占满全表，却可能确实是比较结果。可在表旁打印领先族之外最好的未破产运行，并与表中最弱一项比较，实际核对。
+# 显示文字：`{top['family'][0]}` 凭表现占满此表：其表内最低值为 `{top['sharpe'].min():.3f}`，其他族最好的未破产运行也只有 `{_other_best:.3f}`。
 print(
     f"{top['family'][0]} fills the table on merit - its weakest entry here is "
     f"{top['sharpe'].min():.3f} and the best solvent run of any other family is "
@@ -551,30 +466,20 @@ print(
 )
 
 # %% [markdown]
-# ### By model family
+# <a id="by-model-family"></a>
 #
-# Grouping by family asks a different question from the table above: not which
-# single configuration landed highest, but whether a family's strategies were
-# generally worth trading. A family with one large Sharpe and a median near zero
-# produced one lucky draw; a family whose median is well above zero produced a
-# signal. The maximum is the statistic the sweep size inflates, and the median is
-# the one it does not.
+# ### 按模型族比较
 #
-# The label is held fixed across every row, so what separates the families here
-# is the model and its checkpoint, not the target they were fitted to.
+# 按族汇总考察的是该族策略整体上是否值得交易。如果只有一个很高的夏普比率，中位数接近零，则像是一次幸运的抽样；若中位数显著高于零，则说明该族产生了信号。扫描规模会抬高最大值，却不会以同样方式抬高中位数。
 #
-# The Sharpe columns are computed over the runs that stayed solvent, `insolvent` counts
-# the runs of that family that reached zero, and `unknown` those with no drawdown
-# recorded, which are held out of the statistics without being called failures. All
-# three are needed to read the table: the statistics would be meaningless with the
-# ruined runs in them, and dropping those runs without counting them would rank a
-# family by its survivors, so a family that went to zero in most of its runs would show
-# the Sharpe of the few that did not. Read a median as conditional on the counts beside
-# it.
+# 每行标签相同，因此模型族间的差异来自模型及其检查点，而非拟合目标。
+#
+# 夏普比率列仅统计未破产运行；`insolvent` 统计该族权益归零的运行，`unknown` 统计缺少回撤记录的运行，后者不参与统计也不定性为失败。这三项必须一起读。纳入破产运行会让统计失去意义，但只丢弃而不计数，则会让多数运行破产的模型族靠少数幸存者排名。因此应结合旁列的计数理解中位数。
 
 # %% tags=["results"]
 families = explorer.compare_families(stage="signal", exclude_insolvent=True)
 print(families)
+# 显示文字：夏普比率仅针对未破产运行；`insolvent` 和 `unknown` 统计其余运行。在所有族的 `{all_runs.height:,}` 项已登记信号阶段运行中，有 `{ruined.height:,}` 项权益归零或转负。
 print(
     f"Sharpe statistics are computed over solvent runs only; `insolvent` and `unknown` "
     f"count the rest. Across all families, {ruined.height:,} of {all_runs.height:,} "
@@ -586,32 +491,26 @@ import matplotlib.pyplot as plt
 
 fig, axes = plt.subplots(1, 2, figsize=(14, 5))
 
-# Solvent runs only. A path that went bankrupt still has a Sharpe and an IC, and
-# plotting them puts a number with no meaning into the distribution the reader is
-# asked to read a conclusion off.
+# 只绘制未破产运行。破产路径也有夏普比率和 IC，但把它们画出来就会把失去意义的数值混入读者用于得出结论的分布。
 all_signal = explorer.best(stage="signal", top_n=9999).filter(pl.col("max_drawdown") > -1.0)
 if not all_signal.is_empty():
     axes[0].hist(all_signal["sharpe"].to_numpy(), bins=30, color=COLORS["blue"], edgecolor="white")
     axes[0].axvline(0, color=COLORS["amber"], linestyle="--", linewidth=1)
+    # 显示文字：验证期夏普比率
     axes[0].set_xlabel("Validation Sharpe ratio")
     axes[0].set_ylabel("Strategies")
+    # 显示文字：几乎每项基线都取得了正的验证期夏普比率
+    # 显示文字：已扣除声明的佣金与滑点，未叠加资产配置或风险控制
     add_message_title(
         axes[0],
         "Almost every baseline earned a positive validation Sharpe",
         subtitle="Net of the declared commission and slippage; no allocation or risk overlay",
     )
 
-    # A prediction whose IC was never computed has no position on this axis. Filling
-    # it with zero would place it at a value it does not hold, stacking a column of
-    # unmeasured predictions on the origin and flattening whatever relationship the
-    # measured ones show. Drop them and say how many.
+    # 从未计算 IC 的预测在该轴上没有位置。用零填充会将未测量的预测堆在原点，压平真实观测所展现的关系。因此应剔除并报告数量。
     scored = all_signal.filter(pl.col("ic_mean").is_not_null())
     unscored = all_signal.height - scored.height
-    # Colour by family, because the question this panel is under is whether ranking
-    # skill and portfolio return move together, and family is what separates the
-    # groups being compared. An uncoloured cloud cannot answer it.
-    # Cycled rather than indexed: a fifth family added upstream would otherwise be
-    # dropped from the plot without anything saying so.
+    # 按族着色，因为此面板要问排名能力是否与组合收益同步，而模型族界定了要比较的组。用循环配色而非按固定位置索引，以免上游增加第五个族时它被悄悄漏画。
     palette = cycle([COLORS["amber"], COLORS["blue"], COLORS["copper"], COLORS["slate"]])
     for colour, (family,) in zip(palette, sorted(scored.select("family").unique().rows())):
         group = scored.filter(pl.col("family") == family)
@@ -624,22 +523,25 @@ if not all_signal.is_empty():
             label=family,
         )
     axes[1].axhline(0, color=COLORS["recede"], linestyle="--", linewidth=1)
+    # 显示文字：预测 IC（跨验证月份的均值）
     axes[1].set_xlabel("Prediction IC (mean across validation months)")
     axes[1].set_ylabel("Validation Sharpe ratio")
     axes[1].legend(frameon=False, fontsize=8)
+    # 显示文字：同一模型族内，IC 较高并不意味着夏普比率较高
+    # 显示文字：每个点代表一组预测和一种入场方案，按模型族着色
     add_message_title(
         axes[1],
         "Higher IC does not mean higher Sharpe inside a family",
         subtitle="One point per prediction set and entry scheme, coloured by model family",
     )
+    # 显示文字：已绘策略：`{scored.height:,}` | 因未计算 IC 剔除：`{unscored:,}` | 因破产排除：`{ruined.height:,}`
     print(
         f"Strategies plotted: {scored.height:,} | dropped for no computed IC: {unscored:,} "
         f"| excluded as insolvent: {ruined.height:,}"
     )
 
-# No tight_layout(): matplotlibrc sets `figure.constrained_layout.use: True` repo-wide,
-# and calling tight_layout() over it makes matplotlib switch layout engines and say so in
-# a stderr block under the figure.
+# 不调用 tight_layout()：仓库的 matplotlibrc 已全局设置 `figure.constrained_layout.use: True`。若再调用 tight_layout()，Matplotlib 会切换布局引擎，并在图下方的标准错误输出块中显示提示。
+# 显示文字：两幅图均针对未破产的基线回测。左图为验证期夏普比率直方图，以虚线标出零值。右图每点代表一组预测与一种入场方案，以平均预测 IC 和验证期夏普比率为坐标，按模型族着色。
 show_with_alt(
     fig,
     "Two panels over the solvent baseline backtests: on the left a histogram of validation Sharpe "
@@ -648,29 +550,17 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ### Deflated Sharpe Ratio
+# <a id="deflated-sharpe-ratio"></a>
 #
-# The **deflated Sharpe ratio** asks how surprising an observed Sharpe is once you
-# know how many strategies were tried to find it. Try enough configurations against
-# one validation period and the largest Sharpe among them is large whether or not
-# any of them has an edge, so the raw number cannot be read as evidence on its own.
+# ### 折减夏普比率
+#
+# **折减夏普比率**衡量在已知尝试过多少种策略之后，观测到的夏普比率究竟有多出人意料。在同一个验证期上尝试足够多的配置，即使全部没有真实优势，最高的夏普比率也会很大，不能单凭原始数值作为证据。
 #
 # $$DSR = \Phi\left[\frac{(\hat{SR} - SR^*) \sqrt{T-1}}{\sqrt{1 - \hat{\gamma}_3 \hat{SR} + \frac{\hat{\gamma}_4 - 1}{4} \hat{SR}^2}}\right]$$
 #
-# $\hat{SR}$ is the observed Sharpe and $T$ the number of return observations behind
-# it. $SR^*$ is the benchmark the deflation is against: the Sharpe the *best of N
-# independent tries* would be expected to reach with no edge at all, which grows with
-# the number of trials. $\hat{\gamma}_3$ and $\hat{\gamma}_4$ are the skew and
-# kurtosis of the returns, and they are in the denominator because a Sharpe estimated
-# from asymmetric or fat-tailed returns is less precise than the same number from
-# normal ones. $\Phi$ is the normal CDF, so the result reads as a probability.
+# $\hat{SR}$ 是观测夏普比率，$T$ 为用于估计它的收益观测数。$SR^*$ 是折减所用的基准，即假设全无优势，*N 次独立尝试中最好的一次*预期会达到的夏普比率，它会随尝试数增加而提高。$\hat{\gamma}_3$ 和 $\hat{\gamma}_4$ 分别是收益的偏度与峰度；不对称或厚尾收益使夏普比率估计精度低于正态收益下的同一数值，故二者进入分母。$\Phi$ 为标准正态分布函数，因此结果可解读为概率。
 #
-# Only the per-strategy half of that can be computed here. $SR^*$ depends on how many
-# trials the whole pipeline runs, and three notebooks of allocation, cost and risk
-# variants have not run yet, so the trial count is not known. This cell reports raw
-# Sharpe and its per-strategy uncertainty; the deflation itself, the effective trial
-# count and the probability of backtest overfitting are computed once in the strategy
-# analysis notebook, when the count is final.
+# 此处只能计算单个策略一侧的部分。$SR^*$ 取决于整个流程的尝试数，而还有三本有关配置、成本和风险变体的笔记本尚未运行。此处报告原始夏普比率及单策略的不确定性；折减本身、有效尝试数和回测过拟合概率，待尝试数确定后在策略分析笔记本统一计算。
 
 # %%
 from case_studies.utils.backtest_loaders import print_stage_dsr_summary
@@ -678,45 +568,30 @@ from case_studies.utils.backtest_loaders import print_stage_dsr_summary
 print_stage_dsr_summary(explorer, top_n=20, head=10)
 
 # %% [markdown]
-# ### Sharpe Progression Preview
+# <a id="sharpe-progression-preview"></a>
 #
-# The registry records one row per stage per prediction, so a prediction that has
-# been through allocation, costs and a risk overlay shows what each stage did to
-# its Sharpe. Run at this point in the sequence the progression contains only the
-# equal-weight baseline, which is the intended reading: the later stages have not
-# executed, and the notebook shows that rather than implying them.
+# ### 夏普比率随阶段变化预览
+#
+# 登记库按阶段、按预测各记一行。若预测已历经资产配置、成本和风险叠加，就能看到各阶段如何改变其夏普比率。按当前流程顺序，预览只有等权基线，这是预期结果，如实说明后续阶段尚未执行。
 
 # %%
 if not top.is_empty():
     best_pred = top["prediction_hash"][0]
     prog = explorer.progression(best_pred)
     if not prog.is_empty():
+        # 显示文字：夏普比率最高的预测（`{top['source'][0]}`）在各阶段的表现：
         print(f"\nSharpe progression for the highest-Sharpe prediction ({top['source'][0]}):")
         print(prog.select("stage", "sharpe", "cagr", "max_drawdown"))
 
 # %% [markdown]
-# ## What this notebook establishes, and what it does not
+# <a id="what-this-notebook-establishes-and-what-it-does-not"></a>
 #
-# The plumbing test is the only claim here that stands on its own. A ranking
-# carrying no information went through the same code path the model predictions
-# take, and its Sharpe is printed above against the tolerance it is read against.
-# That is what licenses reading any later Sharpe as coming from the predictions
-# rather than from the engine.
+# ## 本笔记本能确立什么，又有哪些问题仍待回答
 #
-# Everything else is a surface, not a result. Every prediction set was traded at
-# every concentration and the outcome registered, which is what the later notebooks
-# read. Two properties of that surface are worth carrying forward. It is a cohort:
-# hundreds of configurations were tried against one validation period, so the largest
-# Sharpe in it is the largest of many draws and is biased upward by the count. And it
-# is a baseline in a specific sense - the declared commission and slippage are
-# charged, but every position is weighted equally, only one cost assumption has been
-# tested, and no risk overlay is applied. Each of the next three notebooks relaxes
-# one of those.
+# 这里能独立成立的只有流程自检。没有信息的排名经过模型预测所走的同一代码路径，上面打印了它的夏普比率和判断容差。通过这项检查，才有理由将随后的夏普比率归因于预测本身。
 #
-# The correction for the first property needs the whole funnel - the number of
-# trials is not known until the last stage has run - which is why the deflated
-# Sharpe here is per-strategy and the cohort-level statistics are left null. The
-# strategy analysis notebook computes them once, at the end.
+# 其余内容展示全套基线结果。每组预测在每种集中度下的交易结果均已登记，供后续笔记本读取。要记住两点：其一，数百个配置使用同一验证期，最高夏普比率是众多抽样的最大值，因此存在向上偏差。其二，这是一项特定的基线，已扣除所声明的佣金和滑点，但所有头寸等权，只测试了一个成本假设，也没有风险叠加。接下来三本笔记本各自放宽一个条件。
 #
-# **Next:** the portfolio management notebook asks what allocating across the
-# selected names changes relative to weighting them equally.
+# 校正第一项特性需要整个筛选流程，因为最后一个阶段完成前无法得知尝试数。这就是为什么这里的折减夏普只提供单策略部分，候选组层面的统计仍为空。策略分析笔记本将在最后统一计算。
+#
+# **下一步：** 投资组合管理笔记本将研究，对入选股票采用不同的资金配置方式，相比等权会有哪些变化。

@@ -509,6 +509,15 @@ show_plotly_with_alt(
 # # CORRECT: use lagged OFI
 # df["signal"] = df["ofi"].shift(1)  # Predicts next bar
 # ```
+#
+# <!-- ml4t-zh-fence:4d5ee3c0533488ef -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：错误做法：用当期订单流失衡（OFI）预测同一根行情柱的收益率。
+# - 第 2 行：这里存在前视偏差！
+# - 第 4 行：正确做法：使用滞后一期的 OFI。
+# - 第 5 行：预测下一根行情柱的收益率。
+# <!-- /ml4t-zh-fence -->
 
 # %%
 # 对照会泄漏信息的同期读数与真正的前瞻预测读数。

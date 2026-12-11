@@ -1,3 +1,10 @@
+# 中文说明
+# 回测阶段链：先实施风险控制，再测算成本。
+#
+# 每个阶段都以前一阶段表现最佳的策略为基准。这些测试锁定的是由此确定的行为，
+# 即基准最终取自哪个阶段，以及案例研究跳过某个阶段时会怎样处理。
+# 测试并不检查常量本身的内容，因为无论怎么修改常量，
+# 单看常量内容都很容易通过检查。
 """The backtest stage chain: risk controls are applied before costs are measured.
 
 Each stage is benchmarked against the leader of the stage before it. These tests pin
@@ -25,6 +32,8 @@ LABEL = "fwd_ret_5d"
 
 
 def _db(stages: dict[str, float], with_equal_weight: bool = True) -> sqlite3.Connection:
+    # 中文说明
+    # 注册库为每个指定阶段保存一条回测记录，其夏普比率取给定值。
     """Registry holding one backtest per named stage, with the given Sharpe."""
     db = sqlite3.connect(":memory:")
     db.executescript(
@@ -52,6 +61,8 @@ def _db(stages: dict[str, float], with_equal_weight: bool = True) -> sqlite3.Con
 
 
 def test_risk_is_applied_before_costs_are_measured():
+    # 中文说明
+    # 回测依次确定头寸规模、叠加风险控制，最后测算胜出策略的交易成本。
     """The sequence the backtests run: size, overlay controls, then price the winner."""
     assert STAGE_SEQUENCE.index("risk_overlay") < STAGE_SEQUENCE.index("cost_sensitivity")
 
@@ -67,6 +78,8 @@ def test_risk_overlay_is_benchmarked_against_the_allocation_leader():
 
 
 def test_no_stage_is_its_own_descendants_benchmark():
+    # 中文说明
+    # 任何阶段都不会以后续阶段为基准。
     """A stage is never benchmarked against a stage that comes after it."""
     for stage, kind in STAGE_BASELINE.items():
         if not kind.endswith("_leader"):
@@ -78,6 +91,11 @@ def test_no_stage_is_its_own_descendants_benchmark():
 
 
 def test_a_skipped_stage_falls_back_to_the_nearest_earlier_one():
+    # 中文说明
+    # 即使案例研究没有运行风险控制阶段，也仍能找到实际存在的基准。
+    #
+    # 在明确阶段链的先后顺序之前，这里会悄然返回 None，
+    # 报告中的成本曲面也就完全没有比较基准。
     """A case study that has not run the risk stage still gets a real benchmark.
 
     Before the chain was made a sequence this returned None silently, and the cost
@@ -94,13 +112,15 @@ def test_the_fallback_ends_at_the_equal_weight_benchmark():
 
 @pytest.mark.parametrize("stage", [s for s in STAGE_SEQUENCE if s != "signal"])
 def test_every_stage_resolves_to_a_benchmark_rather_than_none(stage):
+    # 中文说明
+    # 任何阶段的基准都不能解析为 None，因为缺少基准时不会报错。
     """No stage may resolve to None: a missing baseline is silent, not loud."""
     db = _db({s: 1.0 for s in STAGE_SEQUENCE})
     assert _resolve_baseline_hash(db, stage, LABEL) is not None
 
 
 # ---------------------------------------------------------------------------
-# A later stage is only comparable to an earlier one it was actually built on.
+# 后续阶段只能与其实际建立在其上的先前阶段相比较。
 # ---------------------------------------------------------------------------
 
 _ALLOC = {"method": "risk_parity"}
@@ -114,6 +134,11 @@ def test_a_cost_run_built_on_the_risk_carrier_descends_from_it():
 
 
 def test_a_cost_run_that_cloned_the_allocation_carrier_does_not():
+    # 中文说明
+    # etfs 的阶段结构：成本和风险控制分别从配置阶段独立分支。
+    #
+    # 如果将这两个分支配对，就会把两个无直接继承关系的策略之间的全部差异
+    # 都计入交易成本，其中一个策略叠加了风险控制，另一个没有。
     """The etfs shape: costs and risk branch off allocation independently.
 
     Pairing these two would book the entire difference between two unrelated
@@ -134,6 +159,12 @@ _SIGNAL = {"method": "top_k", "top_k": 20}
 
 
 def test_an_allocation_on_a_different_signal_does_not_descend_from_it():
+    # 中文说明
+    # 相同的预测哈希值只保证预测结果相同。
+    #
+    # 信号阶段的各次运行会改变信号方法和 top_k，因此分别选出的两个最优策略
+    # 可能恰好在阶段间比较要求保持不变的信号设置上有所不同。
+    # 只检查基准所在阶段自身引入的配置块时，这项测试可以通过。
     """A shared prediction hash fixes the predictions and nothing else.
 
     Signal-stage runs vary the signal method and top_k, so two independently selected
@@ -146,6 +177,8 @@ def test_an_allocation_on_a_different_signal_does_not_descend_from_it():
 
 
 def test_a_risk_overlay_on_a_different_signal_does_not_descend():
+    # 中文说明
+    # 不匹配之处位于 risk_overlay 引入的配置块的上游。
     """The mismatch is upstream of the block risk_overlay introduces."""
     alloc_leader = {"signal": _SIGNAL, "allocation": _ALLOC}
     other = {"signal": {"method": "long_short"}, "allocation": _ALLOC, "risk": _RISK}
@@ -153,6 +186,8 @@ def test_a_risk_overlay_on_a_different_signal_does_not_descend():
 
 
 def test_a_cost_run_on_a_different_allocator_does_not_descend_from_the_risk_leader():
+    # 中文说明
+    # 位于 risk_overlay 引入的配置块上游两个配置块处。
     """Two blocks upstream of the one risk_overlay introduces."""
     risk_leader = {"signal": _SIGNAL, "allocation": _ALLOC, "risk": _RISK}
     other = {
@@ -177,6 +212,8 @@ def test_the_prefix_grows_with_the_stage():
 
 
 def test_cost_sensitivity_introduces_no_block_because_it_is_terminal():
+    # 中文说明
+    # 没有后续阶段以成本参数扫描为基础，因此该阶段原样沿用风险控制阶段的配置前缀。
     """Nothing is built on top of a cost sweep, so it carries the risk prefix unchanged."""
     assert "cost_sensitivity" not in STAGE_CARRIER_BLOCK
     assert carried_blocks("cost_sensitivity") == carried_blocks("risk_overlay")

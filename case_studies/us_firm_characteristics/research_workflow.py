@@ -1,3 +1,5 @@
+# 中文说明
+# 面向读者的美国公司特征研究工作流程。
 """Reader-facing research workflow for US firm characteristics."""
 
 from __future__ import annotations
@@ -18,17 +20,17 @@ from utils.paths import REPO_ROOT
 CASE_STUDY = "us_firm_characteristics"
 PREVIEW_DIR_NAME = ".preview"
 PREDICTIVE_FAMILIES = ("linear", "gbm", "tabular_dl", "latent_factors")
-# Runtime a model needs and its family's declaration does not give it. `setup.yaml` puts the
-# latent-factor family on CUDA, which is right for the three neural members; IPCA is alternating
-# least squares over the panel and has no GPU implementation, so it runs on bounded CPU workers.
-# Both keys are inside the hashed computation rather than provenance beside it, so this decides
-# what the result is. `08a_ipca` reads the same mapping - one home for the declaration.
+# 指定模型族声明中没有提供、而该模型又需要的运行环境。`setup.yaml` 让潜在因子模型族使用 CUDA，适合三个神经网络成员；IPCA 则在面板上执行交替最小二乘，目前没有 GPU 实现，因此使用数量受限的 CPU 工作进程。这两项键都属于计算哈希所覆盖的内容，会决定结果身份。`08a_ipca` 读取同一映射，声明集中维护在这一处。
 MODEL_RUNTIME_OVERRIDES = {
     ("latent_factors", "ipca"): {"device": "cpu", "fold_workers": 4},
 }
 
 
 def open_study(*, execution_tier: str, workspace: str | Path | None = None) -> Study:
+    # 中文说明
+    # 打开可写的正式或预览工作区，同时保留已发布版本。
+    #
+    # 在会话层面激活预览工作区，使会话产生的所有写入都落在隔离的预览根目录；若仅让各请求自行处理，只有碰巧携带层级标志的结果才会被重定向。
     """Open a writable canonical or preview workspace without changing the release.
 
     A preview workspace is activated here rather than left to the individual requests, so
@@ -43,8 +45,7 @@ def open_study(*, execution_tier: str, workspace: str | Path | None = None) -> S
     resolved_root = Path(output_root).expanduser()
     if not resolved_root.is_absolute():
         resolved_root = REPO_ROOT / resolved_root
-    # Activating a preview rewrites ML4T_OUTPUT_DIR to the preview root, so a second call
-    # in the same kernel would otherwise nest one preview root inside another.
+    # 激活预览会将 ML4T_OUTPUT_DIR 改写为预览根目录，因此在同一内核中第二次调用时须避免把一个预览根目录再嵌套到另一个里面。
     if resolved_root.name == PREVIEW_DIR_NAME:
         resolved_root = resolved_root.parent
     study = Study.open(CASE_STUDY, workspace=resolved_root)
@@ -53,6 +54,8 @@ def open_study(*, execution_tier: str, workspace: str | Path | None = None) -> S
 
 
 def declared_labels() -> tuple[str, ...]:
+    # 中文说明
+    # 按已发布顺序返回完整标签集合。
     """Return the complete label set in its published order."""
     setup_path = REPO_ROOT / "case_studies" / CASE_STUDY / "config" / "setup.yaml"
     setup = yaml.safe_load(setup_path.read_text())
@@ -66,6 +69,8 @@ def model_request_catalog(
     labels: Iterable[str] | None = None,
     config_names: Iterable[str] | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 以 Polars 请求目录的形式返回已声明的模型总体。
     """Return the declared model population as a Polars request catalog."""
     selected_names = set(config_names) if config_names is not None else None
     rows = []
@@ -80,6 +85,10 @@ def model_request_catalog(
 
 
 def causal_estimand_labels(study: Study, labels: Iterable[str] | None = None) -> tuple[str, ...]:
+    # 中文说明
+    # 返回目标可由 DML 估计器实际拟合的已声明标签。
+    #
+    # 辅助模型与结果模型都是回归器。分类标签也可能解析出一个数，却没有对应的解释。这里根据各标签自身声明的任务类型区分，而不手工列名单，因此新增标签不会悄悄改变待估计因果量的范围。
     """Return the declared labels whose target the DML estimator can actually fit.
 
     The nuisance and outcome models are regressors, so a classification label produces a
@@ -94,6 +103,7 @@ def causal_estimand_labels(study: Study, labels: Iterable[str] | None = None) ->
     if not continuous:
         raise ValueError(f"no continuous label among {requested}; DML has no estimand to fit")
     if excluded:
+        # 显示文字：排除于因果估计之外：目标不是连续变量。
         print(
             "Excluded from causal estimation, the target is not continuous: "
             + ", ".join(f"{label} ({tasks[label]})" for label in excluded)
@@ -107,6 +117,8 @@ def causal_request_catalog(
     labels: Iterable[str] | None = None,
     config_names: Iterable[str] | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 以 Polars 请求目录的形式返回已声明的 DML 待估计因果量。
     """Return the declared DML estimands as a Polars request catalog."""
     selected_names = set(config_names) if config_names is not None else None
     rows = []
@@ -128,6 +140,8 @@ def causal_requests(
     overrides: dict[str, Any] | None = None,
     preview_reductions: dict[str, Any] | None = None,
 ):
+    # 中文说明
+    # 为每个已声明待估计量构建可检查的因果估计请求。
     """Construct visible causal requests for every declared estimand."""
     required = {"method", "label", "config_name"}
     missing = required - set(request_catalog.columns)
@@ -152,6 +166,8 @@ def model_requests(
     overrides: dict[str, Any] | None = None,
     preview_reductions: dict[str, Any] | None = None,
 ):
+    # 中文说明
+    # 为已声明目录中的每一行构建可检查的请求。
     """Construct visible requests for every row in a declared catalog."""
     required = {"family", "label", "config_name"}
     missing = required - set(request_catalog.columns)
@@ -172,6 +188,8 @@ def model_requests(
 
 
 def resolved_request_table(requests: Iterable[Any]) -> pl.DataFrame:
+    # 中文说明
+    # 解析请求，并在执行前显示其完整标识。
     """Resolve requests and expose their complete identity before execution."""
     rows = []
     for request in requests:
@@ -196,6 +214,8 @@ def resolved_request_table(requests: Iterable[Any]) -> pl.DataFrame:
 
 
 def expected_prediction_hashes(requests: Iterable[Any]) -> tuple[str, ...]:
+    # 中文说明
+    # 将每个请求与检查点映射到对应的验证预测标识。
     """Project each request and checkpoint to its validation prediction identity."""
     hashes = []
     for request in requests:
@@ -220,6 +240,10 @@ def expected_prediction_hashes(requests: Iterable[Any]) -> tuple[str, ...]:
 def snapshot_model_population(
     study: Study, *, name: str, supersedes: str | None = None
 ) -> OfficialPopulation:
+    # 中文说明
+    # 在运行模型之前冻结完整的正式预测总体。
+    #
+    # ``supersedes`` 指定本次运行将替代 ``name`` 下的哪一代结果。总体是预测标识的集合，所以凡是改变训练标识的修改，都会在同一名称下得到不同的成员清单。若不指明替代哪个快照，``OfficialPopulation.create`` 就会拒绝写入。
     """Freeze the complete canonical prediction population before model execution.
 
     ``supersedes`` names the generation of ``name`` this run retires. A population is the set of
@@ -246,6 +270,8 @@ def snapshot_model_population(
 
 
 def completed_prediction_rows(study: Study, prediction_hashes: Iterable[str]) -> pl.DataFrame:
+    # 中文说明
+    # 对已执行的请求总体返回当前完整的结果行。
     """Return complete current rows for an executed request population."""
     hashes = tuple(prediction_hashes)
     rows = study.predictions.table(include_preview=True).filter(

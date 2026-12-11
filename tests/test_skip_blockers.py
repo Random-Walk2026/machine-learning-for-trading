@@ -1,3 +1,9 @@
+# 中文说明
+# 检查各项跳过理由，避免未经核实的理由一直被视为成立。
+#
+# ``tests/skip_blockers.py`` 说明了为何需要这套机制。这些测试负责约束跳过声明：
+# 一旦条件失效，测试就会失败，而不只是发出警告，因为这意味着笔记本已经可以运行，
+# 跳过它反而掩盖了这一事实。
 """Guard the skips so a reason cannot stay true by never being asked.
 
 ``tests/skip_blockers.py`` says why this exists. These tests are the half that makes a
@@ -28,10 +34,10 @@ from tests.skip_blockers import (
     unknown_keys,
 )
 
-# The escape hatches exist because two conditions genuinely cannot be decided from inside the
-# run. The ceiling is what stops them becoming the comfortable answer: a new skip that cannot
-# be expressed as a decidable condition has to displace one, or raise this number in a commit
-# that says why.
+# 之所以允许例外，是因为确有两类条件无法在运行过程中判定。
+# 设置数量上限，是为了防止例外成为省事的选择：如果新的跳过项无法用可判定条件表达，
+# 就必须替换一个现有的不可判定项，或者在一次提交中提高上限，
+# 并在该提交中说明理由。
 MAX_UNDECIDABLE = 16
 
 
@@ -44,6 +50,12 @@ def _skips() -> dict[str, dict]:
 
 
 def _decidable_skips() -> dict[str, dict]:
+    # 中文说明
+    # 仅包含当前进程确实能判断其条件是否成立的配置行。
+    #
+    # 如果对每一行都参数化执行失效检查，两类不可判定的条件就会被报告为跳过。
+    # `test-unit-data` 将跳过视为失败，正是因为一个什么都没运行的作业也能通过。
+    # 不可判定的配置行由下面两个测试检查。
     """The rows whose condition this process can actually evaluate.
 
     Parametrising the expiry check over every row instead would report the two undecidable
@@ -58,6 +70,8 @@ def _decidable_skips() -> dict[str, dict]:
 
 
 def test_every_skip_declares_a_blocker():
+    # 中文说明
+    # 这套机制就是为了杜绝未声明条件就跳过测试的情形。
     """A skip with no declared condition is the state this mechanism exists to end."""
     undeclared = sorted(key for key, row in _skips().items() if not row.get("skip_blocker"))
     assert not undeclared, (
@@ -89,6 +103,12 @@ def test_declaration_is_well_formed(key):
 
 
 def test_external_blockers_are_off_the_per_commit_tier():
+    # 中文说明
+    # 没有可判定的检查能够验证 ``external`` 条件，因此这类条目不得列入每次提交都运行的测试套件。
+    #
+    # 在每次提交的测试中，以无法验证的理由跳过某一行，正是这套机制要防止的无声排除。
+    # 在每周运行或按需运行的层级中，专用工作流要么有相应服务可用，
+    # 要么明确标明该服务缺失。
     """Nothing decidable checks an ``external``, so it may not sit in the per-commit suite.
 
     A per-commit row skipped on an unverifiable reason is exactly the silent exclusion this
@@ -116,6 +136,22 @@ def test_undecidable_blockers_stay_a_minority():
 
 @pytest.mark.parametrize("key", sorted(_decidable_skips()))
 def test_declaration_has_not_outlived_its_reason(key, populated_data_dir, seeded_output_dir):
+    # 中文说明
+    # 跳过所依据的条件仍然成立。
+    #
+    # 当测试夹具或注册表补齐了跳过理由所指的缺失项时，此测试就会失败，
+    # 提示应删除跳过项或改写理由。随后，笔记本自身的测试即可运行，
+    # 无需其他改动。
+    #
+    # 这里刻意不捕获 ``UndecidableHere``。若没有测试夹具，``populated_data_dir`` 早已跳过整个文件，
+    # 因此执行到这个异常就意味着夹具存在，但初始化时没有生成注册表。
+    # 这说明检查所依赖的基准已悄然失效，应明确报错，
+    # 不能再以跳过处理。
+    #
+    # 唯一的例外是 ``NotTheFixture``，它表示另一种情形：机器上存放的是夹具以外的数据集，
+    # 因此无从判断夹具是否包含相关数据。
+    # 在会检出夹具的 `test-unit-data` 中，这种跳过会导致作业失败，
+    # 因此一旦判别器无法再识别夹具，测试就不会悄然通过。
     """The condition the skip rests on still holds.
 
     When the fixture or the registry grows what the reason says is missing, this fails, which
@@ -144,7 +180,7 @@ def test_declaration_has_not_outlived_its_reason(key, populated_data_dir, seeded
     )
 
 
-# --- the evaluators can report an expiry, which is what makes the check above worth running --
+# --- 判定器能报告条件已失效，这正是上面的检查值得运行的原因 --
 
 
 @pytest.mark.parametrize(
@@ -159,6 +195,12 @@ def test_declaration_has_not_outlived_its_reason(key, populated_data_dir, seeded
 def test_fixture_path_evaluator_reports_both_outcomes(
     declaration, still_blocked, populated_data_dir
 ):
+    # 中文说明
+    # 如果检查器只能回答“仍受阻”，每条已经失效的声明都会通过检查。
+    #
+    # 预期仍受阻的用例指定了实际的夹具路径，因此断言针对的是夹具，
+    # 与当前机器上碰巧存有哪些数据无关。维护者的工作站上存有 IEX 抓包文件，
+    # 而该用例当时的断言与运行时实际看到的情况正好相反。
     """A checker that can only say "still blocked" would pass on every stale declaration.
 
     The blocked half names a real fixture path, so it is a claim about the fixture and not
@@ -174,8 +216,8 @@ def test_fixture_path_evaluator_reports_both_outcomes(
 @pytest.mark.parametrize(
     "declaration,still_blocked",
     [
-        # The fixture registry ships the linear validation population and no other, which makes
-        # it the control for both directions without constructing a registry.
+        # 夹具注册表只包含用于线性验证的候选总体，因此可以直接用它对照检验存在和缺失两种情形，
+        # 无需另建注册表。
         ({"absent_population": {"of": "sp500_options", "names": ["no-such-population-v1"]}}, True),
         (
             {
@@ -201,6 +243,12 @@ def test_registry_evaluators_report_both_outcomes(
 def test_no_canonical_selection_reports_an_expiry_when_the_resolver_returns(
     monkeypatch, populated_data_dir, seeded_output_dir
 ):
+    # 中文说明
+    # 测试夹具目前无法触及这个分支。这里专门执行它，以免它成为死代码。
+    #
+    # 夹具注册表中的每个案例研究都无法选出候选项，因此对于这种条件，
+    # 上面的声明都不会走到“条件已失效”的分支。让解析器返回结果，
+    # 就模拟了夹具将来包含可选候选项时的情形。只有这样，才能验证判定器确实会报告条件失效。
     """The branch the fixture cannot reach today, exercised so it is not dead code.
 
     Every case study in the fixture registry refuses, so nothing in the declarations above
@@ -227,6 +275,8 @@ def test_a_declaration_naming_no_kind_is_rejected():
 
 
 def test_every_decidable_kind_is_exercised_by_the_declarations():
+    # 中文说明
+    # 如果没有任何声明使用某种条件类型，就没有任何测试能证明它在真实数据上有效。
     """A kind nothing declares is a kind nothing proves works on real data."""
     declared = {declared_kind(row["skip_blocker"]) for row in _skips().values()}
     unused = sorted(set(DECIDABLE_KINDS) - declared)
@@ -237,6 +287,12 @@ def test_every_decidable_kind_is_exercised_by_the_declarations():
 
 
 def _run_docker_runner(monkeypatch, overrides, tmp_path):
+    # 中文说明
+    # 用一条声明运行 ``test_docker_notebook``，并报告实际执行情况。
+    #
+    # 返回 ``("skipped", reason)`` 或 ``("executed", None)``。这里用哨兵函数替代 ``run_notebook``，
+    # 这样一旦出现回归，测试就能报告问题，而不会在单元测试套件中实际执行笔记本。
+    # 在调用该函数之前，运行器的每一步判断都沿用真实逻辑。
     """Drive ``test_docker_notebook`` with one declaration and report what it did.
 
     Returns ``("skipped", reason)`` or ``("executed", None)``. ``run_notebook`` is replaced by
@@ -258,14 +314,21 @@ def _run_docker_runner(monkeypatch, overrides, tmp_path):
     try:
         runner.test_docker_notebook(notebook, tmp_path, tmp_path)
     except pytest.skip.Exception as exc:
-        # Skipped derives from BaseException, not Exception. Catching Exception here lets the
-        # skip escape and marks THIS test skipped, which reads as a pass in the summary and
-        # asserts nothing - the first version of this helper did exactly that.
+        # Skipped 继承自 BaseException，而非 Exception。如果在这里捕获 Exception，跳过异常就会逸出，
+        # 导致当前测试本身被标记为跳过。这样一来，汇总结果看似通过，实际上却没有验证任何断言。
+        # 这个辅助函数的初版正是如此。
         return "skipped", str(exc)
     return ("executed", None) if executed else ("returned without executing", None)
 
 
 def test_the_docker_runner_honours_a_skip_whose_blocker_still_holds(monkeypatch, tmp_path):
+    # 中文说明
+    # 原先的缺陷是运行器忽略 ``skip``，仍然执行笔记本。
+    #
+    # ``15_causal_estimation/05_momentum_causal_trading`` 声明了 ``fixture_shortfall``，
+    # 明确指出运行时会抛出哪个 ValueError，但 Docker 运行器依旧执行了该笔记本，并记录了这次失败。
+    # 镜像提供了一个模块，却没有扩大夹具的数据窗口，因此阻塞条件从未解除，
+    # 笔记本始终不具备运行条件。
     """The defect this replaced: the runner ignored ``skip`` and executed the notebook anyway.
 
     ``15_causal_estimation/05_momentum_causal_trading`` declared a ``fixture_shortfall`` naming
@@ -290,6 +353,12 @@ def test_the_docker_runner_honours_a_skip_whose_blocker_still_holds(monkeypatch,
 
 
 def test_the_docker_runner_still_executes_once_the_blocker_expires(monkeypatch, tmp_path):
+    # 中文说明
+    # 反向用例：遵从跳过声明不能变成无条件跳过。
+    #
+    # 如果没有这个用例，即使彻底删除阻塞条件检查，或者直接遵从 ``skip``
+    # 而不判断其条件是否仍然成立，上面的测试也会通过，
+    # 同时所有 Docker 笔记本都会悄然被排除在 CI 之外。
     """The negative half: honouring a skip must not become skipping unconditionally.
 
     Without this, deleting the blocker check entirely - or honouring ``skip`` without asking
@@ -316,10 +385,12 @@ def test_the_docker_runner_still_executes_once_the_blocker_expires(monkeypatch, 
     )
 
 
-# --- the discriminator itself, pinned against a checkout rather than against this machine ---
+# --- 以检出的仓库副本为基准验证判别器本身，避免依赖当前机器的状态 ---
 
 
 def _checkout(path: Path, remote: str) -> Path:
+    # 中文说明
+    # 位于 *path* 的 Git 检出副本，以 *remote* 为 origin，包含 ``data/`` 目录树。
     """A git checkout at *path* with *remote* as origin, holding a ``data/`` tree."""
     data = path / "data"
     data.mkdir(parents=True)
@@ -329,6 +400,8 @@ def _checkout(path: Path, remote: str) -> Path:
 
 
 def test_the_fixture_checkout_is_recognised(tmp_path):
+    # 中文说明
+    # 涵盖 CI 使用的两种传输方式：`actions/checkout` 会将其中一种方式的地址写为 origin。
     """Both transports CI uses: `actions/checkout` writes one or the other as origin."""
     for remote in (
         "https://github.com/ml4t/third-edition-test-data",
@@ -339,6 +412,8 @@ def test_the_fixture_checkout_is_recognised(tmp_path):
 
 
 def test_another_repository_and_a_plain_directory_are_not_the_fixture(tmp_path):
+    # 中文说明
+    # 如果没有这个反向用例，判别器即使始终返回 True，也不会被发现。
     """Without this half the discriminator could answer True and nothing would notice."""
     other = _checkout(
         tmp_path / "book", "git@github.com:stefan-jansen/machine-learning-for-trading.git"
@@ -351,6 +426,11 @@ def test_another_repository_and_a_plain_directory_are_not_the_fixture(tmp_path):
 
 
 def test_a_root_that_is_not_the_fixture_is_refused(monkeypatch, tmp_path):
+    # 中文说明
+    # 拒绝非夹具数据的逻辑必须位于 `_fixture_root` 中，删掉这段逻辑就会使本测试失败。
+    #
+    # 即使没有任何代码调用判别器，上面两个新增测试也都能通过。
+    # 如果删掉抛出 `NotTheFixture` 的语句，失败的就是当前测试。
     """`_fixture_root` is where the refusal has to live, so delete it and this fails.
 
     Both new tests above pass against a discriminator nothing consults; this is the one
@@ -367,6 +447,8 @@ def test_a_root_that_is_not_the_fixture_is_refused(monkeypatch, tmp_path):
 
 
 def test_no_data_root_at_all_is_still_the_other_undecidable(monkeypatch):
+    # 中文说明
+    # “没有可供检查的数据”和“数据来自另一个数据集”是两种不同的状态。
     """ "Nothing to measure" and "a different dataset" are separate states."""
     from tests import skip_blockers
 
@@ -375,6 +457,12 @@ def test_no_data_root_at_all_is_still_the_other_undecidable(monkeypatch):
 
 
 def test_a_skip_is_honoured_on_a_machine_holding_the_file(monkeypatch, tmp_path):
+    # 中文说明
+    # 工作站上的情形：本机有这个文件，但据此无法判断夹具中是否也有。
+    #
+    # 完整数据集包含三条现行声明所涉及的原始抓包文件。以它为基准检查时，这三项跳过都被判为失效，
+    # 读者也因此被提示恢复运行那些会导致 CI 失败的笔记本。
+    # 所以，当数据根目录不属于夹具时，必须保留原有的跳过项。
     """The workstation case: the file is here, and that says nothing about the fixture.
 
     The full dataset carries the raw captures three live declarations rest on. Measuring
@@ -399,6 +487,10 @@ def test_a_skip_is_honoured_on_a_machine_holding_the_file(monkeypatch, tmp_path)
 
 
 def test_the_same_skip_expires_against_a_fixture_that_grew_the_file(monkeypatch, tmp_path):
+    # 中文说明
+    # 拒绝非夹具数据也不能掩盖条件确实失效的情况：在夹具的检出副本中检查时，必须报告条件失效。
+    #
+    # 如果没有这个用例，即使无条件遵从跳过声明，上面的测试也会通过。
     """And the refusal must not swallow a real expiry: inside a fixture checkout it reports.
 
     Without this half, honouring the skip unconditionally would pass the test above.

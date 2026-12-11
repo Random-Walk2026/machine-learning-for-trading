@@ -129,7 +129,7 @@ evaluation_prices = prices_df.filter(pl.col("timestamp") > calibration_end)
 calibration_schedule = calibration_dates[LOOKBACK_BARS::CADENCE_BARS]
 evaluation_schedule = evaluation_dates[::CADENCE_BARS]
 
-# 显示文字：已加载 **`{len(SYMBOLS)}` 只 ETF** 的 **`{prices_df.height:,}` 条完整 K 线**。校准截至 **`{calibration_dates[-1]}`**，此前未触及的评估窗口为 **`{evaluation_dates[0]}`** 至 **`{evaluation_dates[-1]}`**。每隔 **`{CADENCE_BARS}` 根交易 K 线**执行一次调仓。
+# 显示文字：已加载 **`{len(SYMBOLS)}` 只 ETF** 的 **`{prices_df.height:,}` 根完整 K 线**。校准期截至 **`{calibration_dates[-1]}`**，此前未使用的评估窗口从 **`{evaluation_dates[0]}`** 至 **`{evaluation_dates[-1]}`**。调仓决策时点按每 **`{CADENCE_BARS}` 根交易 K 线**一次的频率安排。
 display(
     Markdown(
         f"Loaded **{prices_df.height:,} complete bars** for **{len(SYMBOLS)} ETFs**. "
@@ -191,7 +191,7 @@ assert list(evaluation_weights) == evaluation_schedule
 #
 # ## 2. 回测约定
 #
-# 仅在预定交易 K 线上提交目标持仓。`NEXT_BAR` 执行方式意味着根据当前收盘价形成的信号不能在同一个收盘价成交。上方的完整面板断言已经确保资产齐全，毋须再对品种缺失设计恢复逻辑。
+# 仅在预定的交易 K 线上提交目标持仓。采用 `NEXT_BAR` 执行方式时，根据当前收盘价形成的信号所对应的订单，不能在这根 K 线收盘时成交。上文的面板完整性断言确保各品种的数据齐全，因此无须在执行时处理品种缺失。
 
 
 # %%

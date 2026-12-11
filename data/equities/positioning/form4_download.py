@@ -1,4 +1,38 @@
 #!/usr/bin/env python3
+# 中文说明
+# 从 EDGAR 下载向 SEC 提交的 Form 4 内部人交易申报文件。
+#
+# 内部人须在交易后的 2 个工作日内提交 Form 4 报告。
+# 这些报告是小型 XML 文档，包含发行人信息、申报持有人信息以及
+# 一条或多条交易记录。这些报告是识别知情交易活动的
+# 优质另类数据集。
+#
+# 此下载工具获取原始 XML 申报文件，以便第 4 章的笔记本 03
+# （`03_sec_form4_insider_transactions.py`）演示如何直接解析 XML 文本，
+# 无需中间转换步骤。
+#
+# 使用 edgartools 访问 EDGAR。SEC/EDGAR 数据属于公有领域。
+#
+# 用法：
+#     # 单个股票代码，下载最近的 20 份申报文件
+#     python data/equities/positioning/form4_download.py --ticker TSLA --count 20
+#
+#     # 多个股票代码，每个下载 10 份申报文件
+#     python data/equities/positioning/form4_download.py --ticker TSLA,AAPL,MSFT --count 10
+#
+#     # 下载某个股票代码的所有可获取的 Form 4 申报文件
+#     python data/equities/positioning/form4_download.py --ticker TSLA --count 0
+#
+# 输出：
+#     $ML4T_DATA_PATH/equities/positioning/form4/<TICKER>/<accession>.xml
+#
+#     每个文件都包含相应 Form 4 申报的主 XML 文档。再次运行脚本时，
+#     会跳过磁盘上已有的申报文件。
+#
+# 运行要求：
+#     - edgartools（通过 `uv sync` 安装）
+#     - EDGAR_IDENTITY：在仓库根目录的 `.env` 文件中找到对应行，填写你本人的姓名和电子邮箱。
+#       SEC 要求每个请求的 User-Agent 都包含真实身份信息。
 """Download SEC Form 4 insider-transaction filings from EDGAR.
 
 Form 4 reports must be filed within 2 business days of an insider's trade
@@ -42,7 +76,7 @@ import sys
 import time
 from pathlib import Path
 
-# Importing utils loads .env into os.environ, which is where EDGAR_IDENTITY lives.
+# 导入 utils 时会将 .env 中的变量加载到 os.environ 中，EDGAR_IDENTITY 就存放在这里。
 from utils.downloading import print_section, resolve_data_dir
 
 
@@ -53,6 +87,11 @@ def download_form4_for_ticker(
     rate_limit_s: float = 0.2,
     verbose: bool = False,
 ) -> tuple[int, int]:
+    # 中文说明
+    # 获取单个股票代码的 Form 4 申报文件。
+    #
+    # 将原始 XML 写入 `output_dir/<TICKER>/<accession>.xml`。返回由文件计数组成的元组
+    # (newly_written, already_on_disk)。
     """Fetch Form 4 filings for one ticker.
 
     Writes raw XML to `output_dir/<TICKER>/<accession>.xml`. Returns a tuple
@@ -63,6 +102,7 @@ def download_form4_for_ticker(
     try:
         company = Company(symbol)
     except Exception as e:
+        # 显示文字：`{symbol}`：查询公司失败 — `{e}`
         print(f"  {symbol}: company lookup failed — {e}")
         return (0, 0)
 
@@ -90,6 +130,7 @@ def download_form4_for_ticker(
         if out_path.exists():
             skipped += 1
             if verbose:
+                # 显示文字：`{accession}`：磁盘上已存在
                 print(f"    {accession}: already on disk")
             continue
 
@@ -102,6 +143,7 @@ def download_form4_for_ticker(
 
         if not content:
             if verbose:
+                # 显示文字：`{accession}`：XML 内容为空
                 print(f"    {accession}: empty XML")
             continue
 
@@ -111,6 +153,7 @@ def download_form4_for_ticker(
         out_path.write_text(content)
         written += 1
         if verbose:
+            # 显示文字：已写入 `{out_path.name}`（`{len(content):,}` 个字符）
             print(f"    wrote {out_path.name} ({len(content):,} chars)")
 
         time.sleep(rate_limit_s)
@@ -151,6 +194,7 @@ def main() -> int:
 
     tickers = [t.strip().upper() for t in args.ticker.split(",") if t.strip()]
     if not tickers:
+        # 显示文字：错误：--ticker 生成了空列表
         print("ERROR: --ticker produced an empty list")
         return 1
 
@@ -161,21 +205,30 @@ def main() -> int:
     print_section(f"SEC FORM 4 DOWNLOAD — {len(tickers)} ticker(s)")
     print()
     print(f"Tickers:  {', '.join(tickers)}")
+    # 显示文字：数量：    每个股票代码 `{args.count}` 份
+    # 显示文字：数量：    所有可获取的申报文件
     print(f"Count:    {args.count} per ticker" if args.count > 0 else "Count:    all available")
     print(f"Output:   {output_dir}")
     print()
 
-    # The SEC requires a real User-Agent on every request and attributes the
-    # traffic to whoever it names, so this is the reader's own identity rather
-    # than a hardcoded one.
+    # SEC 要求每个请求的 User-Agent 都包含真实身份信息，并将
+    # 请求流量归到其中署名的人名下，因此这里使用读者本人的身份信息，
+    # 而不在代码中写死。
     try:
         from edgar import set_identity
     except ImportError:
+        # 显示文字：错误：未安装 edgartools。请运行 uv sync
         print("ERROR: edgartools not installed. Run: uv sync")
         return 1
 
     identity = os.environ.get("EDGAR_IDENTITY", "").strip()
     if not identity:
+        # 显示文字：错误：未设置 EDGAR_IDENTITY。SEC 要求每个 EDGAR 请求的 User-Agent
+        # 都包含真实身份信息（你的姓名和电子邮箱），并会拦截使用占位邮箱地址的请求。
+        # 访问 EDGAR 免费，无需账户。请将你本人的姓名和电子邮箱
+        # 填在仓库根目录 .env 文件的 EDGAR_IDENTITY= 行中：
+        #         EDGAR_IDENTITY=Jane Doe jane@example.org
+        # 也可以在当前 shell 中导出该环境变量，然后重新运行脚本。
         print(
             "ERROR: EDGAR_IDENTITY is not set. The SEC requires a real User-Agent\n"
             "(your name and email) on every EDGAR request and blocks placeholder\n"
@@ -202,13 +255,17 @@ def main() -> int:
         )
         total_written += written
         total_skipped += skipped
+        # 显示文字：-> 新增 `{written}` 份，磁盘上已有 `{skipped}` 份
         print(f"  -> {written} new, {skipped} already on disk")
 
     elapsed = time.time() - t0
     print_section("COMPLETE")
+    # 显示文字：新增申报文件：  `{total_written}`
     print(f"New filings:  {total_written}")
+    # 显示文字：磁盘上已有的申报文件： `{total_skipped}`
     print(f"Already there: {total_skipped}")
     print(f"Output:       {output_dir}")
+    # 显示文字：耗时：         `{elapsed:.1f}`s
     print(f"Time:         {elapsed:.1f}s")
     return 0
 

@@ -1262,7 +1262,7 @@ print(f"DSR (true trial count={true_n_trials}): {dsr_true:.1%}, {_true_verdict}"
 print(f"PBO (all CSCV splits): {pbo_overfit_dict['pbo']:.1%}, {_pbo_verdict}")
 # 显示文字：DSR 按相应的试验次数基准评估选定切分上的结果。
 print("\nDSR tests the selected split against its trial benchmark.")
-# 显示文字：PBO 检验选出的优势能否在互补的时间区块中延续。
+# 显示文字：PBO 检验在样本内选中的策略能否在互补的时间区块中保持较高的相对排名。
 print("PBO tests whether selection persists across complementary time blocks.")
 
 # %% [markdown]

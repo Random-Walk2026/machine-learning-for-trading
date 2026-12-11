@@ -1,3 +1,7 @@
+# 中文说明
+# 测试夹具的注册库只保留有夹具自身产物为据的训练运行。
+#
+# 九个 CI 测试夹具的注册库都是从生产环境整体复制的，随附产物却经过子采样，因此每条复制来的训练运行记录绑定的都是夹具中从未有过的文件。对于使用同一产物的不同版本拟合的运行，`register_training_run` 会拒绝添加。这一行为是正确的，也使两个案例在 2026-09-07 重新生成时停在了 `06_linear`。这些测试确保生成器在注册任何内容之前，先通过清理操作删除过时的行。
 """A fixture registry keeps only the training runs its own artifacts back.
 
 The nine CI fixture registries were copied whole from production while the artifacts
@@ -56,6 +60,8 @@ def _spec(**artifacts: str) -> str:
 
 @pytest.fixture
 def case_dir(tmp_path):
+    # 中文说明
+    # 一个随附一个特征面板、一个标签及配套注册库的案例。
     """A case study shipping one feature panel and one label, with a registry beside it."""
     (tmp_path / "features").mkdir()
     (tmp_path / "labels").mkdir()
@@ -86,6 +92,10 @@ def test_shipped_shas_are_keyed_by_digest_not_by_artifact_name(case_dir):
 
 
 def test_a_sha256_prefixed_pin_compares_against_the_bare_digest():
+    # 中文说明
+    # `feature_artifacts` 在一种数据结构中写入 `sha256:<hex>`，在另一种结构中只写十六进制值。
+    #
+    # 读取带前缀的形式时，如果不去掉前缀，每个这样的运行都会被误判为过时，导致夹具中确实存在的总体被删除。
     """`feature_artifacts` writes `sha256:<hex>` in one shape and bare hex in the other.
 
     Reading the prefixed form without stripping it makes every such run look stale, which
@@ -118,6 +128,8 @@ def test_a_run_pinning_an_artifact_the_fixture_lacks_is_stale_and_names_the_pin(
 
 
 def test_a_run_pinning_nothing_is_never_stale(case_dir):
+    # 中文说明
+    # 不含 `input_data_spec.artifacts` 块的规格没有声明任何需要核验的产物。
     """A spec with no `input_data_spec.artifacts` block makes no claim to check."""
     db = _connect(case_dir)
     db.execute("INSERT INTO training_runs VALUES (?,?,?)", ("t_bare", "fwd_ret_1d", "{}"))
@@ -127,6 +139,10 @@ def test_a_run_pinning_nothing_is_never_stale(case_dir):
 
 
 def test_deleting_a_training_run_takes_its_whole_downstream_surface(case_dir):
+    # 中文说明
+    # SQLite 没有强制执行外键约束，因此必须显式写出级联删除操作。
+    #
+    # 如果只删除 `training_runs` 中的记录，预测集、指标和回测记录就仍会指向已不存在的行。下游程序看到这样的注册库，会认为它已经损坏，而不是经过了清理。
     """SQLite leaves the foreign keys unenforced, so the cascade has to be spelled out.
 
     Deleting `training_runs` alone leaves prediction sets, metrics and backtests pointing
@@ -216,9 +232,7 @@ def test_pruning_is_idempotent(case_dir):
         ("05_evaluation", False),
         ("06_linear", True),
         ("07_gbm", True),
-        # us_firm_characteristics has no model-based stage, so its first registering
-        # stage is 05, not 06. A boundary read from the stage number would prune after
-        # that notebook had already registered against the copied rows.
+        # us_firm_characteristics 没有基于模型的特征阶段，因此首次注册训练运行的是阶段 05，而不是 06。如果根据阶段编号确定清理时点，那么等到清理时，该笔记本已经基于复制来的行完成了注册。
         ("05_linear", True),
         ("04_evaluation", False),
     ],
@@ -228,6 +242,10 @@ def test_the_prune_happens_before_the_first_stage_that_registers(tmp_path, stem,
 
 
 def test_a_resample_keeps_the_rows_that_name_a_shipped_artifact(case_dir):
+    # 中文说明
+    # 从生产环境重建注册库时，必须保留对先前生成过程中写入的产物的引用。
+    #
+    # `sample_registry_for_tests.py` 会删除注册库文件，再根据生产数据重建注册库，同时将 `run_log/predictions/` 保留在原处。因此，如果不保留这些行，生成器产出的每个产物都会失去唯一引用它的记录。`sp500_equity_option_analytics` 中有 39 个这样的目录。
     """A rebuild from production must not strand the artifacts a generation wrote.
 
     `sample_registry_for_tests.py` unlinks the registry and rebuilds it from production
@@ -247,7 +265,7 @@ def test_a_resample_keeps_the_rows_that_name_a_shipped_artifact(case_dir):
 
     captured = capture_backed_prediction_rows(db_path, case_dir)
 
-    # The rebuild: the registry is replaced by one carrying production's rows only.
+    # 重建时，用一个只含生产环境记录的注册库替换原注册库。
     db_path.unlink()
     db = _connect(case_dir)
     db.executescript(SCHEMA)
@@ -270,6 +288,10 @@ def test_a_resample_keeps_the_rows_that_name_a_shipped_artifact(case_dir):
 
 
 def test_a_restored_row_replaces_the_production_row_for_the_same_hash(case_dir):
+    # 中文说明
+    # 两个注册库包含相同哈希值时，应以根据随附文件实测得到的行为准。
+    #
+    # 生产环境的指标描述的是生产产物，而夹具随附的只是一个子样本。如果保留生产环境的行，对于一个只含 66 天 IC 数据的 Parquet 文件，夹具就会声称其 IC 覆盖了 2104 天。
     """Where both registries carry the hash, the row measured on the shipped file wins.
 
     Production's metrics describe the production artifact; the fixture ships a subsample.
@@ -316,6 +338,8 @@ def _run_dir(case_dir, subdir: str, name: str):
 
 
 def test_pruning_removes_the_directories_its_rows_named_and_any_no_row_names(case_dir):
+    # 中文说明
+    # 一行记录被清理后，其目录却留了下来，导致 `register_training_run` 在下一次生成时拒绝相同的规格哈希值（“不可变训练规格产物冲突”）。因此，cme_futures 夹具在 2026-12-02 生成时停在了 06_linear。
     """A pruned row's directory, left behind, made `register_training_run` refuse the next
     generation's identical spec hash ("immutable training spec artifact conflict"), which
     stopped the cme_futures fixture at 06_linear on 2026-12-02."""
@@ -349,6 +373,8 @@ def test_pruning_removes_the_directories_its_rows_named_and_any_no_row_names(cas
 
 
 def test_a_fixture_with_no_stale_rows_still_loses_its_unnamed_directories(case_dir):
+    # 中文说明
+    # 2026-12-02 发生故障时，根本没有过时的行：前一次生成时已经将其清理，只留下了目录。
     """The 2026-12-02 failure had no stale row at all: the previous generation had
     already pruned it, and only the directory remained."""
     orphan = _run_dir(case_dir, "training", "fbbd0cddd9b3")

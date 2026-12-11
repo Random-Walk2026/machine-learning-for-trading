@@ -1,3 +1,9 @@
+# 中文说明
+# 留出集窗口一旦用过，再次评估就会被拒绝，除非明确指定要退役的版本。
+#
+# `holdout_generations_to_retire` 自 2026-09-12 起就在代码库中，九个 `*_holdout_predictions` 笔记本中有五个调用它。没有调用它的四个是 `cme_futures`、`crypto_perps_funding`、`fx_pairs` 和 `sp500_equity_option_analytics`。漏掉这一步在 `fx_pairs` 中造成了实际后果：它于 2026-09-13 针对一个在 2026-09-09 已用过的窗口登记了第二个版本的留出集预测。公开的 #1038 审计记录写道：“两项保护检查都没有触发，因为两者都以单个训练标识为作用域。”结论正确，原因却不对。辅助函数以窗口为作用域，从任一版本来看，它都会把另一版本归为被取代的版本。检查没有触发，是因为笔记本从未调用这个函数。
+#
+# 拒绝逻辑移到这里，九个笔记本就能共用一份实现，无须保留四份副本。该逻辑允许显式放行，因为如果一项保护检查没有放行途径，第一次有人需要继续运行时，它就会被删掉。放行必须逐个版本指定，不能用布尔开关：布尔开关一旦开启，往往就一直开着，保护检查也就成了摆设。
 """A second evaluation of a spent holdout window is refused unless it is named.
 
 `holdout_generations_to_retire` has been in the tree since 2026-09-12 and five of the
@@ -60,6 +66,8 @@ def test_an_empty_window_passes() -> None:
 
 
 def test_a_superseded_generation_refuses_by_default() -> None:
+    # 中文说明
+    # fx_pairs 的情形：已有一个版本登记在册，现在要评估另一种配置。
     """The fx_pairs shape: one registered generation, a different configuration arriving."""
     with pytest.raises(HoldoutWindowSpent) as raised:
         _call(_retire(superseded=[_row("9a5dfc90daae")]))
@@ -77,6 +85,10 @@ def test_naming_the_generation_lets_the_run_proceed() -> None:
 
 
 def test_the_rows_being_retired_come_back_for_the_render() -> None:
+    # 中文说明
+    # 如果有意进行了第二次评估，就必须让读者看到这一点。
+    #
+    # 否则，注册表会保留同一窗口的两次评估，而笔记本只展示一次。这样一来，声称结果属于样本外评估就是不实陈述，而不仅仅是说服力不足。
     """A second look that proceeded deliberately has to be visible to a reader.
 
     The registry would otherwise hold two evaluations of the window and the notebook
@@ -102,6 +114,8 @@ def test_naming_only_one_of_two_still_refuses() -> None:
 
 
 def test_an_override_naming_something_absent_refuses() -> None:
+    # 中文说明
+    # 否则，过时的放行参数会留在启动命令中，给接下来出现的版本放行。
     """A stale override would otherwise sit in the launch line authorizing what arrives next."""
     with pytest.raises(HoldoutWindowSpent) as raised:
         _call(_retire(superseded=[_row("9a5dfc90daae")]), retiring=["deadbeefcafe"])
@@ -117,6 +131,10 @@ def test_an_override_on_an_empty_window_refuses() -> None:
 
 @pytest.mark.parametrize("bucket", ["unattributable", "not_out_of_sample"])
 def test_the_other_two_buckets_are_not_overridable(bucket: str) -> None:
+    # 中文说明
+    # 指定其中任一版本，都等于断言一项注册表并未记载的事实。
+    #
+    # `unattributable` 未记录交叉验证划分，因此无法断定是否针对留出集重新拟合过。`not_out_of_sample` 有两种可能：在验证折上拟合的模型发布了覆盖该窗口的预测，或者确实进行了重新拟合，却以验证阶段的训练标识登记。注册表无法区分这两种情况。在这里放行，授权的就不是第二次评估，而是把一个可能从未经过样本外评估的结果当作样本外结果报告。
     """Naming one would assert a fact the registry does not hold.
 
     `unattributable` records no CV split, so whether it was refitted for the holdout
@@ -131,6 +149,8 @@ def test_the_other_two_buckets_are_not_overridable(bucket: str) -> None:
 
 
 def test_an_unattributable_row_is_refused_before_a_superseded_one() -> None:
+    # 中文说明
+    # 应优先报告无法查证的那一类记录，因为这个问题不是任何人能凭决定来解决的。
     """The unshowable bucket is the one to report: it is not a decision anybody can make."""
     with pytest.raises(HoldoutWindowSpent) as raised:
         _call(

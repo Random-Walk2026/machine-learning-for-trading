@@ -1,3 +1,5 @@
+# 中文说明
+# 打印由 RAPIDS 基础镜像管理的软件包的精确版本约束。
 """Print exact constraints for packages owned by the RAPIDS base image."""
 
 import importlib.metadata

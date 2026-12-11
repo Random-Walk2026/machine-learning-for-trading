@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# 中文说明
+# 在评审者开始读拉取请求的代码前，回答其首先会问的四个问题。
+#
+# 以下每项都能从拉取请求的元数据和改动差异中确定，所以检查结果可以按规则得出。举例来说，在任何人为其耗费一次构建之前，就能识别出一个由 AI 打包、包含九项互不相关的修复的请求。这里正是要将这部分处理成本提前交还给贡献者。
+#
+# 输出 ``triage.md``（给维护者阅读的报告，附一份可自行决定是否粘贴发送的回信）和 ``triage.json``（同样发现的机器可读版本）。脚本不会发帖、加标签、关闭或评审任何请求，运行它的工作流也没有足以执行这些操作的令牌。无论发现什么都以 0 退出，仅提供报告。
 """Answer the four questions a reviewer asks before reading a pull request's code.
 
 Each finding below is decidable from the pull request's metadata and its diff, so
@@ -20,8 +26,7 @@ import re
 import subprocess
 from pathlib import Path
 
-# A pull request "closes" an issue only through a keyword GitHub itself honours.
-# "See #12" or "related to #12" leaves the issue open after the merge.
+# 拉取请求必须使用 GitHub 实际识别的关键字，才能在合并时“关闭”相应问题单。仅写“See #12”或“related to #12”，合并后该问题单仍会保持打开状态。
 CLOSES = re.compile(
     r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b\s*:?\s*"
     r"(#\d+|https://github\.com/[\w.-]+/[\w.-]+/issues/\d+)",
@@ -30,9 +35,7 @@ CLOSES = re.compile(
 AI_DISCLOSED = re.compile(
     r"\b(ai|llm|claude|copilot|chatgpt|gpt-|codex|cursor|gemini|agent)\b", re.IGNORECASE
 )
-# A notebook's .ipynb is generated from its .py. A commit carrying the .ipynb
-# alone did not come through jupytext, so the pair is out of sync and the
-# provenance stamp no longer describes the source beside it.
+# 笔记本的 .ipynb 文件由对应的 .py 生成。如果一次提交只改了 .ipynb，就没有经过 jupytext 的同步流程。这样一来，两个文件不再配对，来源标记也无法继续代表同目录下的源码。
 NOTEBOOK = re.compile(r"^(.+)\.ipynb$")
 
 
@@ -50,6 +53,10 @@ def changed_files(base: str, head: str) -> list[str]:
 
 
 def top_level_areas(paths: list[str]) -> set[str]:
+    # 中文说明
+    # 确定每条路径所属的章节或顶层目录。
+    #
+    # 同一拉取请求跨越两个章节，是将互不相关的修复打包在一起的一种信号。修复所配的测试不单算另一个改动范围，所以 ``tests/`` 和仓库里的公共目录不计入。
     """The chapter or top-level directory each path belongs to.
 
     Two chapters in one pull request is the signal that it bundles unrelated
@@ -154,6 +161,10 @@ CONTRIBUTING = (
 
 
 def render(pr: int, findings: list[dict[str, str]]) -> str:
+    # 中文说明
+    # 供维护者使用的报告，以及放在报告下方、可选择粘贴或略过的回信。
+    #
+    # 同一份文件刻意面向两类读者。检查发现写给决定如何处理拉取请求的人；回信则面向贡献者，由维护者选择是否亲自发出。早期版本生成的就是评论正文，所以当时只对贡献者说话，并且还承诺评论会自行更新。
     """The maintainer's report, and under it a reply they can paste or ignore.
 
     Two audiences in one file deliberately. The findings are addressed to whoever is

@@ -1334,6 +1334,13 @@ print(f"Cross-sectional z-scores for {sample_date}:")
 # (pl.col("mom") - pl.col("mom").mean().over("timestamp"))
 # / pl.col("mom").std().over("timestamp")
 # ```
+#
+# <!-- ml4t-zh-fence:20fd9a1fbf7f60a0 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：错误做法：用全样本计算 z 分数，会引入未来数据。
+# - 第 4 行：正确做法：仅用当时可获得的数据计算横截面 z 分数。
+# <!-- /ml4t-zh-fence -->
 
 # %% [markdown]
 # <a id="risk-features"></a>

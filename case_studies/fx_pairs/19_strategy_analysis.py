@@ -14,31 +14,28 @@
 # ---
 
 # %% [markdown]
-# # Strategy Analysis - FX Pairs
+# <a id="strategy-analysis---fx-pairs"></a>
 #
-# This notebook reads back the selection made from the immutable validation candidate set and the
-# holdout lineage that selection determines, and assesses both. Selection uses validation backtest
-# Sharpe with the backtest identity as the deterministic tie-breaker. Cost sensitivity is excluded
-# from selection, and nothing measured on the holdout can revise the choice - not because a lock
-# forbids it, but because the choice was made upstream against a set that is already frozen.
+# # 策略分析：外汇货币对
 #
-# The holdout results are produced by `17_holdout_predictions` and `18_holdout_backtest`. This
-# notebook writes nothing; it fails if either is missing rather than producing them itself, so
-# reading the holdout and deciding what to run against it stay separate acts.
+# 本笔记本读取固定验证候选集中选出的策略，以及由该选择决定的留出期运行记录，评估两者。选择依据是验证回测的夏普比率，遇到并列则按回测标识确定顺序。成本敏感性不参与选择，留出期测出的任何结果也不能改变选择。原因在于，上游早已从冻结的候选集里作出决定，流程本身不需要加锁。
 #
-# **Learning objectives**
+# 留出期结果由 `17_holdout_predictions` 和 `18_holdout_backtest` 生成。本笔记本不写出结果，缺少任一输入都会报错，不会自行生成。这样就能把读取留出结果与决定要在留出期上运行什么分成两个独立环节。
 #
-# - Reproduce validation selection from an immutable, complete candidate set.
-# - Verify that the holdout lineage on record is the one the selection determines.
-# - Interpret cost and risk variants through controlled sibling comparisons.
-# - Assess validation and holdout performance with interval and paired evidence.
+# **学习目标**
 #
-# **Book reference**: Chapters 16-20
+# - 从完整、不可变的候选集中复现验证阶段的选择。
+# - 核实留出期运行的来源确实由该选择决定。
+# - 通过一次只改变一个条件的同源对照，解释成本和风险变体。
+# - 用区间估计和配对证据评估验证期与留出期表现。
 #
-# **Prerequisites**: `17_holdout_predictions` and `18_holdout_backtest`, and the candidate set
-# `15_risk_management` freezes.
+# **书中位置**：第 16–20 章
+#
+# **先修条件**：`17_holdout_predictions`、`18_holdout_backtest`，以及 `15_risk_management` 冻结的候选集。
 
 # %%
+# 中文说明
+# 读回选中的外汇验证运行及对应留出运行，并评估两者。
 """Read back the selected FX validation lineage and its holdout, and assess both."""
 
 import json
@@ -97,43 +94,23 @@ WORKSPACE: str = ""
 CANDIDATE_SET_NAME = "fx_pairs:holdout-candidates"
 
 # %% [markdown]
-# ## Resolve the selected configuration and its holdout lineage
+# <a id="resolve-the-selected-configuration-and-its-holdout-lineage"></a>
 #
-# Selection is not a parameter and is not made here. `resolve_solvent_carrier` reads the
-# highest-Sharpe registered validation backtest across the baseline, allocation and risk-overlay
-# stages, among runs that stayed solvent and belong to a generation still in force. Cost
-# siblings are not candidates: a cost variant is a descendant of a selection rather than an
-# entrant in one. Nothing on this page can revise the choice.
+# ## 确定入选配置及其对应的留出运行
 #
-# The holdout lineage is matched to that selection by CONFIGURATION - family, configuration name,
-# label and checkpoint - rather than by the validation model's training hash. A genuine retrain
-# does not share that hash; that is what makes it a retrain, and a lineage query keyed on it can
-# only ever find a validation fit scored over a later window.
+# 选择结果不是参数，也不在这里作出。`resolve_solvent_carrier` 从基准、配置与风险叠加各阶段已登记的验证回测中，限于未破产且所属批次仍然有效的运行，读取夏普比率最高者。成本对照变体不在候选之列，因为它是在选定配置之后衍生出来的。页面上的任何内容都无法改选。
 #
-# There is no lock and no ledger. The whole rule is: take the configuration validation ranked
-# first, retrain it on everything up to the holdout window, predict, and run that same backtest
-# configuration on the result. An earlier design pre-registered the lineage in a research lock,
-# which made the holdout a one-shot transaction and therefore impossible to correct - any fix
-# upstream needed a retrain the lock forbade, and the lock could not be reissued.
+# 留出运行按**配置**与选择结果匹配，包括模型族、配置名、标签与检查点，不采用验证模型的训练哈希。真正重新训练的模型自然有不同的训练哈希；拿验证哈希查询，只能找到把验证阶段已拟合模型拿到更晚窗口评分的结果。
+#
+# 这里既没有锁，也没有台账。规则很简单：取得验证排名第一的配置，用截至留出窗口前的所有数据重新训练、预测，然后用相同回测配置在预测上运行。早期设计曾在研究锁中预注册整条运行链，使留出评估成为只能执行一次、从此无法纠错的操作。上游修复需要重新训练，但锁禁止重训，也不能重新签发。
 
 # %% tags=["results"]
 study = open_study(CASE_STUDY_ID, execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
 
-# The selection is the highest-Sharpe registered validation backtest across the baseline,
-# allocation and risk-overlay stages, among runs that stayed solvent and belong to a generation
-# still in force. Read from the registry, so this page cannot report a configuration the
-# validation stages did not rank first.
-# The frozen set is the field, exactly as in `17` and `18`. This page reports that configuration
-# as the case study's answer, so it resolves over the same restricted field rather than over the
-# whole registry - otherwise a row the set never admitted could still move the common-support
-# intersection and change which admitted row is reported.
+# 从基准、配置和风险叠加阶段已登记的验证回测中，挑选未破产、批次仍有效且夏普比率最高的运行。直接读取登记表，所以本页不可能报告验证阶段并未排在第一的配置。候选范围与 `17`、`18` 完全一致，均是冻结集合。本页要把该配置作为案例研究的答案，因此必须在同一受限范围内解析；如果查询整个登记表，集合从未接纳的一行也可能改变时间戳公共交集，进而改变最终报告的入选行。
 holdout_candidates = CandidateSet.one(study, name=CANDIDATE_SET_NAME)
 ADMITTED = frozenset(holdout_candidates.members)
-# The prediction sets behind the admitted backtests. `compute_and_register` scopes cohorts by
-# prediction rather than by backtest, and left unscoped it computes the effective trial count and
-# the deflated Sharpe over the whole registry - every retired generation and every configuration
-# no population publishes included. K is what the deflation divides by, so an unscoped call
-# reports a correction computed over a population this page does not describe.
+# 这里取得获准回测背后的预测集。`compute_and_register` 按预测而非回测来限定组别范围。如果不指定范围，它会在整个登记表上计算有效试验次数和折减夏普比率，连已退役批次和任何已发布集合都不包含的配置也算在内。折减要使用 K 作分母，无范围调用报告的修正就会基于本页没有描述的总体。
 with sqlite3.connect(str(get_case_study_dir(CASE_STUDY_ID) / "run_log" / "registry.db")) as _con:
     ADMITTED_PREDICTIONS = [
         row[0]
@@ -154,23 +131,11 @@ selected_training_record = selected_training.registry_record()
 selected_training_spec = selected_training.spec()
 selected_computation = selected_training_spec.get("computation", selected_training_spec)
 
-# Everything this case study backtested on validation and still publishes: the equal-weight
-# baselines, the allocation variants and the risk overlays. Cost siblings are excluded, because
-# a cost variant is a descendant of a selection rather than a candidate for one.
+# 纳入本案例在验证期回测过、目前仍然发布的全部运行：等权基准、配置变体和风险叠加。成本变体除外，因为它们是选定策略的衍生结果，没有参与竞选。
 #
-# `selectable_validation_candidates` is the function the selection ranks, called here
-# with the same frozen set, so the table below and the selection are the same field by
-# construction rather than by two filters that have to agree. Rebuilding the field in a query
-# beside it did not agree: that query excluded the *retired* set, which is not the *published*
-# set. A backtest no population ever listed was retired by nobody, so an exclusion filter admits
-# it while the membership test the selection applies does not - and one such row, `56070f34dff1`,
-# sorted above the selected configuration on raw Sharpe and made this page refuse to render.
+# `selectable_validation_candidates` 是选择流程实际用来给候选排名的函数。这里传入同一个冻结集合，因此下表与选择步骤天然使用相同的候选范围，无需依赖两个各自实现的过滤器碰巧一致。先前曾在旁边用另一条查询重建候选范围，但结果不同：它排除*已退役*集合，却未限定为*已发布*集合。一个从未被任何总体收录的回测，也不会被任何总体退役，因而能通过排除式过滤，但过不了选择器的成员资格测试。其中一行 `56070f34dff1` 原始夏普高于入选配置，曾导致本页拒绝生成。
 #
-# The order is the resolver's own. Where a conformal candidate is in the field it re-ranks every
-# member on the timestamps they all price, because a calibration that abstains through its
-# warm-up books those decisions as zero and is otherwise compared against allocators measured
-# over a longer span. Each row therefore carries both numbers: `sharpe` as the registry stored
-# it, and `comparison_sharpe` as the selection read it.
+# 排序直接来自解析器。如果候选集中有保形方法，解析器会在所有成员都有价格的时间戳上重新给所有成员排名。原因是保形校准可能在预热期内放弃决策，把相应收益记零；若不统一窗口，就会与测量期更长的配置器比较。因此每行有两个数：登记表保存的 `sharpe`，以及选择步骤使用的 `comparison_sharpe`。
 candidate_field = selectable_validation_candidates(CASE_STUDY_ID, admitted=ADMITTED)
 
 pl.DataFrame(
@@ -186,13 +151,11 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## The selected validation lineage
+# <a id="the-selected-validation-lineage"></a>
 #
-# Model family, configuration, label, checkpoint and the data artifacts the fit read are printed
-# together, because they are what the holdout comparison holds fixed. The provenance fields are
-# checked rather than displayed: a selected training run with no recorded source commit or runtime
-# cannot be reproduced by a reader, and a holdout number from a run nobody can reproduce is not
-# evidence of anything.
+# ## 入选验证运行的来源
+#
+# 一并打印模型族、配置、标签、检查点及拟合读取的数据文件，因为留出期比较要固定这些条件。对来源字段直接进行校验：若选中的训练运行没有记录源代码提交或运行环境，读者就无法复现，而无法复现的运行产生的留出数字也不能充当证据。
 
 # %% tags=["results"]
 for field in ("label_artifact", "feature_artifacts", "cv"):
@@ -232,10 +195,11 @@ selected_identity = pl.DataFrame(
 selected_identity
 
 # %% [markdown]
-# ## Validation candidate evidence
+# <a id="validation-candidate-evidence"></a>
 #
-# Every candidate remains visible below. The displayed order reproduces the selection rule; IC and
-# every metric other than Sharpe remain descriptive.
+# ## 验证候选的证据
+#
+# 下方保留每个候选。显示顺序复现选择规则；IC 与夏普之外的其他指标都只供描述。
 
 # %% tags=["results"]
 
@@ -286,10 +250,7 @@ for _candidate in candidate_field:
         }
     )
 
-# Not re-sorted: the rows arrive in the order the selection ranked them, so the top row is the
-# selected configuration by construction. The check below is kept anyway and is now a real one -
-# it fails if the resolver ever returns a field whose first member is not the configuration it
-# resolved, which would mean the two halves of the same function had come apart.
+# 不重新排序：行已按选择步骤的原始排名返回，因此首行理应是选中配置。下文仍保留一项确有意义的检查：若解析器返回的候选首项与自己判定的入选配置不同，检查即失败，这表明同一个函数的两部分已不再一致。
 candidate_evidence = pl.DataFrame(candidate_rows)
 if candidate_evidence["backtest_hash"][0] != selected_validation.hash:
     raise ValueError(
@@ -301,6 +262,7 @@ if candidate_evidence["backtest_hash"][0] != selected_validation.hash:
 candidate_evidence
 
 # %% tags=["results"]
+# 显示文字：固定外汇候选集的验证夏普比率分布
 candidate_figure = px.scatter(
     candidate_evidence,
     x="sharpe",
@@ -315,11 +277,11 @@ candidate_figure.add_vline(x=0, line_dash="dot", line_color=COLORS["recede"])
 candidate_figure.show()
 
 # %% [markdown]
-# ## Controlled cost and risk comparisons
+# <a id="controlled-cost-and-risk-comparisons"></a>
 #
-# Cost sensitivity and risk overlays are read from their official populations. A sibling enters a
-# comparison only when its prediction, signal, allocation, rebalance, execution, and price identity
-# match the selected lineage after removing the field being varied.
+# ## 成本和风险的受控比较
+#
+# 从各自正式登记的总体中读取成本敏感性与风险叠加结果。排除正在变动的字段后，只有在预测、信号、资产配置、再平衡、执行、价格标识均与入选运行一致时，该同源变体才可参与对照。
 
 # %% tags=["results"]
 
@@ -338,26 +300,13 @@ def _comparison_projection(
     metadata = projected.get("backtest_config", {}).get("metadata")
     if isinstance(metadata, dict):
         metadata.pop("chapter", None)
-        # Absolute filesystem path, excluded from the identity hash by
-        # `case_studies/utils/registry/specs.py` for the same reason it is excluded here:
-        # comparing it makes the projection depend on which checkout wrote the row.
+        # 绝对文件系统路径。`case_studies/utils/registry/specs.py` 没将它算入标识哈希，这里也将其排除，原因相同：比较这个路径，会使提取出的比较字段取决于写入该行的是哪份本地检出。
         metadata.pop("preset_path", None)
     if omit_costs:
         config = projected.get("backtest_config", {})
         config.pop("commission", None)
         config.pop("slippage", None)
-    # The rows being compared were serialized by whatever engine version registered each one, so a
-    # field `BacktestConfig` has since gained is present on one side and absent on the other while
-    # both describe the same strategy. `ml4t-backtest` 0.1.3 to 0.1.6 added
-    # `account.lock_notional_update_mode` and `position_sizing.share_rounding`; every row in this
-    # registry written before 2026-09-12 lacks both, so a cost sibling written after it matched no
-    # selected strategy and this notebook stopped at "no controlled cost siblings match". Round
-    # -tripping both sides through the installed schema states the comparison in one vocabulary, so
-    # it answers whether two runs describe the same strategy rather than which engine wrote them,
-    # and it covers the next added field without naming it. `ensure_backtest_spec` deliberately does
-    # not round-trip, because its result is hashed and a dropped unknown key would move an identity;
-    # here the result is compared and discarded. Metadata is merged back over the serialized view
-    # because the dataclass pins a schema and drops keys it does not know.
+    # 待比较各行是由登记它们时各自的引擎版本序列化的。因此，`BacktestConfig` 后来新增的字段可能一侧存在、另一侧缺失，尽管二者描述同一策略。`ml4t-backtest` 从 0.1.3 到 0.1.6 新增了 `account.lock_notional_update_mode` 和 `position_sizing.share_rounding`。本登记表在 2026-09-12 以前写入的行都没有这两项，所以之后写入的成本变体匹配不到任何选中策略，本笔记本会停在“没有匹配的受控成本变体”。让双方都经过当前安装的模式反序列化并重新序列化，就能以同一组字段判断是否为相同策略，无须比较由哪个版本写入，下次新增字段也会自动纳入。`ensure_backtest_spec` 有意跳过这种来回转换，因为它的结果用于计算哈希，丢掉一个未知键就会改变标识；这里的结果比较后即丢弃。数据类的模式固定，会舍弃不认识的键，所以还要把元数据合并回序列化视图。
     config = projected.get("backtest_config", {})
     if EngineBacktestConfig is not None and config:
         original_metadata = dict(metadata) if isinstance(metadata, dict) else {}
@@ -447,6 +396,7 @@ risk_evidence = pl.DataFrame(risk_rows).sort("sharpe", descending=True)
 risk_evidence
 
 # %% tags=["results"]
+# 显示文字：与入选外汇策略严格匹配的各风险变体的验证夏普比率
 risk_figure = px.bar(
     risk_evidence.sort("sharpe"),
     x="sharpe",
@@ -459,9 +409,7 @@ risk_figure.add_vline(x=0, line_dash="dot", line_color=COLORS["recede"])
 risk_figure.show()
 
 # %% [markdown]
-# The cost curve is allowed to be monotone, nonmonotone, entirely positive, or entirely negative.
-# The computed summary reports the observed shape without requiring a crossing. Risk rows are ordered
-# descriptively and do not replace the candidate-set selection rule.
+# 成本曲线可能单调、非单调、全为正或全为负。计算所得摘要按实际形状报告，不强求曲线穿过零点。风险结果按描述性指标排序，不会取代候选集的选择规则。
 
 # %% tags=["results"]
 cost_differences = cost_evidence.get_column("sharpe").diff().drop_nulls()
@@ -494,14 +442,11 @@ controlled_summary = pl.DataFrame(
 controlled_summary
 
 # %% [markdown]
-# ## Require the holdout lineage the selected configuration determines
+# <a id="require-the-holdout-lineage-the-selected-configuration-determines"></a>
 #
-# The holdout results are not whatever happens to carry the holdout split; they are required to
-# be the ones the selected configuration determines. The match is not on its validation training
-# hash - a genuine retrain never shares the validation model's training identity, which is the
-# whole point of a retrain - and it is not on family, configuration name and label either, because
-# several training specifications carry the same three names. The holdout training identity is
-# derived here the way `17_holdout_predictions` derives it, and the query asks for that hash.
+# ## 核实留出运行确由入选配置决定
+#
+# 并非任何带有留出集标记的结果都合乎要求，必须是入选配置所决定的那次运行。不能按验证训练的哈希匹配，因为重新训练本就应该产生新的训练标识；也不能只看模型族、配置名和标签，因为多种训练规格可能共享这三个名称。这里按 `17_holdout_predictions` 所用的方法推导留出训练标识，并按该哈希查询。
 
 # %% tags=["results"]
 _carrier_ck = selected_prediction_record["checkpoint_kind"]
@@ -554,17 +499,9 @@ if len(_holdout_backtests) != 1:
     )
 holdout_backtest = Result.open(study, _holdout_backtests[0])
 
-# One complete backtest on the holdout prediction is not the same as the selection's replay
-# having been the one that produced it, and comparing the `strategy` block alone does not
-# close the gap: commissions, slippage, account settings and the price identity all sit
-# outside that block, so a cost variant or a stale-price run registered against the same
-# prediction set would pass a strategy comparison and be reported as the selection's holdout.
+# 在留出预测上存在一项完整回测，并不能证明它是入选策略的重放；只比较 `strategy` 区块也不够。佣金、滑点、账户设置与价格标识全在该块之外，因而同一预测集下登记的成本变体或使用过期价格的运行，也能通过策略区块比较，被误报为入选配置的留出结果。
 #
-# The backtest hash covers every input that changes the result, by construction. So the
-# expected specification is rebuilt here exactly as `18_holdout_backtest` builds it - the
-# selection's registered spec, the holdout prediction, the holdout price frame with the
-# strategy's declared warmup, and the digest of that frame - and the registered backtest is
-# required to BE that identity rather than to resemble it.
+# 回测哈希按设计涵盖所有会改变结果的输入。这里完全按 `18_holdout_backtest` 的方法重建预期规格，包括入选策略登记的规格、留出预测、含有策略声明预热期的留出价格表，以及该表的摘要值。然后要求登记回测的标识完全一致，不能仅仅近似。
 _holdout_prices = load_backtest_prices_for(
     CASE_STUDY_ID,
     str(carrier["label"]),
@@ -608,8 +545,7 @@ if any(
     for result in (holdout_training, holdout_prediction, holdout_backtest)
 ):
     raise ValueError("holdout lineage must use canonical execution")
-# A holdout training identity equal to the validation one means the re-keying changed nothing:
-# the model is a validation fit predicting forward rather than one trained up to the window.
+# 留出训练标识若与验证标识相同，说明重建标识没有改变任何东西：模型只是把验证阶段的拟合向后外推，并未使用截至留出窗口前的数据重新训练。
 if holdout_training.hash == selected_training.hash:
     raise ValueError(
         f"the holdout training identity equals the validation one ({selected_training.hash}), "
@@ -640,11 +576,11 @@ holdout_identity = pl.DataFrame(
 holdout_identity
 
 # %% [markdown]
-# ## Validation and holdout evidence
+# <a id="validation-and-holdout-evidence"></a>
 #
-# Point estimates and intervals are displayed by exact selected identity. Statistical comparisons use
-# registered paired evidence. The holdout may disconfirm the validation result and cannot trigger
-# fallback or reselection.
+# ## 验证期和留出期的表现证据
+#
+# 按入选运行的精确标识显示点估计与区间。统计比较使用已登记的配对证据。留出期可以推翻验证期看似支持的结论，但不会触发退回备选配置或重新选模。
 
 # %% tags=["results"]
 required_metrics = {
@@ -677,6 +613,7 @@ selected_performance = pl.DataFrame(performance_rows)
 selected_performance
 
 # %% tags=["results"]
+# 显示文字：入选外汇策略在验证窗口与留出窗口的夏普比率
 performance_figure = px.bar(
     selected_performance,
     x="period",
@@ -692,17 +629,13 @@ performance_figure.add_hline(y=0, line_dash="dot", line_color=COLORS["recede"])
 performance_figure.show()
 
 # %% [markdown]
-# ### Register the cohort and paired evidence this section reads
+# <a id="register-the-cohort-and-paired-evidence-this-section-reads"></a>
 #
-# The bootstrapped comparisons and the effective-rank cohort statistics are computed here rather
-# than assumed: the notebook that reads them is the notebook that has to produce them, so there is
-# nothing to populate elsewhere first.
+# ### 登记本节读取的组别与配对证据
 #
-# The selected configuration is passed in rather than left to the populator. Left to itself it
-# ranks the registry on raw Sharpe, which would be a second selector sitting beside
-# `resolve_solvent_carrier` and the cost sweep - and a raw ranking has no notion of a retired
-# generation, so it would pair the superseded conformal-v2 backtest and describe a configuration
-# this case study does not report.
+# 自助法比较和基于有效秩的组别统计量直接在这里计算，不预设它们已经存在。读取这些结果的笔记本也负责生成它们，无需先到其他地方填充数据。
+#
+# 显式传入选中配置，不让填充函数自行决定。若把选择权交给它，它会按登记表的原始夏普排序，成为 `resolve_solvent_carrier` 和成本扫描旁边的第二个选择器。原始排名无法识别已经退役的批次，因而会对已被取代的 conformal-v2 回测配对，描述一个本案例不再报告的配置。
 
 # %% tags=["results"]
 _periods_per_year = int(
@@ -710,18 +643,12 @@ _periods_per_year = int(
         "evaluation"
     ]["periods_per_year"]
 )
-# The cohort statistics warn per metric for every cohort whose leader holds a constant position
-# - a deflated Sharpe needs return variance and a correlation matrix, and neither is defined
-# there. The warnings are collected rather than printed: each one carries the absolute path of
-# the module that raised it, which is this machine's path and does not belong in a committed
-# notebook. What they mean is a count, so a count is what is reported.
+# 对于领先者持仓恒定的每个组别，组别统计会按指标发出警告，因为折减夏普需要收益方差与相关矩阵，而这两者在此无法定义。这里只收集警告，不直接打印：每条都带有触发警告模块在本机的绝对路径，不应写进提交的笔记本。对读者有意义的是发生多少次，所以报告计数。
 with warnings.catch_warnings(record=True) as _cohort_warnings:
     warnings.simplefilter("always")
     _cohort_counts = compute_and_register(CASE_STUDY_ID, prediction_hashes=ADMITTED_PREDICTIONS)
 _undefined = Counter(str(entry.message).split(" for ")[0] for entry in _cohort_warnings)
-# The cohort call above is scoped to `ADMITTED_PREDICTIONS` and this one is not: the pairs
-# are selected from every registered prediction set. Stated rather than defaulted, and
-# narrowing that scope is a separate decision from this line.
+# 上面对组别的调用将范围限定为 `ADMITTED_PREDICTIONS`，本调用则从全部已登记预测集中选择配对。这个范围是显式声明的；是否进一步缩小，属于另一个决定。
 _paired_rows = populate_paired_metrics(
     CASE_STUDY_ID,
     periods_per_year=_periods_per_year,
@@ -729,11 +656,13 @@ _paired_rows = populate_paired_metrics(
     replace_all=True,
     prediction_hashes=ENTIRE_REGISTRY,
 )
+# 显示文字：cohort_metrics：`{sum((_cohort_counts[k] for k in ('family', 'stagelabel', 'label')))}` 行；backtest_paired_metrics：`{sum((1 for row in _paired_rows if 'skip' not in row))}` 对
 print(
     f"cohort_metrics: {sum(_cohort_counts[k] for k in ('family', 'stagelabel', 'label'))} rows; "
     f"backtest_paired_metrics: {sum(1 for row in _paired_rows if 'skip' not in row)} pairs"
 )
 for _metric, _count in sorted(_undefined.items()):
+    # 显示文字：持仓恒定的组别上未定义：`{_metric}`，发生 `{_count}` 次
     print(f"  undefined on a constant-position cohort: {_metric} x{_count}")
 
 # %% tags=["results"]
@@ -791,10 +720,11 @@ paired_evidence = pl.DataFrame(paired_rows)
 paired_evidence
 
 # %% [markdown]
-# ## Return and drawdown paths
+# <a id="return-and-drawdown-paths"></a>
 #
-# Each window compounds its own daily returns from initial wealth. The plot does not concatenate the
-# disjoint validation and holdout calendars.
+# ## 收益与回撤轨迹
+#
+# 每个窗口都从初始财富出发，按其自身的日收益复利累积。图上各自绘制时间并不连续的验证期与留出期。
 
 # %% tags=["results"]
 fig, axes = plt.subplots(1, 2, figsize=(12, 4.2))
@@ -812,24 +742,27 @@ for period, result in (("validation", selected_validation), ("holdout", holdout_
     axes[0].plot(dates, wealth, label=period)
     axes[1].plot(dates, drawdown, label=period)
 
+# 显示文字：各评估窗口内的财富变化
 axes[0].set_title("Wealth within each evaluation window")
+# 显示文字：初始财富 1.0 的增长
 axes[0].set_ylabel("Growth of 1.0")
+# 显示文字：各评估窗口内的回撤
 axes[1].set_title("Drawdown within each evaluation window")
+# 显示文字：回撤
 axes[1].set_ylabel("Drawdown")
 for axis in axes:
+    # 显示文字：日期
     axis.set_xlabel("Date")
     axis.legend(frameon=False)
-# No `tight_layout` here: matplotlibrc sets `figure.constrained_layout.use`, so the figure
-# already has a layout engine and asking for a second one warns. The warning names the
-# kernel's own temporary module path, which then lands in the committed notebook and fails
-# the output-hygiene guard.
+# 这里不调用 `tight_layout`：matplotlibrc 已设置 `figure.constrained_layout.use`，图形已有布局引擎，再请求第二个引擎会触发警告。警告携带内核临时模块的本机路径，它会进入提交的笔记本，导致输出清洁检查失败。
 fig.show()
 
 # %% [markdown]
-# ## Result interpretation
+# <a id="result-interpretation"></a>
 #
-# The sentences below are computed from the registered metrics. An interval wholly above or below zero
-# is reported as such; an interval spanning zero is not converted into a positive or negative claim.
+# ## 解读结果
+#
+# 下列陈述根据登记指标生成。若区间完全位于零的上方或下方，就据实报告；若区间跨零，不会据此声称结果为正或为负。
 
 # %% tags=["results"]
 
@@ -878,11 +811,11 @@ interpretation = pl.DataFrame(
 interpretation
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# - The immutable candidate set determines the exact selected configuration, and the holdout
-#   lineage follows from it rather than being recorded alongside it.
-# - Controlled cost and risk evidence changes one strategy field at a time.
-# - The holdout cannot cause reselection, because the selection is upstream of it and frozen.
-# - All result-specific interpretation is produced from the registered artifacts this notebook
-#   resolved, so a re-run reports the same numbers or fails.
+# ## 要点回顾
+#
+# - 不可变候选集决定精确的入选配置；留出运行链由该选择推导，而非作为独立记录与其并排登记。
+# - 成本与风险的受控对照每次仅改变一个策略字段。
+# - 留出结果不能导致改选，因为选择已在上游完成并冻结。
+# - 所有针对具体结果的解读都来自本笔记本解析出的登记文件。因此重新运行要么给出相同数字，要么报告失败。

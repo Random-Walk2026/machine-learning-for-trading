@@ -1,3 +1,14 @@
+# 中文说明
+# 第 20 章的读取程序和第 05 阶段的写入程序解析出同一路径。
+#
+# ``case_studies/<cs>/05_evaluation`` 通过 ``get_case_study_dir`` 写入 ``evaluation/triage_ledger.parquet``，
+# 该函数遵循 ``ML4T_OUTPUT_DIR`` 的设置。第 20 章原先从 ``REPO_ROOT`` 读取文件，
+# 而这个根目录不受该设置影响。因此，每个 CI 作业都把测试数据预置在
+# ``/tmp/ml4t-test-output/<cs>/evaluation/`` 下，读取程序却在检出的工作目录中查找。``ch18-20``
+# 报告“找不到 [...] 的筛选台账”，尽管九份台账都在测试数据仓库中。
+#
+# 本地没有设置 ``ML4T_OUTPUT_DIR``，两条路径恰好重合，因此看不出这个缺陷。
+# 所以，关键的测试是显式设置该变量的测试。
 """The chapter-20 reader and the stage-05 writer resolve one path.
 
 ``case_studies/<cs>/05_evaluation`` writes ``evaluation/triage_ledger.parquet`` through
@@ -57,6 +68,11 @@ def test_the_ledger_is_read_from_the_output_root_the_writer_wrote_to(
 def test_a_repo_relative_path_would_not_have_found_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restore_modules: None
 ) -> None:
+    # 中文说明
+    # 从旧代码的实际查找行为来验证它为何找不到台账。
+    #
+    # 如果缺少这项检查，即使读取程序出于其他原因碰巧解析到同一位置，
+    # 上面的测试也会通过。这里验证重定向确实把路径移到了检出的工作目录之外。
     """The failure direction, stated as the thing the old code did.
 
     Without this, the test above passes on a reader that happens to resolve to the same place for

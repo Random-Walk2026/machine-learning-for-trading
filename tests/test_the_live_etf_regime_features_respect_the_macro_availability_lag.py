@@ -1,3 +1,9 @@
+# 中文说明
+# ETF 部署循环不得使用当时尚不可得的宏观数据值构造特征。
+#
+# `25_live_trading/_etfs_features.py` 声明其实现与 `case_studies/etfs/03_financial_features.py` 中的金融特征子集一致。案例研究在执行向后匹配的 as-of 连接之前，会按 `config/setup.yaml` 声明的滞后期调整每个收益率曲线值的时间戳，因此每个交易日读取的是截至前一天最近一次公布的值。实盘模块此前按交易日当天的日期连接，而到当天收盘时，FRED 尚未公布当日值。这样会在训练面板中引入前视偏差，实盘提供的特征值也与拟合时使用的值不同。
+#
+# 测试按数据何时可得来表述这一要求，不限定具体实现。对交易日 *t* 的特征计算两次：一次使用完整曲线，另一次使用循环在 *t* 收盘时实际可见的曲线，只保留截至 *t - 1* 当天已公布的数据。两次计算得到的三个市场状态相关列必须分别一致。如果读取交易日当天的值，两次结果就会不同，因为使用截断曲线时会回退到上一次公布的值。
 """The ETFs deployment loop must not build a feature from a macro value it cannot have.
 
 `25_live_trading/_etfs_features.py` says it mirrors the financial-feature subset of
@@ -36,6 +42,10 @@ PROBES = (400, 600, 820)
 
 
 def _calendar_curve(seed: int = 0) -> pl.DataFrame:
+    # 中文说明
+    # 每个日历日一行，采用前向填充，与 `data/macro/download.py` 的写入方式一致。
+    #
+    # 这些数值来自没有重复值的随机游走，因此交易日读取当天数值得到的结果不可能与读取前一天数值得到的结果相同。
     """One row per calendar day, forward-filled, the way `data/macro/download.py` writes it.
 
     The values are a random walk with no repeats, so a session that reads its own date
@@ -88,6 +98,8 @@ def test_a_session_reads_no_yield_curve_value_published_after_the_previous_day(
 
 
 def test_the_live_module_takes_its_macro_lag_and_threshold_from_the_case_study_config() -> None:
+    # 中文说明
+    # 两个常量都只在案例研究自身的配置中声明一次，否则不同地方的取值就可能逐渐偏离。
     """Both constants are declared once, in the case study's own setup, or they drift."""
     import _etfs_features as live
     import yaml

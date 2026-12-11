@@ -1,3 +1,7 @@
+# 中文说明
+# 这个笔记本参数指明重新拟合时要停用哪个因果标识。
+#
+# `_enforce_causal_supersedes` 拒绝为同一标签注册第二个当前有效的标识，而且直到写入时才拒绝，此时 DML 拟合和每一次安慰剂检验的重新拟合都已付出成本。笔记本只有声明前任标识才能满足这项写入要求，因此必须定义该参数，将它传给请求，并在拟合开始前拒绝指向笔记本拟合范围之外的声明。
 """The notebook parameter that says which causal identity a refit retires.
 
 `_enforce_causal_supersedes` refuses to register a second current identity for a
@@ -18,8 +22,7 @@ from case_studies.research import supersedes_for
 
 REPO = Path(__file__).resolve().parent.parent
 
-# Every notebook that opens a causal request. A notebook here without the parameter
-# cannot answer the write-time refusal and would lose its fit to it.
+# 所有发起因果请求的笔记本。此处的笔记本如果缺少该参数，就无法满足写入时的要求，已经完成的拟合也会因此白费。
 CAUSAL_NOTEBOOKS = [
     "case_studies/cme_futures/11_causal_dml.py",
     "case_studies/crypto_perps_funding/11_causal_dml.py",
@@ -28,15 +31,11 @@ CAUSAL_NOTEBOOKS = [
     "case_studies/fx_pairs/11_causal_dml.py",
     "case_studies/sp500_options/10_causal_dml.py",
     "case_studies/us_equities_panel/14_causal_dml.py",
-    # Numbered one lower than the other eight: this case study has no stage-04
-    # notebook, so its causal notebook is 09 rather than 11.
+    # 编号比其余八个低一号：这个案例研究没有阶段 04 的笔记本，因此其因果分析笔记本的编号是 09，而不是 11。
     "case_studies/us_firm_characteristics/09_causal_dml.py",
 ]
 
-# One notebook still opens a causal request without declaring the parameter and so cannot
-# answer the write-time refusal: sp500_equity_option_analytics/12. It is owned by an active
-# branch and takes the same patch from its own side; add the path above in the same commit
-# that adds the parameter. nasdaq100_microstructure/12 came off this note on 2026-09-02.
+# 还有一个笔记本 sp500_equity_option_analytics/12 在未声明该参数的情况下发起因果请求，因此无法满足写入时的要求。它由一个活跃分支维护，同一补丁会在该分支上应用。添加参数时，应在同一次提交中将其路径加入上面的列表。nasdaq100_microstructure/12 已于 2026-09-02 从本备注中移除。
 
 
 class TestTheDeclarationParser:
@@ -49,8 +48,7 @@ class TestTheDeclarationParser:
         assert supersedes_for("ab12cd34", "fwd_ret_5d", labels=["fwd_ret_5d"]) == "ab12cd34"
 
     def test_a_bare_hash_is_refused_when_the_notebook_fits_several(self) -> None:
-        # One hash cannot say which of three identities is being retired, and guessing
-        # would retire the wrong one.
+        # 单个哈希值无法指明三个标识中要停用哪一个，靠猜测会停用错误的标识。
         with pytest.raises(ValueError, match="bare hash"):
             supersedes_for("ab12cd34", "a", labels=["a", "b", "c"])
 
@@ -63,8 +61,7 @@ class TestTheDeclarationParser:
         assert supersedes_for('{"a": "hash_a"}', "b", labels=["a", "b"]) is None
 
     def test_a_label_the_notebook_does_not_fit_is_a_typo_not_a_no_op(self) -> None:
-        # Silently ignoring it means the run pays for the fit and then fails at
-        # registration for the identity it meant to retire.
+        # 如果默默忽略这个错误，本次运行就会先付出拟合成本，随后又因原本打算停用的标识而在注册时失败。
         with pytest.raises(ValueError, match="does not fit"):
             supersedes_for('{"typo": "hash"}', "a", labels=["a", "b"])
 
@@ -79,12 +76,10 @@ def test_the_notebook_declares_the_parameter(path: str) -> None:
     assert "SUPERSEDES_CAUSAL" in source, f"{path} cannot answer the write-time refusal"
 
 
-# The two shapes a notebook can use to reach the write, and the keyword each takes.
-# `study.causal(supersedes=...)` is the request path; `register_causal_run(
+# 笔记本可通过两种调用形式执行写入，各自接受相应的关键字参数。
+# `study.causal(supersedes=...)` 是请求路径，`register_causal_run(
 # supersedes_hash=...)` is the direct one, and it is the function that actually
-# performs the refusal - `_enforce_causal_supersedes` is called from inside it. A
-# notebook on the direct path answers the refusal just as completely, so requiring the
-# request path here would fail a notebook that is correct.
+# 执行拒绝操作的正是这个函数，它在内部调用 `_enforce_causal_supersedes`。使用直接路径的笔记本同样能完全满足这项写入要求，因此在这里强制使用请求路径，会使原本正确的笔记本无法通过测试。
 _SUPERSEDES_CALLS = {"causal": "supersedes", "register_causal_run": "supersedes_hash"}
 
 
@@ -98,6 +93,8 @@ def _call_name(node: ast.Call) -> str | None:
 
 @pytest.mark.parametrize("path", CAUSAL_NOTEBOOKS)
 def test_the_parameter_reaches_the_request(path: str) -> None:
+    # 中文说明
+    # 声明了参数却不传递，等同于没有声明。
     """Declaring it and not passing it is the same as not declaring it."""
     source = (REPO / path).read_text()
     tree = ast.parse(source)
@@ -116,6 +113,8 @@ def test_the_parameter_reaches_the_request(path: str) -> None:
 
 @pytest.mark.parametrize("path", CAUSAL_NOTEBOOKS)
 def test_the_parameter_is_in_the_parameters_cell(path: str) -> None:
+    # 中文说明
+    # Papermill 只能覆盖带有相应标签的单元格中定义的变量。参数若定义在别处，就是常量。
     """Papermill only overrides names in the tagged cell; elsewhere it is a constant."""
     source = (REPO / path).read_text()
     cells = source.split("\n# %%")

@@ -17,31 +17,21 @@
 # <a id="stress-testing-and-scenario-analysis"></a>
 #
 # # 压力测试与情景分析
-# **Docker 镜像**: `ml4t`
+# **Docker 镜像**：`ml4t`
 #
-# **目的**: 针对一组典型 ETF 配置重演历史危机，施加用户定义的情景冲击，
-# 并运行蒙特卡洛模拟，以量化收益分布的尾部特征，
-# 比较各投资组合的稳健性。
+# **目的**：针对一组典型 ETF 配置重演历史危机，施加用户定义的情景冲击，并运行蒙特卡洛模拟，以量化收益分布的尾部特征，比较各投资组合的稳健性。
 #
-# **学习目标**:
-# 1. 重现四种参考配置（60/40、全天候、进取型股票、防御型）在 2008 年全球金融危机、
-#    2020 年新冠疫情和 2022 年美联储收紧货币政策
-#    期间的组合损失。
+# **学习目标**：
+# 1. 重现四种参考配置（60/40、全天候、进取型股票、防御型）在 2008 年全球金融危机、2020 年新冠疫情和 2022 年美联储收紧货币政策期间的组合损失。
 # 2. 手动设定各资产同时受到冲击的情景，并通过加权求和计算其影响。
-# 3. 运行基于对称 Student-t 分布的蒙特卡洛模拟，使自由度与峰度匹配，
-#    并解读数周内的损失分位数和预期损失。
+# 3. 运行基于对称 Student-t 分布的蒙特卡洛模拟，根据峰度匹配自由度，并解读数周持有期的损失分位数和预期尾部损失（ES）。
 # 4. 比较不同市场状态（牛市 / 平稳 / 高波动 / 熊市）下的条件收益率统计量。
 #
-# **对应书中章节**: §19.6（压力测试与情景分析）；§19.1 和 §19.2
-# 也引用了本笔记本。
+# **对应书中章节**：§19.6（压力测试与情景分析）。§19.1 和 §19.2 也引用了本笔记本。
 #
-# **预备知识**: 通过 `01_var_cvar` 了解 VaR 和 CVaR 衡量什么以及如何定义回撤，
-# 通过第 17 章了解投资组合构建，并能将压力测试表用于辅助决策，而不将其视为点预测。
-# 本笔记本自行加载价格面板数据，不读取其他笔记本的
-# 任何输出。
+# **预备知识**：通过 `01_var_cvar` 了解 VaR 和 CVaR 衡量什么以及如何定义回撤，通过第 17 章了解投资组合构建，并能将压力测试表用于辅助决策，而不将其视为点预测。本笔记本自行加载价格面板，不读取其他笔记本的任何输出。
 #
-# **数据**: 通过 `data.load_etfs()` 获取 SPY、EFA、EEM、AGG、
-# TLT、GLD、VNQ 的标准 ETF 面板数据；时间窗口为 2007-01-01 至 2024-01-01。
+# **数据**：通过 `data.load_etfs()` 获取 SPY、EFA、EEM、AGG、TLT、GLD、VNQ 的标准 ETF 面板数据，时间窗口为 2007-01-01 至 2024-01-01。
 
 # %% [markdown]
 # <a id="setup"></a>
@@ -84,18 +74,10 @@ set_global_seeds(SEED)
 # %% [markdown]
 # 各项设置的作用如下：
 #
-# - `N_SIMULATIONS` 和 `HORIZON_DAYS` 决定蒙特卡洛模拟的规模，即抽取多少条路径，
-#   以及每条路径向前模拟多久。模拟期限为几个交易周，风险委员会通常关心的正是
-#   在这段时间内，不利结果会是什么样。
-# - `CONFIDENCE_LEVELS` 决定报告哪些损失分位数。其中最靠近尾端的分位数仅由少数几条
-#   模拟路径估计，因此更换随机种子后，估计值会明显变化，只宜用来判断
-#   数量级。
-# - `REGIME_LOOKBACK` 指定判断市场状态的回看窗口，趋势和波动率都据此计算。
-#   它也决定分类器在首次标注状态前需要等待多久。
-# - `BEAR_TREND_THRESHOLD` 和 `BULL_TREND_THRESHOLD` 是区分市场下跌与上涨的回看期年化收益率阈值。
-#   `HIGH_VOL_MULTIPLE` 则规定回看期波动率必须超过其自身历史中位数的多少倍，
-#   才将当天判为压力状态。这三个阈值都取便于划分样本的整值，
-#   并非估计得出的分界点。
+# - `N_SIMULATIONS` 和 `HORIZON_DAYS` 决定蒙特卡洛模拟的规模，即抽取多少条路径，以及每条路径向前模拟多久。模拟期限为几个交易周，风险委员会通常关心的正是这段时间内可能出现怎样的不利结果。
+# - `CONFIDENCE_LEVELS` 决定报告哪些损失分位数。其中最靠近尾端的分位数仅由少数几条模拟路径估计，因此更换随机种子后，估计值会明显变化，只宜用来判断数量级。
+# - `REGIME_LOOKBACK` 指定判断市场状态的回看窗口，历史波动率和趋势都据此计算。它也决定分类器在首次标注状态前需要等待多久。
+# - `BEAR_TREND_THRESHOLD` 和 `BULL_TREND_THRESHOLD` 是区分市场下跌与上涨的回看期年化收益率阈值。`HIGH_VOL_MULTIPLE` 指定回看期波动率必须高于其自身历史中位数的多少倍，当天才会被标记为压力状态。这三个阈值都是为将样本划分成可供分析的组而人为选取的简单数值，并非估计得出的分界点。
 
 # %% [markdown]
 # `max_drawdown` 返回净值曲线相对于截至当时的峰值所出现的最大跌幅，
@@ -1260,7 +1242,7 @@ gfc_best, gfc_worst = gfc.idxmax(), gfc.idxmin()
 tightening_best, tightening_worst = tightening.idxmax(), tightening.idxmin()
 tail_best = max(tail_cvar, key=tail_cvar.get)
 tail_worst = min(tail_cvar, key=tail_cvar.get)
-# 显示文字：在 2008 年的抛售中，`{gfc_best}` 的收益率为 `{gfc[gfc_best]:+.1f}`%，`{gfc_worst}` 的收益率为 `{gfc[gfc_worst]:+.1f}`%。在 2022 年的货币紧缩期，各配置的排名发生变化：`{tightening_best}` 的收益率为 `{tightening[tightening_best]:+.1f}`%，`{tightening_worst}` 的收益率为 `{tightening[tightening_worst]:+.1f}`%。模拟预期损失的范围从 `{tail_cvar[tail_best]:.1f}`%（`{tail_best}`）到 `{tail_cvar[tail_worst]:.1f}`%（`{tail_worst}`）。进取型股票组合在熊市状态下观测到的最差单日收益率为 `{aggressive_bear['Worst Day']:.1f}`%。
+# 显示文字：在 2008 年的抛售中，`{gfc_best}` 的收益率为 `{gfc[gfc_best]:+.1f}`%，`{gfc_worst}` 的收益率为 `{gfc[gfc_worst]:+.1f}`%。在 2022 年的货币紧缩期，各配置的排名发生变化：`{tightening_best}` 的收益率为 `{tightening[tightening_best]:+.1f}`%，`{tightening_worst}` 的收益率为 `{tightening[tightening_worst]:+.1f}`%。模拟得到的预期尾部损失（ES）从 `{tail_best}` 的 `{tail_cvar[tail_best]:.1f}`% 到 `{tail_worst}` 的 `{tail_cvar[tail_worst]:.1f}`%。进取型股票组合在熊市状态下观测到的最差单日收益率为 `{aggressive_bear['Worst Day']:.1f}`%。
 display(
     Markdown(
         f"In the 2008 selloff, {gfc_best} returned {gfc[gfc_best]:+.1f}% against "

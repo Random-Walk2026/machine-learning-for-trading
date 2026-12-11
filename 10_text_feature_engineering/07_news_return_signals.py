@@ -148,6 +148,13 @@ CONFIG["max_tickers"] = MAX_TICKERS
 # python data/text/fnspid_download.py --sample 0   # the complete dataset
 # ```
 #
+# <!-- ml4t-zh-fence:67c5e224eb19fc6e -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：默认样本
+# - 第 2 行：完整数据集
+# <!-- /ml4t-zh-fence -->
+#
 # 参考：[HuggingFace 上的 FNSPID](https://huggingface.co/datasets/Zihan1004/FNSPID)
 
 # %%

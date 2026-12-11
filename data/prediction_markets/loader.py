@@ -1,3 +1,5 @@
+# 中文说明
+# 预测市场数据加载器（Kalshi + Polymarket）。
 """Prediction markets data loaders (Kalshi + Polymarket)."""
 
 from pathlib import Path
@@ -13,6 +15,16 @@ def load_kalshi(
     start_date: str | None = None,
     end_date: str | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 加载 Kalshi 预测市场的 OHLCV 数据。
+    #
+    # 参数：
+    #     symbols: 用于筛选的市场代码列表（可选，例如 ["KXFED", "KXINFL"]）
+    #     start_date: 可选的开始日期（YYYY-MM-DD 格式）
+    #     end_date: 可选的结束日期（YYYY-MM-DD 格式）
+    #
+    # 返回值：
+    #     包含以下列的 DataFrame：timestamp, symbol, open, high, low, close, volume
     """Load Kalshi prediction market OHLCV data.
 
     Args:
@@ -34,7 +46,7 @@ def load_kalshi(
 
     df = pl.read_parquet(path)
 
-    # Normalize to canonical schema
+    # 统一为标准数据模式
     if "timestamp" in df.columns and df["timestamp"].dtype != pl.Date:
         df = df.with_columns(pl.col("timestamp").cast(pl.Date))
 
@@ -53,6 +65,18 @@ def load_polymarket(
     start_date: str | None = None,
     end_date: str | None = None,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 加载 Polymarket 预测市场的 OHLCV 数据。
+    #
+    # 仅包含非政治类市场（政治类内容已在下载时滤除）。
+    #
+    # 参数：
+    #     symbols: 用于筛选的市场短标识（slug）列表（可选）
+    #     start_date: 可选的开始日期（YYYY-MM-DD 格式）
+    #     end_date: 可选的结束日期（YYYY-MM-DD 格式）
+    #
+    # 返回值：
+    #     包含以下列的 DataFrame：timestamp, symbol, open, high, low, close, volume
     """Load Polymarket prediction market OHLCV data.
 
     Non-political markets only (political content filtered at download time).
@@ -76,7 +100,7 @@ def load_polymarket(
 
     df = pl.read_parquet(path)
 
-    # Normalize to canonical schema
+    # 统一为标准数据模式
     if "timestamp" in df.columns and df["timestamp"].dtype != pl.Date:
         df = df.with_columns(pl.col("timestamp").cast(pl.Date))
 

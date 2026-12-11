@@ -339,11 +339,11 @@ LAG_CONTEXT = 2 * MAX_LAG  # Tigramite 在每个数据集开头所做的截断�
 
 def block_bootstrap_blocks(values, block_size, rng, context=LAG_CONTEXT):
     # 中文说明
-    # 有放回地抽取区块，加上滞后所需的历史，堆叠为彼此独立的数据集。
+    # 有放回地抽取区块，为每个区块附上计算滞后所需的历史观测，再将各块分别作为一个数据集堆叠起来。
     #
-    # 返回数组的形状为（区块数，context + block_size，变量数），不把它们首尾拼为单一序列。直接拼接会让前一块末行紧邻后一块首行，PCMCI 的每项滞后检验都会将这种邻接误解为真实时间顺序。如果块长为二十、最大滞后为五，在各接缝处会有四分之一的滞后配对连接并不连续的行。这些错误配对不带原有依赖，会将每条边向零假设拉偏，偏差方向恰与用图说明关联不稳定的结论相同。以 `analysis_mode="multiple"` 把各块作为单独数据集传入，Tigramite 会合并统计信息，同时避免跨块形成配对。
+    # 返回的数组形状为 (blocks, context + block_size, variables)，各块不会首尾拼接成一条序列。若直接拼接，一个区块的末行就会紧邻另一个区块的首行，PCMCI 的每项滞后检验都会把这种邻接当成真实的时间顺序。当块长为二十、最大滞后为五时，每处接缝有四分之一的滞后配对连接了时间上不连续的行。这些配对不携带原序列的依赖信息，因此这种污染会使每条边的估计都向零假设偏移，偏差方向恰与用该图得出的结论一致。使用 `analysis_mode="multiple"` 将各块作为单独的数据集传入时，Tigramite 会汇总各块的信息，整个过程都不会形成跨块配对。
     #
-    # 每个数据集都在区块开头保留 `context` 行真实前史。若不保留，在这里的默认设置下，Tigramite 的 `2 * tau_max` 截断会去掉每个二十行区块的前十行，也就是一半。因此重采样仅余 250 条可用观测，而待检验稳定性的原拟合有 490 条。这种样本量差异也会在图上表现为不稳定。
+    # 每个数据集都包含其区块开始之前的 `context` 行真实历史观测。如果缺少这些历史观测，按此处的默认设置，Tigramite 的 `2 * tau_max` 截断会去掉每个二十行区块的前十行，也就是一半。这样，重采样拟合只能使用 250 条观测，而接受稳定性检验的原拟合使用了 490 条观测。这种样本量差异也会在图上表现为不稳定。
     """Draw blocks with replacement, stacked as separate datasets with lag context.
 
     The blocks are returned as an array of shape (blocks, context + block_size, variables)

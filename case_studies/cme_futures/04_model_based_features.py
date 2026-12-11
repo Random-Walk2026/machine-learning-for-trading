@@ -102,8 +102,8 @@ apply_notebook_warning_policy()
 # %% tags=["parameters"]
 CASE_STUDY_ID = "cme_futures"
 SEED = 42
-# 要建模的品种数。零表示全部三十个品种；若为正值，则选取相应数量的品种
-# from the front of the list and is only for a fast check that the code runs.
+# 要建模的期货品种数。设为零时使用全部三十个品种；设为正数时，从列表开头取相应数量的品种，
+# 仅用于快速检查代码能否运行。
 MAX_PRODUCTS = 0
 # 要确定的前推评估期数量。零表示全部评估期。模型已不再按期拟合，因此限制期数只会缩小 F 节的检验范围和覆盖率表的报告范围，拟合的计算量不变。
 MAX_FOLDS = 0
@@ -1342,8 +1342,8 @@ run_length_table
 
 # %%
 if len(hmm_pl) > 0:
-    # 最近一期的评估窗口由其自身的起止日期确定，无须取自
-    # from a fold column the frame no longer has.
+    # 根据起止日期确定最近的评估窗口，
+    # 因为数据表中已不再有 fold 列。
     viz_split = max(splits, key=lambda item: _as_date(item["val_start"]))
     hmm_viz = hmm_pl.filter(
         (pl.col("timestamp") >= _as_date(viz_split["val_start"]))

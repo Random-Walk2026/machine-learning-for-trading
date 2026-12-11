@@ -14,49 +14,34 @@
 # ---
 
 # %% [markdown]
-# # Transaction-Cost Sensitivity - FX Pairs
+# <a id="transaction-cost-sensitivity---fx-pairs"></a>
 #
-# This notebook selects one validation strategy per label from the equal-weight, allocation and
-# risk-overlay populations, then changes only its percentage transaction costs. The sensitivity
-# grid does not participate in later model or strategy selection.
+# # 交易成本敏感性：外汇货币对
 #
-# Costs are swept last because a cost curve is only informative about the strategy that would
-# actually be traded, and that strategy is not settled until the risk controls have been measured.
-# Sweeping before the overlay charges the grid against a configuration the next notebook may
-# discard.
+# 本笔记本从等权、资产配置和风险叠加三个总体中，为每个标签选出一项验证策略，随后只改变该策略按比例收取的交易成本。敏感性网格不参与后续模型或策略选择。
 #
-# This is a perturbation analysis, not a choice. It asks what happens to a settled strategy if the
-# cost model is wrong, which is a different question from which strategy to trade. The two must
-# stay separate for a mechanical reason: a strategy allowed to compete on its own cost assumption
-# would win by having costs assumed away, and the ranking would report the most optimistic
-# assumption rather than the best strategy.
+# 将成本扫描放在最后，是因为成本曲线只对实际要交易的策略有意义，而在风险控制效果测量之前，这项策略尚未确定。先扫描再叠加风控，可能把成本网格用在下一本笔记本会舍弃的配置上。
 #
-# **Why basis points here.** FX spreads are quoted in pips, a fraction of the rate itself, so a
-# proportional charge is how the friction is actually expressed - there is no share or contract
-# to bill per unit. Case studies where nominal prices are stable, or where spreads are measured
-# from quote data, use per-share instead; applying a flat per-unit charge to a rate would assume
-# spread scales with the level, which it does not. The configured grid runs from 0 to 50 basis
-# points per traded leg, against a real quoted band of roughly 1 to 3 for major pairs and 3 to 8
-# for crosses, so most of the grid sits deliberately past anything plausible.
+# 这里做的是扰动分析：策略已经确定，若成本模型估错会怎样？这与选择交易哪项策略是两个问题，必须拆开。否则策略可以凭自己的成本假设竞选，把假设成本压低到零就能胜出，排名反映的将是最乐观的假设，而非最好的策略。
 #
-# `config/setup.yaml` names the cost components as spread and swap points. That list is a
-# taxonomy, read by the Chapter 18 teaching notebooks to describe what the friction consists of;
-# the backtest charges a single aggregate rate per traded leg. So this curve perturbs the
-# aggregate, and the overnight financing cost of carrying a position is described rather than
-# separately priced.
+# **此处为什么用基点。** 外汇价差以点（pip）报价，对应汇率本身的一个变动单位，因此这里按比例表示交易摩擦，没有可按股或按合约逐单位收费的对象。名义价格稳定或从报价数据直接测量价差的案例改用每股费用；在汇率上套用固定的单位费用，会对价差如何随汇率水平变化作出不合适的假设。网格按每一交易侧 0 至 50 个基点扫描；现实中主要货币对的报价范围约为 1 至 3 个基点，交叉盘约为 3 至 8 个。网格的大部分刻意超出合理水平，以检验压力情景。
 #
-# **Learning objectives**
+# `config/setup.yaml` 将成本成分列为价差和掉期点。这是供第 18 章教学笔记本解释摩擦来源的分类。回测对每一交易侧只收取一个综合费率，所以曲线扰动的是总费率；持仓过夜产生的融资成本在说明中列示，没有单独计价。
 #
-# - Select from an immutable validation candidate set by backtest Sharpe.
-# - Preserve model, checkpoint, signal, allocation, and execution identities across a cost curve.
-# - Keep cost sensitivity outside the official selection cohort.
-# - Read a cost curve as a statement about turnover.
+# **学习目标**
 #
-# **Book reference**: Chapter 18
+# - 按回测夏普比率，从不可变验证候选集中选取策略。
+# - 在整条成本曲线上维持模型、检查点、信号、配置及执行标识一致。
+# - 将成本敏感性排除在正式选模总体之外。
+# - 通过成本曲线解读换手。
 #
-# **Prerequisite**: `15_risk_management`.
+# **书中位置**：第 18 章
+#
+# **先修条件**：`15_risk_management`。
 
 # %%
+# 中文说明
+# 为每个外汇预测标签生成一条成本敏感性曲线。
 """Run one cost-sensitivity curve per FX prediction label."""
 
 from copy import deepcopy
@@ -101,9 +86,7 @@ RUN_SWEEP = True
 FORCE_REBACKTEST = False
 POPULATION_NAME = ""
 SUPERSEDES_COST_BACKTESTS: str = "live"
-# The same rule the populations follow: a candidate set is immutable under its name, so a rebuilt
-# upstream generation must name the set it replaces. Keyed by the full set name, which is what the
-# refusal prints. `15_risk_management` states the reasoning once.
+# 与各总体遵循同一规则：同名候选集不可更改，因此上游重建的批次必须指明替代了哪个集合。以拒绝写入时显示的完整集合名为键。具体原因统一见 `15_risk_management`。
 SUPERSEDES_CANDIDATE_SETS: dict[str, str] = {
     "fx_pairs:fwd_ret_1d:pre-cost-strategies": "live",
     "fx_pairs:fwd_ret_5d:pre-cost-strategies": "live",
@@ -111,29 +94,15 @@ SUPERSEDES_CANDIDATE_SETS: dict[str, str] = {
 }
 
 # %% [markdown]
-# ## Select one strategy for each label
+# <a id="select-one-strategy-for-each-label"></a>
 #
-# Production selection considers the signal, allocation and risk-overlay populations together -
-# the same three stages the canonical validation rank-1 is selected over in
-# `case_studies/utils/strategy_analysis.py:resolve_canonical_rank1_lineage`. All three are
-# candidates because each stage is an alternative to the one before it rather than an improvement
-# on it by construction. Naming only the overlays would charge the cost grid against a risk
-# control even where every control measured worse than leaving the position rule alone; naming
-# only signal and allocation would sweep a strategy the risk notebook has already improved on.
-# Which stage the parent came from is printed below rather than assumed, and the gap between the
-# best overlay and the best un-overlaid configuration is printed with it: a negative gap is the
-# measurement that the controls did not help on this label.
+# ## 为每个标签选择一项策略
 #
-# Cost variants are descendants of that choice and cannot improve their own chance of selection.
-# Preview mode uses a deterministic allocation request from the reduced catalog and remains
-# outside candidate sets.
+# 正式选择会合并考虑信号、配置和风险叠加三个总体，与 `case_studies/utils/strategy_analysis.py:resolve_canonical_rank1_lineage` 选出正式验证第一名时涉及的阶段相同。它们都能参与竞争，因为每一阶段只是为前一阶段提供替代方案，并不保证改进。如果只考虑风险叠加，即使所有控制都比维持原有仓位规则差，成本网格也只能应用于某个风控配置。如果只考虑信号和配置，扫到的又可能是已经被风险阶段改进过的策略。下面会打印父策略实际来自哪个阶段，同时报告最佳叠加与最佳无叠加配置之差；负差表示风险控制没有改善该标签的结果。
 #
-# Getting the parent wrong has a quiet failure mode. The cost curve would be computed correctly,
-# the population would freeze and validate, and every number would be right - about a strategy
-# the chapter does not report. Nothing raises, because a cost sweep over the wrong parent is a
-# perfectly valid sweep. That is why the stage the parent came from is printed rather than
-# assumed, and why the selection here is made over the same three stages, in the same way, as
-# `resolve_canonical_rank1_lineage` selects the strategy the chapter goes on to describe.
+# 成本变体是选中父策略的衍生结果，不能提高自身的入选机会。预览模式从缩减后的目录中按确定性规则选一条配置请求，且始终位于候选集之外。
+#
+# 选错父策略时，故障是静默的。成本曲线可能算得完全正确，总体也可以冻结、通过校验，每个数都没有算错，却全是关于本章并未报告的策略。因为对错误父策略做成本扫描在运算上完全合法，不会抛出异常。因此必须打印父策略来源阶段，并像 `resolve_canonical_rank1_lineage` 选择本章最终报告的策略一样，按同样的方法在相同三个阶段上作出选择。
 
 # %% tags=["results"]
 set_global_seeds(SEED)
@@ -149,18 +118,14 @@ if not RUN_SWEEP:
     raise ValueError("set RUN_SWEEP=True to execute the visible cost request")
 
 study = open_study(CASE_STUDY_ID, execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
-# The execution tier decides which registry namespace this run reads and writes;
-# the reduction knobs decide only how much of it is covered. Inferring the tier
-# from the knobs conflated the two, so any reduced run went looking for preview
-# predictions - and a reduced run over a canonical upstream, which is what the
-# test suite exercises, then resolved no rows at all.
+# 执行层级决定本次运行读写注册表中的哪个命名空间，
+# 缩减参数只决定运行覆盖该命名空间的多大范围。此前根据缩减参数推断执行层级，
+# 混淆了两者的作用，导致所有缩小范围的运行都会去查找预览预测结果。
+# 因此，如果上游运行采用正式层级，缩小范围后就找不到任何记录。
+# 测试套件覆盖的正是这种情况。
 include_preview = EXECUTION_TIER == "preview"
 
-# The tier decides the namespace, so a canonical run may legitimately be narrowed -
-# but a narrowed run declares a different set of members than the canonical
-# population does, and a population is immutable once written. Such a run must
-# publish under its own name rather than register a partial snapshot of the cost sweep
-# under the canonical one.
+# 执行层级决定命名空间，因此正式运行也可以合法地缩小覆盖范围。但缩小后的成员集合与完整正式总体不同，而总体一旦写入便不可变。缩减运行必须用自己的名称发布，不能以正式名称登记一份不完整的成本扫描快照。
 if (
     (TOP_K or TOP_N_PREDICTIONS is not None or MAX_COST_POINTS or LABEL)
     and not include_preview
@@ -176,15 +141,7 @@ catalog = study.predictions.table(include_preview=include_preview).filter(
     & pl.col("complete")
     & (pl.col("execution_tier") == ("preview" if include_preview else "canonical"))
 )
-# `identity_status` is the schema version a row was written under, not a statement about which
-# generation its producer publishes. A model notebook that refits leaves the generation it
-# replaced in the registry, complete and current, so this filter alone would carry a retired
-# prediction set into the sweep. `superseded_members` reads the lineage instead - see
-# `13_backtest`, which drops the same set before it freezes the baseline population.
-# `SUPERSEDES_COST_BACKTESTS` names the snapshot this run replaces under the name it publishes,
-# offered through `population_supersedes` on the same rule. It is empty until that name has a
-# first generation; after that, an upstream refit changes this population's member list and
-# the registry refuses the write without it. `13_backtest` states the reasoning once.
+# `identity_status` 是该行写入时的模式版本，无法说明生成它的程序当前发布哪个批次。模型笔记本重新拟合后，被替代的批次仍会保留在登记表中，状态显示完整且当前有效。因此只查此项会把已退役的预测集带入扫描。`superseded_members` 改查来源链，与 `13_backtest` 在冻结基准总体前剔除同一集合的做法一致。`SUPERSEDES_COST_BACKTESTS` 指明本次运行在所发布名称下替代的快照，并按同样规则通过 `population_supersedes` 提供。该名称首次生成之前，这里为空；此后，上游重训若改变成员名单，登记表在没有指定该值时会拒绝写入。理由统一见 `13_backtest`。
 retired = superseded_members(study, member_kind="prediction")
 if retired:
     catalog = catalog.filter(~pl.col("prediction_hash").is_in(list(retired)))
@@ -211,6 +168,10 @@ def _label(result: BacktestResult) -> str:
 
 
 def _registered_preview_allocations() -> pl.DataFrame:
+    # 中文说明
+    # 上游预览已登记的配置回测。
+    #
+    # 同一判断条件只读取一次。若分两次表达，一次决定覆盖哪些标签、一次挑选标签内领先者，就必须永远保持两份条件一致。一旦只收紧其一，另一份可能接纳一个其回测随后会被拒绝的标签，恰好触发这里要防止的“没有已登记的预览配置回测”错误。
     """The allocation backtests an upstream preview registered.
 
     One predicate, read once. Stating it twice - once to decide which labels are covered
@@ -227,6 +188,10 @@ def _registered_preview_allocations() -> pl.DataFrame:
 
 
 def _preview_leader(rows: pl.DataFrame, registered_allocations: pl.DataFrame) -> BacktestResult:
+    # 中文说明
+    # 从 14 登记的结果中读取该标签的一项配置回测。
+    #
+    # 重新构造标识等于按本笔记本的默认值再次决定上游的两项选择：它的 `top_k` 以及哪个配置器排在第一位。预览会对各笔记本独立缩减，所以这些只是对另一次运行的参数猜测。猜错时会去寻找从未写入过的哈希，反而无法明确报告参数不一致。
     """One allocation backtest for this label, read from what 14 registered.
 
     Rebuilding the identity restated two of the upstream run's choices - its `top_k` and
@@ -255,11 +220,7 @@ def _preview_leader(rows: pl.DataFrame, registered_allocations: pl.DataFrame) ->
 selected_by_label: dict[str, BacktestResult] = {}
 candidate_sets: dict[str, CandidateSet] = {}
 if include_preview:
-    # The labels come from what the upstream preview registered, the same rule the
-    # canonical branch below follows. Enumerating this notebook's own catalog asks
-    # _preview_leader for labels 14_portfolio_management was configured not to allocate,
-    # and it raises "no preview allocation backtests are registered" for each - reporting
-    # a reduction the run was told to make as a missing upstream.
+    # 标签来自上游预览实际登记的记录，与下方正式分支遵循同一规则。枚举本笔记本自己的目录，就可能要求 _preview_leader 为 14_portfolio_management 已配置为不分配资产的标签查询结果，逐个报出“没有已登记的预览配置回测”，把按要求进行的缩减误当作上游缺失。
     registered_allocations = _registered_preview_allocations()
     covered = catalog.filter(
         pl.col("prediction_hash").is_in(
@@ -294,10 +255,7 @@ else:
             name=research_name(CASE_STUDY_ID, "risk-overlay-backtests", scope=POPULATION_NAME),
         )
     )
-    # The labels come from the upstream populations this run resolved, not from this
-    # notebook's own catalog. A narrowed upstream covers fewer labels than the catalog
-    # holds, and rebuilding the list locally reproduces the upstream narrowing by
-    # convention. Unscoped, the run publishes canonical names and the two must agree.
+    # 标签取自本次解析到的上游总体。缩减后的上游覆盖标签少于本笔记本目录所列；若在本地重建名单，就只能凭约定复制上游的缩减方式。未限定范围时运行会发布正式名称，两个集合必须一致。
     upstream = [*baselines, *allocations, *risk_overlays]
     upstream_labels = sorted({_label(result) for result in upstream})
     if not upstream_labels:
@@ -308,20 +266,9 @@ else:
             f"upstream {upstream_labels}, "
             f"catalog {sorted(catalog.get_column('label').unique())}"
         )
-    # Eligibility and order both come from `selectable_validation_candidates`, which is the
-    # function `resolve_solvent_carrier` ranks. Re-deriving them here is what put the cost curve
-    # on the wrong strategy: the three populations above are read whole, and the retired-prediction
-    # filter a few cells up is applied to the *catalog* and never to *them*. `56070f34dff1` is a
-    # published risk-overlay backtest whose prediction `9eb5f506a0ee` was superseded by a refit, so
-    # it survived here, won on raw Sharpe, and eleven cost points were swept over a strategy the
-    # case study does not report - while `19_strategy_analysis`, which asks the resolver, reported
-    # `747e7e47abaa`. Nothing raised, because a cost sweep over the wrong parent is a valid sweep.
+    # 资格与顺序都来自 `selectable_validation_candidates`，它也正是 `resolve_solvent_carrier` 用来排名的函数。先前在此自行推导两者，曾把成本曲线应用到错误的策略上：上面三个总体都是全量读取，而前几格的退役预测过滤器只作用于*目录*，从未作用于*这些总体*。`56070f34dff1` 是一项已发布的风险叠加回测，其预测 `9eb5f506a0ee` 已被重训替代，但该回测在此仍未被剔除，随后以原始夏普领先。结果是对本案例不报告的策略扫描了十一个成本点，而使用解析器查询的 `19_strategy_analysis` 报告的却是 `747e7e47abaa`。没有任何异常，因为对错误父策略做扫描依然是一次有效计算。
     #
-    # The ordering matters too, not only the eligibility. Where a conformal candidate is in the
-    # field the resolver re-ranks every member on the timestamps they all price, because a
-    # calibration that abstains through its warm-up books those decisions as zero and is otherwise
-    # compared against allocators measured over a longer span. `best_validation_sharpe()` sorts on
-    # the stored number and does neither.
+    # 除资格外，排序也很重要。候选范围中若有保形方法，解析器就在所有成员都有价格的时间戳上为每个成员重排。因为保形校准在预热期可能不作决策，将这些决策的收益记为零；如果不统一时间，就会与测量区间更长的配置器比较。`best_validation_sharpe()` 只按已存数值排序，上述两步都没有执行。
     _eligible_order = {
         row["backtest_hash"]: position
         for position, row in enumerate(
@@ -341,8 +288,7 @@ else:
         _set_name = research_name(
             CASE_STUDY_ID, f"{label}:pre-cost-strategies", scope=POPULATION_NAME
         )
-        # The frozen set records the field the selection actually saw, so it holds the
-        # selectable members and not every row the three populations list.
+        # 冻结集合记录的是选择步骤实际看到的候选范围，所以其中只包含有资格被选的成员，不是三个总体列出的每一行。
         candidates = CandidateSet.create(
             study,
             name=_set_name,
@@ -359,6 +305,10 @@ else:
 
 
 def _overlay_gap(label: str) -> dict[str, object]:
+    # 中文说明
+    # 以验证夏普比率衡量风险控制对 *label* 的价值。
+    #
+    # 父策略从三个阶段共同选出。只有在无叠加配置也参与竞争时，“叠加策略胜出”才能说明“叠加风控有帮助”。报告两侧的结果：最佳风险叠加、用来与之比较的最佳信号或资产配置策略，以及二者之差。如果差值为负，表明控制在此标签上的付出超过了收益，最终入选的父策略也就没有叠加风控。
     """What the risk controls were worth on *label*, in validation Sharpe.
 
     The parent is chosen across all three stages, so "the overlay won" and "the overlay
@@ -404,26 +354,15 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ## Plan and freeze exact cost siblings
+# <a id="plan-and-freeze-exact-cost-siblings"></a>
 #
-# The configured cost grid is expressed as total basis points per traded leg. Commission and
-# slippage each receive half. The identity audit removes only the cost fields and the chapter label;
-# every remaining field must match the selected validation strategy. Production freezes the full
-# sensitivity set before the first backtest is written.
+# ## 规划并冻结只改变成本的同源变体
 #
-# The even split between commission and slippage is a modelling convention, not a measurement.
-# Nothing in the data says the two halves of the friction are equal; the split exists so that a
-# single configured rate can populate two fields the backtest engine charges separately. Read the
-# total, not the halves.
+# 成本网格以每一交易侧收取的总基点数表示。佣金与滑点各分一半。标识审计只去掉成本字段和章节标签，其余每个字段都须与入选验证策略一致。正式运行在写入第一项回测之前就冻结完整的敏感性集合。
 #
-# What the curve measures, once it exists, is turnover. Cost enters the return series through
-# `|delta w|` at each rebalance, so a strategy's sensitivity to the assumed rate is set by how
-# much of the book it moves and how often, not by how good its predictions are. Two strategies
-# with the same gross Sharpe can have breakevens that differ by an order of magnitude, and the
-# whole reason to plot a curve rather than report one number is that the difference is invisible
-# at any single rate. The quantity to read off is where the curve crosses zero and how far that
-# sits from the quoted band above - a strategy that survives to 40 basis points on pairs that
-# trade at 3 has room; one that dies at 4 is reporting an edge that is really a spread.
+# 将成本对半分给佣金和滑点，是建模约定，没有测量证据表明两项摩擦一样大。这样拆分是为了让一个配置费率可以填入回测引擎分别收费的两个字段。应解读总费率，不能将两个分量当作实际估计。
+#
+# 生成后，成本曲线衡量的是换手。每次再平衡时，成本通过 `|delta w|` 进入收益序列，所以策略对假设费率的敏感度由每次调整多少仓位、调整得多频繁决定，与预测质量本身不同。两项毛夏普相同的策略，其盈亏平衡费率可能相差一个数量级；只报告一个费率的数字看不出这一点，这正是画整条曲线的理由。读图时应看它在哪里越过零点，以及该位置与上述报价区间相距多远。若实际交易成本为 3 个基点的货币对，策略到 40 个基点仍能存活，就留有余地；若到 4 个基点就失效，所谓优势可能只相当于一个价差。
 
 # %% tags=["results"]
 cost_grid = get_cost_grid_bps(CASE_STUDY_ID)
@@ -461,24 +400,9 @@ def _non_cost_projection(spec: dict[str, Any]) -> dict[str, Any]:
     metadata = config.get("metadata")
     if isinstance(metadata, dict):
         metadata.pop("chapter", None)
-        # An absolute filesystem path, and `case_studies/utils/registry/specs.py` already
-        # excludes it from the identity hash for that reason. Comparing it here made the
-        # check fail on where the notebook was run from rather than on what it produced:
-        # a sibling written in one worktree never matches a parent registered in another,
-        # and the message says a strategy field moved when none did.
+        # 这是绝对文件路径，`case_studies/utils/registry/specs.py` 也正因此将它排除在标识哈希之外。若在此比较，检查失败的原因就可能是笔记本在哪个位置运行，而不是它实际生成了什么。从一个工作树写出的变体绝不可能与另一工作树登记的父策略路径相同，即使没有任何策略字段改变，错误信息也会声称字段发生变化。
         metadata.pop("preset_path", None)
-    # The parent was serialized by whatever engine version registered it and the sibling by the
-    # installed one, so a field the engine has since added to `BacktestConfig` is present on one
-    # side and absent on the other while both describe the same strategy. `ml4t-backtest` 0.1.3 to
-    # 0.1.6 added `account.lock_notional_update_mode` and `position_sizing.share_rounding`, which
-    # failed every fx_pairs and crypto_perps_funding parent registered before 2026-09-12 with a
-    # message saying a strategy field moved. Round-tripping both sides through the installed schema
-    # states the comparison in one vocabulary, so the check answers what this notebook built rather
-    # than which engine wrote the row it is compared against - and it covers the next added field
-    # without naming it. `ensure_backtest_spec` deliberately does NOT round-trip, because there the
-    # result is hashed and dropped unknown keys would move an identity; here it is compared and
-    # discarded. Metadata is merged back over the serialized view for the same reason it is there:
-    # the dataclass pins a schema and drops keys it does not know.
+    # 父策略由最初登记它的引擎版本序列化，变体则由当前版本序列化。因此，`BacktestConfig` 后来新增的字段可能只在一侧出现，尽管两边描述同一策略。`ml4t-backtest` 从 0.1.3 到 0.1.6 新增了 `account.lock_notional_update_mode` 和 `position_sizing.share_rounding`，导致 2026-09-12 以前登记的所有 fx_pairs 和 crypto_perps_funding 父策略都报“策略字段发生变化”。让两边都通过当前安装的模式反序列化后再序列化，即可用同一套字段对照本笔记本构造的内容，无须比较写入两行的引擎版本，且能自动兼容未来新增字段。`ensure_backtest_spec` 有意不做这种转换，因为那里的结果用于计算哈希，丢弃未知键会改变标识；这里的结果只比较后便丢弃。还需把元数据合并回序列化视图，因为数据类的模式固定，无法识别的键都会被丢掉。
     if EngineBacktestConfig is not None and config:
         original_metadata = dict(metadata) if isinstance(metadata, dict) else {}
         rebuilt = EngineBacktestConfig.from_dict(config).to_dict()
@@ -538,36 +462,22 @@ if not include_preview:
             study, name=costs_name, declared=SUPERSEDES_COST_BACKTESTS
         ),
     )
+    # 显示文字：已冻结的预期成本总体：`{cost_population.hash}`
     print(f"Frozen expected cost population: {cost_population.hash}")
 
 # %% [markdown]
-# ## Execute the frozen cost grid, and validate its membership without making it selectable
+# <a id="execute-the-frozen-cost-grid-and-validate-its-membership-without-making-it-selectable"></a>
 #
-# The population is validated in the cell that fills it: the expected set was written down before
-# the first member ran, and `require_complete` is what turns that declaration into a published
-# result. Publishing it does not make it selectable - a cost sensitivity is a curve through a
-# parameter the strategy does not choose, and later selection reads the allocation population.
+# ## 执行冻结的成本扫描，验证成员资格并将其排除在选择之外
 #
-# "Registered but not selectable" is a distinction worth being concrete about, because both parts
-# are deliberate. These rows are written to the registry, complete and current, exactly like every
-# other backtest: the curve is a published result that a reader can look up and re-derive. What
-# makes them unselectable is that the downstream stages read named populations rather than
-# querying the registry for whatever is complete, so a cost sibling is never a member of a set
-# anything ranks. The separation lives in which population a stage reads, not in a flag on the
-# row - which is why a stage that queried the registry directly would silently acquire eleven
-# copies of one strategy, each at a different assumed rate, and would rank them.
+# 在填入总体结果的单元中校验总体。第一个成员运行之前就已写下预期集合，`require_complete` 将这一声明变为正式发布的结果。发布不意味着能够入选：成本敏感性曲线沿着一个并非由策略选择的参数变化，而后续选择读取的是资产配置总体。
+#
+# “已登记但不能入选”的两部分都是刻意设计的。与其他回测一样，这些行完整写入登记表并标记当前有效，从而将曲线作为读者可以查询和重新推导的正式结果发布。它们不能入选，是因为下游只读取指定名称的总体，不会从登记表中把一切已完成项悉数查出。成本变体因此不会进入任何参与排序的集合。两者的区分取决于阶段读取哪个总体，而不是某行上的标志字段。若某个阶段直接查询登记表，便会悄然多收同一策略的十一份副本，每份假设不同费率，而且全都会被排序。
 
 # %% tags=["results"]
-# A sweep that recomputes everything and a sweep that recomputes nothing print the same summary
-# unless the two are counted apart. `run_backtests` serves an identity that is already registered
-# and complete instead of running it again, which is what makes a re-run affordable and what makes
-# a bare member count say nothing about whether this run did any work.
+# 除非分别计数，全部重算与完全复用两种扫描会打印同样的摘要。对于标识已登记且完整的成员，`run_backtests` 会直接返回结果以避免重复运行，重跑因而负担得起。但只看总体成员数，无法知道本次到底做了多少计算。
 #
-# The runner already knows which it did and says so per member in `execution.diagnostics`, as
-# `status` "reused" or "completed". Comparing against the registered hashes instead would be
-# wrong in both directions: a registered-but-partial backtest is in that set, gets recomputed and
-# would report as reused, and a preview re-run reads a table that excludes preview rows by default
-# and would report every reused member as computed.
+# 运行器知道各成员的结果从何而来，会在 `execution.diagnostics` 中逐项以 `status` 记录为“reused”（已复用）或“completed”（已完成）。改用登记哈希比对会双向出错：已登记但不完整的回测也在哈希集合内，重算后会误报复用；而预览重跑所读的表默认排除预览行，又会把所有复用的成员都报成重新计算。
 run_status: list[str] = []
 cost_results: list[BacktestResult] = []
 cost_rows = []
@@ -605,6 +515,7 @@ for job in cost_jobs:
     )
 
 served = run_status.count("reused")
+# 显示文字：成本变体：`{reuse_disclosure(len(cost_results) - served, served)}`，总体内共 `{len(cost_results)}` 个
 print(
     f"Cost siblings: {reuse_disclosure(len(cost_results) - served, served)}, "
     f"{len(cost_results)} in the population"
@@ -614,26 +525,23 @@ if not include_preview:
     if cost_population is None:
         raise RuntimeError("the canonical cost population was not frozen before execution")
     cost_population.require_complete()
+    # 显示文字：正式成本敏感性总体：`{cost_population.hash}`
     print(f"Official cost-sensitivity population: {cost_population.hash}")
 else:
+    # 显示文字：预览成本曲线始终排除在正式总体和候选集之外。
     print("Preview cost curves remain outside official populations and candidate sets.")
 
 pl.DataFrame(cost_rows).sort("label", "total_cost_bps")
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# - Each label has one validation-selected parent strategy, chosen across all three upstream
-#   stages so the curve prices the strategy the chapter reports rather than a sibling of it.
-# - Cost siblings preserve every non-cost identity field.
-# - Cost sensitivity is frozen for completeness but excluded from later selection. A strategy that
-#   could compete on its cost assumption would win by assuming costs away.
-# - Basis points are the FX regime because spreads are quoted as a fraction of the rate. The
-#   declared components are a taxonomy; the backtest charges one aggregate rate per traded leg.
-# - The curve is a turnover measurement. Read where it crosses zero and compare that to the
-#   quoted band, not the Sharpe at any single rate.
+# ## 要点回顾
 #
-# The breakeven this produces is still a validation-period number, and turnover is not stable
-# across regimes: a strategy that trades more in volatile periods pays more exactly when spreads
-# are widest, and a curve computed at a constant rate cannot show that. The curve bounds the
-# question rather than settling it.
+# - 每个标签只有一个根据验证结果选出的父策略，从上游全部三个阶段中选择，确保曲线估算的是本章报告的策略本身。
+# - 成本变体保留每个非成本标识字段。
+# - 冻结成本敏感性集合以保证完整，但后续选择排除它。若可以凭自己的成本假设参赛，策略便能通过假设成本消失来获胜。
+# - 外汇按基点计价，因为价差以汇率的一部分报价。配置中所列成分属于分类，回测按每一交易侧收取一个综合费率。
+# - 曲线度量换手。应看它在何处越过零点，并与市场报价区间比较，不能只看某个费率下的夏普比率。
+#
+# 由此得到的盈亏平衡点仍是验证期数字。换手会随市场状态改变；在波动期交易更频繁的策略，恰好可能在价差最宽时支付更多成本，而按固定费率计算的曲线不能呈现这种关系。这条曲线界定了问题的范围，尚不能给出最终结论。

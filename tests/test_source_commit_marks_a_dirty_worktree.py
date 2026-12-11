@@ -1,3 +1,16 @@
+# 中文说明
+# 记录提交标识时，必须注明该提交是否与运行实际读取的工作树一致。
+#
+# 注册表记录中的 `git_commit` 和 `runtime_provenance` 中的 `source_commit`
+# 过去都取写入时的 HEAD，写入过程从未检查工作树。如果启动运行时
+# 检出的代码含有未提交的修改，记录就会把这次运行归于一个不可能产生该结果的源码版本，
+# 而这条记录看起来与能够按提交标识定位源码的记录完全相同。
+#
+# 只能从现在起标记工作树状态：历史记录没有标记并不表示当时的工作树是干净的，
+# 因为用于比对的那棵工作树已经不存在了。
+#
+# 本模块导入的依赖最重也只是 `utils.runtime`，而它仅依赖标准库，因此
+# 本模块可以在未安装 torch 的 `test-unit` 作业中运行。
 """A recorded commit has to say whether it describes the tree the run read.
 
 `git_commit` on a registry row, and `source_commit` inside `runtime_provenance`,
@@ -59,6 +72,13 @@ def test_a_modified_tracked_file_marks_the_commit(repo: Path) -> None:
 
 
 def test_an_untracked_file_marks_the_commit_separately(repo: Path) -> None:
+    # 中文说明
+    # 未跟踪的模块也可以导入，因此它也是运行所读取内容的一部分。
+    #
+    # `git diff --quiet` 检查会漏掉这种情况，所以
+    # 标记取自 `git status --porcelain` 的输出。未跟踪文件与
+    # `+dirty` 分开报告，因为前者的问题较轻，而且 `ml4t/agents` 中的
+    # `py_vs_head` 已在运行级标记中区分了这两种情况。
     """An untracked module is importable, so it is part of what the run read.
 
     This is the case a `git diff --quiet` check would miss, and the reason the
@@ -73,6 +93,8 @@ def test_an_untracked_file_marks_the_commit_separately(repo: Path) -> None:
 
 
 def test_a_tracked_change_outranks_an_untracked_file(repo: Path) -> None:
+    # 中文说明
+    # 两种情况同时出现时，记录必须报告较严重的那一种。
     """With both present the row has to report the stronger failure."""
     (repo / "model.py").write_text("VERSION = 6\n")
     (repo / "scratch_model.py").write_text("VERSION = 99\n")
@@ -97,6 +119,8 @@ def test_committing_the_change_clears_the_marker(repo: Path) -> None:
 
 
 def test_no_repository_is_unknown_rather_than_clean(tmp_path: Path) -> None:
+    # 中文说明
+    # 无法确定工作树状态时，不得将其视为干净。
     """Absence of an answer must not read as a clean tree."""
     outside = tmp_path / "not-a-repo"
     outside.mkdir()
@@ -106,6 +130,8 @@ def test_no_repository_is_unknown_rather_than_clean(tmp_path: Path) -> None:
 
 
 def test_the_registry_column_carries_the_same_marker(repo: Path, monkeypatch) -> None:
+    # 中文说明
+    # `_git_hash` 以当前工作目录为基准解析提交哈希，这个目录就是笔记本的工作目录。
     """`_git_hash` resolves against the working directory, which is the notebook's."""
     from case_studies.utils.registry.store import _git_hash
 

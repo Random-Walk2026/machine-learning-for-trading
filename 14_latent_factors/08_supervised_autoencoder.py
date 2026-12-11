@@ -228,7 +228,7 @@ features = features.drop_nulls(subset=feature_names).with_columns(
 # %%
 def attach_forward_return(frame: pl.DataFrame, horizon: int) -> pl.DataFrame:
     # 中文说明
-    # 将一个目标日期精确对齐的前瞻收益列连接到决策面板。
+    # 将一列严格按全市场交易日历中的目标日期计算的前瞻收益率连接到决策面板。
     """Join one exact global-date forward return to the decision panel."""
     mapping = pl.DataFrame(
         {"timestamp": calendar[:-horizon], "target_timestamp": calendar[horizon:]}

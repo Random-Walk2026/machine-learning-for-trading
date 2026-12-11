@@ -1,3 +1,7 @@
+# 中文说明
+# 共享的折数据准备流程：验证其输出，并确保影响结果的变更有版本声明。
+#
+# 训练标识改用 ``FOLD_PREPARATION_VERSION`` 取代源文件的 SHA-256 摘要，这样，不影响任何结果的修复就不会使所有已登记的结果失效。只有能检测到那些*确实*会改变结果的变更，这一取舍才成立。这里的基准摘要正是为此而设：准备流程的输出一旦改变，测试就会失败，并提示提高版本号。
 """Shared fold preparation: what it produces, and that a change to it is declared.
 
 ``FOLD_PREPARATION_VERSION`` replaced a SHA-256 of the source file in the training identity, so
@@ -45,6 +49,8 @@ SPLITS = [
 
 
 def _dataset(*, missing: bool = False, empty_column: bool = False) -> ModelingDataset:
+    # 中文说明
+    # 一个小型确定性面板数据集，包含三个证券代码在 2020 年每个工作日的数据。
     """A small deterministic panel: three symbols on every business day of 2020."""
     dates = pl.date_range(
         pl.date(2020, 1, 1), pl.date(2020, 12, 31), interval="1d", eager=True
@@ -114,12 +120,18 @@ class TestWhatPreparationProduces:
             assert str(dates.max())[:10] <= split["val_end"]
 
     def test_a_later_fold_trains_on_more_rows_than_an_earlier_one(self) -> None:
+        # 中文说明
+        # 在前推验证中，训练窗口逐折扩大。如果一组折的训练窗口没有扩大，就不属于这种前推验证。
         """Walk-forward means the training window grows; a fold set that does not is not one."""
         folds = prepare_raw_folds(_dataset(), SPLITS, use_cache=False)
 
         assert folds[1].n_train > folds[0].n_train
 
     def test_missing_feature_values_survive_preparation(self) -> None:
+        # 中文说明
+        # 缺失值应由不能处理 NaN 的模型族填补，不应在数据准备阶段填补。
+        #
+        # 梯度提升会让缺失值沿专门的分支向下传递。如果在准备阶段就填补缺失值，模型收到的就会是一个人为填入的中位数。
         """Imputation belongs to the family that cannot take a NaN, not to preparation.
 
         Gradient boosting routes a missing value down its own branch, and would be given a
@@ -152,12 +164,16 @@ class TestTheFamilyAdapters:
         assert np.allclose(fold["X_train"].std(axis=0), 1.0, atol=1e-12)
 
     def test_validation_rows_are_scaled_by_the_training_statistics(self) -> None:
+        # 中文说明
+        # 如果验证集的均值恰好为零，就意味着拟合时用到了验证集的统计量。
         """A validation mean of exactly zero would mean validation statistics reached the fit."""
         fold = standardized_fold(prepare_raw_folds(_dataset(), SPLITS, use_cache=False)[0])
 
         assert not np.allclose(fold["X_val"].mean(axis=0), 0.0, atol=1e-6)
 
     def test_a_feature_missing_across_the_whole_training_window_raises(self) -> None:
+        # 中文说明
+        # 以前会丢弃这个特征，导致设计矩阵的实际列数少于规格声明的列数。
         """It used to be dropped, narrowing the design matrix while the spec claimed otherwise."""
         raw = prepare_raw_folds(_dataset(empty_column=True), SPLITS, use_cache=False)
 
@@ -171,6 +187,8 @@ class TestTheFamilyAdapters:
         assert np.isnan(fold["X_train"]).any()
 
     def test_both_families_see_the_same_rows_in_the_same_order(self) -> None:
+        # 中文说明
+        # 共用数据准备流程，就是为了让线性模型与 GBM 的结果可以相互比较。
         """The point of sharing preparation: a linear and a GBM result are comparable."""
         raw = prepare_raw_folds(_dataset(), SPLITS, use_cache=False)
 
@@ -186,6 +204,10 @@ class TestReuse:
         assert first[0]["X_train"] is second[0]["X_train"]
 
     def test_the_cache_key_ignores_everything_preparation_does_not_depend_on(self) -> None:
+        # 中文说明
+        # 两个调用方即使以不同方式描述同一组折，也必须共用同一批数组。
+        #
+        # 以前，这个测试用逐字节相同的参数调用同一个函数，再比较两次的结果，这只能检验确定性。它需要验证的是，调用方即使使用不同的序列类型、调整字典键的顺序，或在划分中添加准备流程从不读取的字段，缓存键也保持不变。
         """Two callers describing the same fold set differently must share the arrays.
 
         This used to compare the function with itself on byte-identical arguments, which measures
@@ -212,6 +234,8 @@ class TestReuse:
         assert fold_cache_key(feature_names=FEATURES, splits=rearranged, **common) == baseline
 
     def test_the_cache_key_changes_with_the_feature_order(self) -> None:
+        # 中文说明
+        # 设计矩阵按这个特征顺序构建，因此顺序本身就是输入，而非单纯的描述。
         """The design matrix is built in this order, so it is an input, not a description."""
         common = {
             "case_study": "etfs",
@@ -261,6 +285,10 @@ class TestReuse:
 
 
 class TestTheDeclaredVersion:
+    # 中文说明
+    # 训练标识中的版本号必须有实际含义。
+    #
+    # 如果这个摘要发生变化，就说明准备流程已变，当前 ``FOLD_PREPARATION_VERSION`` 下拟合出的每个结果所对应的计算都与重新运行时不同。请在同一次提交中提高 ``case_studies/utils/folds.py`` 中的版本号并更新下方常量，以便登记系统区分两次计算。``tests/test_feature_storage_dtype.py`` 中的 ``PRE_PRECISION_KEY`` 固定了一个同样包含版本号的折缓存键，因此该键也会随版本号改变，必须在同一次提交中更新其固定值。
     """The version in the training identity has to mean something.
 
     If this digest moves, preparation changed and every result fitted under the current
@@ -295,6 +323,10 @@ PINNED_PREPARATION_DIGEST = "f85909b147e643cb"
 
 
 class TestPreparationStreams:
+    # 中文说明
+    # 生成器必须先产出当前折，再构建下一折。
+    #
+    # 峰值内存取决于这一特性，而这里的其他测试都无法检验它：无论采用哪种构建方式，收集生成器的全部输出都会得到逐字节相同的折。两种方式的区别在于每一折是*何时*构建的，因此这些断言检验的就是构建时机。在被取代的旧实现中，每个使用方都调用 `prepare_raw_folds`，尚未转换任何一折，整组原始折就已全部驻留内存。在 us_equities_panel 上，峰值内存为 52.56 GB，其中这组原始折占了 31.03 GB。
     """The generator must hand out a fold before the next one is built.
 
     This is the property the peak memory depends on, and it is invisible to every other test
@@ -334,6 +366,8 @@ class TestPreparationStreams:
         assert [fold.fold for fold in streamed] == [fold.fold for fold in collected]
 
     def test_the_standardising_consumer_never_holds_the_raw_set(self):
+        # 中文说明
+        # 同一时间只在内存中保留一个原始折，而非 `len(splits)` 个。
         """One raw fold alive at a time, not `len(splits)` of them."""
         from case_studies.utils import folds as folds_module
 
@@ -342,8 +376,7 @@ class TestPreparationStreams:
         real = folds_module.standardized_fold
 
         def counting(raw):
-            # `raw` plus the generator's own reference is 2; a materialised list would show the
-            # whole set reachable from the caller's frame instead.
+            # `raw` 加上生成器自身的引用，引用数为 2；如果把所有折存入列表，从调用方的栈帧就能访问整组折。
             alive.append(len(folds_module._RAW_MEMO))
             return real(raw)
 
@@ -358,6 +391,10 @@ class TestPreparationStreams:
 
 
 class TestTheDesignMatrixIsBuiltInOneAllocation:
+    # 中文说明
+    # 要求 polars 按 C 顺序输出，否则就要构建设计矩阵两次。
+    #
+    # `_contiguous` 固定了内存布局，因为对相同数值按 F 顺序排列的副本执行归约运算，结果的最低几位会有所不同。以前传给它的是 polars 默认的 Fortran 顺序矩阵，因此它会再为一个完整的设计矩阵分配内存。直到第一个矩阵离开作用域，两个矩阵都占用内存。直接向 polars 指定布局就省去了这次复制。可能破坏这一行为的是 polars，而非本文件，因此这些断言检验的是 polars 是否遵守这一约定。
     """polars is asked for C order; the alternative is building the matrix twice.
 
     `_contiguous` pins the layout because a reduction over an F-ordered copy of the same values

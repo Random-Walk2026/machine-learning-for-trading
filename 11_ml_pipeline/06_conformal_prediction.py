@@ -448,9 +448,7 @@ def run_conformal_evaluation(features, targets, cv_splits, dates, coverage=TARGE
         "sc": {"covered": [], "widths": [], "fold_coverage": []},
         "cqr": {"covered": [], "widths": [], "fold_coverage": []},
         "aci": {"covered": [], "widths": [], "fold_coverage": [], "alpha_histories": []},
-        # 在计算 `covered` 的同一次循环内同步记录每条预测的实际收益绝对值，以便
-        # 条件覆盖率分析逐行对齐。若在事后根据各折切分重建，折顺序一变，就可能无声错位。
-        # from cv_splits afterwards misaligns silently when the fold order changes.
+        # 每次预测对应的 |已实现收益率| 与 `covered` 在同一轮遍历中记录，因此分析条件覆盖率时，两者自然逐行对应。如果事后根据 cv_splits 重建这组收益率绝对值，一旦折的顺序改变，两组数据就会错位，却不会报错。
         "vol_proxy": [],
         "fold_stats": [],
     }

@@ -1,3 +1,25 @@
+# 中文说明
+# 已存储的特征文件中，回溯窗口跨越的交易日数或 K 线数恰好等于设定的窗口长度。
+#
+# 三个案例研究的 `03_financial_features` 都按实体及其连续交易日区段（`contiguous_run`）
+# 执行每一次移位和窗口计算，因此窗口绝不会跨过跳过的交易日、
+# 数据缺口或股票代码重新分配的边界。即使某个阶段改回仅按实体移位，辅助函数的单元测试
+# 仍会通过。这里的测试直接读取该阶段写入的结果，通过连接恰好在指定交易日数或 K 线数之前的价格
+# 重新计算每个值，与该阶段不共用任何代码。
+#
+# 该阶段经过缩尾处理的值位于当日截面取值范围的边界上，因此只比较严格位于
+# 当日范围内部的值。产物来自 `ML4T_ARTIFACT_ROOT`（默认为维护者的产物库），
+# 价格来自 `ML4T_DATA_PATH`。缺少其中任何一项都会跳过测试。
+#
+# 每项计数要么为零，要么必须恰好等于基准产物库中的计数。该库写于此次修复之前，
+# 不再重新生成：生成它的程序已经结束，因此已存特征文件中跨越缺口的窗口
+# 记录的是一次已完成运行的事实，无需修复。
+# `HISTORICAL_GAP_SPANS` 保存着 2026-10-02 测得的这些计数。252 个交易日的窗口中，
+# 跨越缺口的数量远多于 21 个交易日的窗口，因为窗口越长，
+# 跨越缺口的机会就越多。任何其他计数
+# 都会导致测试失败，因此回归、使用了不同的产物库，或加载时悄然返回错误数据框，
+# 仍然都能被检测出来。各阶段当前的行为由 `test_contiguous_run`、
+# `test_us_equities_session_runs`、`test_eoa_session_windows` 和 `test_crypto_perps_gap_windows` 测试，无需这些产物。
 """Stored feature files hold trailing windows that span exactly their length in sessions or bars.
 
 `03_financial_features` in three case studies takes each shift and window over an entity and its
@@ -34,12 +56,12 @@ import pytest
 ARTIFACTS = Path(os.environ.get("ML4T_ARTIFACT_ROOT", Path.home() / "Dropbox/ml4t/case-studies"))
 
 
-# Values whose window spans a gap in the canonical store, measured 2026-10-02. That store was
-# written before run-keyed windows and is not regenerated - the program that produced it is
-# closed, so a window spanning a gap in a stored file is a recorded fact about a finished run.
-# A count of zero means the store was regenerated from the current stages. Any other count is a
-# real failure: the assertion still rejects a regression, a different store, or a load that
-# silently returned the wrong frame.
+# 基准产物库中窗口跨越缺口的特征值数量，测于 2026-10-02。该库写于引入按连续区段分组的窗口之前，
+# 不再重新生成。生成它的程序已经结束，因此已存文件中跨越缺口的窗口
+# 记录的是一次已完成运行的事实。
+# 计数为零表示产物库已由当前各阶段重新生成。任何其他计数都意味着测试确实失败：
+# 发生回归、使用不同的产物库，或加载时悄然返回错误的数据框，
+# 仍然无法通过这项断言。
 HISTORICAL_GAP_SPANS = {
     "past_ret_21d": 223,
     "past_ret_252d": 18_553,
@@ -77,6 +99,8 @@ def _inside_the_dates_range(column: str) -> pl.Expr:
 def _mismatches(
     features: pl.DataFrame, prices: pl.DataFrame, entity: str, column: str, lag: int
 ) -> tuple[int, int]:
+    # 中文说明
+    # 参与比较的值的总数，以及其中与 close[s] / close[s - lag] - 1 不一致的值的数量。
     """Compared values, and those that differ from close[s] / close[s - lag] - 1."""
     back = prices.select(entity, (pl.col("s") + lag).alias("s"), pl.col("close").alias("_back"))
     expected = prices.join(back, on=[entity, "s"], how="left").select(
@@ -110,13 +134,13 @@ def test_us_equities_past_returns_reach_exactly_their_sessions_back() -> None:
     ).with_columns(pl.col("timestamp").cast(pl.Date))
     try:
         raw = load_us_equities(start_date="1990-01-01", end_date="2018-03-31")
-    except Exception as exc:  # licensed data, absent from most checkouts
+    except Exception as exc:  # 需获许可的数据，大多数检出副本中都没有
         pytest.skip(f"no US equities archive: {exc}")
     prices = raw.select(
         "symbol", pl.col("timestamp").cast(pl.Date), pl.col("adj_close").alias("close")
     )
     dates = prices["timestamp"].unique().sort()
-    # Each date maps to the session it settles in; a date that maps to itself is a session.
+    # 每个日期都映射到其结算所属的交易日。映射到自身的日期就是交易日。
     settles = TradingCalendar("NYSE").get_sessions(pd.DatetimeIndex(dates.to_list(), tz="UTC"))
     sessions = dates.filter(pl.Series(settles.to_numpy()).cast(pl.Date) == dates)
     prices = _numbered(prices.filter(pl.col("timestamp").is_in(sessions.implode())), sessions)
@@ -150,13 +174,13 @@ def test_crypto_price_volatility_uses_only_bars_eight_hours_apart() -> None:
     from data import load_crypto_perps
 
     bar = timedelta(hours=8)
-    window = 21  # price_vol_7d in 8-hour bars (config/setup.yaml features.windows)
+    window = 21  # 以 8 小时 K 线根数表示的 price_vol_7d 窗口长度（config/setup.yaml features.windows）
     features = _features("crypto_perps_funding", ["symbol", "timestamp", "price_vol_7d"])
     try:
         bars = load_crypto_perps(frequency="8h")
     except Exception as exc:
         pytest.skip(f"no crypto perpetual bars: {exc}")
-    # The stage stamps each bar when it closes.
+    # 该阶段以每根 K 线的收盘时间作为其时间戳。
     closes = bars.select("symbol", (pl.col("timestamp") + bar).alias("timestamp"), "close")
     previous = closes.select(
         "symbol", (pl.col("timestamp") + bar).alias("timestamp"), pl.col("close").alias("_prev")
@@ -188,7 +212,7 @@ def test_crypto_price_volatility_uses_only_bars_eight_hours_apart() -> None:
     )
     spanning = stored.filter(pl.col("_expected").is_null()).height
     _assert_gap_free_or_historical("price_vol_7d", spanning, stored.height)
-    # The stage annualizes; the ratio to the per-bar value is one constant.
+    # 该阶段对波动率做了年化处理，因此年化值与每根 K 线尺度下的波动率之比为常数。
     ratio = stored["price_vol_7d"] / stored["_expected"]
     assert stored.height > 50_000
     assert (ratio / ratio.median() - 1).abs().max() < 1e-6

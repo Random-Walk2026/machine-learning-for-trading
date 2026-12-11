@@ -1,3 +1,10 @@
+# 中文说明
+# 期权专用核算标识包含用于判定结算方式的检查条件。
+#
+# 对于持有至公司行动发生后的头寸，这项检查决定是用挂牌行权价与重述后的标的价格
+# 结算，还是转入平仓流程。两条路径计入的收益率不同。
+# 如果用于计算哈希值的规格未列出这项检查，注册表就可能在引入检查之后仍提供
+# 此前已完成的运行结果，从而让修正后的引擎返回修复前的数值。
 """The specialized option accounting identity covers the settlement regime guard.
 
 The guard decides whether a position held past a corporate action settles the listed strike

@@ -110,9 +110,9 @@ def _filter_late_assets(
     prices: pl.DataFrame, weights: pd.DataFrame
 ) -> tuple[pl.DataFrame, pd.DataFrame]:
     # 中文说明
-    # 删除价格数据晚于首个权重日期才开始的资产。
+    # 剔除价格数据起始日晚于首个权重日期的资产。
     #
-    # Backtrader 的 Cerebro 将所有行情源对齐到其中最迟的起始日。加入起步较晚的资产，例如于 2018-06-19 开始交易的 XLC，会延迟整场模拟。这里先做筛选，使两个引擎使用相同资产池。
+    # Backtrader 的 Cerebro 将所有行情源对齐到其中最晚的起始日。纳入价格数据起步较晚的资产（例如 XLC 的数据始于 2018-06-19），会推迟整个模拟的开始时间。这里先筛除这类资产，使两个引擎使用相同的资产池。
     """Remove assets whose price data starts after the first weight date.
 
     Backtrader's Cerebro aligns all data feeds to the LATEST start date.
@@ -527,11 +527,11 @@ def run_ml4t(
         BacktestResult with equity curve, trades, and metrics
     """
     if mode == "backtrader":
-        # 筛掉较晚才开始交易的资产（BT 按最晚开始的行情源对齐所有行情）
+        # 筛除行情数据起始日较晚的资产（BT 将所有行情源对齐到其中最晚的起始日）
         prices, weights = _filter_late_assets(prices, weights)
         return _run_backtrader_mode(prices, weights, initial_cash, commission_rate, same_bar)
     elif mode == "vectorbt":
-        # VBT 不筛掉较晚开始交易的资产，会使用矩阵中的所有列
+        # VBT 会保留行情数据起始较晚的资产，使用矩阵中的所有列
         return _run_vectorbt_mode(prices, weights, initial_cash, commission_rate)
     elif mode == "lean":
         prices, weights = _align_prices_to_weight_window(prices, weights)
@@ -625,7 +625,9 @@ def _run_vectorbt_mode(
     target_shares = (weight * frozen_value) / price for each. Cash and positions
     update after each fill, but the value used for sizing stays constant.
     """
-    # 为缺失行情柱向前填充，使持仓估值与 VBT 的 ffill 行为匹配。记录哪些柱是合成的，以便策略跳过它们；VBT 也会跳过收盘价为 NaN 的行。说明：这是为了绕过 ml4t-backtest 的一个缺陷，broker._update_time() 会替换而非合并 _current_prices，导致当前时间戳没有行情柱的资产在 get_account_value() 中退回到用 entry_price 估值。
+    # 对缺失的行情柱做向前填充，使持仓估值与 VBT 的 ffill 行为一致。
+    # 记录哪些行情柱是合成的，以便策略跳过它们（VBT 会跳过当前时点收盘价为 NaN 的资产）。
+    # 说明：这样可以绕过 ml4t-backtest 的一个缺陷。broker._update_time() 会用新价格覆盖整个 _current_prices，而不合并已有价格，导致 get_account_value() 对当前时间戳没有行情柱的资产退回到用 entry_price 估值。
     prices, synthetic_bars = _forward_fill_prices(prices)
 
     config = BacktestConfig.from_preset("vectorbt")

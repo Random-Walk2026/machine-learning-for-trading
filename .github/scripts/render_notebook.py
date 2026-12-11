@@ -1,4 +1,12 @@
 #!/usr/bin/env python
+# 中文说明
+# 将已执行的笔记本渲染为独立 HTML 文件，并保留各图的替代文本。
+#
+#     uv run .github/scripts/render_notebook.py case_studies/etfs/03_financial_features.ipynb         --out-dir ~/ml4t/review
+#
+# `jupyter nbconvert --to html` 使用 `lab` 模板。该模板从输出的 `image/png` 元数据中读取宽度、高度和背景设置，却不读取 `alt`。`utils.style.show_with_alt` 确实把描述存到了渲染器应该查找的位置，但 `HTMLExporter` 随后把每个缺失的 alt 都替换成“No description has been provided for this image”（未提供此图的描述）。于是，为本书编写的所有配图描述都准确无误，保存位置也正确，却没有出现在页面上。
+#
+# 此处选用仓库自己的 `ml4t` 模板。它继承 `lab` 模板，并覆盖其中负责图像的两个模板块。脚本还会报告有多少图片带有真实描述。这个数字就是核验依据：如果一本笔记本的全部图都经由 `show_with_alt` 输出，缺失描述的图片数应为零。
 """Render an executed notebook to standalone HTML, keeping the figures' alt text.
 
     uv run .github/scripts/render_notebook.py case_studies/etfs/03_financial_features.ipynb \
@@ -33,9 +41,7 @@ def render(notebook: Path, out_dir: Path, name: str | None) -> Path:
     import nbformat
     from nbconvert import HTMLExporter
 
-    # Both go to the constructor. `extra_template_basedirs` is `affects_environment`,
-    # and the template is resolved during __init__, so assigning it afterwards is too
-    # late and the repo template is not found.
+    # 两项都必须传给构造函数。`extra_template_basedirs` 就是 `affects_environment`，模板会在 __init__ 期间解析。等初始化结束后才赋值，为时已晚，程序就找不到仓库自带的模板。
     exporter = HTMLExporter(
         template_name=TEMPLATE_NAME, extra_template_basedirs=[str(TEMPLATE_BASEDIR)]
     )
@@ -52,6 +58,10 @@ def render(notebook: Path, out_dir: Path, name: str | None) -> Path:
 
 
 def report_alt_coverage(html: str) -> tuple[int, int]:
+    # 中文说明
+    # 返回（有描述的图片数，没有描述的图片数）。
+    #
+    # 空的 ``alt`` 或只有空白字符的 ``alt`` 均计为没有描述。它们出现在页面上时，效果与占位文字相同：屏幕阅读器都会将该图报告为没有标签。如果把这些也统计为已描述，就会在图片没有说明的情况下误报覆盖完整。
     """Return (images carrying a description, images carrying none).
 
     An empty or whitespace-only ``alt`` counts as none. It reaches the page exactly as
@@ -81,6 +91,7 @@ def main() -> int:
     described, missing = report_alt_coverage(out_path.read_text(encoding="utf-8"))
 
     print(f"{out_path}")
+    # 显示文字：有 `{described}` 张图片带有描述，`{missing}` 张没有描述
     print(f"{described} image(s) carry a description, {missing} do not")
     if missing:
         print(

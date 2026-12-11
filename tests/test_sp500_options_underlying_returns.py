@@ -1,3 +1,5 @@
+# 中文说明
+# 测试按证券标识区分计算的标普 500 成分股收益率。
 """Tests for security-identity-aware S&P 500 returns."""
 
 from __future__ import annotations
@@ -156,6 +158,13 @@ def test_fails_loudly_on_invalid_input_or_boundary_return() -> None:
 
 
 def test_a_security_returning_to_its_ticker_is_refused() -> None:
+    # 中文说明
+    # 在两部分检查中，边界检查可能会在本模块自己构建的数据框上失败。
+    #
+    # 在 ``(symbol, sec_id)`` 组内求差，只有在每只证券仅使用该股票代码一次时，
+    # 才能使代码换属时的收益率为空。当第一只证券重新使用该代码时，首个收益率的计算基准
+    # 是它自己在另一只证券接用该代码前的最后一个价格，
+    # 因此该行既有收益率，又有边界标记。
     """The boundary check is the half that can fail on a frame this module built.
 
     Differencing within ``(symbol, sec_id)`` nulls a changeover only while each security
@@ -177,10 +186,10 @@ def test_a_security_returning_to_its_ticker_is_refused() -> None:
         reconcile_underlying_log_returns(prices)
 
 
-# Every security-identity change in the shipped bars, by the ticker and session it
-# falls on. The file is tracked (``data/equities/market/sp500/daily_bars.parquet``,
-# redistributed by AlgoSeek's permission), so this set is fixed by construction rather
-# than by whatever the machine running the test happens to hold.
+# 列出随仓库发布的行情数据中每一次证券标识变更，并注明相应的股票代码和交易日。
+# 该文件纳入了版本控制（``data/equities/market/sp500/daily_bars.parquet``，
+# 经 AlgoSeek 许可再分发），因此，这个集合由仓库内的文件确定，
+# 与运行测试的机器上恰好存有哪些数据无关。
 SHIPPED_IDENTITY_BOUNDARIES = {
     ("AON", date(2020, 4, 2)),
     ("APA", date(2021, 3, 2)),
@@ -201,6 +210,16 @@ SHIPPED_IDENTITY_BOUNDARIES = {
 
 
 def _shipped_daily_bars(monkeypatch: pytest.MonkeyPatch) -> pl.DataFrame:
+    # 中文说明
+    # 无论 ML4T_DATA_PATH 指向哪里，都使用仓库自带的标普 500 日线行情。
+    #
+    # ``_bundled`` 会优先选择 ``ML4T_DATA_PATH`` 下的副本，其次才是纳入版本控制的文件，
+    # 而测试数据夹具中的日线文件经过精简，仅含 29 个股票代码，原文件则有 638 个。因此，
+    # 同一条断言曾随环境不同而检查两个不同的股票范围：使用版本控制中的文件时有 15 个边界，
+    # 使用夹具时有 1 个，而在 ``test-unit`` 中则会跳过测试，
+    # 因为该环境缺少跨式组合数据集，此前测试正是从该数据集
+    # 取得股票代码列表。要验证的不变量是仓库随附行情数据的属性，
+    # 因此应读取这份行情数据。
     """The repository's own S&P 500 daily bars, whatever ML4T_DATA_PATH points at.
 
     ``_bundled`` prefers a copy under ``ML4T_DATA_PATH`` over the tracked one, and the
@@ -218,6 +237,13 @@ def _shipped_daily_bars(monkeypatch: pytest.MonkeyPatch) -> pl.DataFrame:
 def test_real_option_universe_nulls_all_identity_boundaries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # 中文说明
+    # 随仓库发布的行情数据中，每次证券标识变更处的收益率都置为空值，真实价格冲击对应的收益率则全部保留。
+    #
+    # 本测试检查的对象并非跨式组合标的范围。此前该范围只用于筛选股票代码，
+    # 按它筛选会导致计数随运行测试的机器而变。逐一列明边界而不只是统计数量，
+    # 就能明确检出了哪些股票代码换属事件。这样，如果行情文件中增加或减少了一处边界，
+    # 测试就能指出具体是哪一处。
     """Every identity change in the shipped bars is nulled; no real shock is.
 
     The straddle universe is not what this measures - it only ever supplied a symbol

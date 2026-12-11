@@ -336,9 +336,7 @@ def analyze_order_flow_for_ticker(base_dir: Path, ticker: str) -> tuple[dict, pl
         print(f"{ticker}: No 'Add Order' messages found.")
         return {}, pl.DataFrame()
 
-    # 原始 X 消息没有股票代码，因此只能使用补全文件计算部分撤单量占比。
-    # from the enriched file. Without it the filtered frame is empty and the share is
-    # 如果缺少该文件，筛选后得到的零表示缺少数据，不能据此判断没有发生撤单。输出时会区分这两种情况。
+    # 原始 X 消息没有股票代码，因此必须使用补齐了证券信息的文件才能计算部分撤单占比。缺少该文件时，筛选后的表是空的，算出的零来自没有数据，而不能表示没有撤单；输出会明确说明属于哪一种情况。
     cancel_data_available = (ENRICHED_DIR / "X.parquet").exists()
 
     results = {"ticker": ticker, "cancel_data_available": cancel_data_available}

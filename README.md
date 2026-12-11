@@ -2,7 +2,7 @@
 
 # 《机器学习交易》第三版
 
-> **关于此中文学习版**　本分支译自 [Stefan Jansen 的原项目](https://github.com/stefan-jansen/machine-learning-for-trading)。原著及配套材料的署名、许可与数据权利声明请见[本页版权说明](#license)。中文分支为读者学习而维护。
+> **关于此中文学习版**　本分支译自 [Stefan Jansen 的原项目](https://github.com/stefan-jansen/machine-learning-for-trading)。原著及配套材料的署名、许可与数据权利声明请见[本页版权说明](#license)。中文分支为读者学习而维护。笔记本保留作者在英文版上运行得到的数值与执行记录；图表说明和已保存输出中的中文为阅读对照。
 >
 > 获取中文分支可运行 `git clone --branch zh-CN https://github.com/Random-Walk2026/machine-learning-for-trading.git`。下文保留了作者安装英文原版的命令。
 

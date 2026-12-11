@@ -14,40 +14,48 @@
 # ---
 
 # %% [markdown]
-# # Signal Evaluation: IC, Quantiles, and Spreads
+# <a id="signal-evaluation-ic-quantiles-and-spreads"></a>
 #
-# **Chapter 7: Defining the Learning Task**
-# **Section Reference**: 7.3 - Feature and Label Evaluation as Triage
+# # 信号评估：信息系数、分位数组与收益差
 #
-# **Docker image**: `ml4t`
+# **第 7 章：定义学习任务**
+# **对应小节**：7.3 用特征和标签评估做初步筛选
 #
-# ## Purpose
+# **Docker 镜像**：`ml4t`
 #
-# This notebook demonstrates **single-factor evaluation** using Information Coefficient
-# (IC) analysis, quantile returns, and spread metrics. We answer: "Is this factor
-# predictive in the cross-section, and what horizon does it live on?"
+# <a id="purpose"></a>
 #
-# ## Learning Objectives
+# ## 目的
 #
-# 1. Compute cross-sectional IC and understand its time series properties
-# 2. Interpret IC, ICIR, and HAC-adjusted significance
-# 3. Analyze quantile returns, spread, and the monotonicity of the quantile ladder
-# 4. Understand horizon comparison with proper overlap warnings
-# 5. Measure turnover and signal half-life
+# 本篇通过信息系数（IC）、分位数组收益和组间收益差演示**单因子评估**，回答两个问题：“这个因子能否预测横截面收益？它在哪种持有期限上有效？”
 #
-# ## Data Policy
+# <a id="learning-objectives"></a>
 #
-# All examples use **real ETF data** from the case study store.
-# NO synthetic data is used in this notebook.
+# ## 学习目标
 #
-# ## Prerequisites
+# 1. 计算横截面 IC，理解其时间序列性质。
+# 2. 解读 IC、ICIR 及经 HAC 调整的显著性。
+# 3. 分析分位数组收益、收益差以及各组收益是否随排名单调变化。
+# 4. 比较不同期限，并正确处理收益窗口重叠带来的问题。
+# 5. 测量换手率与信号半衰期。
 #
-# - `02_preprocessing_pipeline` - for split-aware preprocessing concepts that
-#   underpin fold-aware IC evaluation under **Fold-Aware Evaluation**.
-# - `03_label_methods` - supplies the forward-return labels used as `y_true`.
-# - Familiarity with rank correlations (Spearman) and walk-forward CV.
+# <a id="data-policy"></a>
+#
+# ## 数据约定
+#
+# 所有示例都使用案例研究存储库中的**真实 ETF 数据**。本篇完全不使用合成数据。
+#
+# <a id="prerequisites"></a>
+#
+# ## 前置条件
+#
+# - `02_preprocessing_pipeline` 介绍遵守数据切分边界的预处理，后面的**按验证折评估**以此为基础计算 IC。
+# - `03_label_methods` 提供作为 `y_true` 的前瞻收益率标签。
+# - 了解秩相关系数（Spearman）和滚动向前交叉验证。
 
 # %%
+# 中文说明
+# 信号评估：用 IC、五分位组收益差和分类诊断分析阿尔法信号。
 """Signal Evaluation - IC analysis, quintile spreads, and classification diagnostics for alpha signals."""
 
 from __future__ import annotations
@@ -77,16 +85,14 @@ from sklearn.metrics import (
 from data import load_etfs
 from utils.paths import get_chapter_dir
 from utils.reproducibility import set_global_seeds
-from utils.style import (  # importing utils.style activates the ml4t Plotly template
+from utils.style import (  # 导入 utils.style 即启用 ml4t 的 Plotly 模板
     COLORS,
     show_plotly_with_alt,
 )
 
 # %% tags=["parameters"]
 SEED = 42
-# Resolved from the chapter, not the working directory: the runner sets cwd to the chapter
-# dir, so a repo-relative literal writes the publication artifact one level too deep and
-# the book figure pipeline keeps reading an older copy at the intended path.
+# 根据章节所在位置解析路径。执行器会将 cwd 设为章节目录，若直接使用相对于仓库的路径字面量，会把出版用文件多写进一级目录，致使图书制图流程仍从预定位置读取旧文件。
 OUTPUT_DIR = get_chapter_dir(7) / "output"
 START_DATE = "2006-01-01"
 MAX_SYMBOLS = 0
@@ -99,38 +105,41 @@ set_global_seeds(SEED)
 
 
 # %% [markdown]
-# ## Data Contract
+# <a id="data-contract"></a>
 #
-# Signal analysis requires two DataFrames with specific schemas:
+# ## 数据接口约定
 #
-# **Factor Panel**:
-# - `timestamp`: Decision date
-# - `symbol`: Asset identifier
-# - `factor` or signal column(s): Factor value(s)
+# 信号分析需要两个符合特定结构的 DataFrame：
 #
-# **Prices Panel**:
-# - `timestamp`: Same as factor panel
-# - `symbol`: Same as factor panel
-# - `close` or `price`: Closing price
+# **因子面板**：
+# - `timestamp`：决策日期。
+# - `symbol`：资产标识符。
+# - `factor` 或其他信号列：因子取值。
 #
-# The `ml4t-diagnostic` library aligns these using ASOF joins to compute
-# forward returns at each decision point.
+# **价格面板**：
+# - `timestamp`：同因子面板。
+# - `symbol`：同因子面板。
+# - `close` 或 `price`：收盘价。
+#
+# `ml4t-diagnostic` 库使用 ASOF 连接对齐两张表，在各决策点计算前瞻收益率。
 
 # %%
-# Load real ETF data
+# 加载真实 ETF 数据
 etfs = load_etfs()
+# 显示文字：ETF 证券池：`{etfs['symbol'].n_unique()}` 个证券代码，`{len(etfs):,}` 行
 print(f"ETF universe: {etfs['symbol'].n_unique()} symbols, {len(etfs):,} rows")
+# 显示文字：日期范围：`{etfs['timestamp'].min()}` 至 `{etfs['timestamp'].max()}`
 print(f"Date range: {etfs['timestamp'].min()} to {etfs['timestamp'].max()}")
 
 # %% [markdown]
-# ## Preparing Factor and Price Panels
+# <a id="preparing-factor-and-price-panels"></a>
 #
-# We compute a simple momentum factor (21-day return) and prepare the data
-# in the format required by `analyze_signal()`.
+# ## 准备因子和价格面板
+#
+# 这里计算一个简单的动量因子（21 天收益率），并将数据整理成 `analyze_signal()` 所要求的格式。
 
 # %% [markdown]
-# The factor below is a 21-day return, used here as a teaching example. Production factors
-# come from the Chapter 8 feature pipelines.
+# 下方用 21 天收益率作为教学因子。生产中使用的因子由第 8 章的特征流程生成。
 
 # %%
 if START_DATE != "2006-01-01":
@@ -139,7 +148,7 @@ if MAX_SYMBOLS > 0:
     keep = sorted(etfs["symbol"].unique().to_list())[:MAX_SYMBOLS]
     etfs = etfs.filter(pl.col("symbol").is_in(keep))
 
-# Compute 21-day momentum per asset
+# 逐资产计算 21 天动量
 factor_df = (
     etfs.sort(["symbol", "timestamp"])
     .with_columns(
@@ -149,16 +158,19 @@ factor_df = (
     .select(["timestamp", "symbol", "factor"])
 )
 
-# Price panel
+# 价格面板
 prices_df = etfs.select(["timestamp", "symbol", "close"]).rename({"close": "price"})
 
+# 显示文字：因子面板：`{factor_df.shape}`
 print(f"Factor panel: {factor_df.shape}")
+# 显示文字：价格面板：`{prices_df.shape}`
 print(f"Price panel: {prices_df.shape}")
+# 显示文字：因子概况：
 print("Factor summary:")
 display(factor_df.select("factor").describe())
 
 # %%
-# Forward returns, reused by the fold-aware and binary sections below.
+# 前瞻收益率，供下方按验证折评估和二元分类的章节复用。
 eval_df = (
     factor_df.join(prices_df, on=["timestamp", "symbol"], how="inner")
     .sort(["symbol", "timestamp"])
@@ -167,28 +179,25 @@ eval_df = (
     )
     .filter(pl.col("fwd_21d").is_not_null())
 )
+# 显示文字：评估面板：`{eval_df.shape}`（因子与 21D 前瞻收益率）
 print(f"\nEvaluation panel: {eval_df.shape} (factor + 21D forward returns)")
 
 # %% [markdown]
-# ### Correctness Screens
+# <a id="correctness-screens"></a>
 #
-# Before evaluating predictive power, verify that the factor is usable under the
-# stated protocol. The chapter's *Correctness screens* section prescribes four checks;
-# we demonstrate coverage
-# and staleness here. Timing/lag consistency and mask alignment become critical
-# with fundamental or third-party data (Chapters 8-10) but are trivially satisfied
-# for a price-derived momentum signal.
+# ### 正确性筛查
+#
+# 评估预测能力之前，先核实依据所声明的流程是否能正确使用因子。正文的*正确性筛查*一节规定四项检查，本篇演示覆盖率和因子是否陈旧。使用基本面或第三方数据时，时点与滞后是否一致、筛选掩码是否对齐都很关键（第 8–10 章）；对于从价格直接推导的动量信号，这两项很容易满足。
 
 # %% [markdown]
-# **Coverage** is the fraction of (date, asset) pairs carrying a non-null factor value,
-# reported overall and per date.
+# **覆盖率**是因子具有非空值的（日期，资产）组合占所有组合的比例，分别报告整体和逐日结果。
 
 # %%
 all_pairs = prices_df.select("timestamp", "symbol").unique()
 factor_pairs = factor_df.select("timestamp", "symbol").unique()
 coverage = len(factor_pairs) / len(all_pairs)
 
-# Per-date coverage (assets with factor / total assets)
+# 逐日覆盖率（有因子值的资产数 / 资产总数）
 daily_coverage = (
     all_pairs.join(factor_df, on=["timestamp", "symbol"], how="left")
     .group_by("timestamp")
@@ -200,20 +209,23 @@ daily_coverage = (
     .sort("timestamp")
 )
 
+# 显示文字：=== 正确性筛查：覆盖率 ===
 print("=== Correctness Screen: Coverage ===\n")
+# 显示文字：整体覆盖率：`{coverage:.1%}`
 print(f"Overall coverage: {coverage:.1%}")
+# 显示文字：逐日覆盖率：最小 `{daily_coverage['coverage'].min():.1%}`，中位数 `{daily_coverage['coverage'].median():.1%}`，最大 `{daily_coverage['coverage'].max():.1%}`
 print(
     f"Per-date coverage - min: {daily_coverage['coverage'].min():.1%}, "
     f"median: {daily_coverage['coverage'].median():.1%}, "
     f"max: {daily_coverage['coverage'].max():.1%}"
 )
+# 显示文字：注意：覆盖率低于 100% 属于预期结果。动量因子需要 21 天历史，
 print("\nNote: Coverage < 100% is expected - momentum requires 21 days of history,")
+# 显示文字：因此新上市资产的前 21 个交易日还没有因子值。
 print("so new listings lack factor values during their first 21 trading days.")
 
 # %% [markdown]
-# **Staleness** asks whether the factor updates as often as its definition implies. A
-# price-derived momentum signal should take a new value every session, so a change rate
-# materially below one points at a data gap rather than at the signal.
+# **陈旧性检查**考察因子更新频率是否符合定义。由价格推导的动量信号应在每个交易日产生新值；若变化比例明显低于一，先排查数据缺口，而非归咎于信号。
 
 # %%
 staleness = (
@@ -232,43 +244,52 @@ staleness = (
 median_change_rate = staleness["change_rate"].median()
 min_change_rate = staleness["change_rate"].min()
 
+# 显示文字：=== 正确性筛查：更新是否及时 ===
 print("\n=== Correctness Screen: Staleness ===\n")
+# 显示文字：每日变化率的中位数：`{median_change_rate:.1%}`
 print(f"Median daily change rate: {median_change_rate:.1%}")
+# 显示文字：最小变化率（情况最差的资产）：`{min_change_rate:.1%}`
 print(f"Min change rate (worst asset): {min_change_rate:.1%}")
 if median_change_rate > 0.9:
+    # 显示文字：[PASS] 因子每天更新，符合对价格衍生信号的预期。
     print("[PASS] Factor updates daily as expected for a price-derived signal.")
 else:
+    # 显示文字：[WARNING] 部分资产的因子值长期未更新，请检查数据缺口。
     print("[WARNING] Some assets show stale factor values - investigate data gaps.")
 
 # %% [markdown]
-# ## Information Coefficient (IC) Analysis
+# <a id="information-coefficient-ic-analysis"></a>
 #
-# IC measures the **cross-sectional** rank correlation between signals and forward returns:
+# ## 信息系数（IC）分析
+#
+# IC 衡量信号与前瞻收益率之间的**横截面**秩相关：
 #
 # $$IC_t = \text{Spearman}(\text{signal}_{t}, \text{return}_{t \to t+h})$$
 #
-# Where the correlation is computed across assets at each time $t$.
+# 相关系数在每个时点 $t$ 跨资产计算。
 
 # %%
-# Run signal analysis
-PERIODS = (1, 5, 21)  # Forward return horizons (days)
-QUANTILES = 5  # Quintile analysis
+# 运行信号分析
+PERIODS = (1, 5, 21)  # 前瞻收益率期限（天）
+QUANTILES = 5  # 五分位组分析
 
 result = analyze_signal(
     factor_df,
     prices_df,
     periods=PERIODS,
     quantiles=QUANTILES,
-    ic_method="spearman",  # Rank correlation (robust to outliers)
+    ic_method="spearman",  # 秩相关系数（对异常值较稳健）
     date_col="timestamp",
     asset_col="symbol",
 )
 
+# 显示文字：信号分析完成
 print("Signal analysis complete")
+# 显示文字：资产数：`{result.n_assets}`，日期数：`{result.n_dates}`
 print(f"Assets: {result.n_assets}, Dates: {result.n_dates}")
 
 # %%
-# Information Coefficient by Horizon
+# 分期限的信息系数
 ic_rows = []
 for period in PERIODS:
     period_key = f"{period}D"
@@ -292,23 +313,19 @@ ic_summary = pl.DataFrame(ic_rows)
 ic_summary
 
 # %% [markdown]
-# ### Two IC Conventions: Pooled vs Cross-Sectional
+# <a id="two-ic-conventions-pooled-vs-cross-sectional"></a>
 #
-# The library exposes both, and the distinction matters for ranking strategies:
+# ### 两种 IC 口径：合并计算与横截面计算
 #
-# - **`pooled_ic`** - one global Spearman correlation across **all (date, asset)**
-#   observations.  Conflates *which days were good* with *which assets ranked
-#   correctly within a day*; sensitive to time-series mean shifts in returns.
-# - **`cross_sectional_ic`** - Spearman per date, then mean across dates.  Measures
-#   only the daily ranking skill that a long-short strategy can monetise, and exposes
-#   IC IR / t-stat / p-value on the per-date series.
+# 库同时提供两种口径。对于排序策略，必须分清二者：
 #
-# Chapter 14 standardises on the cross-sectional convention. The two can disagree
-# materially on the same data - pooled may inflate or deflate magnitude depending
-# on the regime structure of returns.
+# - **`pooled_ic`**：将**所有（日期，资产）观测**放在一起，只计算一个全局 Spearman 相关系数。会将*哪些日子的整体表现好*和*同一日内将哪些资产排对了*混在一起，对收益率均值随时间变化较敏感。
+# - **`cross_sectional_ic`**：每日分别计算 Spearman 相关系数，再跨日期求平均。只测量多空策略能转化为收益的逐日排序能力，并能根据逐日 IC 序列给出 ICIR、t 统计量与 p 值。
+#
+# 第 14 章统一采用横截面口径。对同一份数据，两者可能相差很大：视收益率的市场状态结构而定，合并计算的 IC 绝对大小可能被高估，也可能被低估。
 
 # %%
-# Build a (date, symbol, y_pred, y_true) frame from eval_df at horizon 21D
+# 从 eval_df 构建期限为 21D 的（date、symbol、y_pred、y_true）数据帧
 ic_frame = eval_df.select(
     [
         pl.col("timestamp").alias("date"),
@@ -330,7 +347,9 @@ ic_xs = cross_sectional_ic(
     min_obs=5,
 )
 
+# 显示文字：pooled_ic：`{ic_pooled:.4f}`（一次全局 Spearman 相关）
 print(f"pooled_ic           : {ic_pooled:.4f}  (one global Spearman)")
+# 显示文字：cross_sectional_ic：`{ic_xs['ic_mean']:.4f}`（`{ic_xs['n_periods']}` 个逐日 Spearman 相关的均值；t=`{ic_xs['ic_t']:.2f}`，p=`{ic_xs['p_value']:.4f}`）
 print(
     f"cross_sectional_ic  : {ic_xs['ic_mean']:.4f}  "
     f"(mean of {ic_xs['n_periods']} daily Spearmans; "
@@ -338,21 +357,18 @@ print(
 )
 
 # %% [markdown]
-# ### Interpreting an IC magnitude
+# <a id="interpreting-an-ic-magnitude"></a>
 #
-# The right anchor for interpreting a mean IC is not the headline value but the standard
-# error of that mean, which is set by the number of periods $T$ in the daily-IC series and
-# by the dispersion of that series:
+# ### 解读 IC 的大小
+#
+# 解读平均 IC，应参照均值的标准误，而非只看醒目的点估计。标准误由逐日 IC 序列的期数 $T$ 及其离散程度共同决定：
 #
 # $$\text{SE}(\bar{\text{IC}}) \approx \frac{\sigma_{\text{IC}}}{\sqrt{T}}$$
 #
-# A single point estimate therefore carries very different evidence depending on
-# $\sigma_{\text{IC}}$ and $T$. The cell below works the confidence interval for one
-# fixed $\bar{\text{IC}}$ under three sample-size and dispersion combinations, so the
-# arithmetic can be checked and re-run rather than read.
+# 因此相同的点估计在不同的 $\sigma_{\text{IC}}$ 和 $T$ 下，所提供的证据可截然不同。下面固定一个 $\bar{\text{IC}}$，针对三组不同的样本量和离散程度计算置信区间，方便核对并重新运行计算。
 
 # %% tags=["results"]
-IC_SCENARIO_MEAN = 0.02  # one headline IC, held fixed across the three scenarios
+IC_SCENARIO_MEAN = 0.02  # 固定一个平均 IC 点估计，三个情景都用它
 IC_SCENARIOS = (
     ("ten years, tight daily IC", 2_500, 0.05),
     ("ten years, wide daily IC", 2_500, 0.30),
@@ -360,6 +376,7 @@ IC_SCENARIOS = (
 )
 Z_95 = 1.96
 
+# 显示文字：各行平均 IC 均固定为 `{IC_SCENARIO_MEAN}`，只改变 T 和 sigma。
 print(f"Mean IC held at {IC_SCENARIO_MEAN} in every row; only T and sigma move.\n")
 print(f"{'scenario':<28}{'T':>7}{'sigma':>8}{'SE':>9}{'95% CI':>20}")
 print("-" * 72)
@@ -369,19 +386,11 @@ for label, T, sigma in IC_SCENARIOS:
     print(f"{label:<28}{T:>7,}{sigma:>8.2f}{se:>9.4f}{f'[{lo:+.3f}, {hi:+.3f}]':>20}")
 
 # %% [markdown]
-# The same headline number is comfortably above zero in the first row, above zero but
-# uninformative about the signal's tail behaviour in the second, and indistinguishable
-# from zero in the third. Reporting a daily-mean IC therefore requires the CI (or the
-# $t$-statistic) alongside, and ideally the dispersion of the daily series as well.
+# 同一个点估计，第一行的区间明显高于零；第二行也高于零，但未告诉我们信号尾部如何表现；第三行则难以与零区分。因此报告逐日 IC 的均值时，应同时列出置信区间或 $t$ 统计量，最好还给出逐日序列的离散程度。
 #
-# The **ICIR** $= \bar{\text{IC}} / \sigma_{\text{IC}}$ is the signal-level analog of an
-# information ratio: $t \approx \text{ICIR} \times \sqrt{T}$ for serially uncorrelated
-# daily IC, and a HAC-adjusted $t$ for the realistic correlated case.
+# **ICIR** $= \bar{\text{IC}} / \sigma_{\text{IC}}$ 是信号层面与信息比率相对应的指标。逐日 IC 无序列相关时，$t \approx \text{ICIR} \times \sqrt{T}$；存在序列相关这一更现实的情形下，应使用经 HAC 调整的 $t$。
 #
-# The bands printed next are typical magnitudes from the equity-factor literature on
-# multi-year daily-rebalanced cross-sectional studies. They are starting points for the SE
-# calculation above, not standalone readings, and they live in a declared table so the
-# code below can score against the same numbers the prose refers to.
+# 接下来打印的区间是股票因子文献对多年、按日再平衡的横截面研究中常见量级的归纳。它们只是上述标准误计算的出发点，不能单独作为解释。区间统一在参数表中声明，使下方代码与正文采用相同的判据。
 
 # %% tags=["results"]
 IC_BANDS = (
@@ -406,6 +415,8 @@ IC_BANDS = (
 
 
 def ic_band(ic: float) -> str:
+    # 中文说明
+    # 返回绝对平均 IC 所在的文献参考区间。
     """Return the literature band an absolute mean IC falls into."""
     for upper, description in IC_BANDS:
         if abs(ic) < upper:
@@ -413,6 +424,7 @@ def ic_band(ic: float) -> str:
     return IC_BANDS[-1][1]
 
 
+# 显示文字：|平均 IC| 的参考区间（股票因子文献）：
 print("Reference bands for |mean IC| (equity-factor literature):")
 lower = 0.0
 for upper, description in IC_BANDS:
@@ -420,24 +432,23 @@ for upper, description in IC_BANDS:
     print(f"  {lower:.2f} {edge:<12} {description}")
     lower = upper
 
+# 显示文字：此因子的 21 天平均 IC：`{result.ic.get('21D', float('nan')):.4f}`
 print(f"\nThis factor's 21-day mean IC: {result.ic.get('21D', float('nan')):.4f}")
+# 显示文字：所在区间：`{ic_band(result.ic.get('21D', float('nan')))}`
 print(f"  falls in: {ic_band(result.ic.get('21D', float('nan')))}")
 
 # %% [markdown]
-# The daily IC series is plotted at low opacity behind two rolling means. At this sample
-# size the raw series is a solid band and carries no readable structure on its own; what a
-# reader can act on is whether the smoothed level drifts away from zero, and the two
-# windows show whether an apparent drift is still there under a longer average.
+# 图上以低不透明度绘制原始逐日 IC，再叠加两条滚动均线。在这一样本量下，原始值挤成一整片，仅看它读不出结构。更能指导判断的是平滑水平是否偏离零；两个长度不同的窗口用于检查较短窗口下看似存在的漂移，取更长期平均后是否依然存在。
 
 # %%
 fig = make_subplots(
     rows=1, cols=2, subplot_titles=["Daily IC, 21-day horizon", "Distribution of daily IC"]
 )
 
-# Get 21D IC series
+# 获取 21D IC 序列
 ic_21d = result.ic_series.get("21D", [])
 if ic_21d:
-    # Raw series as context only: 5,000 overlapping daily values plot as a solid band.
+    # 原始序列仅作背景：5,000 个相互重叠的逐日值画出来是一整条色带。
     fig.add_trace(
         go.Scatter(
             y=ic_21d,
@@ -465,7 +476,7 @@ if ic_21d:
 
     fig.add_hline(y=0, line_dash="dash", line_color=COLORS["neutral"], row=1, col=1)
 
-    # Distribution
+    # 分布
     fig.add_trace(
         go.Histogram(x=ic_21d, nbinsx=30, name="IC Distribution", marker_color=COLORS["blue"]),
         row=1,
@@ -475,13 +486,17 @@ if ic_21d:
     mean_ic = np.mean(ic_21d)
     fig.add_vline(x=mean_ic, line_dash="dash", line_color=COLORS["negative"], row=1, col=2)
 
+# 显示文字：交易日（按时间先后排列的索引）
 fig.update_xaxes(title_text="Trading day (index, chronological)", row=1, col=1)
+# 显示文字：IC（Spearman）
 fig.update_yaxes(title_text="IC (Spearman)", row=1, col=1)
 fig.update_xaxes(title_text="IC", row=1, col=2)
 fig.update_yaxes(title_text="Count", row=1, col=2)
+# 显示文字：动量因子的逐日横截面 IC
 fig.update_layout(
     height=350, showlegend=True, title_text="Daily cross-sectional IC of the momentum factor"
 )
+# 显示文字：两幅子图。左侧以约五千个按时间排列的交易日为横轴，绘出逐日横截面 IC。浅灰色的原始序列在约负 0.9 到正 0.9 间形成一条看不出趋势的色带。叠加的两条均线中，较短的琥珀色曲线通常在零上下约 0.2 个相关系数单位内波动；较长的藏青色曲线更平，波动范围约为前者的一半。两者在样本中都没有持续停留在某个偏离零的水平。右图是相同逐日值的直方图：以零为中心，呈宽而近似对称的钟形，延伸到约正负 0.8，表示均值的红色虚线几乎与零刻度重合。
 show_plotly_with_alt(
     fig,
     alt=(
@@ -500,15 +515,14 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ### Publication Figure Artifact
+# <a id="publication-figure-artifact"></a>
 #
-# The book IC time-series figure reads a compact NumPy artifact so formatting
-# changes do not reload the ETF panel or recompute daily cross-sectional ICs.
+# ### 供出版图使用的数据文件
+#
+# 书中的 IC 时间序列图读取紧凑的 NumPy 数据文件，调整图形格式时无需重新加载 ETF 面板或重算逐日横截面 IC。
 
 # %% [markdown]
-# The pairs below are sorted on the native timestamp rather than on its string form.
-# Lexicographic sorting of stringified dates is correct only for zero-padded ISO output
-# and would silently reorder the series under any other rendering.
+# 下方成对的数据按原生时间戳排序，不按转换后的字符串排序。只有补零的 ISO 日期文本才能保证字典序就是时间顺序；换用其他显示格式可能悄悄弄乱序列。
 
 # %%
 ic_pairs: list[tuple[object, float]] = []
@@ -541,17 +555,19 @@ np.savez(
     rolling_ic=rolling_ic_for_figure,
     fold_boundaries=np.array(fold_boundaries_for_figure),
 )
+# 显示文字：已写入出版图数据文件：`{figure_7_3_artifact}`
 print(f"Wrote publication figure artifact: {figure_7_3_artifact}")
 
 # %% [markdown]
-# ## Quantile Analysis
+# <a id="quantile-analysis"></a>
 #
-# Examine returns by signal quantile to assess **monotonicity** (do higher signal
-# values lead to higher returns?) and **spread** (what's the return difference
-# between top and bottom quantiles?).
+# ## 分位数组分析
+#
+# 按信号分位数组考察收益，以评估**单调性**（信号更高是否对应更高收益）和**收益差**（最高与最低分位数组之间的收益率相差多少）。
 
 # %%
-# Quantile returns
+# 各分位数组收益率
+# 显示文字：=== 按分位数组计算的平均收益 ===
 print("\n=== Mean Returns by Quantile ===\n")
 
 for period in PERIODS:
@@ -559,16 +575,17 @@ for period in PERIODS:
     quantile_rets = result.quantile_returns.get(period_key, {})
 
     if quantile_rets:
+        # 显示文字：`{period_key}` 前瞻收益率：
         print(f"{period_key} Forward Returns:")
         for quantile in sorted(quantile_rets.keys()):
             ret = quantile_rets[quantile]
-            bar = "█" * int(abs(ret) * 500)  # Simple text bar
+            bar = "█" * int(abs(ret) * 500)  # 简单文本条形图
             sign = "+" if ret >= 0 else ""
             print(f"  Q{quantile}: {sign}{ret:.4%} {bar}")
         print()
 
 # %%
-# Visualize quantile returns
+# 绘制各分位数组收益率
 fig = make_subplots(
     rows=1,
     cols=len(PERIODS),
@@ -597,12 +614,15 @@ for i, period in enumerate(PERIODS, 1):
         )
 
 for i in range(1, len(PERIODS) + 1):
+    # 显示文字：分位数组
     fig.update_xaxes(title_text="Quantile", row=1, col=i)
     fig.update_yaxes(tickformat=".2%", row=1, col=i)
-# Label the shared y-axis only on the first panel to avoid the title overlapping
-# the neighbouring panel's bars; each panel keeps its own (per-horizon) scale.
+# 只在第一幅子图标注共用的纵轴标题，避免挤到相邻子图的柱上；各子图仍按各自期限保留独立的数值刻度。
+# 显示文字：平均前瞻收益率
 fig.update_yaxes(title_text="Mean forward return", row=1, col=1)
+# 显示文字：三个期限内按信号分位数组计算的平均前瞻收益率
 fig.update_layout(title="Mean forward return by signal quantile, three horizons", height=350)
+# 显示文字：三幅柱状图分别对应一个前瞻收益期限，展示五组信号从 Q1 到 Q5 的平均前瞻收益。所有子图中的每根柱都为正，说明样本期间五个分位数组都有正收益。但顺序与信号排名不同：一天期中 Q1 最高、Q4 最低；五天期从 Q1 到 Q4 递减，到 Q5 略升；二十一天期中五根柱几乎持平，Q5 最低。各子图纵轴刻度不同，可以比较同图各组的柱高，不宜跨图直接比较。
 show_plotly_with_alt(
     fig,
     alt=(
@@ -618,13 +638,10 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# The bars do not rise with the quantile in any of the three panels, and in the shortest
-# horizon they fall - the bottom quantile of the signal earns the most. A long-short book
-# built the obvious way round would be short the better-performing leg. The spread and
-# monotonicity numbers below put figures on that, and the sign is the part to read first.
+# 三个期限都没有出现收益随分位数组升高而递增的情况，最短期限甚至向下排列，信号最低组的收益最高。若按直觉做多高分组、做空低分组，恰好会做空表现较好的那一侧。下面用收益差和单调性将其量化，应先看正负号。
 
 # %%
-# Spread and monotonicity analysis
+# 收益差与单调性分析
 spread_rows = []
 for period in PERIODS:
     period_key = f"{period}D"
@@ -644,24 +661,15 @@ spread_summary = pl.DataFrame(spread_rows)
 spread_summary
 
 # %% [markdown]
-# ### Monotonicity Interpretation
+# <a id="monotonicity-interpretation"></a>
 #
-# `analyze_signal` reports monotonicity as the **Spearman rank correlation between the
-# quantile ranks and their mean returns**, so it runs from $-1$ to $+1$: $+1$ is a
-# perfectly increasing ladder of quantile returns, $-1$ a perfectly decreasing one, and
-# $0$ no rank association at all. It is a correlation, not a percentage, and is reported
-# as such below.
+# ### 如何解读单调性
 #
-# That is not the same statistic as the one the fold section computes further down, which
-# is the *fraction of adjacent quantile steps that move upward* and runs from $0$ to $1$.
-# The two answer the same question differently and do not share a scale; where both appear
-# they are named apart.
+# `analyze_signal` 报告的单调性是**分位数组名次与各组平均收益率之间的 Spearman 秩相关**，取值从 $-1$ 到 $+1$。$+1$ 表示组收益严格随名次递增，$-1$ 表示严格递减，$0$ 表示不存在秩相关。它是相关系数，不是百分比，下文按相关系数报告。
 #
-# The bands below score the **strength** of the ordering, so they read the magnitude. The
-# sign is a separate fact and the more important one here: a strongly ordered signal
-# pointing the wrong way is not a weak signal, it is an inverted one, and the two call for
-# opposite actions. The bands are kept in a declared table so the reading the prose gives
-# is the one the code applies.
+# 下方按验证折计算的另一个统计量定义不同。它是*相邻分位数组中收益往上走的步数占全部步数的比例*，取值从 $0$ 到 $1$。两个统计量用不同方式回答同一个问题，但尺度不同；两者同时出现时使用不同名称。
+#
+# 下面的区间按绝对值评定排序的**强度**。正负号应另看，而且在这里更重要：排序很强但指向相反代表信号反向，不是信号微弱，两者对应的处理正好相反。区间在参数表统一声明，代码据以评判的标准与正文一致。
 
 # %% tags=["results"]
 MONOTONICITY_BANDS = (
@@ -672,6 +680,8 @@ MONOTONICITY_BANDS = (
 
 
 def monotonicity_band(value: float) -> str:
+    # 中文说明
+    # 根据单调性相关系数 rho 的绝对值返回约定的强度区间。
     """Return the strength convention the magnitude of a monotonicity rho falls into."""
     for upper, description in MONOTONICITY_BANDS:
         if abs(value) < upper:
@@ -680,6 +690,7 @@ def monotonicity_band(value: float) -> str:
 
 
 lower = 0.0
+# 显示文字：|rho| 参考区间（表示排序强度，正负号单独解读）：
 print("Reference bands for |rho| (ordering strength; the sign is read separately):")
 for upper, description in MONOTONICITY_BANDS:
     print(f"  {lower:.2f} to {min(upper, 1.0):.2f}  {description}")
@@ -692,10 +703,11 @@ for period in PERIODS:
     print(f"  {period}D: {mono:+.2f}  {direction}, {monotonicity_band(mono)}")
 
 # %% [markdown]
-# ## Horizon Comparison
+# <a id="horizon-comparison"></a>
 #
-# Compare IC across different forward return horizons to identify the optimal
-# holding period for the signal.
+# ## 持有期限比较
+#
+# 比较各前瞻收益期限的 IC，以确定最适合该信号的持有期。
 
 # %%
 fig = make_subplots(rows=1, cols=2, subplot_titles=["Mean IC by horizon", "ICIR by horizon"])
@@ -704,7 +716,7 @@ horizons = list(PERIODS)
 ics = [result.ic.get(f"{h}D", float("nan")) for h in horizons]
 icirs = [result.ic_ir.get(f"{h}D", float("nan")) for h in horizons]
 
-# IC plot (colorblind-safe blue/amber)
+# IC 图（对色觉差异友好的蓝色和琥珀色）
 fig.add_trace(
     go.Bar(
         x=[f"{h}D" for h in horizons],
@@ -716,7 +728,7 @@ fig.add_trace(
     col=1,
 )
 
-# ICIR plot
+# ICIR 图
 icir_colors = [
     COLORS["blue"] if v > 0.5 else COLORS["slate"] if v > 0 else COLORS["amber"] for v in icirs
 ]
@@ -728,13 +740,17 @@ fig.add_trace(
 
 fig.add_hline(y=0.5, line_dash="dash", line_color=COLORS["neutral"], row=1, col=2)
 
+# 显示文字：期限
 fig.update_xaxes(title_text="Horizon", row=1, col=1)
+# 显示文字：平均 IC
 fig.update_yaxes(title_text="Mean IC", row=1, col=1)
 fig.update_xaxes(title_text="Horizon", row=1, col=2)
 fig.update_yaxes(title_text="ICIR", row=1, col=2)
+# 显示文字：三个评估期限的平均 IC 与 ICIR
 fig.update_layout(
     height=350, showlegend=False, title_text="Mean IC and ICIR across the three evaluated horizons"
 )
+# 显示文字：两幅柱状图共用三个期限：一天、五天和二十一天。左图绘制平均 IC，一天和五天的琥珀色柱向零下伸展，五天的更长；二十一天的藏青色柱略高于零。纵轴全幅还不到 0.01 个相关系数单位。右图绘制 ICIR，顶部有一条参考虚线，三根柱都贴近零，像基线上的一条平线，远未接近参考线。
 show_plotly_with_alt(
     fig,
     alt=(
@@ -749,44 +765,34 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# Read the two panels together. The left panel's bars change sign across horizons, which
-# invites a story about reversal giving way to momentum; the right panel says the whole
-# left panel is inside the noise, because an ICIR of essentially zero means the daily IC
-# series has a standard deviation orders of magnitude larger than its mean. The sign
-# pattern is not a finding at these magnitudes.
+# 两幅子图应一起读。左侧的柱随期限改变符号，容易让人联想到“短期反转让位于动量”。然而右图表明左图的所有变化都还在噪声范围内：ICIR 几乎为零，意味着逐日 IC 的标准差比均值高出多个数量级。在这样的量级下，符号变化不构成研究发现。
 
 # %% [markdown]
-# ### Overlapping Returns Warning
+# <a id="overlapping-returns-warning"></a>
 #
-# When comparing IC across horizons, be aware that **longer horizons have overlapping
-# forward returns**, which introduces autocorrelation in the IC series.
+# ### 注意收益窗口重叠
 #
-# For example, 21-day forward returns on consecutive days share 20 days of overlap.
-# This means:
+# 跨期限比较 IC 时，应留意**较长期限的前瞻收益率存在窗口重叠**，这会使 IC 序列产生自相关。
 #
-# 1. **IC series are autocorrelated** at longer horizons
-# 2. **Standard errors are understated** without HAC adjustment
-# 3. **Comparing IC across horizons requires caution** - higher IC at longer
-#    horizons may reflect overlap, not better predictability
+# 例如相邻两个交易日的 21 天前瞻收益率有 20 天重叠。这意味着：
 #
-# **Best practice**: Use HAC-adjusted t-statistics (as provided by `analyze_signal`)
-# and be skeptical of IC that increases monotonically with horizon.
+# 1. 较长期限下的 **IC 序列存在自相关**。
+# 2. 如果不作 HAC 调整，会**低估标准误**。
+# 3. **跨期限比较 IC 要谨慎**：长期限下 IC 较高可能反映重叠，而非更强的预测能力。
+#
+# **实践做法**：使用经 HAC 调整的 t 统计量（如 `analyze_signal` 所提供的），对随持有期限单调上升的 IC 保持审慎。
 
 # %% [markdown]
-# ### IC Decay Analysis
+# <a id="ic-decay-analysis"></a>
 #
-# IC decay determines the optimal rebalancing frequency: a signal whose IC halves within a
-# week should not be held for a month. We compute IC on a finer horizon grid to estimate
-# the signal's useful life.
+# ### IC 衰减分析
 #
-# The half-peak marker below is drawn only for a crossing that comes **after** the peak.
-# Searching from the shortest horizon instead puts the marker on the first grid point
-# whenever the profile rises, which is the opposite of decay and reads to a reader as
-# decay. Where IC never falls back within the grid - the peak being the longest horizon on
-# it - no marker is drawn at all.
+# IC 衰减有助于判断最合适的再平衡频率。若信号的 IC 一周内就减半，便不应持有一个月。这里在更细的期限网格上计算 IC，估计其有效寿命。
+#
+# 下图只为峰值*之后*首次降至半峰值的交点画标记。如果从最短期限开始寻找，那么曲线在上行时会把标记放在第一个网格点，实际上与衰减恰好相反，却容易让读者读成衰减。当网格内没有回落，例如峰值就出现在最长期限时，则不画任何标记。
 
 # %%
-# Compute IC across a finer horizon grid (single call - batches all horizons)
+# 对更细的期限网格计算 IC（一次调用，批量处理所有期限）
 decay_horizons = DECAY_HORIZONS
 
 decay_result = analyze_signal(
@@ -801,7 +807,7 @@ decay_result = analyze_signal(
 decay_ics = [decay_result.ic.get(f"{h}D", float("nan")) for h in decay_horizons]
 
 # %%
-# Plot IC decay curve
+# 绘制 IC 衰减曲线
 fig = go.Figure()
 fig.add_trace(
     go.Scatter(
@@ -814,7 +820,7 @@ fig.add_trace(
 )
 fig.add_hline(y=0, line_dash="dash", line_color=COLORS["neutral"])
 
-# The crossing search starts after the peak; see the markdown above this figure.
+# 从峰值之后开始寻找交点，见图前的说明。
 peak_idx = int(np.argmax(decay_ics))
 peak_ic = decay_ics[peak_idx]
 half_ic = peak_ic / 2
@@ -832,12 +838,16 @@ if crossing is not None:
         annotation_text=f"IC below half its peak by day {crossing}",
     )
 
+# 显示文字：平均 IC 与前瞻收益期限的关系
+# 显示文字：前瞻收益期限（天）
+# 显示文字：平均 IC（Spearman）
 fig.update_layout(
     title="Mean IC against forward-return horizon",
     xaxis_title="Forward return horizon (days)",
     yaxis_title="Mean IC (Spearman)",
     height=350,
 )
+# 显示文字：折线带有标记点，横轴为从一天至四十二天的前瞻收益期限，纵轴为平均 IC，全部纵轴范围不足 0.01 个相关系数单位。最短期限为负，约五天时最低，在十至十五天之间向上穿过零值虚线，二十一天处略有回落，最后在四十二天达到最高点。没有观察到达峰后衰减；直到网格终点曲线仍在上升。
 show_plotly_with_alt(
     fig,
     alt=(
@@ -852,164 +862,192 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# **Interpretation**: The horizon-IC curve is the tool for choosing a rebalancing
-# frequency - for a cleanly decaying signal you rebalance near where IC peaks and stop
-# before it fades. This factor does *not* show that decay. Every horizon IC printed above
-# sits within a few thousandths of zero, none is statistically distinct from zero, and the
-# profile is still rising at the longest horizon on the grid rather than falling away from
-# a peak. The half-peak marker is drawn only when a crossing exists *after* the peak, so
-# on this profile there is nothing to mark; a marker placed at the first horizon would
-# have described decay running backwards. The honest read is a factor with no exploitable
-# cross-sectional horizon structure on this universe.
+# **解读**：期限与 IC 曲线是选择再平衡频率的工具。若信号衰减清楚，可在 IC 峰值附近再平衡，在效力消失前停止持有。这里的因子*没有*表现出这种衰减。上面打印的各期限 IC 距零均只有千分之几，没有一个在统计上显著区别于零；曲线在最长期限仍上升，未从峰值回落。只有峰值*之后*存在交点才画半峰值标记，本图没有可标之处。若在最短期限画标记，就等于把衰减方向倒读了。在这个证券池中，该因子没有显示出可利用的横截面期限结构。
 
 # %% [markdown]
-# ## Turnover Analysis
+# <a id="turnover-analysis"></a>
 #
-# High turnover erodes returns through transaction costs. A signal with high IC
-# but excessive turnover may not be profitable after costs.
+# ## 换手率分析
+#
+# 高换手会因交易成本而侵蚀收益。即使 IC 很高，换手过于频繁，信号也可能在扣费后无利可图。
 
 # %%
-# Turnover metrics
+# 换手率指标
+# 显示文字：=== 换手率分析 ===
 print("\n=== Turnover Analysis ===\n")
 
 if result.turnover:
+    # 显示文字：各期限的平均换手率：
     print("Mean Turnover by Period:")
     for period_key, turnover in result.turnover.items():
         print(f"  {period_key}: {turnover:.1%}")
 else:
+    # 显示文字：换手率：未计算
     print("Turnover: Not computed")
 
 if result.autocorrelation:
+    # 显示文字：信号自相关（滞后 1–5 期）：`{[f'{ac:.3f}' for ac in result.autocorrelation[:5]]}`
     print(
         f"\nSignal Autocorrelation (lag 1-5): {[f'{ac:.3f}' for ac in result.autocorrelation[:5]]}"
     )
 else:
+    # 显示文字：自相关：未计算
     print("\nAutocorrelation: Not computed")
 
 if result.half_life:
+    # 显示文字：信号半衰期：`{result.half_life:.1f}` 期
     print(f"\nSignal Half-Life: {result.half_life:.1f} periods")
 
-    # Interpretation
+    # 解读
     if result.half_life < 5:
+        # 显示文字：解读：衰减快，需要频繁再平衡
         print("  Interpretation: Fast decay - requires frequent rebalancing")
     elif result.half_life < 20:
+        # 显示文字：解读：衰减适中，适合按周再平衡
         print("  Interpretation: Moderate decay - weekly rebalancing appropriate")
     else:
+        # 显示文字：解读：衰减慢，按月再平衡即可
         print("  Interpretation: Slow decay - monthly rebalancing sufficient")
 
 # %% [markdown]
-# ### Turnover and Costs
+# <a id="turnover-and-costs"></a>
 #
-# A simple cost-adjusted IC (Grinold approximation):
+# ### 换手率与成本
+#
+# 一种简单的成本调整 IC（Grinold 近似）为：
 #
 # $$IC_{net} \approx IC - \frac{c \times \text{turnover}}{E[r]}$$
 #
-# Where $c$ is round-trip transaction cost and $E[r]$ is expected return. For most equity
-# strategies, turning the whole book over once a month or more erodes alpha materially.
+# 其中 $c$ 为往返交易成本，$E[r]$ 为预期收益率。对多数股票策略，整个组合每月换手一次以上，就会明显侵蚀阿尔法收益。
 
 # %% [markdown]
-# ### Break-Even Cost Analysis
+# <a id="break-even-cost-analysis"></a>
 #
-# A feasibility check asks: **could this signal survive transaction costs?**
+# ### 盈亏平衡成本分析
 #
-# We compare the expected spread (top-bottom quantile return) to the cost of
-# achieving that spread. If round-trip costs exceed the expected edge, the
-# signal is not tradeable at the given rebalancing frequency.
+# 可行性检查要问的是：**这个信号能否承担交易成本？**
+#
+# 将预期收益差（最高分位组减最低分位组的收益）与实现它的成本比较。如果往返成本超过预期优势，在给定的再平衡频率下该信号就不可交易。
 
 # %%
-# Break-even cost analysis
+# 盈亏平衡成本分析
+# 显示文字：=== 盈亏平衡成本分析 ===
 print("\n=== Break-Even Cost Analysis ===\n")
 
-# Get the 21-day spread and turnover
+# 获取 21 天收益差和换手率
 spread_21d = result.spread.get("21D", float("nan"))
-turnover_21d = result.turnover.get("21D", 0.5) if result.turnover else 0.5  # default 50%
+turnover_21d = result.turnover.get("21D", 0.5) if result.turnover else 0.5  # 默认为 50%
 
-# Define cost assumptions (conservative for US equities)
-# These should match the trading setup's cost model
+# 定义交易成本假设（对美国股票采取保守估计）。这些设置应当与实际交易方案的成本模型一致。
 COST_ASSUMPTIONS = {
-    "spread_bps": 10,  # Half-spread in basis points
-    "commission_bps": 5,  # Commission per side
-    "market_impact_bps": 10,  # Expected market impact
+    "spread_bps": 10,  # 以基点表示的半价差
+    "commission_bps": 5,  # 单边佣金
+    "market_impact_bps": 10,  # 预期市场冲击
 }
 
 round_trip_cost = (
     2 * COST_ASSUMPTIONS["spread_bps"]
     + 2 * COST_ASSUMPTIONS["commission_bps"]
     + 2 * COST_ASSUMPTIONS["market_impact_bps"]
-) / 10000  # Convert to decimal
+) / 10000  # 转换成小数
 
+# 显示文字：成本假设（每条交易腿）：
 print("Cost Assumptions (per leg):")
+# 显示文字：买卖价差：`{COST_ASSUMPTIONS['spread_bps']}` 基点
 print(f"  Spread:        {COST_ASSUMPTIONS['spread_bps']} bps")
+# 显示文字：佣金：`{COST_ASSUMPTIONS['commission_bps']}` 基点
 print(f"  Commission:    {COST_ASSUMPTIONS['commission_bps']} bps")
+# 显示文字：市场冲击：`{COST_ASSUMPTIONS['market_impact_bps']}` 基点
 print(f"  Market impact: {COST_ASSUMPTIONS['market_impact_bps']} bps")
+# 显示文字：往返：`{round_trip_cost * 10000:.0f}` 基点（`{round_trip_cost:.2%}`）
 print(f"  Round-trip:    {round_trip_cost * 10000:.0f} bps ({round_trip_cost:.2%})")
 
 # %%
-# Compute cost-adjusted spread
-expected_turnover_per_period = turnover_21d * 2  # Both legs
+# 计算扣除成本后的收益差
+expected_turnover_per_period = turnover_21d * 2  # 计入多空两条腿
 cost_drag = round_trip_cost * expected_turnover_per_period
 
 cost_adjusted_spread = spread_21d - cost_drag
 
+# 显示文字：21D 信号分析：
 print("\n21D Signal Analysis:")
+# 显示文字：原始收益差：`{spread_21d:.2%}`
 print(f"  Raw spread:            {spread_21d:.2%}")
+# 显示文字：预期换手率：`{expected_turnover_per_period:.0%}`
 print(f"  Expected turnover:     {expected_turnover_per_period:.0%}")
+# 显示文字：每期成本拖累：`{cost_drag:.2%}`
 print(f"  Cost drag per period:  {cost_drag:.2%}")
+# 显示文字：扣费后收益差：`{cost_adjusted_spread:.2%}`
 print(f"  Cost-adjusted spread:  {cost_adjusted_spread:.2%}")
 
-# Break-even calculation
+# 计算盈亏平衡点
 if spread_21d > 0:
     break_even_cost = spread_21d / expected_turnover_per_period
+    # 显示文字：盈亏平衡成本：`{break_even_cost * 10000:.0f}` 基点
     print(f"  Break-even cost:       {break_even_cost * 10000:.0f} bps")
 
     if cost_adjusted_spread > 0:
+        # 显示文字：[PASS] 在所设成本下，信号仍有正收益
         print("\n[PASS] Signal survives cost assumptions")
     else:
+        # 显示文字：[WARNING] 在当前换手率和假设成本下，信号无法覆盖成本
         print("\n[WARNING] Signal does not survive cost assumptions at this turnover")
+        # 显示文字：可考虑延长持有期、降低换手率或减小仓位
         print("   Consider: longer horizon, lower turnover, or reduced position sizing")
 else:
+    # 显示文字：[WARNING] 收益差为负，信号方向可能反了
     print("\n[WARNING] Negative spread - signal direction may be inverted")
 
 # %% [markdown]
-# ### Feasibility Guidelines
+# <a id="feasibility-guidelines"></a>
 #
-# Three checks for signal feasibility, from the chapter's *Preliminary feasibility
-# checks* section:
+# ### 可行性检查指引
 #
-# 1. **Turnover proxies**: Measure entry/exit rates in the top-k set (see above)
-# 2. **Break-even cost checks**: Compare spread to conservative cost estimates
-# 3. **Capacity warnings**: Recompute IC by liquidity bucket (deferred to Ch8)
+# 正文*初步可行性检查*一节提出三项检验：
 #
-# **Note**: Liquidity-bucket analysis requires actual market microstructure data
-# (average volume, bid-ask spreads) which is not available for this placeholder
-# feature. Chapter 8 demonstrates this check with real case study data.
+# 1. **换手率代理量**：衡量排名前 k 的集合中资产进入和退出的比例（见上文）。
+# 2. **盈亏平衡成本检查**：将收益差与保守的成本估计比较。
+# 3. **容量警示**：按流动性分组，分别重新计算 IC（留待第 8 章）。
+#
+# **注意**：流动性分组分析需要实际的市场微观结构数据（平均成交量、买卖价差）；这里的示例特征不具备这些信息。第 8 章将使用真实案例研究数据演示这项检查。
 
 # %% [markdown]
-# ## Fold-Aware Evaluation
+# <a id="fold-aware-evaluation"></a>
 #
-# **Critical**: The IC computed above pools all dates into a single statistic. However,
-# real trading strategies are evaluated on **out-of-sample** data using walk-forward
-# validation. This section demonstrates fold-aware IC computation.
+# ## 按验证折评估
 #
-# ### Why Folds Matter
+# **重要**：上面的 IC 将所有日期汇为一个统计量，但实际交易策略应通过滚动向前验证在**样本外**数据上评估。本节演示按折计算 IC。
 #
-# Global IC can be misleading because:
-# 1. **Regime dependence**: IC may be high in some periods and zero in others
-# 2. **Lookahead contamination**: Parameters tuned on full data leak future information
-# 3. **Overfitting detection**: Consistent IC across folds suggests robust signal
+# <a id="why-folds-matter"></a>
 #
-# The text emphasizes computing IC **per fold** and reporting the distribution of
-# fold-level statistics, not just their pooled mean.
+# ### 为什么要分折
+#
+# 全局 IC 可能误导，原因如下：
+# 1. **依赖市场状态**：某些时期 IC 较高，其他时期可能为零。
+# 2. **前视污染**：用全量数据调参会泄漏未来信息。
+# 3. **检测过拟合**：各折的 IC 一致，提示信号较稳健。
+#
+# 正文强调应**逐折**计算 IC，报告折级统计量的分布，不能只报告总体均值。
 
 # %% [markdown]
-# The splits below use an expanding window: train on everything up to the split point,
-# test on the period that follows.
+# 下方使用扩展窗口切分：用分界点之前的全部数据训练，随后一段作为测试期。
 
 
 # %%
 def create_walk_forward_splits(
     dates: list, n_splits: int = 5, min_train_pct: float = 0.2, test_periods: int = 63
 ) -> list[tuple[list, list]]:
+    # 中文说明
+    # 生成滚动向前交叉验证的数据切分。
+    #
+    # 参数：
+    #     dates：已排序并去重的日期。
+    #     n_splits：测试折数。
+    #     min_train_pct：最少训练数据占总量的比例。
+    #     test_periods：每个测试折包含的期数。
+    #
+    # 返回：
+    #     由 (train_dates, test_dates) 元组组成的列表。
     """Create walk-forward cross-validation splits.
 
     Args:
@@ -1026,7 +1064,7 @@ def create_walk_forward_splits(
 
     splits = []
     for i in range(n_splits):
-        # Test window
+        # 测试窗口
         test_start = min_train + i * test_periods
         test_end = min(test_start + test_periods, n_dates)
 
@@ -1043,33 +1081,38 @@ def create_walk_forward_splits(
 
 
 # %%
-# Create splits for our data
+# 为本例数据创建各个切分
 unique_dates = sorted(factor_df["timestamp"].unique().to_list())
 n_splits = N_SPLITS
-test_periods = 63  # ~3 months per fold
+test_periods = 63  # 每折约 3 个月
 
 splits = create_walk_forward_splits(
     unique_dates, n_splits=n_splits, min_train_pct=0.3, test_periods=test_periods
 )
 
+# 显示文字：已生成 `{len(splits)}` 个滚动向前切分
 print(f"Created {len(splits)} walk-forward splits")
+# 显示文字：各折的结构：
 print("\nSplit structure:")
 for i, (train_dates, test_dates) in enumerate(splits):
+    # 显示文字：第 `{i + 1}` 折：训练 `{len(train_dates)}` 天，测试 `{len(test_dates)}` 天
     print(f"  Fold {i + 1}: Train {len(train_dates)} days, Test {len(test_dates)} days")
+    # 显示文字：训练：`{train_dates[0]}` 至 `{train_dates[-1]}`
     print(f"           Train: {train_dates[0]} to {train_dates[-1]}")
+    # 显示文字：测试：`{test_dates[0]}` 至 `{test_dates[-1]}`
     print(f"           Test:  {test_dates[0]} to {test_dates[-1]}")
 
 # %% [markdown]
-# ### Compute Per-Fold IC
+# <a id="compute-per-fold-ic"></a>
 #
-# For each fold, we compute IC on the **test period only**. This mimics how the
-# signal would perform in live trading, where we only see future returns after
-# making predictions.
+# ### 逐折计算 IC
+#
+# 每一折都**只用测试期**计算 IC。这样模拟信号在实盘中的表现，因为必须先预测，之后才能看到未来收益。
 
 # %%
-# Slice eval_df per fold; the forward returns were computed once above.
+# 逐折从 eval_df 取相应日期的数据，前瞻收益已在上面统一算过一次。
 fold_results = []
-evaluated_dates: list = []  # every date inside a test window - needed for a like-for-like IC
+evaluated_dates: list = []  # 收集测试窗口内的每个日期，以便在相同日期上比较 IC
 
 for fold_idx, (train_dates, test_dates) in enumerate(splits):
     test_data = eval_df.filter(pl.col("timestamp").is_in(test_dates))
@@ -1077,10 +1120,10 @@ for fold_idx, (train_dates, test_dates) in enumerate(splits):
     if len(test_data) < 100:
         continue
 
-    # Cross-sectional IC per date, then average
+    # 逐日计算横截面 IC，再取平均
     ic_per_date = []
     for date_df in test_data.partition_by("timestamp"):
-        if len(date_df) < 10:  # Need enough assets for meaningful correlation
+        if len(date_df) < 10:  # 资产数要足够，相关系数才有意义
             continue
         corr, _ = spearmanr(date_df["factor"].to_numpy(), date_df["fwd_21d"].to_numpy())
         if not np.isnan(corr):
@@ -1091,8 +1134,7 @@ for fold_idx, (train_dates, test_dates) in enumerate(splits):
 
     fold_ic = np.mean(ic_per_date)
 
-    # Quantile spread, and the adjacent-step ordering fraction (NOT the Spearman rho
-    # analyze_signal reports; see "Monotonicity Interpretation" above).
+    # 计算分位数组收益差，以及相邻各组中排序向上的步数占比。这与 analyze_signal 报告的 Spearman rho 不同，见上文“如何解读单调性”。
     test_with_q = test_data.with_columns(
         quantile=pl.col("factor")
         .rank()
@@ -1103,7 +1145,7 @@ for fold_idx, (train_dates, test_dates) in enumerate(splits):
     q_rets = test_with_q.group_by("quantile").agg(pl.col("fwd_21d").mean()).sort("quantile")
     q_vals = q_rets["fwd_21d"].to_list()
     fold_spread = q_vals[-1] - q_vals[0] if len(q_vals) >= 2 else float("nan")
-    # Monotonicity: fraction of consecutive quantiles in correct order
+    # 单调性：相邻分位数组中顺序符合预期的比例
     if len(q_vals) >= 2:
         diffs = [q_vals[i + 1] - q_vals[i] for i in range(len(q_vals) - 1)]
         fold_step_frac = sum(1 for d in diffs if d > 0) / len(diffs)
@@ -1125,22 +1167,29 @@ for fold_idx, (train_dates, test_dates) in enumerate(splits):
 
 # %%
 fold_df = pl.DataFrame(fold_results)
+# 显示文字：=== 逐折 IC 结果（21D 期限）===
 print("\n=== Per-Fold IC Results (21D horizon) ===\n")
 print(fold_df)
 
 # %%
-# Summarize fold-level statistics
+# 汇总折级统计量
 fold_ic_mean = fold_df["ic"].mean()
 fold_ic_std = fold_df["ic"].std()
 fold_ic_min = fold_df["ic"].min()
 fold_ic_max = fold_df["ic"].max()
 pct_positive = (fold_df["ic"] > 0).mean() * 100
 
+# 显示文字：=== 各折汇总 ===
 print("\n=== Fold-Level Summary ===")
+# 显示文字：IC 均值：`{fold_ic_mean:.4f}`
 print(f"Mean IC:       {fold_ic_mean:.4f}")
+# 显示文字：IC 标准差：`{fold_ic_std:.4f}`
 print(f"Std IC:        {fold_ic_std:.4f}")
+# 显示文字：IC 范围：[`{fold_ic_min:.4f}`，`{fold_ic_max:.4f}`]
 print(f"IC Range:      [{fold_ic_min:.4f}, {fold_ic_max:.4f}]")
+# 显示文字：IC > 0 的折占比：`{pct_positive:.0f}`%
 print(f"% Folds > 0:   {pct_positive:.0f}%")
+# 显示文字：折级 ICIR：`{fold_ic_mean / fold_ic_std:.3f}`
 print(f"Fold ICIR:     {fold_ic_mean / fold_ic_std:.3f}" if fold_ic_std > 0 else "N/A")
 
 # %%
@@ -1151,10 +1200,10 @@ fig = make_subplots(
     horizontal_spacing=0.15,
 )
 
-# Fold test-start dates as x-axis labels, for temporal context
-fold_labels = [r["test_start"][:7] for r in fold_results]  # YYYY-MM format
+# 用各测试折的起始日期标注横轴，提供时间背景
+fold_labels = [r["test_start"][:7] for r in fold_results]  # YYYY-MM 年月格式
 
-# Colorblind-safe: blue for positive, amber for negative
+# 色觉友好配色：正值为蓝色，负值为琥珀色
 fig.add_trace(
     go.Bar(
         x=fold_labels,
@@ -1166,7 +1215,7 @@ fig.add_trace(
     col=1,
 )
 
-# Add global mean line
+# 添加全局均值线
 fig.add_hline(
     y=fold_ic_mean,
     line_dash="dash",
@@ -1178,7 +1227,7 @@ fig.add_hline(
 )
 fig.add_hline(y=0, line_dash="dot", line_color=COLORS["neutral"], row=1, col=1)
 
-# Histogram of IC values
+# IC 值直方图
 fig.add_trace(
     go.Histogram(x=[r["ic"] for r in fold_results], nbinsx=10, marker_color=COLORS["blue"]),
     row=1,
@@ -1187,17 +1236,21 @@ fig.add_trace(
 fig.add_vline(x=0, line_dash="dot", line_color=COLORS["neutral"], row=1, col=2)
 fig.add_vline(x=fold_ic_mean, line_dash="dash", line_color=COLORS["blue"], row=1, col=2)
 
+# 显示文字：测试折起始时间
 fig.update_xaxes(title_text="Test Fold Start", row=1, col=1)
+# 显示文字：IC（Spearman）
 fig.update_yaxes(title_text="IC (Spearman)", row=1, col=1)
 fig.update_xaxes(title_text="IC", row=1, col=2)
 fig.update_yaxes(title_text="Count", row=1, col=2)
 
+# 显示文字：滚动向前各测试折的样本外 IC
 fig.update_layout(
     height=400,
     showlegend=False,
     font=dict(size=12),
     title_text="Out-of-sample IC across the walk-forward test folds",
 )
+# 显示文字：两幅子图覆盖八个滚动向前测试折，其起始日期从 2012 年初至 2013 年末。左图每折一根柱：七根藏青色柱在零以上，一根琥珀色柱在零以下，负值柱的长度明显短于其余七根。虚线标出明显高于零的各折均值，点线标出零。右图给出这八个值的直方图，由于样本数少而稀疏，多数频数集中在零值略右，另有一根柱远在右侧，与其余柱分开。
 show_plotly_with_alt(
     fig,
     alt=(
@@ -1212,33 +1265,23 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ### Interpretation: Full-Sample vs Fold-Level IC
+# <a id="interpretation-full-sample-vs-fold-level-ic"></a>
 #
-# The obvious move is to read the full-sample IC against the fold-level mean and
-# call the difference an aggregation effect - the folds are out of sample, so a
-# gap looks like the honest shrinkage of an optimistic full-sample number.
+# ### 解读：全样本 IC 与折级 IC
 #
-# That reading is only available if both statistics cover the **same dates**.
-# Ours do not. The full-sample IC averages every date in the panel. The fold-level
-# mean averages only dates inside a test window, and with the `min_train_pct` and fold
-# count set above those windows are a few hundred consecutive dates near the front of the
-# sample - the printout below gives the span and the share. The two numbers describe
-# different periods, so their
-# difference cannot be attributed to aggregation - or to leakage, which the folds
-# structurally cannot produce, since each fold's IC only ever touches its own test
-# dates.
+# 一种直观读法是直接比较全样本 IC 与折级均值，将差异归于聚合方式：各折使用样本外数据，两者的差距似乎就体现了对过于乐观的全样本估计所作的合理折减。
 #
-# The way out is a third number: the same cross-sectional IC, restricted to
-# exactly the dates the folds evaluated. It splits the gap into two parts we can
-# name separately:
+# 这种解读只有在两个统计量覆盖**完全相同的日期**时才成立。本例不是这样。全样本 IC 平均了面板中的所有日期；折级均值只平均各测试窗口内的日期。根据前面设定的 `min_train_pct` 和折数，这些窗口其实只覆盖样本靠前的一段连续数百个日期，下方会打印跨度和占比。两个数字描述的是不同的时期，差异不能归因于聚合，也不能据此推断信息泄漏。这里各折 IC 只接触其自身的测试日期，按结构就不会因汇总这些日期而产生泄漏。
 #
-# | Comparison | Isolates |
+# 可再算第三个数字：同样的横截面 IC，只在各折实际评估过的日期上计算。这样就能将差距拆成可区分的两部分：
+#
+# | 比较项 | 能分离的影响 |
 # |------------|----------|
-# | Fold-date IC vs full-sample IC | **Period** - is this window unrepresentative? |
-# | Fold-level mean vs fold-date IC | **Aggregation** - does averaging folds change anything? |
+# | 折日期 IC 与全样本 IC | **时期**：这个测试窗口是否缺乏代表性？ |
+# | 折级均值与折日期 IC | **聚合方式**：先按折再平均是否改变了结果？ |
 
 # %%
-# The like-for-like statistic: same per-date Spearman, restricted to fold dates
+# 同口径统计量：使用相同的逐日 Spearman 系数，只保留各测试折涵盖的日期
 fold_window = eval_df.filter(pl.col("timestamp").is_in(evaluated_dates))
 fold_window_ics = []
 for date_df in fold_window.partition_by("timestamp"):
@@ -1253,59 +1296,54 @@ full_sample_ic = result.ic.get("21D", float("nan"))
 n_all_dates = eval_df["timestamp"].n_unique()
 n_fold_dates = len(fold_window_ics)
 
+# 显示文字：=== 同口径 IC 比较（21D）===
 print("\n=== Like-for-Like IC Comparison (21D) ===")
+# 显示文字：全样本横截面 IC（`{n_all_dates:,}` 个日期）：`{full_sample_ic:>8.4f}`
 print(f"Full-sample cross-sectional IC ({n_all_dates:,} dates): {full_sample_ic:>8.4f}")
+# 显示文字：相同统计量，仅计算各折日期（`{n_fold_dates:,}` 个日期）：`{fold_window_ic:>8.4f}`
 print(f"Same statistic, fold dates only ({n_fold_dates:,} dates): {fold_window_ic:>8.4f}")
+# 显示文字：折级 IC 均值（`{n_fold_dates:,}` 个日期）：`{fold_ic_mean:>8.4f}`
 print(f"Fold-level mean IC              ({n_fold_dates:,} dates): {fold_ic_mean:>8.4f}")
+# 显示文字：--- 分解全样本与折级结果的差距 ---
 print("\n--- Decomposition of the full-sample vs fold-level gap ---")
+# 显示文字：时期效应（折日期 IC 减去全样本 IC）：`{fold_window_ic - full_sample_ic:>8.4f}`
 print(
     f"Period effect      (fold-date IC - full-sample IC): {fold_window_ic - full_sample_ic:>8.4f}"
 )
+# 显示文字：聚合效应（折级均值减去折日期 IC）：`{fold_ic_mean - fold_window_ic:>8.4f}`
 print(f"Aggregation effect (fold mean    - fold-date IC):   {fold_ic_mean - fold_window_ic:>8.4f}")
 
 fold_span = f"{min(evaluated_dates)} to {max(evaluated_dates)}"
 coverage_pct = 100 * n_fold_dates / n_all_dates
+# 显示文字：各折的评估跨度为 `{fold_span}`，覆盖面板日期的 `{coverage_pct:.0f}`%。
 print(f"\nFolds evaluate {fold_span} - {coverage_pct:.0f}% of the panel's dates.")
 if abs(fold_window_ic - full_sample_ic) > abs(fold_ic_mean - fold_window_ic):
+    # 显示文字：[READ] 差距来自时期效应：这个窗口不能代表一般的窗口。
     print("[READ] The gap is a period effect: this window is not the average window.")
+    # 显示文字：这个差异本身既不能说明过拟合，也不能说明发生了信息泄漏。
     print("       It says nothing about overfitting, and nothing about leakage.")
 else:
+    # 显示文字：[READ] 在相同日期上差距仍然存在，说明存在聚合效应。
     print("[READ] The gap survives on identical dates, so it is an aggregation effect.")
 
 # %% [markdown]
-# ### Within-Time Permutation Test
+# <a id="within-time-permutation-test"></a>
 #
-# The chapter recommends a **within-time permutation test** as a
-# null-distribution benchmark: break the feature-label pairing while preserving the
-# structure of the data, then ask how often chance alone reproduces the observed IC.
-# Two details decide whether the answer means anything.
+# ### 同期截面内的置换检验
 #
-# **The null must cover the same dates as the observed statistic.** A null built
-# from every date in the panel is a distribution of a mean over ~5,000 dates; our
-# observed statistic is a mean over ~500. The mean of a larger sample is mechanically
-# less dispersed, so such a null is too narrow by roughly $\sqrt{5000/500} \approx 3$
-# and would reject almost anything. We therefore permute only the fold dates.
+# 本章建议用**同期截面内的置换检验**建立零分布：在保留数据结构的前提下打乱特征与标签的对应，再问仅凭随机性有多大概率得到所观察到的 IC。答案是否有意义取决于两个细节。
 #
-# **The null must preserve temporal dependence.** Shuffling assets independently on
-# each date implies the per-date ICs are independent, so the null mean's standard
-# error shrinks like $\sigma/\sqrt{n_{\text{dates}}}$. Our labels are 21-day forward
-# returns sampled daily: consecutive dates share 20 of 21 days of return, so both the
-# returns and the per-date ICs are strongly autocorrelated, and the true standard
-# error is much larger. Independent within-date shuffling would understate it by
-# roughly an order of magnitude.
+# **零分布必须覆盖与观测统计量完全相同的日期。** 若用面板中的全部日期构建零分布，得到的是约 5,000 个日期均值的分布；观测统计量却仅覆盖约 500 个日期。样本量越大，均值的离散度自然越小，因此这样的零分布会窄约 $\sqrt{5000/500} \approx 3$ 倍，几乎什么信号都能拒绝原假设。这里仅对折日期做置换。
 #
-# The repair is a **block permutation**. We draw one asset relabeling per block of 21
-# sessions - the label horizon - and hold it fixed across the block. Within a block
-# each asset's return path stays intact, so the autocorrelation the observed IC
-# inherits also lives in the null; across blocks the relabelings are independent.
-# The null then answers the right question: *given how persistent this data is, how
-# often does a random assignment rank this well over this window?*
+# **零分布必须保留时间依赖。** 如果每天独立随机打乱资产，就隐含假设逐日 IC 独立，零分布均值的标准误会按 $\sigma/\sqrt{n_{\text{dates}}}$ 缩小。但这里是逐日采样的 21 天前瞻收益，相邻日期在 21 天中共享 20 天的收益。因此收益率与逐日 IC 都高度自相关，真实标准误大得多。同一日期内独立打乱，可能把标准误低估约一个数量级。
+#
+# 改用**分块置换**：每 21 个交易日（即标签期限）作为一块，抽取一种资产标识置换，在该块内保持映射不变。一块之内，各资产自身的收益路径仍完整，观测 IC 继承的自相关也会保留在零分布里；不同块之间则独立更改映射。零分布这时回答的是恰当的问题：*考虑到这份数据的持续性，在这个窗口里，纯随机配对有多常能排得这么好？*
 
 # %%
-# Block permutation: one asset relabeling per BLOCK_SESSIONS, restricted to fold dates
+# 分块置换：每 BLOCK_SESSIONS 个交易日重排一次资产标识，仅限测试折日期
 rng = np.random.default_rng(SEED)
 n_permutations = N_PERMUTATIONS
-BLOCK_SESSIONS = 21  # label horizon - blocks must be at least as long as the overlap
+BLOCK_SESSIONS = 21  # 标签期限：分块长度至少要覆盖重叠区间
 
 perm_df = fold_window.sort(["timestamp", "symbol"])
 dates_arr = perm_df["timestamp"].to_numpy()
@@ -1315,11 +1353,11 @@ symbol_codes = perm_df["symbol"].cast(pl.Categorical).to_physical().to_numpy()
 n_symbols = int(symbol_codes.max()) + 1
 unique_dates_perm = np.unique(dates_arr)
 
-# Group rows by date; within a date, rows are already in symbol order
+# 按日期分组，每个日期内的记录已按证券代码排序
 date_groups = [np.where(dates_arr == d)[0] for d in unique_dates_perm]
 date_groups = [idx for idx in date_groups if len(idx) >= 10]
 
-# Ranks are invariant to relabeling, so pre-compute both sides once
+# 重排资产标识不改变秩，因此两侧的秩都可以只预先计算一次
 factor_ranks_by_group = [rankdata(factors_arr[idx]) for idx in date_groups]
 return_ranks_by_group = [rankdata(returns_arr[idx]) for idx in date_groups]
 symbols_by_group = [symbol_codes[idx] for idx in date_groups]
@@ -1330,10 +1368,10 @@ for _ in range(n_permutations):
     ic_per_date = []
     block_keys = None
     for i, f_ranks in enumerate(factor_ranks_by_group):
-        # New relabeling only when a block boundary is crossed
+        # 只有跨过分块边界时才重新置换
         if i % BLOCK_SESSIONS == 0:
             block_keys = rng.permutation(n_symbols)
-        # Same key vector across the block => same asset->asset mapping across the block
+        # 块内使用同一组键向量，因此资产到资产的映射在该块内不变
         order = np.argsort(block_keys[symbols_by_group[i]], kind="stable")
         r_ranks = return_ranks_by_group[i][order]
         corr = np.corrcoef(f_ranks, r_ranks)[0, 1]
@@ -1343,25 +1381,30 @@ for _ in range(n_permutations):
         permuted_ics.append(np.mean(ic_per_date))
 
 permuted_ics = np.array(permuted_ics)
-# Observed statistic and null are now the same estimator on the same dates
+# 现在观测统计量与零分布采用相同估计量，也使用相同日期
 observed_ic_mean = fold_window_ic
 
-# (r + 1) / (B + 1): a permutation p-value can never be exactly zero - the observed
-# assignment is itself one of the arrangements under the null
+# (r + 1) / (B + 1)：置换检验的 p 值不会严格等于零，因为实际观察到的配对本身就是原假设下可能出现的一种排列。
 n_at_least = int(np.sum(permuted_ics >= observed_ic_mean))
 p_value_perm = (n_at_least + 1) / (len(permuted_ics) + 1)
 
+# 显示文字：=== 同期截面内的分块置换检验 ===
 print("=== Within-Time Block Permutation Test ===\n")
+# 显示文字：日期数：`{len(factor_ranks_by_group):,}`（只用测试折窗口，每块 `{BLOCK_SESSIONS}` 个交易日）
 print(
     f"Dates: {len(factor_ranks_by_group):,} (fold windows only, block = {BLOCK_SESSIONS} sessions)"
 )
+# 显示文字：观测平均 IC：`{observed_ic_mean:.4f}`
 print(f"Observed mean IC: {observed_ic_mean:.4f}")
+# 显示文字：置换零分布：均值 `{permuted_ics.mean():.4f}`，标准差 `{permuted_ics.std():.4f}`
 print(f"Permutation null - mean: {permuted_ics.mean():.4f}, std: {permuted_ics.std():.4f}")
+# 显示文字：置换检验单侧 p 值：`{p_value_perm:.4f}`
 print(f"Permutation p-value (one-sided): {p_value_perm:.4f}")
+# 显示文字：置换次数：`{n_permutations}`（可分辨的最小 p 值 = `{1 / (n_permutations + 1):.4f}`）
 print(f"Permutations: {n_permutations} (finest resolvable p = {1 / (n_permutations + 1):.4f})")
 
 # %%
-# Visualize permutation distribution vs observed IC
+# 绘图比较置换分布与观测 IC
 fig = go.Figure()
 fig.add_trace(
     go.Histogram(
@@ -1379,6 +1422,8 @@ fig.add_vline(
     line_width=2,
     annotation_text=f"Observed IC={observed_ic_mean:.4f}",
 )
+# 显示文字：平均 IC 的分块置换零分布与观测值对照
+# 显示文字：平均 IC（分块置换，仅测试折日期）
 fig.update_layout(
     title="Block-permutation null for mean IC, against the observed value",
     xaxis_title="Mean IC (block-permuted, fold dates only)",
@@ -1386,6 +1431,7 @@ fig.update_layout(
     height=350,
     showlegend=False,
 )
+# 显示文字：蓝灰色直方图显示测试折日期上平均 IC 的分块置换零分布。分布呈以零为中心的对称钟形，范围约为正负 0.045。红色垂直实线标出观测平均 IC，明显位于零分布右端以外，没有一个置换值接近它。
 show_plotly_with_alt(
     fig,
     alt=(
@@ -1397,16 +1443,14 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# The claim that the block null is the honest one is checkable: rerun the same permutation
-# with a block of a single session, which is exactly the independent within-date shuffle,
-# and compare the two null widths on identical dates.
+# 可以检查分块零分布是否更如实：使用相同日期重跑置换，但把块长设为一个交易日，这就等同于每日独立做截面内重排；再比较两种零分布的宽度。
 
 # %% tags=["results"]
 naive_ics = []
 for _ in range(n_permutations):
     ic_per_date = []
     for i, f_ranks in enumerate(factor_ranks_by_group):
-        keys = rng.permutation(n_symbols)  # a fresh relabeling every date
+        keys = rng.permutation(n_symbols)  # 每天赋予一套新的资产映射
         order = np.argsort(keys[symbols_by_group[i]], kind="stable")
         corr = np.corrcoef(f_ranks, return_ranks_by_group[i][order])[0, 1]
         if not np.isnan(corr):
@@ -1416,58 +1460,38 @@ for _ in range(n_permutations):
 naive_ics = np.array(naive_ics)
 
 naive_p = (int(np.sum(naive_ics >= observed_ic_mean)) + 1) / (len(naive_ics) + 1)
+# 显示文字：=== 零分布宽度：每日独立打乱与分块置换 ===
 print("=== Null width: independent within-date shuffle vs block permutation ===\n")
+# 显示文字：每日独立打乱：标准差 `{naive_ics.std():.4f}`，单侧 p 值 `{naive_p:.4f}`
 print(f"  independent shuffle  std {naive_ics.std():.4f}   one-sided p {naive_p:.4f}")
+# 显示文字：每块 `{BLOCK_SESSIONS}` 个交易日：标准差 `{permuted_ics.std():.4f}`，单侧 p 值 `{p_value_perm:.4f}`
 print(
     f"  block of {BLOCK_SESSIONS} sessions  std {permuted_ics.std():.4f}   one-sided p {p_value_perm:.4f}"
 )
+# 显示文字：同一组日期上零分布的宽度之比：`{permuted_ics.std() / naive_ics.std():.1f}` 倍
 print(f"\n  ratio of null widths: {permuted_ics.std() / naive_ics.std():.1f}x, on identical dates")
 
 # %% [markdown]
-# **Interpretation**: over the fold window, the observed IC sits outside every block
-# permutation, so the factor ranked ETFs better than chance *in the years those folds
-# cover*. That is the only claim the test supports, and it is worth being precise about
-# why.
+# **解读**：在测试折覆盖的窗口内，观测 IC 超出了所有分块置换结果，所以*在这些折覆盖的年份中*，该因子对 ETF 的排序好于随机。这是检验唯一支持的结论，必须弄清其适用范围。
 #
-# Read it against the full-sample IC printed under **Information Coefficient (IC)
-# Analysis**, which is indistinguishable from zero with a HAC $t$ well under one. These
-# are not opposing readings of one quantity - they are two different windows, as the
-# decomposition above showed: the entire full-sample-versus-fold gap was a period effect,
-# and the aggregation term rounded to nothing. The factor worked in the folds' two years
-# and does nothing over the full panel. The folds say something about those years, not
-# about the signal.
+# 对照**信息系数（IC）分析**中的全样本 IC，它与零没有显著差别，HAC 调整的 $t$ 统计量远低于一。这不是对同一个量给出了矛盾的判断，而是两个不同窗口的结果。前面的分解已说明，全样本与折级结果的全部差距都来自时期，聚合项四舍五入后为零。因子在各折覆盖的两年有效，在完整面板上则无所表现。各折说明了那些年份的情况，不能代表信号总体。
 #
-# Two lessons generalize past this factor:
+# 有两点可推广至其他因子：
 #
-# - **A window that flatters the signal is the default outcome, not a surprise.** The
-#   `min_train_pct` and fold count set above evaluate only the front of the panel and
-#   never score its last decade - the coverage share is printed with the decomposition. A
-#   fold scheme that leaves most of the sample unevaluated cannot support a claim about
-#   the sample.
-# - **A null must be as dependent as the data.** The comparison printed just above puts a
-#   number on it: shuffling assets independently each date gives a null several times
-#   narrower than blocking at the label horizon, on identical dates. Both nulls reject
-#   here, and at this permutation count both p-values sit on the floor, so the p-value is
-#   not what separates them - the width is. A null understated by that factor is the
-#   difference between rejecting and not rejecting for any factor whose IC lands near the
-#   boundary rather than far outside it, which is where most candidate factors land.
+# - **窗口恰好有利于信号很常见，不应视为意外。** 以上 `min_train_pct` 和折数只评估面板靠前部分，最后十年一次也没有评分；分解结果旁边打印了覆盖比例。让大部分样本从未被评估的切分方案，不能支撑针对整个样本的结论。
+# - **零分布必须保留与数据相当的依赖程度。** 刚才的比较给出了量化结果：在相同日期上，每天独立重排资产所得零分布，比按标签期限分块窄数倍。这两种零分布在本例都拒绝原假设，且在当前置换次数下两个 p 值都已达到可分辨的下限，所以两者的差别体现在宽度，而非 p 值。当因子 IC 落在边界附近而非远在边界之外时，低估如此多的宽度会直接改变拒绝与否，而大多数候选因子恰恰接近边界。
 #
-# The rest of the evidence points the other way, and the quantile analysis already showed
-# it: the full-sample quintile spread is **negative** at every horizon, and monotonicity is
-# negative at every horizon too - strongly so at the short ones, where the ordering is
-# nearly perfect with its sign reversed. The bottom quintile out-earns the top.
-# Cross-sectional 21-day ETF momentum is a **reversal** signal over this panel. A single
-# favorable window does not overturn that; it illustrates how easily a fold scheme can
-# hide it.
+# 其他证据指向相反的方向，分位数组分析已展示了这一点：所有期限的全样本最高减最低五分位组收益差都为**负**，各期限的单调性也都为负；短期尤为明显，排序几乎完美，只是方向相反。最低五分位组的收益超过最高组。在该面板上，ETF 的横截面 21 天动量其实是**反转**信号。单个有利窗口不会推翻这个结论，反倒说明切分方案很容易遮住它。
 
 # %% [markdown]
-# ## Factor Scorecard Output
+# <a id="factor-scorecard-output"></a>
 #
-# Export a structured summary for downstream use, including both global and
-# fold-level statistics.
+# ## 输出因子评分卡
+#
+# 导出供下游使用的结构化摘要，同时包含全局和折级统计量。
 
 # %%
-# Build factor scorecard with fold-level stats
+# 使用折级统计量构建因子评分卡
 scorecard = {
     "factor_name": "momentum_21d",
     "n_assets": result.n_assets,
@@ -1489,7 +1513,7 @@ for period in PERIODS:
         "monotonicity": round(result.monotonicity.get(period_key, float("nan")), 3),
     }
 
-# Add fold-level statistics (21D only)
+# 加入折级统计量（仅 21D）
 if fold_results:
     scorecard["fold_evaluation"] = {
         "n_folds": len(fold_results),
@@ -1506,21 +1530,22 @@ if result.turnover:
 if result.half_life:
     scorecard["half_life_periods"] = round(result.half_life, 1)
 
-# Display scorecard
+# 显示评分卡
+# 显示文字：=== 因子评分卡 ===
 print("\n=== Factor Scorecard ===\n")
 print(json.dumps(scorecard, indent=2))
 
 # %% [markdown]
-# ## Binary Label Evaluation
+# <a id="binary-label-evaluation"></a>
 #
-# When labels are binary (e.g., "positive return" vs "negative return"), we evaluate
-# using classification metrics rather than IC. The feature acts as a **score** that
-# separates positives from negatives.
+# ## 二元标签评估
 #
-# **Key metrics:**
-# - **ROC AUC**: Area under ROC curve (threshold-free ranking metric)
-# - **PR AUC**: Area under Precision-Recall curve (better for imbalanced data)
-# - **Confusion matrix**: TP, FP, TN, FN at a chosen threshold
+# 标签为二元时（例如“正收益”与“负收益”），我们用分类指标进行评估，不用 IC。特征在这里充当区分正负样本的**评分**。
+#
+# **主要指标**：
+# - **ROC AUC**：ROC 曲线下面积（不依赖单个分类阈值的排序指标）。
+# - **PR AUC**：精确率—召回率曲线下面积（更适合类别不平衡的数据）。
+# - **混淆矩阵**：在选定阈值下统计 TP、FP、TN、FN。
 
 # %%
 # Positive = return > 0, negative = return <= 0.
@@ -1528,31 +1553,29 @@ binary_df = eval_df.with_columns(
     pl.when(pl.col("fwd_21d") > 0).then(1).otherwise(0).alias("binary_label")
 )
 
-# Use factor as score (higher = predict positive)
+# 用因子作为评分（值越高，越倾向预测为正类）
 y_true = binary_df["binary_label"].to_numpy()
 y_score = binary_df["factor"].to_numpy()
 
-# Handle NaN values; sklearn accepts the native int32/float64 dtypes.
+# 处理 NaN；sklearn 支持原生 int32/float64 数据类型。
 mask = ~(np.isnan(y_true) | np.isnan(y_score))
 y_true = y_true[mask]
 y_score = y_score[mask]
 
+# 显示文字：二元评估：`{len(y_true):,}` 个样本
 print(f"Binary evaluation: {len(y_true):,} samples")
+# 显示文字：类别占比：正类 `{y_true.mean():.1%}`
 print(f"Class balance: {y_true.mean():.1%} positive")
 
 # %% [markdown]
-# The ROC and precision-recall sweeps below are built by hand rather than taken from
-# sklearn's curve helpers, for an environment reason recorded in the code comment: the
-# library path fails under the pin this project carries. The manual sweep is deterministic
-# and agrees with the library to well inside plotting resolution.
+# 下面的 ROC 和精确率—召回率曲线通过手写阈值扫描构造，没有调用 sklearn 的曲线辅助函数。代码注释记载了环境原因：项目锁定的依赖版本下，该库的执行路径会失败。手工扫描是确定性的，与库结果的差异远小于绘图分辨率。
 
 # %%
 roc_auc = roc_auc_score(y_true, y_score)
 
-# sklearn's _binary_clf_curve raises IndexError on state-dependent runs of this array
-# under the sklearn pin econml imposes; the failure mode is uncharacterized.
+# 在 econml 要求锁定的 sklearn 版本下，sklearn 的 _binary_clf_curve 在依赖执行状态的某些运行中，对此数组会抛出 IndexError；具体失败机制尚未查明。
 _order = np.argsort(-y_score, kind="mergesort")
-# int64 promotion guards np.cumsum from int32 overflow at 466k samples.
+# 将整数提升为 int64，防止在 466k 个样本下 np.cumsum 出现 int32 溢出。
 _yt_sorted = y_true[_order].astype(np.int64)
 _score_sorted = y_score[_order]
 _n_pos = int(_yt_sorted.sum())
@@ -1561,36 +1584,37 @@ _tps_cum = np.cumsum(_yt_sorted)
 _fps_cum = np.cumsum(1 - _yt_sorted)
 fpr = np.concatenate([[0.0], _fps_cum / _n_neg])
 tpr = np.concatenate([[0.0], _tps_cum / _n_pos])
-# Thresholds aligned with fpr/tpr via the same _order index; no re-sort.
-# Ties are not collapsed (unlike sklearn) - at 466k unique-or-near-unique
-# float scores the AUC difference is sub-1e-6.
+# 通过同一 _order 索引对齐阈值与 fpr/tpr，无需再排序。与 sklearn 不同，这里不合并并列值；对 466k 个不同或近乎不同的浮点评分，AUC 差异低于 1e-6。
 roc_thresholds = np.concatenate([[np.inf], _score_sorted])
 
-# Precision-Recall (manual sweep omits sklearn's trailing (precision=1, recall=0)
-# sentinel; the trapezoidal-AUC difference at 466k points is sub-1e-6)
+# 精确率—召回率：手写扫描略去 sklearn 在末尾添加的 (precision=1, recall=0) 哨兵点。在 466k 个点下，梯形积分计算的 AUC 差异低于 1e-6。
 _pred_pos = np.arange(1, len(_yt_sorted) + 1)
 precision = _tps_cum / _pred_pos
 recall = _tps_cum / _n_pos
 pr_auc = auc(recall, precision)
 
+# 显示文字：不依赖单一阈值的指标：
 print("\nThreshold-Free Metrics:")
 print(f"  ROC AUC: {roc_auc:.3f}")
 print(f"  PR AUC:  {pr_auc:.3f}")
 
-# Interpretation
+# 解读
 if roc_auc > 0.55:
+    # 显示文字：解读：AUC 高于 0.55，评分能将正样本排在负样本之前
     print("  Interpretation: AUC above 0.55 - score ranks positives above negatives")
 elif roc_auc > 0.52:
+    # 显示文字：解读：AUC 落在 (0.52, 0.55]，存在较弱的排序信号，此处未评估是否可交易
     print(
         "  Interpretation: AUC in (0.52, 0.55] - small ranking signal; tradeability not evaluated here"
     )
 else:
+    # 显示文字：解读：AUC 等于或接近 0.5，评分不能区分两类
     print("  Interpretation: AUC at or near 0.5 - score does not separate the two classes")
 
 # %%
 fig = make_subplots(rows=1, cols=2, subplot_titles=["ROC curve", "Precision-recall curve"])
 
-# ROC curve
+# ROC 曲线
 fig.add_trace(
     go.Scatter(
         x=fpr,
@@ -1614,7 +1638,7 @@ fig.add_trace(
     col=1,
 )
 
-# PR curve
+# PR 曲线
 fig.add_trace(
     go.Scatter(
         x=recall,
@@ -1637,17 +1661,23 @@ fig.add_hline(
     annotation_position="bottom right",
 )
 
+# 显示文字：假阳性率
 fig.update_xaxes(title_text="False Positive Rate", row=1, col=1)
+# 显示文字：真阳性率
 fig.update_yaxes(title_text="True Positive Rate", row=1, col=1)
+# 显示文字：召回率
 fig.update_xaxes(title_text="Recall", row=1, col=2)
+# 显示文字：精确率
 fig.update_yaxes(title_text="Precision", row=1, col=2)
 
+# 显示文字：不依赖单一阈值地区分正负前瞻收益
 fig.update_layout(
     height=400,
     showlegend=True,
     font=dict(size=12),
     title_text="Threshold-free separation of positive from negative forward returns",
 )
+# 显示文字：两幅子图。左图将 ROC 曲线与随机猜测的对角虚线比较，两者几乎难以区分，实线从一个角到另一个角都沿着对角线，图例列出曲线下面积。右图以召回率为横轴、精确率为纵轴：曲线在整个召回率范围内近乎水平，贴着标示基准正例率的虚线，注释注明了该基准比例。两幅子图都没有显示评分能够区分两类。
 show_plotly_with_alt(
     fig,
     alt=(
@@ -1661,17 +1691,22 @@ show_plotly_with_alt(
 )
 
 # %%
-# Confusion matrix at median threshold
+# 以中位数为阈值的混淆矩阵
 threshold = np.median(y_score)
 y_pred = (y_score >= threshold).astype(int)
 
 cm = confusion_matrix(y_true, y_pred)
 tn, fp, fn, tp = cm.ravel()
 
+# 显示文字：混淆矩阵（阈值 = 中位数）：
 print("\nConfusion Matrix (threshold = median):")
+# 显示文字：真阳性：`{tp:,}`
 print(f"  True Positives:  {tp:,}")
+# 显示文字：假阳性：`{fp:,}`
 print(f"  False Positives: {fp:,}")
+# 显示文字：真阴性：`{tn:,}`
 print(f"  True Negatives:  {tn:,}")
+# 显示文字：假阴性：`{fn:,}`
 print(f"  False Negatives: {fn:,}")
 
 precision_at_thresh = tp / (tp + fp) if (tp + fp) > 0 else 0
@@ -1682,91 +1717,110 @@ f1 = (
     else 0
 )
 
+# 显示文字：当阈值 = `{threshold:.4f}` 时：
 print(f"\nAt threshold = {threshold:.4f}:")
+# 显示文字：精确率：`{precision_at_thresh:.1%}`
 print(f"  Precision: {precision_at_thresh:.1%}")
+# 显示文字：召回率：`{recall_at_thresh:.1%}`
 print(f"  Recall:    {recall_at_thresh:.1%}")
+# 显示文字：F1 分数：`{f1:.3f}`
 print(f"  F1 Score:  {f1:.3f}")
 
 # %% [markdown]
-# ### Library Binary Metrics
+# <a id="library-binary-metrics"></a>
 #
-# Point estimates of precision/recall are noisy. `ml4t-diagnostic` provides
-# `binary_classification_report()` with Wilson confidence intervals and
-# statistical tests in a single call.
+# ### 库提供的二元分类指标
+#
+# 精确率与召回率的点估计带有噪声。`ml4t-diagnostic` 提供 `binary_classification_report()`，一次调用即可给出 Wilson 置信区间和统计检验结果。
 
 # %%
-# Create Polars Series for library (expects 0/1 integer series)
+# 为库构造 Polars Series（要求取值为 0/1 的整数序列）
 signals_pl = pl.Series("signal", y_pred)
 labels_pl = pl.Series("label", y_true)
 
 report = binary_classification_report(signals_pl, labels_pl, confidence=0.95)
 
+# 显示文字：=== ml4t-diagnostic 二元分类报告 ===
 print("=== ml4t-diagnostic Binary Classification Report ===\n")
+# 显示文字：精确率：`{report.precision:.3f}`，置信区间：[`{report.precision_ci[0]:.3f}`，`{report.precision_ci[1]:.3f}`]
 print(
     f"Precision:  {report.precision:.3f}  CI: [{report.precision_ci[0]:.3f}, {report.precision_ci[1]:.3f}]"
 )
+# 显示文字：召回率：`{report.recall:.3f}`，置信区间：[`{report.recall_ci[0]:.3f}`，`{report.recall_ci[1]:.3f}`]
 print(
     f"Recall:     {report.recall:.3f}  CI: [{report.recall_ci[0]:.3f}, {report.recall_ci[1]:.3f}]"
 )
+# 显示文字：F1 分数：`{report.f1_score:.3f}`
 print(f"F1 Score:   {report.f1_score:.3f}")
+# 显示文字：提升度（lift）：`{report.lift:.2f}` 倍
 print(f"Lift:       {report.lift:.2f}x")
 print(f"Coverage:   {report.coverage:.1%}")
+# 显示文字：二项检验 p 值：`{report.binomial_pvalue:.4f}`
 print(f"\nBinomial p-value: {report.binomial_pvalue:.4f}")
+# 显示文字：Z 检验（相对于基准正例率）：z=`{report.z_test_stat:.2f}`，p=`{report.z_test_pvalue:.4f}`
 print(f"Z-test (vs base rate): z={report.z_test_stat:.2f}, p={report.z_test_pvalue:.4f}")
 
 # %%
-# Wilson score intervals for specific metrics
+# 为指定指标计算 Wilson 得分区间
 prec_ci = wilson_score_interval(tp, tp + fp, confidence=0.95)
 recall_ci = wilson_score_interval(tp, tp + fn, confidence=0.95)
 
+# 显示文字：Wilson 得分区间（95%）：
 print("\nWilson Score Intervals (95%):")
+# 显示文字：精确率：[`{prec_ci[0]:.3f}`，`{prec_ci[1]:.3f}`]
 print(f"  Precision: [{prec_ci[0]:.3f}, {prec_ci[1]:.3f}]")
+# 显示文字：召回率：[`{recall_ci[0]:.3f}`，`{recall_ci[1]:.3f}`]
 print(f"  Recall:    [{recall_ci[0]:.3f}, {recall_ci[1]:.3f}]")
+# 显示文字：与正态近似置信区间相比，Wilson 区间更准确，
 print("\nWilson intervals are more accurate than normal approximation CIs,")
+# 显示文字：尤其在比例接近 0 或 1 时。
 print("especially when proportions are near 0 or 1.")
 
 # %% [markdown]
-# ### Binary Evaluation Guidelines
+# <a id="binary-evaluation-guidelines"></a>
 #
-# | Metric | What It Measures | Trading Interpretation |
+# ### 二元评估指引
+#
+# | 指标 | 衡量内容 | 交易解读 |
 # |--------|------------------|------------------------|
-# | **ROC AUC** | Ranking quality | Against the no-skill diagonal, with a confidence interval |
-# | **PR AUC** | Precision at various recalls | Use when positives are rare |
-# | **Precision** | % of predicted positives correct | Matters for trade entry |
-# | **Recall** | % of actual positives found | Matters for opportunity cost |
+# | **ROC AUC** | 排序质量 | 附上置信区间，与无预测能力的对角线比较 |
+# | **PR AUC** | 各召回率下的精确率 | 正例罕见时使用 |
+# | **精确率** | 预测为正的样本中预测正确的比例 | 关系到交易入场 |
+# | **召回率** | 实际正例中被找出的比例 | 关系到错失机会的成本 |
 #
-# **Threshold selection** depends on the trading objective:
-# - High precision, low recall: fewer trades, higher win rate
-# - High recall, low precision: capture more opportunities, lower win rate
-# - The optimal threshold depends on costs and capacity constraints
+# **阈值选择**取决于交易目标：
+# - 高精确率、低召回率：交易较少，胜率较高。
+# - 高召回率、低精确率：捕捉更多机会，但胜率较低。
+# - 最佳阈值取决于成本与容量约束。
 
 # %% [markdown]
-# ### Fold-Aware Binary Evaluation
+# <a id="fold-aware-binary-evaluation"></a>
 #
-# Just as with IC, we should compute ROC AUC per fold to assess out-of-sample
-# classification performance.
+# ### 按验证折做二元评估
+#
+# 与 IC 一样，应逐折计算 ROC AUC，以评估样本外分类表现。
 
 # %%
-# Compute per-fold ROC AUC
+# 逐折计算 ROC AUC
 fold_auc_results = []
 
 for fold_idx, (train_dates, test_dates) in enumerate(splits):
-    # Filter to test period
+    # 筛选测试期
     test_binary = binary_df.filter(pl.col("timestamp").is_in(test_dates))
 
     if len(test_binary) < 50:
         continue
 
-    # Extract arrays
+    # 提取数组
     y_true_fold = test_binary["binary_label"].to_numpy()
     y_score_fold = test_binary["factor"].to_numpy()
 
-    # Handle NaN
+    # 处理 NaN
     mask = ~(np.isnan(y_true_fold) | np.isnan(y_score_fold))
     y_true_fold = y_true_fold[mask]
     y_score_fold = y_score_fold[mask]
 
-    if len(np.unique(y_true_fold)) < 2:  # Need both classes
+    if len(np.unique(y_true_fold)) < 2:  # 两种类别都必须存在
         continue
 
     try:
@@ -1780,48 +1834,55 @@ for fold_idx, (train_dates, test_dates) in enumerate(splits):
             }
         )
     except ValueError:
-        pass  # Skip if ROC cannot be computed
+        pass  # 若无法计算 ROC 则跳过
 
 if fold_auc_results:
     fold_auc_df = pl.DataFrame(fold_auc_results)
+    # 显示文字：逐折 ROC AUC
     print("Per-Fold ROC AUC")
     display(fold_auc_df)
 
-    # Summary
+    # 汇总
     auc_mean = np.mean([r["roc_auc"] for r in fold_auc_results])
     auc_std = np.std([r["roc_auc"] for r in fold_auc_results])
+    # 显示文字：折级 AUC：`{auc_mean:.3f}` ± `{auc_std:.3f}`
     print(f"Fold-level AUC: {auc_mean:.3f} ± {auc_std:.3f}")
+    # 显示文字：全局 AUC：`{roc_auc:.3f}`
     print(f"Global AUC:     {roc_auc:.3f}")
 
 # %% [markdown]
-# ## Summary
+# <a id="summary"></a>
 #
-# ### Key Metrics for Signal Evaluation
+# ## 小结
 #
-# | Metric | What It Measures | How to read it |
+# <a id="key-metrics-for-signal-evaluation"></a>
+#
+# ### 信号评估的主要指标
+#
+# | 指标 | 衡量内容 | 解读方式 |
 # |--------|------------------|----------------|
-# | **IC** | Cross-sectional predictability | Against its own standard error; the literature bands are printed under *Interpreting an IC magnitude* |
-# | **ICIR** | Risk-adjusted IC (mean/std) | Together with IC; a near-zero ICIR says the mean is inside the daily dispersion |
-# | **Fold ICIR** | IC stability across test folds | Alongside which dates the folds actually cover |
-# | **Spread** | Top-bottom quantile difference | Sign first, then size against costs |
-# | **Monotonicity** | Spearman rho of quantile rank against mean return | Magnitude against the bands printed under *Monotonicity Interpretation*; sign first |
-# | **Turnover** | Signal stability | Against the break-even cost computed above |
-# | **Half-life** | Signal decay rate | Only where the horizon profile actually decays |
+# | **IC** | 横截面预测能力 | 相对于其自身标准误判断；*解读 IC 的大小*一节列出了文献参考区间 |
+# | **ICIR** | 风险调整后的 IC（均值/标准差） | 结合 IC 解读；接近零说明均值埋在逐日波动之内 |
+# | **折级 ICIR** | IC 在不同测试折间的稳定性 | 同时核对各折实际覆盖哪些日期 |
+# | **收益差** | 最高组减最低组收益 | 先看符号，再比较幅度能否覆盖成本 |
+# | **单调性** | 分位数组排名与平均收益率之间的 Spearman rho | 先读符号，再按*如何解读单调性*中列出的区间判断强度 |
+# | **换手率** | 信号稳定性 | 与上面算出的盈亏平衡成本对照 |
+# | **半衰期** | 信号衰减速度 | 仅在期限曲线确实衰减时解读 |
 #
-# ### Fold-Aware Evaluation (Critical)
+# <a id="fold-aware-evaluation-critical"></a>
 #
-# Always compute metrics **per fold** using walk-forward validation:
+# ### 按验证折评估（重要）
 #
-# 1. Create expanding-window or rolling-window splits.
-# 2. Compute IC (or AUC) on each test fold.
-# 3. Report the **distribution** of fold-level metrics, not just pooled values.
-# 4. Before reading a gap between the pooled and fold-level figures, recompute the pooled
-#    statistic **on the fold dates only**. This notebook's own decomposition showed the
-#    whole gap was a period effect: the folds covered a favourable stretch near the front
-#    of the panel, and nothing about aggregation or overfitting was involved. A gap
-#    between two statistics computed over different dates is not evidence of either.
+# 始终使用滚动向前验证，**逐折**计算指标：
 #
-# ### API Reference
+# 1. 建立扩展窗口或滚动窗口的切分。
+# 2. 在每个测试折上计算 IC（或 AUC）。
+# 3. 报告折级指标的**分布**，而非仅报告合并后的数值。
+# 4. 解读全样本与折级结果之差前，**只用各测试折覆盖的日期**重算全样本口径的统计量。本篇的分解显示全部差距皆为时期效应：各折恰好覆盖面板靠前且表现有利的一段，与聚合方式或过拟合无关。基于不同日期计算的两个统计量有差距，并不构成聚合效应或过拟合的证据。
+#
+# <a id="api-reference"></a>
+#
+# ### API 参考
 #
 # ```python
 # from ml4t.diagnostic.signal import analyze_signal
@@ -1844,7 +1905,27 @@ if fold_auc_results:
 # result.summary()       # Human-readable summary
 # ```
 #
-# ### Next Notebooks
+# <!-- ml4t-zh-fence:99f9629bfd5d7923 -->
+# **代码注释（中文对照）**
 #
-# - [`06_ic_inference`](06_ic_inference.ipynb) - HAC adjustment and block bootstrap for IC inference
-# - [`07_multiple_testing`](07_multiple_testing.ipynb) - FDR control when evaluating many factors
+# - 第 4 行：时间戳 timestamp、证券代码 symbol、因子值 factor
+# - 第 5 行：时间戳 timestamp、证券代码 symbol、价格 price
+# - 第 6 行：前瞻收益率期限
+# - 第 7 行：分位数组的数量
+# - 第 8 行：秩相关系数
+# - 第 11 行：读取分析结果
+# - 第 12 行：各期限的平均 IC
+# - 第 13 行：各期限的 ICIR
+# - 第 14 行：各分位数组收益
+# - 第 15 行：最高组减最低组的收益差
+# - 第 16 行：分位数组名次与平均收益之间的 Spearman rho，范围为 [-1, 1]
+# - 第 17 行：信号换手率
+# - 第 18 行：供人阅读的摘要
+# <!-- /ml4t-zh-fence -->
+#
+# <a id="next-notebooks"></a>
+#
+# ### 后续笔记本
+#
+# - [`06_ic_inference`](06_ic_inference.ipynb)：用 HAC 调整与分块自助抽样对 IC 作统计推断。
+# - [`07_multiple_testing`](07_multiple_testing.ipynb)：同时评估多个因子时控制错误发现率（FDR）。

@@ -1,41 +1,46 @@
 <!--
-CONTRIBUTING.md has the full policy; the lines below are the ones a reviewer checks
-first. One issue, one pull request, verified both ways.
+完整规则见 CONTRIBUTING.md。以下是审阅者首先检查的事项：每个议题对应一个拉取请求，修复前后的行为都要验证。
 -->
 
-## What is wrong
+<a id="what-is-wrong"></a>
+
+## 出现了什么问题
 
 Closes #
 
-## The fix
+<a id="the-fix"></a>
 
-<!-- What you changed, and why this is the fix rather than a workaround. -->
+## 如何修复
 
-## How it was verified
+<!-- 写明改了什么，以及为什么这项改动能解决根本问题，而不只是临时绕开它。 -->
+
+<a id="how-it-was-verified"></a>
+
+## 如何验证
 
 <!--
-Name the test and say that you ran it both ways: failing before your change, passing
-after it. For a text-only change, name the line of code that establishes the correct
-reading instead.
+给出测试名称，并说明已分别在改动前后运行：改动前失败，改动后通过。
+若只修订文字，指出哪一行代码能证实更正后的表述。
 -->
 
-## What changes for someone on the current `main`
+<a id="what-changes-for-someone-on-the-current-main"></a>
+
+## 对当前使用 `main` 分支的读者有何影响
 
 <!--
-If a computed value moves, give the old value, the new value, and what produced each,
-and say which columns, saved artifacts, or notebooks are affected. Write "nothing
-computed changes" if that is the case.
+如果计算结果发生变化，请列出旧值、新值、各自如何得到，以及受影响的列、已保存文件或笔记本。如果计算结果均未改变，请写明“计算结果没有变化”。
 -->
 
-- [ ] This pull request fixes **one** defect, described in **one** issue, and closes it.
-- [ ] A test fails before this change and passes after it, or the change computes nothing.
-- [ ] No `.ipynb` was hand-edited: the `.py` changed and it was synced (see CONTRIBUTING.md, which gives the command for a text change and the one for a code change).
-- [ ] Any change to a computed value is stated above, with both values and their source.
-- [ ] This redefines no convention without an issue agreeing the intended behavior first.
+- [ ] 本拉取请求修复了**一项**缺陷，对应**一个**议题，并会关闭该议题。
+- [ ] 有一项测试在改动前失败、在改动后通过，或本次改动不涉及任何计算。
+- [ ] 已编辑 `.py` 源文件并同步到 `.ipynb`，没有直接手改笔记本。文字和代码改动各自的同步命令见 CONTRIBUTING.md。
+- [ ] 任何计算结果的变化均已在上文列出，包括新旧两个值及其来源。
+- [ ] 如需重新定义约定，已先通过议题就预期行为达成一致。
 
-## AI tools
+<a id="ai-tools"></a>
+
+## AI 工具
 
 <!--
-Say whether you used them and for which parts. Using them is fine. You answer for
-every line either way, and you should be able to explain it in review.
+说明是否使用了 AI 工具，以及用在哪些部分。可以使用 AI 工具；无论是否使用，提交者都对每一行负责，并应能在审阅时解释。
 -->

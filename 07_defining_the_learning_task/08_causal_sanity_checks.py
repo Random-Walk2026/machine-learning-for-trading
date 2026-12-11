@@ -14,61 +14,50 @@
 # ---
 
 # %% [markdown] tags=[]
-# # Mechanism Plausibility Checks for Feature Triage
+# <a id="mechanism-plausibility-checks-for-feature-triage"></a>
 #
-# **Docker image**: `ml4t`
+# # 特征初筛：检验假设机制是否说得通
 #
-# **Chapter 7: Defining the Learning Task**
-# **Section Reference**: 7.5 - From Correlation to Causality
+# **Docker 镜像**：`ml4t`
 #
-# ## Purpose
+# **第 7 章：定义学习任务**
+# **对应小节**：7.5 从相关性到因果性
 #
-# This notebook implements **lightweight falsification tests** for feature evaluation.
-# These tests complement the correlation-based IC analysis from Section 7.3 by checking
-# whether a feature-outcome association is *consistent* with a proposed mechanism.
+# <a id="purpose"></a>
 #
-# **Important**: These checks do not identify causal effects. They are robustness
-# diagnostics guided by mechanism reasoning, testing one feature-outcome pair at
-# a time. They cannot detect multivariate confounding. Formal causal
-# identification is deferred to Chapter 15.
+# ## 目的
 #
-# We begin with a **feature × horizon scan** that expands on the ETF results from
-# [`07_multiple_testing`](07_multiple_testing.ipynb), where no feature survived BH-FDR at a 5-day horizon.
-# Widening the search to 10 features × 3 horizons and correcting across all 30 tests,
-# the long-lookback momentum terms (252d and 12-1) are the only ones that survive, and
-# they survive at the 5-day horizon. Their largest ICs are at 21 days but do not clear
-# the corrected threshold there - a weaker result than the textbook finding
-# (Jegadeesh and Titman 1993, Asness et al. 2013) would lead you to expect from 92 ETFs
-# over 14 years, and the honest one. We then apply the three diagnostic checks to two
-# features selected from the scan:
+# 本篇用**轻量级证伪检验**评估特征。它们补充 §7.3 中基于相关性的 IC 分析，检查所观察到的特征与结果之间的关联，是否与提出的机制*相符*。
 #
-# - **12-1 Momentum** (12-month return skipping the most recent month): clears triage
-#   with actionable caveats - it carries genuine cross-sectional information
-#   (strongest at lag 0), does not predict Treasury returns, but concentrates in
-#   low-volatility regimes.
-# - **Short-term reversal** (negated 1-day return): fails triage - no significant
-#   IC at the 21-day horizon, and its one significant cell does not survive the
-#   shifted-label check in Section 4.1.
+# **重要**：这些检查不能识别因果效应。它们是由机制推理指导的稳健性诊断，每次只检验一个特征与结果的组合，无法检测多变量混杂。正式的因果识别将在第 15 章介绍。
 #
-# ## Learning Objectives
+# 先进行一次**特征 × 期限扫描**，扩展 [`07_multiple_testing`](07_multiple_testing.ipynb) 的 ETF 结果。上一篇在 5 天期限上没有特征通过 BH-FDR。这次搜索扩大为 10 个特征 × 3 个期限，并将 30 项检验一起校正。在动量特征中，只有长回溯期的两项（252 天和 12-1）通过，而且都在 5 天期限。它们最大的 IC 出现在 21 天期限，但在那里没有突破校正后的阈值。用 92 只 ETF 的 14 年数据，结果比经典文献（Jegadeesh 和 Titman，1993；Asness 等，2013）可能让人预期的弱，报告时应据实说明。随后从扫描中选两个特征实施三项诊断：
 #
-# 1. Run a multi-feature, multi-horizon IC scan to identify where signal exists
-# 2. State a proposed mechanism using DAG vocabulary (confounder, mediator, collider)
-# 3. Implement timing placebos (shift features, examine IC half-life)
-# 4. Run shared-driver checks (unrelated outcomes should show no effect)
-# 5. Assess regime heterogeneity (IC stability across VIX regime partitions)
-# 6. Interpret results as triage decisions (proceed / revise / stop)
+# - **12-1 动量**（12 个月收益，跳过最近一个月）：初筛后值得继续，但附有可操作的限制。它包含确实存在的横截面信息（滞后 0 时最强），不能预测美国国债收益，但效果集中在低波动状态。
+# - **短期反转**（1 天收益率取负）：未通过初筛。在 21 天期限上没有显著 IC，唯一显著的格子又未通过第 4.1 节的标签窗口平移检查。
 #
-# ## Book Reference
+# <a id="learning-objectives"></a>
 #
-# Section 7.5 applies the three core checks to two features on the `etfs` universe
-# with a 21-day forward return label. This notebook produces the feature scan
-# heatmap and dual-feature diagnostics referenced in the worked example.
+# ## 学习目标
 #
-# **Prerequisites**: Notebooks [`05_signal_evaluation`](05_signal_evaluation.ipynb) and [`06_ic_inference`](06_ic_inference.ipynb)
-# introduce IC analysis; [`07_multiple_testing`](07_multiple_testing.ipynb) motivates the horizon expansion.
+# 1. 对多个特征和期限扫描 IC，找出哪里可能存在信号。
+# 2. 使用有向无环图（DAG）的术语描述假设机制，包括混杂变量、中介变量和碰撞变量。
+# 3. 实现时间安慰剂检验（平移特征，检查 IC 半衰期）。
+# 4. 检查共同驱动因素（与机制无关的结果应不受预测）。
+# 5. 评估市场状态异质性（按 VIX 划分状态，比较 IC 稳定性）。
+# 6. 将结果解读为初筛决策：继续、修订或停止。
+#
+# <a id="book-reference"></a>
+#
+# ## 对应书中章节
+#
+# §7.5 在 `etfs` 证券池中，对两个特征和 21 天前瞻收益率标签实施三项核心检查。本篇生成正文示例引用的特征扫描热力图和双特征诊断。
+#
+# **前置条件**：[`05_signal_evaluation`](05_signal_evaluation.ipynb) 和 [`06_ic_inference`](06_ic_inference.ipynb) 介绍 IC 分析，[`07_multiple_testing`](07_multiple_testing.ipynb) 说明为何要扩展期限范围。
 
 # %% tags=[]
+# 中文说明
+# 用于特征初筛的机制合理性检查。
 """Mechanism Plausibility Checks for Feature Triage."""
 
 from __future__ import annotations
@@ -88,7 +77,7 @@ from statsmodels.stats.multitest import multipletests
 from data import load_etfs, load_macro
 from utils.paths import get_chapter_dir
 from utils.reproducibility import set_global_seeds
-from utils.style import (  # importing utils.style activates the ml4t Plotly template
+from utils.style import (  # 导入 utils.style 会启用 ml4t 的 Plotly 模板
     COLORS,
     show_plotly_with_alt,
 )
@@ -96,11 +85,9 @@ from utils.style import (  # importing utils.style activates the ml4t Plotly tem
 # %% tags=["parameters"]
 SEED = 42
 START_DATE = "2010-01-01"
-# A permutation test cannot resolve a p-value finer than 1/(B+1). At B=200 that
-# floor is 0.005, which is coarser than the significance this notebook reports.
+# 置换检验能分辨的最小 p 值为 1/(B+1)。B=200 时下限为 0.005，分辨率比本篇要报告的显著性水平更粗。
 N_PERMUTATIONS = 1000
-# Resolved from the chapter, not the working directory: the runner sets cwd to the chapter
-# dir, so a repo-relative literal writes artifacts one level too deep.
+# 相对于章节所在目录解析路径。执行器将 cwd 设为章节目录，若写死仓库相对路径，生成的文件就会多嵌套一级目录。
 OUTPUT_DIR = get_chapter_dir(7) / "output"
 
 # %% tags=[]
@@ -108,25 +95,20 @@ set_global_seeds(SEED)
 
 
 # %% [markdown] tags=[]
-# ## Motivation: Why Expand the Search?
+# <a id="motivation-why-expand-the-search"></a>
 #
-# The multiple-testing scan in [`07_multiple_testing`](07_multiple_testing.ipynb) found that 0 out of 13
-# short-lookback features survived BH-FDR correction at a 5-day horizon on ETFs.
-# Two explanations are possible: the features are genuinely uninformative, or the
-# 5-day horizon is too short for cross-sectional predictability in a 100-asset
-# universe. Cross-asset momentum is well-established at monthly+ horizons
-# (Asness, Moskowitz, and Pedersen 2013) but largely absent at weekly frequencies.
+# ## 为什么扩大搜索范围？
 #
-# We resolve this by scanning 10 features across three horizons (5d, 21d, 63d).
-# This empirical scan determines which feature–horizon combinations carry signal,
-# and two are selected for the mechanism plausibility checks that follow.
+# [`07_multiple_testing`](07_multiple_testing.ipynb) 的多重检验扫描显示，在 ETF 的 5 天期限上，13 个短回溯特征中有 0 个通过 BH-FDR 校正。可能这些特征确实没有信息，也可能 5 天对一个约 100 项资产的证券池来说太短，无法看出横截面预测能力。跨资产动量在月度或更长期限已有充分研究（Asness、Moskowitz 和 Pedersen，2013），但在周频上大体不明显。
+#
+# 为辨别这两种可能，我们跨三个期限（5 天、21 天、63 天）扫描 10 个特征。先实测哪些特征与期限的组合携带信号，再选两项做后续的机制合理性检查。
 
 # %% [markdown] tags=[]
-# ## Load Data
+# <a id="load-data"></a>
 #
-# We use the full ETF universe (~92 non-bond assets) and load VIX from FRED macro
-# data for regime conditioning. Treasury ETFs are excluded from the analysis
-# universe but IEF is retained for the shared-driver control.
+# ## 加载数据
+#
+# 这里采用完整 ETF 证券池中约 92 项非债券资产，并从 FRED 宏观数据库载入 VIX，用于按市场状态分组。分析证券池剔除美国国债 ETF，但保留 IEF 作为共同驱动因素检验的对照。
 
 # %% tags=[]
 etfs = load_etfs()
@@ -137,23 +119,27 @@ etfs = etfs.filter(
     (pl.col("timestamp") >= date.fromisoformat(START_DATE)) & (pl.col("timestamp") < END_DATE)
 ).sort(["symbol", "timestamp"])
 
+# 显示文字：ETF 证券池：`{etfs['symbol'].n_unique()}` 个证券代码，`{len(etfs):,}` 行
 print(f"ETF universe: {etfs['symbol'].n_unique()} symbols, {len(etfs):,} rows")
+# 显示文字：日期范围：`{etfs['timestamp'].min()}` 至 `{etfs['timestamp'].max()}`
 print(f"Date range: {etfs['timestamp'].min()} to {etfs['timestamp'].max()}")
 
 # %% tags=[]
-# Load VIX for regime conditioning
+# 加载 VIX，用于按市场状态分组
 vix_raw = load_macro(series=["vixcls"])
 vix = vix_raw.filter(
     (pl.col("timestamp") >= date.fromisoformat(START_DATE)) & (pl.col("timestamp") < END_DATE)
 ).drop_nulls(subset=["vixcls"])
 
+# 显示文字：VIX：`{len(vix):,}` 条观测
 print(f"VIX: {len(vix):,} observations")
+# 显示文字：VIX 范围：`{vix['vixcls'].min():.1f}` 至 `{vix['vixcls'].max():.1f}`
 print(f"VIX range: {vix['vixcls'].min():.1f} to {vix['vixcls'].max():.1f}")
 
 # %% tags=[]
-# Compute Treasury 21d forward return (shared-driver control)
-TREASURY_SYMBOL = "IEF"  # 7-10 Year Treasury Bond ETF
-LABEL_HORIZON = 21  # days
+# 计算美国国债的 21 天前瞻收益率（共同驱动对照）
+TREASURY_SYMBOL = "IEF"  # 7–10 年期美国国债 ETF
+LABEL_HORIZON = 21  # 天
 
 treasury_fwd = (
     etfs.filter(pl.col("symbol") == TREASURY_SYMBOL)
@@ -165,7 +151,7 @@ treasury_fwd = (
     .drop_nulls()
 )
 
-# Fail loudly here rather than silently downstream; see the markdown above.
+# 在这里明确报错，避免问题悄然传到下游；见上方说明。
 if treasury_fwd.is_empty():
     raise ValueError(
         f"No {TREASURY_SYMBOL} rows between {START_DATE} and {END_DATE}, so the "
@@ -174,55 +160,50 @@ if treasury_fwd.is_empty():
     )
 
 # %% [markdown] tags=[]
-# ### Compute features and labels
+# <a id="compute-features-and-labels"></a>
 #
-# The shared-driver control is joined with inner semantics, so an absent Treasury series
-# does not weaken the analysis - it empties it, and every statistic downstream is then
-# computed on nothing. The load below therefore fails loudly rather than letting a later
-# cell fail on whichever column happens to be missing first.
+# ### 计算特征与标签
 #
-# We compute 10 features spanning four families (momentum, reversal, trend,
-# volatility) and forward returns at three horizons (5d, 21d, 63d). All features
-# use data available at time $t$ (no lookahead). The 12-1 momentum follows the
-# academic convention of skipping the most recent month to avoid short-term
-# reversal contamination.
+# 共同驱动对照序列通过内连接并入。因此若缺少国债序列，并非分析的说服力稍弱，而是整个面板会变空，此后的统计量都没有数据可算。下方加载时会明确报错，避免直到后续某一列首次缺失时才失败。
+#
+# 计算四类共 10 个特征（动量、反转、趋势、波动率），以及三个期限（5 天、21 天、63 天）的前瞻收益率。所有特征只使用时点 $t$ 当时已知的数据，避免前视。12-1 动量遵循学术惯例，跳过最近一个月，以免混入短期反转的影响。
 
 # %% tags=[]
-# Exclude Treasury/Bond ETFs from the analysis universe
+# 从分析证券池中剔除美国国债和其他债券 ETF
 TREASURY_SYMBOLS = ["IEF", "TLT", "SHY", "AGG", "BND", "TIP", "GOVT", "BNDX", "VGSH"]
 
 analysis = (
     etfs.filter(~pl.col("symbol").is_in(TREASURY_SYMBOLS))
     .with_columns(
-        # Daily return for volatility computation
+        # 用于计算波动率的日收益率
         pl.col("close").pct_change().over("symbol").alias("daily_ret"),
     )
     .with_columns(
-        # ── Momentum features ──
+        # ── 动量特征 ──
         (pl.col("close") / pl.col("close").shift(21).over("symbol")).log().alias("mom_21d"),
         (pl.col("close") / pl.col("close").shift(63).over("symbol")).log().alias("mom_63d"),
         (pl.col("close") / pl.col("close").shift(126).over("symbol")).log().alias("mom_126d"),
         (pl.col("close") / pl.col("close").shift(252).over("symbol")).log().alias("mom_252d"),
-        # 12-1: skip most recent month (Jegadeesh-Titman convention)
+        # 12-1：跳过最近一个月（Jegadeesh–Titman 惯例）
         (pl.col("close").shift(21).over("symbol") / pl.col("close").shift(252).over("symbol"))
         .log()
         .alias("mom_12_1"),
-        # Trailing volatility (126d, annualized)
+        # 历史波动率（126 天，已年化）
         (pl.col("daily_ret").rolling_std(126).over("symbol") * np.sqrt(252)).alias("vol_126d"),
-        # ── Reversal features ──
+        # ── 反转特征 ──
         (pl.col("close").shift(1).over("symbol") / pl.col("close")).log().alias("rev_1d"),
         (pl.col("close").shift(5).over("symbol") / pl.col("close")).log().alias("rev_5d"),
-        # ── Trend ──
+        # ── 趋势 ──
         (
             (pl.col("close") - pl.col("close").rolling_mean(200).over("symbol"))
             / pl.col("close").rolling_mean(200).over("symbol")
         ).alias("dist_200ma"),
-        # ── Volatility ──
+        # ── 波动率 ──
         (
             pl.col("daily_ret").rolling_std(20).over("symbol")
             / pl.col("daily_ret").rolling_std(60).over("symbol")
         ).alias("rvol_ratio"),
-        # ── Forward returns (labels) ──
+        # ── 前瞻收益率（标签）──
         (pl.col("close").shift(-5).over("symbol") / pl.col("close")).log().alias("fwd_5d"),
         (pl.col("close").shift(-21).over("symbol") / pl.col("close")).log().alias("fwd_21d"),
         (pl.col("close").shift(-63).over("symbol") / pl.col("close")).log().alias("fwd_63d"),
@@ -230,47 +211,47 @@ analysis = (
 )
 
 # %% tags=[]
-# Risk-adjusted features and label alias (requires vol_126d from previous step)
+# 经风险调整的特征与标签别名（依赖上一步的 vol_126d）
 analysis = analysis.with_columns(
     (pl.col("mom_126d") / pl.col("vol_126d")).alias("adj_mom_126d"),
     pl.col("fwd_21d").alias("forward_return"),
 )
 
 # %% tags=[]
-# Join VIX for regime conditioning
+# 连接 VIX，用于按市场状态分组
 analysis = analysis.join(vix, on="timestamp", how="left").drop_nulls(subset=["vixcls"])
 
-# Join Treasury forward return for shared-driver check
+# 连接美国国债前瞻收益率，供共同驱动检查使用
 analysis = analysis.join(treasury_fwd, on="timestamp", how="left").drop_nulls(
     subset=["treasury_fwd_return"]
 )
 
 n_symbols = analysis["symbol"].n_unique()
 n_dates = analysis["timestamp"].n_unique()
+# 显示文字：分析面板：`{len(analysis):,}` 行，`{n_symbols}` 个证券代码，`{n_dates:,}` 个日期
 print(f"Analysis panel: {len(analysis):,} rows, {n_symbols} symbols, {n_dates:,} dates")
 if n_dates > 0:
+    # 显示文字：横截面规模：每日约 `{len(analysis) // n_dates}` 项资产
     print(f"Cross-section size: ~{len(analysis) // n_dates} assets per date")
 else:
+    # 显示文字：横截面规模：不适用（连接后没有剩余日期）
     print("Cross-section size: N/A (no dates after join)")
 
 # %% [markdown] tags=[]
-# The permutation helper below pre-computes and standardizes both sides' ranks once per
-# date. Ranks are invariant to relabeling, and a permutation changes neither a vector's
-# mean nor its standard deviation, so the Spearman IC of a permuted pair is the dot
-# product of the two standardized rank vectors divided by the count. That is identical to
-# the general correlation routine to floating-point noise and well over an order of
-# magnitude faster, which matters because the loop runs once per permutation per date.
+# 下方的置换辅助函数先按日期一次性计算两边的秩并标准化。重排资产标识不改变秩，置换也不改变向量的均值和标准差，因此置换后一对向量的 Spearman IC 就是两个标准化秩向量的点积除以观测数。除浮点噪声外，结果与通用相关函数相同，速度则快一个数量级以上。循环对每次置换中的每个日期都要运行一次，这项加速很重要。
 
 # %% [markdown] tags=[]
-# ## Cross-Sectional IC Function
+# <a id="cross-sectional-ic-function"></a>
 #
-# We compute Spearman rank correlation between each feature and forward returns at
-# each date, producing a time series of ICs. This is the same IC framework from
-# Section 7.3.
+# ## 横截面 IC 函数
+#
+# 每个日期分别计算各特征与前瞻收益率之间的 Spearman 秩相关，得到逐日 IC 的时间序列。这与 §7.3 的 IC 框架相同。
 
 
 # %% tags=[]
 def _contiguous_groups(sorted_keys: np.ndarray) -> list[np.ndarray]:
+    # 中文说明
+    # 对于已按键排序的数组，返回每段连续相同键所对应的行索引。
     """Row indices of each run of equal keys, for an array already sorted by key."""
     if len(sorted_keys) == 0:
         return []
@@ -285,6 +266,12 @@ def block_permutation_null(
     seed: int,
     n_permutations: int,
 ) -> tuple[np.ndarray, float, float]:
+    # 中文说明
+    # 计算横截面 IC 的置换零分布，按标签期限分块。
+    #
+    # 若每日独立打乱资产，就相当于假设逐日 IC 彼此独立，零分布均值的跨度会按 sigma/sqrt(n_dates) 收缩。这里的标签是每日采样的 LABEL_HORIZON 天前瞻收益，相邻日期的收益只差一个交易日，其余全部共享。因此收益和逐日 IC 都高度自相关，真实的离散幅度要大得多。与 05_signal_evaluation 一样，按同一标签期限把交易日分块，每块抽取一次资产映射，块内保持不变。
+    #
+    # 返回 (null_ics, perm_p, perm_resolution)。p 值为 (r + 1) / (B + 1)。置换 p 值不会严格等于零，因为观测配对本身就属于零假设下的可能排列；做 B 次置换，能分辨的最小值为 1 / (B + 1)。
     """Permutation null for a cross-sectional IC, blocked at the label horizon.
 
     Shuffling assets independently on each date would imply the per-date ICs are
@@ -307,7 +294,7 @@ def block_permutation_null(
     feat_arr_p = perm_df[feature_col].to_numpy()
     ret_arr_p = perm_df["forward_return"].to_numpy()
 
-    # Ranks pre-computed and standardized once per date; see the markdown above.
+    # 逐日预先计算两边的秩并标准化，详见上方说明。
     def _z(v: np.ndarray) -> np.ndarray | None:
         sd = v.std()
         return (v - v.mean()) / sd if sd > 0 else None
@@ -329,10 +316,10 @@ def block_permutation_null(
         ic_per_date = []
         block_keys = None
         for i, f_ranks in enumerate(feat_ranks):
-            # New relabeling only when a block boundary is crossed
+            # 只在跨过块边界时重新排列资产标识
             if i % LABEL_HORIZON == 0:
                 block_keys = rng.permutation(n_symbols)
-            # Same key vector across the block => same asset->asset map across the block
+            # 块内键向量相同，因此资产到资产的映射在块内不变
             order = np.argsort(block_keys[syms_by_date[i]], kind="stable")
             ic_per_date.append(float(f_ranks @ ret_ranks[i][order]) / len(f_ranks))
         if ic_per_date:
@@ -346,6 +333,10 @@ def block_permutation_null(
 def compute_cross_sectional_ic(
     df: pl.DataFrame, feature_col: str, outcome_col: str, min_obs: int = 20
 ) -> tuple[float, float, list[float]]:
+    # 中文说明
+    # 逐时间戳计算横截面 IC（Spearman 秩相关）。
+    #
+    # 返回：(mean_ic, t_stat, ic_series)。
     """Compute cross-sectional IC (Spearman) at each timestamp.
 
     Returns: (mean_ic, t_stat, ic_series)
@@ -378,12 +369,11 @@ def compute_cross_sectional_ic(
 
 
 # %% [markdown] tags=[]
-# ## Feature × Horizon Scan
+# <a id="feature--horizon-scan"></a>
 #
-# We scan 10 features across three forward-return horizons (5d, 21d, 63d) using
-# HAC-adjusted inference. The heatmap reveals a clear pattern: long-lookback
-# momentum features (126d+) carry significant cross-sectional information,
-# while short-term features remain noise regardless of horizon.
+# ## 特征 × 期限扫描
+#
+# 使用经 HAC 调整的推断，在三个前瞻收益期限（5 天、21 天、63 天）上扫描 10 个特征。热力图显示出明显模式：长回溯动量特征（126 天及以上）带有显著的横截面信息，而短期特征无论在哪种期限通常都表现为噪声。
 
 # %% tags=[]
 SCAN_FEATURES = [
@@ -402,15 +392,14 @@ SCAN_FEATURES = [
 SCAN_HORIZONS = [("fwd_5d", "5d"), ("fwd_21d", "21d"), ("fwd_63d", "63d")]
 
 # %% tags=[]
-# Run scan: IC + HAC t-stat for each feature × horizon pair
+# 执行扫描：对每个特征 × 期限组合计算 IC 和经 HAC 调整的 t 统计量
 scan_rows = []
 for feat_col, feat_label in SCAN_FEATURES:
     for hz_col, hz_label in SCAN_HORIZONS:
         sub = analysis.drop_nulls(subset=[feat_col, hz_col])
         _, _, ic_series = compute_cross_sectional_ic(sub, feat_col, hz_col)
         if len(ic_series) < 50:
-            # Key carried even when empty, so the correction below fails on an empty
-            # scan rather than on a missing column.
+            # 结果为空时仍保留键，确保下方校正会因扫描为空而失败，而非误报缺失列。
             scan_rows.append(
                 {
                     "feature_col": feat_col,
@@ -437,14 +426,11 @@ for feat_col, feat_label in SCAN_FEATURES:
 scan_df = pl.DataFrame(scan_rows, schema_overrides={"p_hac": pl.Float64})
 
 # %% [markdown] tags=[]
-# ### Correcting the scan for multiple testing
+# <a id="correcting-the-scan-for-multiple-testing"></a>
 #
-# The scan above is not one test, it is one per cell of the grid. At a conventional
-# significance level a grid this size produces one or two false positives from noise
-# alone - the count is printed below - so reading `|t| > 2` off every cell is the error
-# [`07_multiple_testing`](07_multiple_testing.ipynb) exists to prevent. We control
-# the false discovery rate across the whole grid with Benjamini-Hochberg, and mark
-# significance with the corrected decision rather than the raw threshold.
+# ### 为扫描进行多重检验校正
+#
+# 上面不是只做了一次检验，而是网格每个单元格各做一次。按常规显著性水平，这样大小的网格即使只有噪声，也预期会出现一两个假阳性，具体计数见下方。因此逐格看到 `|t| > 2` 就宣布发现，正是 [`07_multiple_testing`](07_multiple_testing.ipynb) 要避免的错误。这里对全网格应用 Benjamini–Hochberg 错误发现率控制，并以校正后的决策而非原始阈值标注显著性。
 
 # %% tags=[]
 scan_valid = scan_df.drop_nulls("p_hac")
@@ -461,17 +447,21 @@ scan_df = scan_df.join(
 
 n_raw = int((scan_df["p_hac"] < 0.05).sum())
 n_bh = int(scan_df["sig_bh"].fill_null(False).sum())
+# 显示文字：扫描中的检验数：`{len(scan_valid)}`
 print(f"Tests in the scan: {len(scan_valid)}")
+# 显示文字：原始 p < 0.05 的显著项数：`{n_raw}`
 print(f"Significant at raw p < 0.05:        {n_raw}")
+# 显示文字：经 BH 控制 FDR 后的显著项数：`{n_bh}`
 print(f"Significant after BH FDR control:   {n_bh}")
+# 显示文字：如果 30 个原假设全部为真，预期假阳性数：`{0.05 * len(scan_valid):.1f}`
 print(f"Expected false positives if all 30 were null: {0.05 * len(scan_valid):.1f}")
 
 # %% tags=[]
-# Heatmap: HAC t-statistics by feature × horizon
+# 热力图：特征 × 期限组合的 HAC t 统计量
 feat_labels = [f[1] for f in SCAN_FEATURES]
 hz_labels = [h[1] for h in SCAN_HORIZONS]
 
-# Build matrices for the heatmap
+# 为热力图构造矩阵
 z_matrix = []
 text_matrix = []
 for feat_label in feat_labels:
@@ -485,7 +475,7 @@ for feat_label in feat_labels:
             bool(match["sig_bh"][0]) if len(match) > 0 and match["sig_bh"][0] is not None else False
         )
         row_z.append(t_val if not np.isnan(t_val) else 0)
-        # The star is the BH-corrected decision across all 30 cells, not |t| > 2
+        # 星号根据全部 30 个格子一起做 BH 校正的结果标注，而非依据 |t| > 2
         sig = "*" if sig_bh else ""
         row_text.append(f"IC={ic_val:.3f}<br>t={t_val:.1f}{sig}" if not np.isnan(t_val) else " - ")
     z_matrix.append(row_z)
@@ -507,15 +497,18 @@ fig = go.Figure(
         colorbar=dict(title="HAC t-stat"),
     )
 )
+# 显示文字：按特征和期限展示的横截面 IC 与 HAC t 统计量
+# 显示文字：前瞻收益期限
 fig.update_layout(
     title="Cross-sectional IC and HAC t-statistic by feature and horizon",
     xaxis_title="Forward Return Horizon",
     height=450,
     width=760,
-    # The feature names are long; without the left margin they render clipped
+    # 特征名较长，若不留足左边距就会被裁切
     margin=dict(l=150),
     yaxis=dict(autorange="reversed"),
 )
+# 显示文字：十个候选特征 × 三个前瞻收益期限的热力图，每格标注平均 IC 和 HAC t 统计量，色标以零为中心从红到蓝。大部分格子的色彩较浅，表示 t 值接近零。最深蓝的两个格子位于最短期限一列，对应回溯期最长的两个动量特征；其他位置另有少数中蓝色格子。三个格子标有星号，表示通过错误发现率校正，全部位于最短期限列：两项长回溯期动量和一日反转。网格顶部有两个浅红色格，对应小幅负 IC。
 show_plotly_with_alt(
     fig,
     alt=(
@@ -532,85 +525,46 @@ show_plotly_with_alt(
 )
 
 # %% [markdown] tags=[]
-# **Findings from the scan.** Read the starred cells, not the $|t| > 2$ ones. Twice as
-# many cells clear a raw significance test as clear the grid-wide correction, and the
-# number that clear the correction is close to what this many null tests would throw up on
-# their own - both counts are printed with the corrected table above.
+# **扫描结果。** 应看带星号的格子，而非只看 $|t| > 2$ 的格子。通过原始显著性检验的格子数，是通过全网格校正的两倍，而通过校正的数量也接近做这么多次纯噪声检验时可能碰到的数量。两个计数均随上面的校正表打印。
 #
-# 1. **Every cell that clears the correction sits at the shortest horizon**: the two
-#    long-lookback momentum features and the one-day reversal. The shifted-label check
-#    below disposes of the third, which leaves two to carry forward.
-# 2. **The 21-day cells do not clear the correction**, even though the two largest ICs
-#    anywhere in the grid are there. Against a grid this size, a large IC at a t in the
-#    low twos is not enough. That is the honest reading and it is *weaker* than the
-#    chapter's later worked example needs; the deep-dive below proceeds on 12-1 momentum
-#    at 21 days anyway, with the caveat that its evidence is a large effect at borderline
-#    significance rather than a clean one.
-# 3. **At the longest horizon the signal fades.** Distance from the 200-day moving
-#    average carries the largest remaining t and the momentum terms slip below it -
-#    consistent with momentum being a monthly rather than a quarterly effect.
-# 4. **Short-lookback and non-momentum features are noise throughout.** The short
-#    momentum terms, risk-adjusted momentum, five-day reversal and the volatility ratio
-#    never reach a t of two at any horizon.
+# 1. **通过校正的格子全在最短期限**：两项长回溯动量和一日反转。下方的平移标签检查会淘汰第三项，留下两个动量特征继续研究。
+# 2. **21 天期限的格子均未通过校正**，尽管整个网格中最大的两个 IC 都在这里。面对这样大的检验网格，IC 虽然较大，但 t 值只比二略高，仍不够。这个实测结论*弱于*本章后面示例理想中需要的结果。不过下文仍会深入研究 21 天的 12-1 动量，并明确证据属于效应较大但显著性在临界附近，而非毫无疑问的发现。
+# 3. **最长期限上，信号减弱。** 距 200 天移动平均线的距离有该期限内最大的 t 值，动量项退居其下；这与动量较像月度而非季度效应相符。
+# 4. **短回溯特征和非动量特征多呈现噪声。** 短期动量、风险调整动量、五日反转和波动率比值在各期限上的 t 值都不及二。
 #
-# Note what the correction changed. Reading $|t| > 2$ off the grid would have credited
-# twice as many discoveries, including two at the horizon the rest of the chapter uses.
-# The correction is not a formality here - it removes half of them.
+# 校正改变了什么？若按网格上 $|t| > 2$ 的格子数发现，会多报一倍，且其中两个在正文后续使用的期限上。这里的校正实质上淘汰了一半候选。
 #
-# The surviving pattern is consistent with well-established findings on cross-asset
-# momentum:
-# the effect requires long lookbacks (6–12 months) and manifests at monthly+
-# horizons.
+# 保留下来的模式与跨资产动量的经典发现相符：效应需要较长回溯（6–12 个月），并在月度及更长期限显现。
 
 # %% [markdown] tags=[]
-# ### A Significant Cell That Does Not Hold Up Under a Shift of Its Label
+# <a id="a-significant-cell-that-does-not-hold-up-under-a-shift-of-its-label"></a>
 #
-# One cell in the scan deserves a second look before we trust it: 1-day reversal at
-# the 5-day horizon. Write the two quantities out in logs, with $p_t = \log P_t$:
+# ### 一个显著格子未能通过标签平移检验
+#
+# 扫描中有一个格子格外值得复核：5 天期限的一日反转。令 $p_t = \log P_t$，用对数表示这两个量：
 #
 # $$\text{rev1d}_t = p_{t-1} - p_t \qquad \text{fwd5d}_t = p_{t+5} - p_t$$
 #
-# Both contain $-p_t$. Whatever noise sits in the close on day $t$ - a wide bid-ask
-# spread, a stale print, a bad tick - enters the feature and the label with the
-# *same* sign, so it induces positive covariance between them whether or not any
-# reversal exists. The feature and the label share an endpoint.
+# 两边都含有 $-p_t$。第 $t$ 天收盘价中的噪声，无论是买卖价差大、成交价陈旧还是错误报价，都会以*相同符号*进入特征和标签。因此无论是否真有反转，这个噪声都会在两者之间引入正协方差。原因是特征和标签共用一个端点。
 #
-# This is not a hypothetical. The check is to move the label one day forward, so it
-# spans $p_{t+6} - p_{t+1}$: the same five-day holding period and no shared endpoint.
+# 这可以实际检验：将标签窗口前移一天，使它覆盖 $p_{t+6} - p_{t+1}$，仍保持五天持有期，但不再共用端点。
 #
-# **What this check can and cannot settle.** It is a *shift* of the return window,
-# not a removal of the shared price alone. Going from $p_{t+5} - p_t$ to
-# $p_{t+6} - p_{t+1}$ drops the $t \to t+1$ session **and adds a $t+5 \to t+6$
-# session**, on top of dropping the shared $p_t$. At least four things could
-# produce the decline we are about to see:
+# **这个检查能解决什么，又不能解决什么。** 做的是收益窗口的*平移*，不只是去掉共同价格。从 $p_{t+5} - p_t$ 改为 $p_{t+6} - p_{t+1}$，除了不再共享 $p_t$，还去掉了 $t \to t+1$ 这个交易时段，**同时加入一个 $t+5 \to t+6$ 交易时段**。接下来看到的下降，至少有四种可能来源：
 #
-# 1. shared-endpoint noise inflated the original statistic;
-# 2. a real effect concentrated in the $t \to t+1$ session, now excluded;
-# 3. the added $t+5 \to t+6$ session contributes returns that offset the rest;
-# 4. sampling variation, on a $t$ that was not large to begin with.
+# 1. 共同端点的噪声夸大了原统计量。
+# 2. 真实效应集中在如今被排除的 $t \to t+1$ 时段。
+# 3. 新增的 $t+5 \to t+6$ 时段带来与其余时段相抵的收益。
+# 4. 抽样变异，而原本的 $t$ 就不大。
 #
-# **This test distinguishes none of them.** One comparison with several
-# simultaneous changes cannot attribute its own result, and the only honest reading
-# is that the statistic moved when the window did.
+# **这个检验无法区分这四种解释。** 一次比较同时改了几件事，无法将结果归因于其中某一件；能确定的仅是窗口移动时统计量也变了。
 #
-# Nor does the drop say anything about tradeability. A signal computed from the
-# day-$t$ close executes at the $t+1$ *open*, which is this repository's label
-# convention, so neither of these close-to-close labels is what a strategy would
-# earn. Separating the four needs measurements this notebook does not make: an
-# independent price for day $t$ - a quote midpoint rather than a last trade - to
-# isolate endpoint noise, one-session-at-a-time attribution across the window, and
-# an open-to-open label for the tradeable quantity. All belong with the execution
-# assumptions in Chapter 16.
+# 下降也不能说明策略是否可交易。按本仓库的标签惯例，使用第 $t$ 天收盘价计算的信号，在 $t+1$ 时刻的*开盘*成交，因此两种收盘到收盘标签都不代表策略实际能够赚取的收益。若要区分四种解释，需要本篇未进行的测量：为第 $t$ 天另取独立价格（如报价中间价而非最近成交价）以隔离端点噪声，逐交易时段归因，以及构造开盘到开盘的实际可交易标签。这些都应与第 16 章的执行假设一起处理。
 #
-# What the check does establish is enough for the decision at hand: **the cell does
-# not survive a five-day label measured one session later.** A result that depends
-# on which five sessions are used is not one to build on, whichever of the four
-# explanations holds. That is a reason to withhold belief until it is re-measured -
-# not a demonstration that no reversal effect exists.
+# 对当前初筛决策，这一检查已足够：**把五天标签整体移后一个交易日，这个格子就不再显著。** 只要换五个交易日就不再可靠的结果，无论四种解释中的哪种成立，都不适合直接作为后续建模基础。应等重新测量后再相信它，但不能据此证明不存在反转效应。
 
 # %% tags=[]
 shared_endpoint = analysis.with_columns(
-    # Same 5-day span, measured from t+1: shares no price with rev_1d
+    # 同样的 5 天跨度，从 t+1 开始计量，与 rev_1d 不共享任何价格
     (pl.col("close").shift(-6).over("symbol") / pl.col("close").shift(-1).over("symbol"))
     .log()
     .alias("fwd_5d_from_t1"),
@@ -637,58 +591,39 @@ for label_col, label_desc in [
 display(pl.DataFrame(endpoint_rows))
 
 # %% [markdown] tags=[]
-# Removing the shared endpoint roughly halves the 1-day reversal t-statistic, printed in
-# the table above - from clearly significant to not - on the same panel and the same
-# five-day holding period, moved forward by one day.
+# 如上表所示，在相同面板和相同五天持有期内，把窗口推后一天以消除共同端点后，一日反转的 t 统计量大致减半，从明确显著变为不显著。
 #
-# So the scan's short-horizon reversal cell does not hold up under its own robustness
-# check, and the deep-dive below therefore treats 1-day reversal as a near-null
-# baseline rather than as a signal to explain. Note what that is *not*: it is not a
-# finding that one-day reversal is absent from this panel, and it is not a
-# tradeability result. Both would need the measurements named above.
-# **The general rule: a feature ending at $t$ and a label beginning at $t$ share a
-# price, and shared noise in that price induces covariance between them whether or
-# not any effect exists. That is a property of the construction, provable without
-# looking at data - which is exactly why it cannot be read backwards. Seeing a cell
-# fail this check does not establish that the mechanism fired; it establishes that
-# the cell has to be re-measured before it is believed.**
+# 因此扫描中的短期反转格子未能通过自身的稳健性检查，下面的深入分析把一日反转当作接近零效应的基准，而非需要解释的信号。这并不能证明面板中没有一日反转，也不是对可交易性的结论；这两点均需上面所列的额外测量。**一般规律是：若特征在 $t$ 结束，而标签从 $t$ 开始，两者会共享一个价格，该价格共有的噪声会在特征与标签之间产生协方差，无论真实效应是否存在。这是构造方式的内在性质，不看数据也可证明，也正因此不能反向推理。看到某一格未通过这项检查，无法断定这个机制确实起了作用，只能说明相信它之前必须重新测量。**
 
 # %% [markdown] tags=[]
-# ### Feature selection for diagnostic deep-dive
+# <a id="feature-selection-for-diagnostic-deep-dive"></a>
 #
-# We select two features for the mechanism plausibility checks, chosen to
-# illustrate contrasting triage outcomes:
+# ### 选择深入诊断的特征
 #
-# - **12-1 Momentum**, the largest IC in the scan at the 21-day horizon. Follows the
-#   Jegadeesh-Titman convention of skipping the most recent month to separate momentum
-#   from short-term reversal. The question: does it hold up under the mechanism checks,
-#   or is the signal driven by a confound?
-# - **1-day Reversal**, whose IC at the same horizon is indistinguishable from zero and
-#   which also flips sign across VIX regimes. Its one significant cell, at the five-day
-#   horizon, is the one the shifted-label check above takes apart. We
-#   expect the mechanism checks to return STOP - and the useful part is *which* check
-#   catches it, since neither a timing placebo nor a shared-driver control was
-#   designed to detect how a feature and its label are constructed.
+# 选择两个特征进行机制合理性检查，用来展示不同的初筛结果：
+#
+# - **12-1 动量**在扫描的 21 天期限上 IC 最大。按 Jegadeesh–Titman 惯例，它跳过最近一个月，以区分动量和短期反转。要问的是：它能否经得起机制检查，还是由混杂因素驱动？
+# - **一日反转**在相同期限的 IC 无法与零区分，并在不同 VIX 状态下改变符号。它唯一显著的一格位于五天期限，已经被上方标签平移检查拆解。预期机制检查给出 STOP。更值得关注的是*哪一项*检查能识别问题，因为时间安慰剂和共同驱动对照都不是为了检验特征与标签的构造方式而设计的。
 
 # %% tags=[]
-# Selected features for deep diagnostics
+# 选作深入诊断的特征
 FEATURES = {
     "mom_12_1": "12-1 Momentum",
     "rev_1d": "1-day Reversal",
 }
 
 # %% [markdown] tags=[]
-# ## Mechanism Hypotheses
+# <a id="mechanism-hypotheses"></a>
 #
-# Before running diagnostics, we state the assumed causal mechanism for each
-# feature. This structures the interpretation of the checks.
+# ## 机制假设
 #
-# ### Feature A: 12-1 Momentum
+# 在运行诊断前，先陈述各特征假定的因果机制，以便有依据地解读各项检查。
 #
-# The 12-1 momentum signal (return from $t-252$ to $t-21$) is attributed to
-# behavioral underreaction: investors are slow to incorporate information, so past
-# risers keep rising. The alternative: momentum proxies a
-# risk-on/risk-off regime rather than encoding timely cross-sectional information.
+# <a id="feature-a-12-1-momentum"></a>
+#
+# ### 特征 A：12-1 动量
+#
+# 12-1 动量信号（从 $t-252$ 至 $t-21$ 的收益率）通常归因于投资者行为上的反应不足：市场消化信息较慢，因此过去的赢家继续上涨。另一种解释是，动量只是风险偏好上升或下降这一市场状态的代理变量，并没有包含具有时效性的横截面信息。
 #
 # ```
 #        Volatility Regime (VIX)
@@ -697,11 +632,22 @@ FEATURES = {
 #     12-1 Momentum -->?  Forward Return
 # ```
 #
-# ### Feature B: 1-day Reversal
+# <!-- ml4t-zh-fence:e0d594a43b66f969 -->
+# **围栏内容（中文对照）**
 #
-# Negated 1-day return. The hypothesized mechanism is microstructure-driven mean
-# reversion: temporary price dislocations reverse within days. At a 21-day
-# horizon, this mechanism should have no power - the effect decays too quickly.
+# ```text
+#        波动率状态（VIX）
+#             /        \
+#            v          v
+#     12-1 动量 -->?  前瞻收益率
+# ```
+# <!-- /ml4t-zh-fence -->
+#
+# <a id="feature-b-1-day-reversal"></a>
+#
+# ### 特征 B：一日反转
+#
+# 取一日收益率的相反数。假定的机制是微观结构造成的均值回归：暂时偏离合理水平的价格会在数日内反转。若观察 21 天期限，这一机制应当没有预测能力，因为效应消退得太快。
 #
 # ```
 #       Microstructure Friction
@@ -709,35 +655,37 @@ FEATURES = {
 #             v
 #       1-day Return  -->?  21-day Forward Return
 # ```
+#
+# <!-- ml4t-zh-fence:b69bf219306641a2 -->
+# **围栏内容（中文对照）**
+#
+# ```text
+#       市场微观结构摩擦
+#             |
+#             v
+#       1 天收益率  -->?  21 天前瞻收益率
+# ```
+# <!-- /ml4t-zh-fence -->
 
 # %% [markdown] tags=[]
-# ### Why run these checks?
+# <a id="why-run-these-checks"></a>
 #
-# These checks cost minutes; building a full model pipeline costs chapters.
-# Their primary value is **catching dead features early** (reversal correctly
-# gets STOP) and **generating actionable diagnostics** (momentum's regime
-# concentration informs Ch12+ modeling choices).
+# ### 为何做这些检查？
 #
-# **REVISE is the expected outcome, not failure.** In efficient markets cross-sectional
-# ICs are small - the magnitudes the scan above produced are typical - and HAC-adjusted
-# significance is conservative. Few single features will cleanly pass all three bivariate
-# checks. The diagnostic information - *where* and *when* a feature works -
-# matters more than the triage label.
+# 这些检查只需几分钟，而搭建完整模型流程要花好几章。主要价值在于**尽早发现无效特征**（反转被正确判为 STOP），并**产生可据以行动的诊断**（动量效应集中在哪些状态，会影响第 12 章及以后各章的建模选择）。
+#
+# **REVISE（修订）是预期结果，并非失败。** 有效市场中的横截面 IC 通常很小，上方扫描的量级很典型，经 HAC 调整的显著性判断又较保守。单个特征很少能干净利落地通过全部三项双变量检查。相比分流标签，*在哪里*和*何时*有效这样的诊断信息更重要。
 
 # %% [markdown] tags=[]
-# ## Baseline IC (HAC-Adjusted)
+# <a id="baseline-ic-hac-adjusted"></a>
 #
-# The grid-wide BH decision for these same two cells is carried alongside the raw
-# p-value. Reporting a raw p here without it is what let this section call a cell
-# "significant" that the scan's own correction had already rejected.
+# ## 基准 IC（HAC 调整）
 #
-# The lookup joins on the feature column rather than the display label: the scan and the
-# deep-dive spell the same feature differently, so a label join silently returns nothing
-# for one of the two features - exactly the kind of quiet miss this table exists to
-# prevent.
+# 这两个格子的原始 p 值旁边，同时列出它们在全网格 BH 校正后的判定。若只给原始 p 值，就可能像本节以往那样，将扫描中已经判为未通过校正的格子误称为“显著”。
 #
-# We report the HAC-adjusted IC for both features at the 21-day horizon. This
-# establishes the baseline that the diagnostic checks will probe.
+# 查表要用特征列名连接，不用显示标签，因为扫描与深入分析对同一特征使用了不同的显示名称。若按标签连接，两个特征之一会悄悄查不到，这恰好是本表要避免的遗漏。
+#
+# 这里报告两个特征在 21 天期限上按 HAC 推断的 IC，为后续诊断提供基准。
 
 # %% tags=[]
 baseline = {}
@@ -753,7 +701,7 @@ for feat_col, feat_label in FEATURES.items():
 
 
 def _bh_for(feat_col: str) -> tuple[str, str]:
-    # Join on the feature column, not the display label; see the markdown above.
+    # 按特征列而非显示标签连接，原因见上文。
     row = scan_df.filter(
         (pl.col("feature_col") == feat_col) & (pl.col("horizon") == f"{LABEL_HORIZON}d")
     )
@@ -781,29 +729,18 @@ print(
 )
 
 # %% [markdown] tags=[]
-# 12-1 momentum has the largest IC in the grid and the smaller raw p-value of the two
-# features here, and it **does not clear the grid-wide BH correction** - the column
-# recording that decision says so, and the scan said so about the same cell. The raw $p$ is a
-# post-selection number: this feature and this horizon were chosen by looking at the scan,
-# so every comparison that produced the choice has to be paid for, and BH is the bill.
-# Reversal IC is indistinguishable from zero on any reading.
+# 12-1 动量的 IC 在全网格最大，在这两个特征中原始 p 值也较小，但它**没有通过全网格 BH 校正**。表中的判定列与前面扫描对该格的判断一致。原始 $p$ 是经过筛选以后才拿出来看的：特征和期限都由扫描择出，因此要计入促成该选择的全部比较，BH 就是所付的代价。无论按何种口径，反转的 IC 均无法与零区分。
 #
-# The naive t-statistic for momentum is higher than the HAC one because it ignores
-# autocorrelation in the IC series. That correction and the multiplicity correction are
-# separate, and both apply: HAC widens the interval for one test, BH sets the threshold
-# that test has to clear given all the others.
+# 动量的普通 t 统计量高于 HAC t 值，因为前者忽略了 IC 序列的自相关。自相关校正与多重检验校正各有用途，都需要：HAC 扩宽单个检验的区间，BH 则在还有其他多次比较的情况下，设定该检验要越过的门槛。
 #
-# The deep-dive continues on 12-1 momentum regardless, because the chapter needs a
-# worked example and this is the strongest candidate the scan produced. What it is
-# an example of is a **large effect at borderline significance** - which is the
-# ordinary situation in cross-sectional equity work, and a more useful thing to
-# demonstrate the diagnostics on than an unambiguous result would be.
+# 这里依然深入分析 12-1 动量，因为本章需要一个实例，它也是本次扫描的最强候选。它代表的是**效应较大但统计显著性临界**的情况。这在股票横截面研究中很常见，用于讲解诊断比选一个毫无疑问的结果更有意义。
 
 # %% [markdown] tags=[]
-# ## Reusable Diagnostic Functions
+# <a id="reusable-diagnostic-functions"></a>
 #
-# We extract each falsification test into a reusable function so we can apply
-# the same checks to both features systematically.
+# ## 可复用的诊断函数
+#
+# 将各项证伪检验分别写成可复用函数，便于系统地以相同方式检查两个特征。
 
 
 # %% tags=[]
@@ -813,6 +750,12 @@ def run_timing_placebo(
     outcome_col: str = "forward_return",
     lags: list[int] | None = None,
 ) -> tuple[pl.DataFrame, str, str]:
+    # 中文说明
+    # 用越来越长的滞后取得更早的特征值，重新计算 IC。
+    #
+    # 每个滞后期都作 HAC 调整。将 IC 半衰期作为诊断值报告，而不以单一衰减阈值硬性判断。
+    #
+    # 返回：(lag_results_df, result_label, interpretation_msg)。
     """Shift the feature backward by increasing lags and recompute IC.
 
     Uses HAC-adjusted inference at each lag. Reports IC half-life as a
@@ -839,7 +782,7 @@ def run_timing_placebo(
 
     lag_df = pl.DataFrame(lag_rows)
 
-    # IC half-life: smallest lag where |IC| drops to 50% of |IC at lag 0|
+    # IC 半衰期：|IC| 首次降至滞后 0 时绝对 IC 的 50% 所对应的最小滞后
     ic_0 = lag_df.filter(pl.col("lag") == 0)["ic"][0]
     half_target = abs(ic_0) * 0.5
     half_life = None
@@ -851,12 +794,11 @@ def run_timing_placebo(
             half_life = lag_vals[i - 1] + frac * (lag_vals[i] - lag_vals[i - 1])
             break
 
-    # Assess: does IC at lag 0 have HAC significance AND meaningful decay?
+    # 评估：滞后 0 的 IC 是否经 HAC 调整后仍显著，且是否存在有意义的衰减？
     t_0 = lag_df.filter(pl.col("lag") == 0)["t_hac"][0]
     sig_0 = abs(t_0) > 2.0 if not np.isnan(t_0) else False
 
-    # Check for IC increasing at DISTANT lags (>= 42d, well beyond any lookback).
-    # Only flag if the increase is substantial - noise at nearby lags doesn't count.
+    # 检查 IC 是否在很远的滞后处上升（>= 42 天，远超相关回溯窗口）。只有上升幅度明显才标记，邻近几个滞后期的噪声波动不算。
     distant = [(lag_vals[i], abs(ics[i])) for i in range(1, len(ics)) if lag_vals[i] >= 42]
     ic_increases = any(abs_ic > abs(ic_0) * 1.5 for _, abs_ic in distant)
 
@@ -886,14 +828,11 @@ def run_timing_placebo(
 
 
 # %% [markdown] tags=[]
-# ### Shared-Driver Check
+# <a id="shared-driver-check"></a>
 #
-# The check below builds its IC series from a rolling rank correlation over a quarterly
-# window. Consecutive windows share all but one day of their data, so the effective sample
-# is much smaller than the number of windows. The HAC adjustment on the resulting series
-# accounts for part of that, and a borderline t-statistic should still be read with care.
-# Test whether a common exogenous factor (Treasury returns) or permutation
-# control explains the observed feature-outcome correlation.
+# ### 共同驱动因素检查
+#
+# 下面用一个季度的滚动窗口计算秩相关，构成 IC 序列。相邻窗口除一天以外的数据都重叠，因此有效样本量远少于窗口数。对结果序列作 HAC 调整能处理部分依赖，接近临界值的 t 统计量仍需谨慎解读。这里通过共同的外生因素（美国国债收益）与置换对照，检查观察到的特征—结果相关是否可能得到其他解释。
 
 
 # %% tags=[]
@@ -904,6 +843,12 @@ def run_shared_driver_check(
     n_permutations: int = 200,
     seed: int = 42,
 ) -> tuple[dict, str]:
+    # 中文说明
+    # 实施共同驱动检查（美国国债）和置换对照。
+    #
+    # 国债检查使用横截面均值并作 HAC 推断：每个日期先求特征的横截面均值，再将这条逐日平均特征序列与国债前瞻收益求相关。这样无须逐资产作时间序列回归，便能生成一条适合 HAC 调整的 IC 序列。
+    #
+    # 返回：(metrics_dict, result_label)。
     """Run shared-driver check (Treasury) and permutation control.
 
     The Treasury check uses a cross-sectional mean approach with HAC inference:
@@ -914,7 +859,7 @@ def run_shared_driver_check(
 
     Returns: (metrics_dict, result_label)
     """
-    # Shared-driver check: cross-sectional mean of feature vs Treasury fwd return
+    # 共同驱动检查：特征的横截面均值与国债前瞻收益率比较
     daily_mean_feat = (
         df.group_by("timestamp")
         .agg(pl.col(feature_col).mean().alias("mean_feature"))
@@ -925,7 +870,7 @@ def run_shared_driver_check(
     )
     shared = daily_mean_feat.join(tsy_series, on="timestamp", how="inner").drop_nulls()
 
-    # Rolling rank correlation as an IC series for HAC; overlap caveat in the markdown.
+    # 以滚动秩相关构造 IC 序列用于 HAC，窗口重叠的限制见上文。
     feat_arr = shared["mean_feature"].to_numpy()
     tsy_arr = shared["treasury_fwd_return"].to_numpy()
     WINDOW = 63
@@ -946,7 +891,7 @@ def run_shared_driver_check(
         ic_tsy, t_tsy = np.nan, np.nan
     tsy_pass = abs(t_tsy) < 2.0 if not np.isnan(t_tsy) else True
 
-    # Permutation control: block permutation at the label horizon.
+    # 置换对照：按标签期限作分块置换。
     null_ics, perm_p, perm_resolution = block_permutation_null(
         df, feature_col, baseline_ic, seed=seed, n_permutations=n_permutations
     )
@@ -964,29 +909,23 @@ def run_shared_driver_check(
         "n_permutations": len(null_ics),
     }
 
-    # Only the Treasury arm decides this check; the permutation control is reported
-    # beside it and deliberately does not enter it. See the markdown above.
+    # 这项检查只由国债对照决定。置换对照另列在旁，刻意不参与判定，见上文。
     #
-    # So PASS here means "not explained by the Treasury driver", which for a
-    # feature with no signal is true and uninformative. Read it with the
-    # permutation p beside it; neither number means anything alone.
+    # 因此这里的 PASS 只表示“未由国债这一驱动因素解释”。没有信号的特征也符合这个条件，却不能从中获知有用信息。应结合旁边的置换 p 值阅读，两项单看都不充分。
     result = "PASS" if tsy_pass else "STOP"
 
     return metrics, result
 
 
 # %% [markdown] tags=[]
-# The outcome of the shared-driver check is about the shared driver, and only the Treasury
-# arm speaks to it. The permutation control answers a different question - *is there any
-# signal at all?* - so it is reported beside the outcome and does not enter it. An earlier
-# version of this function said exactly that and then gated on the permutation anyway,
-# which marked a feature as carrying a shared-driver confound when its real problem was
-# having no signal to confound.
+# 共同驱动检查的结论针对共同驱动因素，因此只有国债对照能决定这一项。置换对照回答的是另一个问题：*究竟有没有信号？* 所以应并列报告，但不纳入本项决策。此函数的旧版本如此说明，却依然以置换结果为通过条件，将本来没有信号可受混杂的特征错误地判为受到共同驱动混杂。
 
 # %% [markdown] tags=[]
-# ### Regime Heterogeneity
-# Partition by VIX regime and test whether signal effectiveness varies
-# across market states.
+# <a id="regime-heterogeneity"></a>
+#
+# ### 市场状态异质性
+#
+# 按 VIX 状态分组，检验信号效果是否随市场状态改变。
 
 
 # %% tags=[]
@@ -997,6 +936,17 @@ def run_regime_heterogeneity(
     vix_low: float = 15,
     vix_high: float = 22,
 ) -> tuple[list[dict], str, str]:
+    # 中文说明
+    # 按 VIX 状态分组，评估 IC 的异质性。
+    #
+    # 这是一项异质性诊断，检验特征与结果的关联是否因市场状态而异，不能区分混杂与真实的效应修饰。
+    #
+    # 各组分别用 HAC 调整作推断。决策规则：
+    # - PASS：IC 符号一致，幅度变化不足 2 倍。
+    # - CAUTION：符号稳定但幅度变化超过 2 倍；或符号翻转，但相反符号组未达显著（HAC |t| < 2）。
+    # - STOP：符号翻转，且相反符号组显著，同时无条件 IC ≈ 0。
+    #
+    # 返回：(regime_results, result_label, interpretation_msg)。
     """Partition by VIX regime and assess IC heterogeneity.
 
     This is a heterogeneity diagnostic, not a confounding test. It checks
@@ -1017,7 +967,7 @@ def run_regime_heterogeneity(
         ("High VIX", df.filter(pl.col("vixcls") > vix_high)),
     ]
 
-    # Unconditional IC with HAC
+    # 无条件 IC，使用 HAC 调整
     ic_unc, _, ic_series_unc = compute_cross_sectional_ic(df, feature_col, outcome_col)
     hac_unc = (
         compute_ic_hac_stats(ic_series_unc, label_horizon=LABEL_HORIZON)
@@ -1039,7 +989,7 @@ def run_regime_heterogeneity(
             {"regime": name, "ic": ic, "t_hac": hac["t_stat"], "n": len(partition_df)}
         )
 
-    # Assess sign stability with HAC significance
+    # 结合 HAC 显著性评估符号是否稳定
     valid = [r for r in regime_results if not np.isnan(r["ic"])]
     has_significant_opposite = False
     has_nonsig_opposite = False
@@ -1079,29 +1029,25 @@ def run_regime_heterogeneity(
 
 
 # %% [markdown] tags=[]
-# ## Run All Checks on Both Features
+# <a id="run-all-checks-on-both-features"></a>
 #
-# We apply each plausibility check to 12-1 momentum and 1-day reversal, collecting
-# results for the comparison scorecard. All t-statistics use Newey-West (HAC)
-# standard errors to account for serial dependence in overlapping IC series.
+# ## 对两个特征实施全部检查
+#
+# 分别对 12-1 动量和一日反转实施各项合理性检查，汇集结果以便生成对比评分卡。所有 t 统计量均使用 Newey–West（HAC）标准误，以考虑重叠 IC 序列的序列依赖。
 
 # %% [markdown] tags=[]
-# ### Timing Placebo
+# <a id="timing-placebo"></a>
 #
-# For a rolling-window feature with lookback $L$, a $\Delta$-shifted version
-# shares roughly $(L - \Delta)/L$ of its inputs with the original. This creates
-# a mechanical floor on IC persistence. We therefore treat the IC-lag profile as
-# a **diagnostic** (how does IC behave as information ages?) rather than applying
-# a hard decay threshold. More weight should be placed on lags beyond the lookback
-# window.
+# ### 时间安慰剂检验
 #
-# For 12-1 momentum (lookback ~231 trading days), we extend the lag grid to
-# 252d so the furthest lag reaches beyond the lookback window entirely.
+# 回溯长度为 $L$ 的滚动窗口特征在平移 $\Delta$ 后，与原特征仍共享约 $(L - \Delta)/L$ 的输入数据，因此 IC 的持续性有一个由机械重叠造成的下限。我们将 IC 与滞后的关系作为**诊断**，询问信息变旧时 IC 如何表现，而不硬性规定衰减阈值。对超过回溯窗口的滞后应给予更大权重。
+#
+# 12-1 动量的回溯期约为 231 个交易日，这里将滞后网格拉到 252 天，让最远的滞后完全超出回溯窗口。
 
 # %% tags=[]
 timing = {}
 
-# 12-1 Momentum: extended lag grid for long lookback (~231d)
+# 12-1 动量：因回溯期较长（约 231 天）而扩展滞后网格
 lag_df, result, msg = run_timing_placebo(
     analysis.drop_nulls(subset=["mom_12_1", "forward_return"]),
     "mom_12_1",
@@ -1110,7 +1056,7 @@ lag_df, result, msg = run_timing_placebo(
 timing["mom_12_1"] = {"lag_df": lag_df, "result": result, "msg": msg}
 print(f"{FEATURES['mom_12_1']}: {result} - {msg}")
 
-# 1-day Reversal: fine-grained grid for short lookback (1d)
+# 一日反转：因回溯期很短（1 天）而采用更细的滞后网格
 lag_df, result, msg = run_timing_placebo(
     analysis.drop_nulls(subset=["rev_1d", "forward_return"]),
     "rev_1d",
@@ -1120,7 +1066,7 @@ timing["rev_1d"] = {"lag_df": lag_df, "result": result, "msg": msg}
 print(f"{FEATURES['rev_1d']}: {result} - {msg}")
 
 # %% tags=[]
-# Side-by-side timing placebo visualization
+# 并排展示两个特征的时间安慰剂结果
 fig = make_subplots(
     rows=1,
     cols=2,
@@ -1142,13 +1088,17 @@ for i, feat_col in enumerate(FEATURES):
     )
     fig.add_hline(y=0, line_dash="dash", line_color="gray", row=1, col=i + 1)
 
+# 显示文字：两个特征的平均 IC 如何随特征信息变旧而变化
 fig.update_layout(
     height=350,
     title="Mean IC against how stale the feature is, for two features",
 )
+# 显示文字：平均 IC
 fig.update_yaxes(title_text="Mean IC", row=1, col=1)
+# 显示文字：特征滞后期
 fig.update_xaxes(title_text="Feature Lag", row=1, col=1)
 fig.update_xaxes(title_text="Feature Lag", row=1, col=2)
+# 显示文字：两幅柱状图共用 IC 纵轴，展示人为将特征推迟使用后其平均 IC 的变化。左边的 12-1 动量从滞后零到 252 天均有较高的柱；零滞后最高，其余约为最高柱的三分之二到十分之九，没有清楚的下降趋势。右边的一日反转在所有滞后上柱都极短，包括滞后零，几乎无法与表示零的虚线区分。
 show_plotly_with_alt(
     fig,
     alt=(
@@ -1163,21 +1113,14 @@ show_plotly_with_alt(
 )
 
 # %% [markdown] tags=[]
-# 12-1 momentum IC is strongest at lag 0 and decays only gradually out to the longest lag
-# tested, as the figure shows. The persistence is partly mechanical: with a lookback of
-# roughly a year, a shifted feature shares most of its input data with the original.
-# The key diagnostic is that IC peaks at lag 0 - the most recent version of the
-# feature is the most informative - and even the fully stale version (lag 252d,
-# beyond the lookback) retains some residual predictability. Reversal IC is near
-# zero at all lags - there is no timely information to decay.
+# 图中 12-1 动量在滞后 0 时 IC 最强，直到最长测试滞后也只是逐步减弱。持续性有一部分是机械产生的：特征回溯约一年，平移后仍与原特征共享许多输入。关键诊断是 IC 的峰值在滞后 0，即最新版本信息最多；即使完全陈旧的版本（滞后 252 天，已超过回溯期）也保留些许预测能力。反转在所有滞后处 IC 均接近零，没有具有时效性的信息可以衰减。
 
 # %% [markdown] tags=[]
-# ### Shared-Driver Check Results
+# <a id="shared-driver-check-results"></a>
 #
-# We test whether each feature's cross-sectional mean predicts Treasury (IEF)
-# 21-day forward returns. For 12-1 momentum, Treasury co-movement through
-# risk-on/risk-off dynamics is plausible, so a non-zero Treasury IC would flag
-# a shared-driver concern rather than strictly falsify the mechanism.
+# ### 共同驱动因素检查结果
+#
+# 检验每个特征的横截面均值是否预测美国国债 ETF（IEF）的 21 天前瞻收益率。对于 12-1 动量，风险偏好变化引发的国债联动是合理的可能性。因此若发现非零国债 IC，意味着应关注共同驱动，而非严格证伪原机制。
 
 # %% tags=[]
 n_perms = N_PERMUTATIONS
@@ -1190,6 +1133,9 @@ for feat_col in FEATURES:
     )
     nc[feat_col] = {"metrics": metrics, "result": result}
     m = metrics
+    # 显示文字：`{FEATURES[feat_col]}`：`{result}`
+    #   国债 IC=`{m['ic_treasury']:.4f}`（HAC t=`{m['t_treasury']:.2f}`）
+    #   分块置换 p=`{m['perm_p']:.4f}`（B=`{m['n_permutations']}`，可分辨的最小 p=`{m['perm_resolution']:.4f}`，零分布标准差=`{m['null_std']:.4f}`）
     print(
         f"{FEATURES[feat_col]}: {result}\n"
         f"  Treasury IC={m['ic_treasury']:.4f} (HAC t={m['t_treasury']:.2f})\n"
@@ -1199,36 +1145,21 @@ for feat_col in FEATURES:
     )
 
 # %% [markdown] tags=[]
-# The reading for this row is the **Treasury** column, and only that column. Neither
-# feature's cross-sectional mean predicts Treasury forward returns, so neither shows the
-# shared-driver confound this check exists to detect.
+# 这一行的判定依据是**国债**列，也只有这一列。两个特征的横截面均值都不能预测国债前瞻收益，因此都没有显示出本检查针对的共同驱动混杂。
 #
-# The permutation column is reported beside it but does not decide the outcome, because it
-# answers a different question - *is there any signal here at all?* - and the timing check
-# already reports that. Gating the shared-driver reading on it would mark a feature as
-# having a confound when its actual problem is having nothing to confound.
+# 置换列并列展示，但不决定这一项，因为它回答的是*这里究竟有没有信号*，时间检查也已报告了相关信息。若将其作为共同驱动检查的门槛，便会把“没有东西可受混杂”错误标为“存在混杂”。
 #
-# Two things to read off the permutation column. First, the p-value is computed as
-# $(r+1)/(B+1)$ and printed beside the finest value $B$ permutations can resolve; a
-# permutation p-value is never exactly zero, because the observed assignment is
-# itself one of the arrangements under the null. Second, the null is **block**
-# permuted at the label horizon, so its spread reflects how persistent this data actually
-# is. An independent within-date shuffle would produce a far narrower null and would
-# reject nearly anything - `05_signal_evaluation` measures that gap on its own panel.
+# 置换列有两点需要解读。第一，p 值按 $(r+1)/(B+1)$ 计算，旁边同时列出 $B$ 次置换所能分辨的最小值。置换 p 值永远不会严格等于零，因为实际配对本身就是原假设下的一种可能排列。第二，零分布按标签期限作**分块**置换，其宽度反映数据本身的持续性。若在每日内部独立打乱，零分布将窄得多，几乎什么都能检出显著。`05_signal_evaluation` 已在其面板上量化了这个差距。
 
 # %% [markdown] tags=[]
-# ### Regime Heterogeneity (VIX Regimes)
+# <a id="regime-heterogeneity-vix-regimes"></a>
 #
-# A sign flip is only flagged as STOP if the opposite-sign partition has
-# HAC $|t| > 2$ **and** the unconditional IC is itself not significant. In
-# low-power subsamples, small ICs with the wrong sign may reflect noise rather
-# than genuine heterogeneity. This criterion is stated here as an a priori
-# design choice.
+# ### 市场状态异质性（按 VIX 分组）
+#
+# 只有在相反符号的分组满足 HAC $|t| > 2$，**并且**无条件 IC 本身不显著时，翻转符号才判为 STOP。在统计功效较低的子样本中，符号相反但幅度很小的 IC 可能只是噪声，未必是真实的异质性。这里事先声明该判据属于预设的研究设计。
 
 # %% [markdown] tags=[]
-# The regime cutoffs below are terciles. The reading is qualitatively the same under a
-# median split or quartiles, because the diagnostic is sign stability rather than the
-# exact boundary.
+# 下面按三分位划分状态。改用中位数二分或四分位，定性解读相同，因为诊断关注符号是否稳定，而非具体分界点。
 
 # %% tags=[]
 VIX_LOW_THRESHOLD = 15
@@ -1243,10 +1174,11 @@ for feat_col in FEATURES:
     cond[feat_col] = {"regimes": regime_results, "result": result, "msg": msg}
     print(f"\n{FEATURES[feat_col]}: {result} - {msg}")
     for r in regime_results:
+        # 显示文字：`{r['regime']:10s}`：状态 IC=`{r['ic']:+.4f}`（HAC t=`{r['t_hac']:+.2f}`，n=`{r['n']:,}`）
         print(f"  {r['regime']:10s}: IC={r['ic']:+.4f} (HAC t={r['t_hac']:+.2f}, n={r['n']:,})")
 
 # %% tags=[]
-# Side-by-side conditioning visualization
+# 并排展示分状态结果
 fig = make_subplots(
     rows=1,
     cols=2,
@@ -1268,11 +1200,14 @@ for i, feat_col in enumerate(FEATURES):
     )
     fig.add_hline(y=0, line_dash="dash", line_color="gray", row=1, col=i + 1)
 
+# 显示文字：两个特征在不同波动率状态下的平均 IC
 fig.update_layout(
     height=350,
     title="Mean IC by volatility regime, for two features",
 )
+# 显示文字：平均 IC
 fig.update_yaxes(title_text="Mean IC", row=1, col=1)
+# 显示文字：两幅柱状图共用 IC 纵轴，分别展示一个特征在低、中、高波动三分位组中的平均 IC，旁边以琥珀色给出无条件 IC。12-1 动量的柱从低波动到高波动迅速下降，低波动柱约为高波动柱的五倍，无条件值落在低波动和中波动之间。一日反转呈相反模式，并跨过零线：低波动柱在轴下，中波动柱略正，高波动柱最高；无条件柱几乎看不见。
 show_plotly_with_alt(
     fig,
     alt=(
@@ -1289,19 +1224,14 @@ show_plotly_with_alt(
 )
 
 # %% [markdown] tags=[]
-# The two panels fail the same check in opposite directions. Momentum's unconditional IC
-# is an average over regimes in which it behaves very differently, so the single number
-# understates it in calm markets and overstates it in turbulent ones. Reversal's
-# unconditional IC is near zero not because the feature does nothing but because its sign
-# flips across regimes and the halves cancel. In both cases the headline IC is an artifact
-# of mixing, and a model trained on the pooled sample is being asked to fit two different
-# relationships with one coefficient.
+# 两幅子图以相反的方向未能通过同一个稳定性检查。动量的无条件 IC 对表现很不相同的状态取平均，因此低估了平静市场中的效果，高估了动荡市场中的效果。反转的无条件 IC 接近零，并非特征毫无反应，而是 IC 在不同状态下反号、两侧彼此抵消。两种情况下，总体 IC 都受混合不同状态的影响；用汇总样本训练，就相当于要求模型用一个系数拟合两种关系。
 
 # %% [markdown] tags=[]
-# ### Publication Figure Artifact
+# <a id="publication-figure-artifact"></a>
 #
-# The book scorecard figure reads this compact artifact so formatting changes do
-# not rerun ETF/VIX preparation or permutation checks.
+# ### 供出版图使用的数据文件
+#
+# 书中评分卡图读取这个紧凑的数据文件，改变格式时无须重新准备 ETF/VIX 数据或重跑置换检查。
 
 # %% tags=[]
 FIGURE_7_10_LAGS = [0, 1, 5, 21, 63, 126, 252]
@@ -1309,8 +1239,7 @@ FIGURE_7_10_FEATURES = {"mom_12_1": "12-1 Momentum", "rev_1d": "1-day Reversal"}
 
 
 def _figure_7_10_timing(df: pl.DataFrame, feature_col: str) -> np.ndarray:
-    # shift().over("symbol") is order-sensitive - sort chronologically within
-    # symbol first so the lagged value aligns with the correct earlier row.
+    # shift().over("symbol") 对行序敏感，应先在各证券内部按时间排序，使滞后值与正确的较早记录对齐。
     df = df.sort(["symbol", "timestamp"])
     lag_ics = []
     for lag in FIGURE_7_10_LAGS:
@@ -1337,7 +1266,7 @@ def _figure_7_10_regime(df: pl.DataFrame, feature_col: str) -> np.ndarray:
 def _figure_7_10_permutation(
     df: pl.DataFrame, feature_col: str, baseline_ic: float
 ) -> tuple[np.ndarray, float, float]:
-    # Same null as the shared-driver check above, for the reasons in the markdown.
+    # 与上面的共同驱动检查采用相同的零分布，理由见正文。
     return block_permutation_null(
         df, feature_col, baseline_ic, seed=SEED, n_permutations=N_PERMUTATIONS
     )
@@ -1354,9 +1283,9 @@ def write_figure_7_10_artifact() -> Path:
         artifact_data[f"regime__{feature_col}"] = _figure_7_10_regime(sub, feature_col)
         artifact_data[f"perm__{feature_col}"] = perm_ics
         artifact_data[f"perm_p__{feature_col}"] = perm_p
-        # The floor travels with the value: a figure caption quoting p without it
-        # cannot tell a measurement from the smallest number B can express.
+        # 同时记录 p 值及其下限；图注若只写 p 值，就无法看出那是真正测出的水平，还是 B 次置换所能表示的最小数值。
         artifact_data[f"perm_resolution__{feature_col}"] = perm_resolution
+        # 显示文字：`{feature_col}`：置换 p=`{perm_p:.4f}`（B=`{N_PERMUTATIONS}`，可分辨的最小 p=`{perm_resolution:.4f}`）
         print(
             f"  {feature_col}: permutation p={perm_p:.4f} "
             f"(B={N_PERMUTATIONS}, finest resolvable p={perm_resolution:.4f})"
@@ -1369,59 +1298,43 @@ def write_figure_7_10_artifact() -> Path:
 
 
 figure_7_10_artifact = write_figure_7_10_artifact()
+# 显示文字：已写入出版图数据文件：`{figure_7_10_artifact}`
 print(f"Wrote publication figure artifact: {figure_7_10_artifact}")
 
 # %% [markdown] tags=[]
-# 12-1 momentum keeps a positive IC in all three VIX regimes, but the magnitude varies by
-# several times between the calmest and the most turbulent, and only the calm-regime
-# estimate is significant - the figures are printed above. This is consistent with the
-# well-documented "momentum crash": momentum strategies suffer in high-volatility
-# environments (Daniel and Moskowitz 2016). The sign is stable across regimes, so this
-# earns CAUTION for magnitude variation rather than STOP.
+# 12-1 动量在三个 VIX 状态下的 IC 均为正，但最平静与最动荡状态之间相差数倍，且只有平静状态下的估计显著，数值见上方。这与文献广泛记录的“动量崩溃”一致：动量策略在高波动环境中遭遇损失（Daniel 和 Moskowitz，2016）。符号在各状态间稳定，因此判为 CAUTION，提示留意效应大小变化，而未判为 STOP。
 #
-# Reversal shows a significant sign flip: its IC is negative in the low-VIX regime and
-# positive in the high-VIX one, both at t-statistics past two in their respective
-# directions, and the two halves cancel into a near-zero unconditional IC. That is a
-# textbook aggregation artifact - the feature encodes opposite information depending on
-# the volatility state - and earns STOP.
+# 反转则存在显著的符号翻转：低 VIX 状态的 IC 为负，高 VIX 状态为正，两个方向各自的 t 统计量绝对值均超过二。两侧抵消，使无条件 IC 接近零。这是典型的聚合伪象——同一特征在不同波动状态下编码相反的信息，因此判为 STOP。
 #
-# **Important**: this check cannot distinguish confounding from genuine effect
-# modification. A feature whose IC varies by regime may be confounded *or* may
-# have a mechanism that operates differently across states. Chapter 15 provides
-# multivariate sensitivity analysis to separate these cases.
+# **重要**：这项检查不能区分混杂与真实的效应修饰。如果一个特征的 IC 随状态改变，可能是受到混杂影响，*也可能*是同一机制在不同状态下以不同方式起作用。第 15 章会介绍用于区分这些情况的多变量敏感性分析。
 
 # %% [markdown] tags=[]
-# ## Collider Bias: A Synthetic Demonstration
+# <a id="collider-bias-a-synthetic-demonstration"></a>
 #
-# We place this simulation here - after the three main checks - because its
-# purpose is different: it illustrates a DAG concept from Section 2 rather
-# than diagnosing a specific feature. Readers who want to reinforce the DAG
-# vocabulary before running the checks can read this section first.
+# ## 碰撞变量偏差：合成示例
 #
-# The text defines **collider bias**: conditioning on a common *effect* of feature
-# and label creates a spurious association between them. This short simulation
-# makes the concept concrete.
+# 这个模拟安排在三项主检查之后，因为目的不同：它用来讲解第 2 节中的 DAG 概念，不是诊断某个具体特征。如果希望先巩固 DAG 术语，也可以先读这一节再运行前面的各项检查。
 #
-# **Setup**: Momentum ($X$) and forward returns ($Y$) are independent. Fund flows
-# ($Z$) are a function of both: $Z = \beta_1 X + \beta_2 Y + \varepsilon$. Because
-# $Z$ is a collider, conditioning on it opens a path between $X$ and $Y$.
+# 正文将**碰撞变量偏差**定义为：以特征和标签的共同*结果*为条件，会人为制造两者之间的关联。下面通过简短模拟让这个概念更具体。
+#
+# **设置**：动量（$X$）与前瞻收益率（$Y$）彼此独立。基金资金流（$Z$）是两者的函数：$Z = \beta_1 X + \beta_2 Y + \varepsilon$。由于 $Z$ 是碰撞变量，对它施加条件会打开 $X$ 与 $Y$ 之间的路径。
 
 # %% tags=[]
-# Collider-bias simulation
+# 碰撞变量偏差模拟
 rng_collider = np.random.default_rng(123)
 n_obs = 5000
 
-# X (momentum) and Y (forward return) are independent
+# X（动量）与 Y（前瞻收益率）独立
 X = rng_collider.standard_normal(n_obs)
 Y = rng_collider.standard_normal(n_obs)
 
-# Z (fund flows) is a common effect of both
+# Z（基金资金流）是两者的共同结果
 Z = 0.5 * X + 0.5 * Y + rng_collider.standard_normal(n_obs) * 0.5
 
-# Unconditional correlation: should be ~0
+# 无条件相关系数应约为 0
 rho_uncond, _ = stats.spearmanr(X, Y)
 
-# Conditional on Z > median (selecting funds with high flows): spurious correlation
+# 以 Z 高于中位数为条件（只选资金流入较高的基金），会产生伪相关
 high_Z = np.median(Z) < Z
 rho_cond, _ = stats.spearmanr(X[high_Z], Y[high_Z])
 
@@ -1439,20 +1352,17 @@ print(
 )
 
 # %% [markdown] tags=[]
-# Conditioning on high fund flows (the collider) induces a negative correlation
-# between momentum and returns: among high-flow funds, strong momentum implies
-# weaker returns and vice versa. This is an artifact of the conditioning, not a
-# real effect. The practical lesson: never condition on a variable that is
-# *caused by* both the feature and the label.
+# 以高资金流入（碰撞变量）为条件，会在动量与收益率之间引入负相关：在高资金流基金中，动量越强就意味着收益越弱，反之亦然。这是条件筛选造成的假象，并非真实效应。实际教训是，不要以一个同时*由特征和标签引起*的变量为条件。
 
 # %% [markdown] tags=[]
-# ## Plausibility Scorecard
+# <a id="plausibility-scorecard"></a>
 #
-# Aggregate results into a dual-feature scorecard aligned with the
-# proceed / revise / stop framework from Section 7.3.
+# ## 机制合理性评分卡
+#
+# 汇总为双特征评分卡，对应 §7.3 的继续、修订或停止框架。
 
 # %% tags=[]
-# Build scorecard for both features
+# 为两个特征构建评分卡
 scorecard_rows = []
 for feat_col, feat_label in FEATURES.items():
     nc_m = nc[feat_col]["metrics"]
@@ -1460,7 +1370,7 @@ for feat_col, feat_label in FEATURES.items():
     t_lag = timing[feat_col]["lag_df"]
     ic_0 = t_lag.filter(pl.col("lag") == 0)["ic"][0]
 
-    # IC decay: find the last lag in the grid and compute % decay
+    # IC 衰减：找出网格中的最后一个滞后期，计算百分比衰减
     last_lag = t_lag["lag"].max()
     ic_last = t_lag.filter(pl.col("lag") == last_lag)["ic"][0]
     decay = ((ic_0 - ic_last) / abs(ic_0) * 100) if ic_0 != 0 else 0
@@ -1478,11 +1388,12 @@ for feat_col, feat_label in FEATURES.items():
     )
 
 scorecard = pl.DataFrame(scorecard_rows)
+# 显示文字：标签：21 天前瞻收益率 | 证券池：ETF | N=`{len(analysis):,}`
 print(f"Label: 21-day forward return | Universe: ETFs | N={len(analysis):,}")
 display(scorecard.select("feature", "timing", "shared_driver", "regime"))
 
 # %% tags=[]
-# Triage decisions
+# 初筛决策
 for feat_col, feat_label in FEATURES.items():
     results = [timing[feat_col]["result"], nc[feat_col]["result"], cond[feat_col]["result"]]
     n_pass = sum(r == "PASS" for r in results)
@@ -1495,82 +1406,44 @@ for feat_col, feat_label in FEATURES.items():
     else:
         decision = "REVISE"
 
+    # 显示文字：`{feat_label}`：`{decision}`（通过 `{n_pass}`/3 项，检查结果=`{results}`）
     print(f"{feat_label}: {decision} ({n_pass}/3 passed, checks={results})")
 
 # %% [markdown] tags=[]
-# **Interpretation**: 12-1 momentum earns REVISE or PROCEED - it carries timely
-# cross-sectional information (timing check) that does not predict unrelated
-# Treasury returns (shared-driver check). The regime heterogeneity check reveals
-# that the effect attenuates in high-VIX markets, an actionable finding that
-# motivates regime-conditional modeling in later chapters.
+# **解读**：12-1 动量判为 REVISE 或 PROCEED。它包含有时效性的横截面信息（时间检查），且不能预测无关的国债收益（共同驱动检查）。状态异质性检查显示，效应在 VIX 高企时减弱；这一可操作的发现为后续章节的分市场状态建模提供了依据。
 #
-# 1-day reversal earns STOP - no signal at the 21-day horizon, no regime
-# drives a significant IC, and its IC is indistinguishable from the permutation
-# null. The framework correctly rejects a non-signal.
+# 一日反转获得 STOP：在 21 天期限上没有信号，没有哪一市场状态能带来显著的总体 IC，且该 IC 无法与置换零分布区分。框架正确拒绝了这个没有总体预测能力的信号。
 #
-# The contrast illustrates the triage value: without these checks, a researcher
-# might spend chapters modeling reversal on the wrong horizon. The scan in
-# Section 4 and the mechanism checks here redirect effort toward features with
-# genuine cross-sectional predictive power.
+# 两者的对照说明了初筛的价值：如果不做这些检查，研究者可能在不合适的期限上为反转特征花上几章的建模功夫。第 4 节的扫描与这里的机制检查将研究精力引向确有横截面预测能力的特征。
 
 # %% [markdown] tags=[]
-# ## Event-Time Alignment (Concept Only)
+# <a id="event-time-alignment-concept-only"></a>
 #
-# This fourth check from Section 7.5 requires event-specific features (e.g.,
-# earnings surprises, FOMC announcements). Neither momentum nor reversal is
-# event-driven, so the check does not apply here. Chapter 8 demonstrates
-# event-time alignment with fundamental features, and Chapter 9 with regime
-# transitions.
+# ## 按事件时间对齐（仅说明概念）
 #
-# The concept: for event-motivated features, IC should concentrate in the window
-# where the mechanism predicts an effect. Red flags:
-# - IC peaking *before* the event (anticipation or leakage)
-# - Symmetric pre- and post-event IC (confound, not causal timing)
+# §7.5 的第四项检查要求特征由特定事件产生，例如业绩意外或 FOMC 公告。动量和反转都不是事件驱动的，这里不适用。第 8 章用基本面特征演示事件时间对齐，第 9 章则用市场状态转换演示。
+#
+# 基本思路是：对于由事件机制驱动的特征，IC 应集中在该机制预期起效的时间窗口。警示迹象包括：
+# - IC 在事件*之前*达到峰值（预期作用或信息泄漏）。
+# - 事前和事后 IC 对称（提示混杂，而非因果作用的时间顺序）。
 
 # %% [markdown] tags=[]
-# ## Key Takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Match feature lookback to label horizon**: The scan in Section 4 shows that
-#    long-lookback momentum features (126d+) carry significant cross-sectional
-#    information at monthly horizons, while short-term features (1d, 5d) are mostly
-#    noise. The shortest horizon is where the corrected scan finds anything at all, and
-#    one of the three cells it finds there is a reversal hit the mechanism checks reject
-#    as regime-driven. Horizon selection is a modeling decision that changes which
-#    features appear informative.
+# ## 要点
 #
-# 2. **State the mechanism first**: Before testing, draw the assumed DAG and identify
-#    potential confounders, mediators, and colliders.
+# 1. **使特征回溯期与标签期限相匹配。** 第 4 节扫描显示，长回溯动量特征（126 天及以上）在月度期限携带横截面信息，而短期特征（1 天、5 天）多为噪声。只有最短期限出现通过多重检验校正的格子，其中三个格子里有一个是反转，机制检查随后因它受市场状态驱动而拒绝。期限选择本身就是建模决策，会改变哪些特征看似有信息。
 #
-# 3. **Timing placebos** are diagnostics, not gates. We report IC half-life and note
-#    that rolling-window features create mechanical IC persistence through input
-#    overlap. Focus on decay at lags beyond the lookback window. 12-1 momentum IC was
-#    strongest at lag 0 and decayed only gradually out to the longest lag tested;
-#    reversal had no signal to decay.
+# 2. **先陈述机制。** 检验前先画出假设的 DAG，识别可能的混杂变量、中介变量和碰撞变量。
 #
-# 4. **Shared-driver checks** test whether a feature predicts an outcome it shouldn't.
-#    We used Treasury forward returns (economic control) and permutation (statistical
-#    control). The choice of control outcome is feature-dependent: for momentum,
-#    Treasury co-movement through risk-on/risk-off dynamics is plausible, making this
-#    a shared-driver diagnostic rather than a strict falsification.
+# 3. **时间安慰剂**提供诊断，不作硬性门槛。报告 IC 半衰期时，要说明滚动窗口特征会因输入重叠而自然呈现持续性。应重点关注超过回溯期之后的衰减。12-1 动量在滞后 0 时 IC 最强，到最长滞后仅逐步减弱；反转则没有可供衰减的信号。
 #
-# 5. **Regime heterogeneity** reveals whether IC varies across market states but
-#    cannot distinguish confounding from genuine effect modification. Momentum's
-#    IC attenuated in high-VIX markets (5x magnitude variation) - consistent with
-#    the "momentum crash" phenomenon - while maintaining sign across regimes.
-#    Reversal showed a significant sign flip: an aggregation artifact where
-#    opposite-sign regime ICs cancel to near-zero unconditional IC.
+# 4. **共同驱动检查**检验特征是否能预测它按机制本不应预测的结果。本例以国债前瞻收益为经济对照，以置换为统计对照。选择对照结果要看特征本身：动量可能通过风险偏好的变化与国债联动，因此这里用于诊断共同驱动，不构成严格证伪。
 #
-# 6. **No feature is guaranteed to pass all checks**. The triage framework produces
-#    nuanced decisions: STOP (abandon), REVISE (investigate), or PROCEED (continue).
-#    12-1 momentum earned REVISE, not PROCEED - a realistic outcome that motivates
-#    regime-aware modeling in later chapters. Reversal earned STOP, correctly
-#    redirecting effort away from an uninformative feature.
+# 5. **状态异质性**揭示 IC 是否因市场状态而异，但不能判断究竟是混杂还是真实的效应修饰。动量的 IC 在高 VIX 环境中减弱，幅度相差约 5 倍，与“动量崩溃”现象一致，不过各状态下符号保持稳定。反转出现显著符号翻转，是一种聚合伪象：相反符号的分状态 IC 彼此抵消，使无条件 IC 接近零。
 #
-# 7. **Bivariate limitation**: These checks test one feature at a time. The most
-#    dangerous confounders in feature engineering are often *other features* in the
-#    model. Chapter 15 provides multivariate sensitivity analysis (partial IC,
-#    double/debiased ML) for the features that survive this initial screen.
+# 6. **没有特征保证能通过全部检查。** 初筛框架允许有层次的决策：STOP（放弃）、REVISE（进一步调查）、PROCEED（继续）。12-1 动量最终是 REVISE，未获 PROCEED，这是实际研究中常见的结果，为后续章节考虑市场状态的建模提供了动机。反转获得 STOP，使研究精力离开了一个缺乏总体预测信息的特征。
 #
-# **Next**: Chapter 8 applies event-time alignment with fundamental features.
-# Chapter 15 introduces the formal causal inference toolkit (identification, DML,
-# sensitivity analysis).
+# 7. **双变量检查的局限。** 这些检查每次只测试一个特征。在特征工程中最危险的混杂变量往往是模型内的*其他特征*。对通过初筛的特征，第 15 章提供多变量敏感性分析工具，包括偏 IC、双重/去偏机器学习。
+#
+# **接下来**：第 8 章将事件时间对齐应用于基本面特征。第 15 章介绍正式的因果推断工具，包括识别、DML 与敏感性分析。

@@ -300,6 +300,15 @@ print(f"Using device: {device}")
 # WRONG:  returns ∈ [0,1] → cumsum always increases → no "down" moves
 # RIGHT:  returns ∈ ℝ (centered) → cumsum goes up and down → realistic paths
 # ```
+#
+# <!-- ml4t-zh-fence:4652d794a977faa8 -->
+# **围栏内容（中文对照）**
+#
+# ```text
+# 错误做法： 收益率 ∈ [0,1] → 累积和只会上升或持平 → 没有向下的变动
+# 正确做法： 收益率 ∈ ℝ（已中心化） → 累积和有升有降 → 得到更符合实际的路径
+# ```
+# <!-- /ml4t-zh-fence -->
 
 # %% [markdown]
 # <a id="1-load-financial-data"></a>
@@ -1541,10 +1550,25 @@ def compute_expected_signature_gpu(
 #     scheduler.step()
 # ```
 #
+# <!-- ml4t-zh-fence:df6227742e0dc5ac -->
+# **代码注释（中文对照）**
+#
+# - 第 2 行：生成一批样本
+# - 第 3 行：Sig-W1 损失
+# <!-- /ml4t-zh-fence -->
+#
 # **Sig-W1 损失**：
 # ```
 # loss = ||E[Sig(fake)] - E[Sig(real)]||_2  (RMSE, not MSE!)
 # ```
+#
+# <!-- ml4t-zh-fence:118279fd73f2e820 -->
+# **围栏内容（中文对照）**
+#
+# ```text
+# loss = ||E[Sig(fake)] - E[Sig(real)]||_2  (取均方根误差 RMSE，注意与均方误差 MSE 的区别！)
+# ```
+# <!-- /ml4t-zh-fence -->
 #
 # 生成器无条件地生成路径，不以历史数据为条件。
 

@@ -45,6 +45,18 @@
 # order_lifecycle_analysis (04)               Ch8: Feature Engineering
 # ```
 #
+# <!-- ml4t-zh-fence:8a64b69710f659f3 -->
+# **围栏内容（中文对照）**
+#
+# ```text
+# nasdaq_itch_parser (01)
+#        ↓
+# order_book_reconstruction (02) → 限价订单簿快照 → 本笔记本（03）
+#        ↓                                              ↓
+# order_lifecycle_analysis (04)               第 8 章：特征工程
+# ```
+# <!-- /ml4t-zh-fence -->
+#
 # **上游**：`02_itch_lob_reconstruction` 生成的 LOB 快照，保存在 `03_market_microstructure/output/nasdaq_itch/order_book/{SYMBOL}/`。
 #
 # 完整的 Notebook 目录与学习路径见 **README.md**。

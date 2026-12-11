@@ -1,10 +1,9 @@
-# Test Fixtures
+<a id="test-fixtures"></a>
 
-Minimal results JSON files seeded into test output directories so downstream
-notebooks (latent factors, DL, backtest, etc.) can find baseline results
-without depending on upstream notebook execution order.
+# 测试夹具
 
-These are NOT real results — they contain plausible placeholder values that
-allow the comparison/selection code paths to execute without crashing.
+这里保存最小化的结果 JSON 文件。测试会预先将它们写入输出目录，让下游笔记本（例如潜在因子、深度学习和回测）能够找到基准结果，无须依赖上游笔记本的执行顺序。
 
-Seeded by `conftest.py::seeded_output_dir` fixture.
+这些文件保存的是数值看似合理的占位数据，**并非真实结果**。有了它们，用于比较和选择结果的代码路径就能在测试中正常执行。
+
+负责写入这些文件的测试夹具是 `conftest.py::seeded_output_dir`。

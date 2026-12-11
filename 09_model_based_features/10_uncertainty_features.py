@@ -14,43 +14,39 @@
 # ---
 
 # %% [markdown]
-# # Uncertainty Features
+# <a id="uncertainty-features"></a>
 #
-# **Chapter 9 | Section 9.4**
+# # 不确定性特征
 #
-# **Docker image**: `ml4t`
+# **第 9 章｜第 9.4 节**
 #
-# Every model in this chapter has produced an estimate. A model that also produces a
-# statement about how sure it is of that estimate is producing two features, and the second
-# one is often the more useful: a signal the model is confident about and a signal it is
-# guessing at should not be traded the same size, and only the second feature can tell them
-# apart.
+# **Docker 镜像**：`ml4t`
 #
-# **Learning objectives**
+# 本章此前的每个模型都会给出一个估计值。如果还能说明对这个估计有多大把握，模型实际上就提供了两个特征，而第二个往往更有用。模型很有信心的信号和几乎在猜测的信号，不宜采用相同仓位。只有第二个特征能帮助区分它们。
 #
-# - Fit a volatility model that returns a distribution over its estimate rather than a
-#   single number, and extract the width of that distribution as a column.
-# - Refit it forward through a sample so that no posterior reads its own future, and say
-#   what the cost of doing so is when each fit takes minutes.
-# - Check that the sampler that produced the posterior actually converged, rather than
-#   assuming it, and know which two numbers say so.
-# - Turn a forecast interval into a feature, and recognize when the interval is telling you
-#   about the data and when it is telling you about the model.
+# **学习目标**
 #
-# **Book reference**
+# - 拟合能给出估计量分布的波动率模型，提取这个分布的宽度作为一列。
+# - 随样本向前重估，使后验分布只依赖当时可得数据，并说明每次拟合都要数分钟时，要为此付出什么代价。
+# - 用诊断量检验后验采样器是否真正收敛，并识别用来判断的两项主要指标。
+# - 将预测区间转换成特征，辨别该区间何时反映数据的变化，何时只反映模型自身的设定。
 #
-# Chapter 9, Section 9.4 (Uncertainty features).
+# **对应书中内容**
 #
-# **Prerequisites**
+# 第 9 章第 9.4 节（不确定性特征）。
 #
-# `08_garch_volatility` for a point-estimate volatility model and for the filter-forward
-# construction this notebook's cost forces it to approximate. `09_har_rough_volatility` for
-# the Garman-Klass estimator used as the target here.
+# **先修知识**
+#
+# `08_garch_volatility` 介绍给出点估计的波动率模型以及向前滤波方法；本篇受计算成本所限，只能近似后一构造。作为预测目标的 Garman-Klass 估计量见 `09_har_rough_volatility`。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 准备工作
 
 # %%
+# 中文说明
+# 不确定性特征：将后验分布宽度和预测区间构造成列。
 """Uncertainty features - posterior widths and forecast intervals as columns."""
 
 import logging
@@ -76,17 +72,14 @@ from data import load_etfs
 from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, FIGSIZE, show_with_alt
 
-# A KPSS p-value is read off a published table and saturates at its ends; the returned
-# p-value already reports that, and the section below reads it.
+# KPSS 的 p 值从已发表表格查得，超出边界即截在表格两端。返回值本身已体现这一点，下文也会解读。
 warnings.filterwarnings(
     "ignore",
     message="The test statistic is outside of the range of p-values",
     category=InterpolationWarning,
 )
-configure_logging(LogLevel.WARNING)  # the diagnostic library logs each test at INFO
-# The line search is a step of the optimizer, not a statement about the posterior, and it
-# reports non-convergence thousands of times per fit. Both messages are named, so overflow,
-# divide-by-zero and invalid-value stay visible.
+configure_logging(LogLevel.WARNING)  # 诊断库以 INFO 级别记录每次检验
+# 线搜索只是优化器的一步，其未收敛并不直接评价后验。每次拟合会重复数千次这类消息。此处只按名称屏蔽这两种消息，仍显示溢出、除零与无效值。
 warnings.filterwarnings(
     "ignore", message="The line search algorithm did not converge", category=RuntimeWarning
 )
@@ -95,8 +88,7 @@ warnings.filterwarnings(
     message="Rounding errors prevent the line search from converging",
     category=RuntimeWarning,
 )
-# PyTensor announces at import whether it found a BLAS library. That is a fact about the
-# machine, it repeats on every run, and it says nothing about the model.
+# PyTensor 在导入时会提示是否找到 BLAS 库。它只反映机器环境，每次运行都会重复，与模型无关。
 warnings.filterwarnings("ignore", message="PyTensor could not link to a BLAS", category=UserWarning)
 
 # %% tags=["parameters"]
@@ -105,8 +97,8 @@ END_DATE = "2024-12-31"
 N_DRAWS = 1000
 N_TUNE = 2000
 N_CHAINS = 2
-REFIT_INTERVAL = 63  # sessions between refits: about one quarter
-TRAIN_DAYS = 252  # sessions each fit reads: about one year
+REFIT_INTERVAL = 63  # 两次重估相隔的交易日数，约一个季度
+TRAIN_DAYS = 252  # 每次拟合读取的交易日数，约一年
 ARIMA_WINDOW = 252
 SEED = 42
 
@@ -114,12 +106,11 @@ SEED = 42
 set_global_seeds(SEED)
 
 # %% [markdown]
-# ## The data
+# <a id="the-data"></a>
 #
-# SPY daily bars, with returns in percent and a Garman-Klass volatility as the target for
-# the forecasting half. `09_har_rough_volatility` is where that estimator is compared
-# against the alternatives; it is used here because it reads the whole daily bar rather
-# than only the close.
+# ## 数据
+#
+# 使用 SPY 日线，收益按百分比计，后半部分用 Garman-Klass 波动率做预测目标。`09_har_rough_volatility` 比较了它与其他估计量。本例选用它，是因为它利用整根日线的信息。
 
 # %%
 SESSIONS_PER_YEAR = 252
@@ -144,55 +135,49 @@ frame = spy.to_pandas().set_index("timestamp")
 returns = frame["returns"]
 realized_volatility = frame["volatility"]
 
+# 显示文字：SPY：`{len(frame):,}` 个交易日，`{frame.index.min().date()}` 至 `{frame.index.max().date()}`
 print(f"SPY: {len(frame):,} sessions, {frame.index.min().date()} to {frame.index.max().date()}")
+# 显示文字：日收益：均值 `{returns.mean():.4f}`%，标准差 `{returns.std():.4f}`
 print(f"Daily return: mean {returns.mean():.4f} percent, standard deviation {returns.std():.4f}")
+# 显示文字：`{VOLATILITY_WINDOW}` 个交易日的 Garman-Klass 波动率：均值 `{realized_volatility.mean():.4f}`
 print(
     f"Garman-Klass volatility over {VOLATILITY_WINDOW} sessions: mean {realized_volatility.mean():.4f}"
 )
 
 # %% [markdown]
-# ## What an uncertainty feature is
+# <a id="what-an-uncertainty-feature-is"></a>
 #
-# Take any statistic a model produces. Estimated by maximum likelihood it is one number;
-# estimated by sampling from a posterior it is a distribution, and the width of that
-# distribution is a second quantity that varies over time for reasons the point estimate
-# does not. A Sharpe ratio computed from a hundred sessions and one computed from a
-# thousand can be the same number and mean entirely different things.
+# ## 什么是不确定性特征？
 #
-# The example below is the smallest version of that: the Sharpe ratio of this sample as a
-# single number, with nothing attached saying how far it could be from the truth. Chapter
-# 17 develops the Bayesian version in full. This notebook applies the same idea to
-# volatility, where the payoff is larger because the quantity being estimated moves.
+# 对模型输出的任意统计量，最大似然估计通常给一个数，后验采样则给出一个分布。分布的宽度提供第二个量，它随时间变化的原因可能与点估计完全不同。以一百个交易日和一千个交易日估出的夏普比率，即便数值相同，其可信程度也可截然不同。
+#
+# 下方是最简单的例子。这里只算出一个全样本夏普比率，没有任何伴随信息说明它可能离真值有多远。第 17 章会完整讨论贝叶斯版本。本篇则将同一思路用于随时间变动的波动率，因此收益更明显。
 
 # %%
 sharpe = returns.mean() / returns.std() * np.sqrt(SESSIONS_PER_YEAR)
+# 显示文字：全样本夏普比率：`{sharpe:.3f}`
 print(f"Sharpe ratio over the whole sample: {sharpe:.3f}")
+# 显示文字：用于计算的交易日数：`{len(returns):,}`
 print(f"Sessions it was computed from: {len(returns):,}")
 
 # %% [markdown]
-# ## A volatility model that returns a distribution
+# <a id="a-volatility-model-that-returns-a-distribution"></a>
 #
-# The **stochastic volatility** model treats log-volatility as an unobserved series that
-# follows its own autoregression, and the returns as draws whose scale is that hidden
-# series:
+# ## 一个能输出分布的波动率模型
+#
+# **随机波动率**模型将对数波动率视为无法直接观测、遵循自身自回归过程的序列，并将收益视为按该隐藏序列所定尺度抽出的样本：
 #
 # $$\log \sigma_t = \mu_h + \phi\,(\log \sigma_{t-1} - \mu_h) + \sigma_\eta\,\eta_t$$
 #
-# It differs from GARCH in what it treats as unknown. GARCH says the variance is a
-# deterministic function of past returns, so given the parameters there is one variance
-# path and no uncertainty about it. Stochastic volatility says the variance has its own
-# noise, so even with the parameters known the path is uncertain, and fitting it produces
-# a distribution at every session rather than a number.
+# 它与 GARCH 的区别在于什么量被当成未知。GARCH 认为方差是过去收益的确定性函数，因此给定参数后只有一条方差路径。随机波动率则允许方差有自己的噪声，即使已知参数，路径仍不确定。拟合后每个交易日得到的是分布而非单值。
 #
-# Three parameters carry the model. $\phi$ is how persistent volatility is, $\sigma_\eta$
-# is how much the volatility process itself moves, and the observation distribution is
-# Student-t rather than normal, whose degrees of freedom $\nu$ is estimated: a small $\nu$
-# says the returns have tails a normal cannot produce, and a large one says a normal would
-# have done.
+# 模型主要涉及三个参数。$\phi$ 是波动率持续性，$\sigma_\eta$ 是波动率过程本身的变动幅度，观测分布则选用 Student-t，并估计自由度 $\nu$。若 $\nu$ 较小，表示收益具有正态分布无法再现的厚尾；很大则表示正态近似可能足够。
 
 
 # %%
 def fit_stochastic_volatility(observations: np.ndarray):
+    # 中文说明
+    # 对自回归随机波动率模型的后验进行抽样。
     """Sample the posterior of an autoregressive stochastic volatility model."""
     with pm.Model():
         mu_h = pm.Normal("mu_h", mu=0, sigma=5)
@@ -222,30 +207,25 @@ def fit_stochastic_volatility(observations: np.ndarray):
 
 
 # %% [markdown]
-# ## Refitting forward, and what it costs
+# <a id="refitting-forward-and-what-it-costs"></a>
 #
-# Each fit takes minutes, which decides the shape of everything below. The model is refit
-# quarterly on the preceding year of returns, and from each fit two kinds of feature come
-# out.
+# ## 逐期重估及其成本
 #
-# The **parameters** are one number per fit by construction: how persistent volatility is
-# and how much the volatility process moves are properties of a window, not of a session,
-# so a column holding them is genuinely constant between refits and nothing is lost.
+# 每次拟合都要数分钟，后文的设计因而受到实际约束。本例按季用此前一年的收益重新拟合。每次拟合可提取两类特征。
 #
-# The **level** is not. What is extracted here is the posterior at the last session of the
-# training window, which is a filtered quantity conditioned only on data up to that point
-# and therefore causal. Carried forward for a quarter it stops being a volatility estimate:
-# by the end of the quarter it describes a session three months old. Use it as written for
-# the parameter columns and read `08_garch_volatility` for the level, where a cheap
-# recursion filters forward between refits at no cost. Making the same thing work here
-# needs a particle filter, which is the standard answer and is outside this notebook.
+# **参数**本来就是每次拟合各产生一个数。波动率的持续性及其自身变动幅度描述整段窗口，因此在两次重估之间持有固定值并不会损失本应逐日更新的信息。
+#
+# **水平**则不同。此处取训练窗口最后一个交易日的后验，它只以截至当时的观测为条件，属于符合历史时点要求的滤波量。但若整整一个季度都沿用，到季末它描述的仍是三个月前的交易日，已称不上当前波动率估计。对参数列可以照此使用；对水平，可参考 `08_garch_volatility` 用低成本递推在重估间隔内向前滤波。要让本随机波动率模型做到同一件事，标准方法是粒子滤波，超出本篇范围。
 
 # %%
 forecast_start = len(returns) - TRAIN_DAYS
 refit_points = list(range(forecast_start, len(returns), REFIT_INTERVAL))
 
+# 显示文字：重估 `{len(refit_points)}` 次，每 `{REFIT_INTERVAL}` 个交易日一次
 print(f"Refits: {len(refit_points)}, one every {REFIT_INTERVAL} sessions")
+# 显示文字：每次读取此前 `{TRAIN_DAYS}` 个交易日
 print(f"Each reads the preceding {TRAIN_DAYS} sessions")
+# 显示文字：覆盖交易日数：`{len(returns) - forecast_start}`
 print(f"Sessions covered: {len(returns) - forecast_start}")
 
 # %%
@@ -275,20 +255,13 @@ per_refit = posteriors.groupby("refit").first()
 display(per_refit)
 
 # %% [markdown]
-# ## Did the sampler converge
+# <a id="did-the-sampler-converge"></a>
 #
-# A posterior is only worth reading if the sampler explored it, and three numbers say
-# whether it did. **Divergences** are steps the sampler could not take and are counted
-# above; any at all are a warning. $\hat{R}$ compares the variance between chains against
-# the variance within them and should be at or very near one. The **effective sample size**
-# is how many independent draws the correlated ones are worth, and a few hundred is the
-# usual floor for a stable posterior mean.
+# ## 采样器是否收敛？
 #
-# This model is a hard one for the sampler, and the reason is structural rather than a
-# matter of tuning: the persistence, the volatility of volatility and the hidden path are
-# not separately identified by the data, so the posterior has a narrow curved region the
-# sampler has to follow. Expect the two parameters to have lower effective sample sizes
-# than the ones the returns pin down directly.
+# 采样器必须充分探索了后验，抽样结果才值得解读，有三个数可以检查。**发散次数**是采样器无法顺利完成的步骤，上面已有计数，出现任何一次都值得注意。$\hat{R}$ 比较链间与链内的方差，应为一或非常接近一。**有效样本量**将相关的抽样折算成多少次独立抽样，稳定估计后验均值通常至少需要数百个。
+#
+# 该模型对采样器较难，原因来自结构。持续性、波动率的波动率及隐藏路径很难由数据分别识别，后验中会出现采样器须沿着行进的弯曲狭窄区域。因此这两个参数的有效样本量通常低于那些可由收益更直接确定的参数。
 
 # %%
 R_HAT_CEILING = 1.01
@@ -310,34 +283,33 @@ diagnostics = (
 )
 display(diagnostics)
 
+# 显示文字：参数拟合总数：`{len(diagnostics)}`
 print(f"Parameter fits in total: {len(diagnostics)}")
+# 显示文字：超过 r_hat 上限的数量：`{(diagnostics['r_hat'] > R_HAT_CEILING).sum()}`
 print(f"Above the r_hat ceiling: {(diagnostics['r_hat'] > R_HAT_CEILING).sum()}")
+# 显示文字：低于有效样本量下限的数量：`{(diagnostics['ess_bulk'] < EFFECTIVE_SAMPLE_FLOOR).sum()}`
 print(
     f"Below the effective sample floor: {(diagnostics['ess_bulk'] < EFFECTIVE_SAMPLE_FLOOR).sum()}"
 )
+# 显示文字：最严重一次重估的发散数：`{posteriors['divergences'].max()}`
 print(f"Divergences in the worst refit: {posteriors['divergences'].max()}")
 
 # %% [markdown]
-# ## Whether the sampler noise is large enough to matter
+# <a id="whether-the-sampler-noise-is-large-enough-to-matter"></a>
 #
-# Two of these parameters are features, so a failed diagnostic is not an academic point
-# about the fit; it decides whether the column carries anything. Two quantities bound the
-# question. The **Monte Carlo standard error** is how far one fit's posterior mean could be
-# from the mean the sampler was estimating, purely because it took finitely many draws; it is
-# reported per refit above because it differs between them. The **spread across refits** is
-# how much the feature moves from quarter to quarter, which is the variation a model would
-# read.
+# ## 采样噪声大到值得担心吗？
 #
-# Putting the largest error next to that spread says whether sampling error is large enough
-# to matter. It does not divide the spread into signal and noise: each fit's error is a
-# separate quantity, and a fit whose diagnostics failed makes its own error estimate
-# unreliable.
+# 其中两个参数要用作特征，因此诊断失败并非纯理论问题，它决定相应的列是否有信息。可并列看两个量。**蒙特卡洛标准误**表示仅因抽取次数有限，单次拟合的后验均值可能偏离采样器试图估计的均值多少。它随重估改变，所以上面逐次报告。**跨重估的离散程度**是特征在不同季度之间实际变化多少，即模型会读取的变化。
+#
+# 将最大的采样误差与这种离散程度并列，能判断采样误差是否大到有实际影响，却不能据此将总变化拆成信号和噪声。每次拟合有自己的误差，而且诊断失败时，其误差估计本身也不可靠。
 
 # %%
 FEATURE_PARAMETERS = {"phi": "persistence", "sigma_eta": "vol_of_vol"}
 
 
 def sampling_error_row(name: str, column: str) -> dict:
+    # 中文说明
+    # 对比噪声最高一次拟合的蒙特卡洛标准误与全部拟合间的离散程度。
     """The Monte Carlo error of the noisiest fit against the spread across all of them."""
     errors = diagnostics.xs(name, level="parameter")["mcse_mean"]
     spread = per_refit[column].std()
@@ -355,28 +327,20 @@ display(
 )
 
 # %% [markdown]
-# Read the last column before using either parameter as a feature. A ratio that is a
-# meaningful fraction of one says the sampler alone could move the column by an amount
-# comparable to what it moves between quarters, which is enough to make the
-# quarter-to-quarter path unreliable at that resolution. It does not say what share of the
-# path is sampling error; establishing that means rerunning the fits with more draws and
-# watching whether the spread stays where it was. The draws needed scale with the square of
-# how much further the error has to fall.
+# 将任一参数用作特征前先看最后一列。如果比值相对于一已不可忽略，仅采样误差就能让该列的变动接近季度间的实际变化，在这一级别上季度路径不可靠。这个比值不等于路径中采样误差所占比例；要确定后者，需增加抽样次数重跑，并观察跨期离散程度是否稳定。若想再把误差压低若干倍，所需抽样数按该倍数的平方增长。
 #
-# This is a property of the model rather than of the data, and it is worth knowing which
-# models have it. A likelihood with a narrow curved region takes many draws to explore
-# whichever way it is sampled, and the standard responses are a non-centered
-# parameterization of the latent path, far longer chains, or a sampler built for
-# state-space models rather than a general-purpose one.
+# 这是模型的性质，值得了解哪些模型会有此问题。似然若有狭窄弯曲的高密度区域，无论以何种方式采样，要探索充分通常都需大量抽样。常见对策包括对潜在路径作非中心化参数化、延长采样链，或用专为状态空间模型设计的采样器。
 
 # %%
 fig, axes = plt.subplots(2, 1, figsize=FIGSIZE["dual_v"], sharex=True)
 
 covered = posteriors.index
 ax = axes[0]
+# 显示文字：收益率
 ax.plot(
     covered, returns.loc[covered], linewidth=0.5, alpha=0.7, color=COLORS["neutral"], label="Return"
 )
+# 显示文字：向前沿用的后验平均尺度的两倍
 ax.fill_between(
     covered,
     -2 * posteriors["posterior_mean"],
@@ -386,10 +350,12 @@ ax.fill_between(
     label="Twice the carried-forward posterior mean scale",
 )
 ax.set_ylabel("Percent")
+# 显示文字：收益率与模型为其给出的两倍尺度带
 ax.set_title("Returns against twice the scale the model carries for them")
 ax.legend(fontsize=7)
 
 ax = axes[1]
+# 显示文字：后验均值
 ax.plot(
     covered,
     posteriors["posterior_mean"],
@@ -398,6 +364,7 @@ ax.plot(
     color=COLORS["blue"],
     label="Posterior mean",
 )
+# 显示文字：可信区间宽度
 ax.fill_between(
     covered,
     posteriors["posterior_mean"] - posteriors["interval_width"] / 2,
@@ -409,12 +376,16 @@ ax.fill_between(
 )
 for cut in refit_points:
     ax.axvline(returns.index[cut], color=COLORS["recede"], linestyle=":", linewidth=0.6)
+# 显示文字：每交易日百分比
 ax.set_ylabel("Percent per session")
 ax.set_xlabel("Session")
+# 显示文字：水平形成阶梯，每一级横跨一个季度
 ax.set_title("The level is a step function, and each step is a quarter wide")
 ax.legend(fontsize=7)
 
+# 显示文字：按季重估能提供哪些信息？
 fig.suptitle("What a quarterly refit can and cannot give you")
+# 显示文字：两幅图覆盖样本最后一年。上图绘每日收益，并以两倍后验平均尺度画阴影带，边界只在重估日跳变，季度内不追随收益变化。下图以后验均值画阶梯线，旁边的阴影为可信区间，重估日用竖向点线标记。每一级的水平不同，区间宽度也会随之改变。
 show_with_alt(
     fig,
     "Two stacked panels over the last year of the sample. The top draws daily returns "
@@ -427,10 +398,7 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The bottom panel is the argument of the section above, drawn. The level steps once a
-# quarter and holds, so within a quarter it says nothing about which sessions were volatile.
-# What does carry information at that cadence is the width of the interval relative to the
-# level, and how the parameters move between fits.
+# 下图直观呈现了上述限制。水平每季跳一次后不变，因而无法分辨季内哪些交易日波动较大。在该频率下仍能提供信息的是区间宽度相对水平的比值，以及参数在各次拟合之间如何改变。
 
 # %%
 posteriors["relative_width"] = posteriors["interval_width"] / posteriors["posterior_mean"]
@@ -441,12 +409,11 @@ display(
 )
 
 # %% [markdown]
-# ## The parameter posteriors
+# <a id="the-parameter-posteriors"></a>
 #
-# The four histograms are the model's statement about how well each parameter is pinned
-# down. A narrow posterior is a parameter the data determined; a wide one spanning most of
-# its prior is a parameter the data had little to say about, and reading its mean as an
-# estimate would be reading the prior back.
+# ## 参数的后验分布
+#
+# 四幅直方图说明各参数被数据约束到什么程度。后验窄，表示数据能较好确定参数；后验若很宽，横跨先验的大部分范围，表示数据没有新增多少判断依据，这时把均值当作强有力的估计，可能只是在重复先验。
 
 # %%
 POSTERIOR_LABELS = {
@@ -464,9 +431,12 @@ for ax, (name, label) in zip(axes, POSTERIOR_LABELS.items()):
     ax.axvline(samples.mean(), color=COLORS["negative"], linestyle="--", linewidth=1)
     ax.set_xlabel(label, fontsize=7)
     ax.tick_params(labelsize=6)
+# 显示文字：密度
 axes[0].set_ylabel("Density")
 
+# 显示文字：数据将各参数约束到了什么程度？
 fig.suptitle("How much the data determined each parameter")
+# 显示文字：最近一次拟合的四个参数各用一幅后验直方图，虚线表示均值。持续性和平均对数波动率相对集中，波动率的波动率更窄。Student-t 自由度却很分散并向右偏，覆盖较宽范围。
 show_with_alt(
     fig,
     "Four histograms of the posterior draws from the most recent fit, one per parameter, "
@@ -476,30 +446,18 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The degrees-of-freedom posterior is the one to read carefully. It is bounded below by two
-# and unbounded above, and a large value means the Student-t has become a normal. A broad
-# right tail therefore says the data does not rule out a normal rather than that the tails
-# are thick, and the parameter's mean is a poor summary of a distribution shaped like that.
+# 自由度后验尤其需要仔细阅读。其下界为二，上不封顶，数值很大时 Student-t 接近正态。宽广右尾表示数据无法排除正态分布，不能简单解读成尾部一定很厚。面对这种形状，参数均值也不是很好的单一摘要。
 
 # %% [markdown]
-# ## Forecast intervals as a feature
+# <a id="forecast-intervals-as-a-feature"></a>
 #
-# The second source of uncertainty in this notebook is cheaper and different in kind. An
-# ARIMA forecast comes with a prediction interval, and that interval widens when the model
-# fits the recent past badly. It is available at every session at negligible cost, which is
-# the opposite trade from the sampler above.
+# ## 将预测区间转为特征
 #
-# The model is fitted to the **logarithm** of volatility, for two reasons. A forecast on
-# the log scale exponentiates to something positive, which a volatility has to be. And the
-# residuals of a log-volatility model are much closer to normal than those of a
-# volatility model, which is what the interval's construction assumes.
+# 本篇第二种不确定性来源成本更低，性质也不同。ARIMA 预测可附带预测区间；当模型未能良好解释近期数据时，区间可能变宽。每个交易日都可用很小成本得到，这与前面的采样模型形成相反的取舍。
 #
-# The back-transform is exact rather than approximate, and it is worth being precise about
-# what it gives. If the forecast on the log scale is normal with mean $\mu$ and standard
-# deviation $s$, then on the original scale $e^{\mu}$ is the **median** and
-# $e^{\mu + s^2/2}$ is the mean, and exponentiating the endpoints of the interval on the
-# log scale gives an interval on the original scale with exactly the stated coverage. The interval is asymmetric around the median, wider
-# above than below, which is right for a quantity with a floor at zero and no ceiling.
+# 在波动率的**对数**上拟合模型有两个原因。对数预测取指数后自然为正，符合波动率定义；且对数波动率模型的残差通常比直接拟合波动率更接近正态，较符合区间的构造假设。
+#
+# 反变换可精确计算，但要分清得到的是哪种量。若对数预测服从均值 $\mu$、标准差 $s$ 的正态分布，变回原尺度后 $e^{\mu}$ 是**中位数**，$e^{\mu + s^2/2}$ 才是均值。对数区间的两个端点分别取指数，在原始尺度上仍精确保持所标的覆盖概率。原尺度区间围绕中位数不对称，上侧比下侧宽，这符合波动率下限为零、没有上限的特点。
 
 # %%
 log_volatility = np.log(realized_volatility.clip(lower=1e-8))
@@ -508,14 +466,13 @@ stationarity = analyze_stationarity(log_volatility.dropna().to_numpy())
 autocorrelation = analyze_autocorrelation(log_volatility.dropna().to_numpy())
 
 display(stationarity.summary_df)
+# 显示文字：综合判断：`{stationarity.consensus}`，一致程度 `{stationarity.agreement_score:.2f}`
 print(f"Consensus: {stationarity.consensus}, agreement {stationarity.agreement_score:.2f}")
+# 显示文字：相关图建议阶数：`{autocorrelation.suggested_arima_order}`
 print(f"Order suggested from the correlogram: {autocorrelation.suggested_arima_order}")
 
 # %% [markdown]
-# The three tests do not agree, which is the useful outcome here rather than an obstacle.
-# The differencing order is exactly what they disagree about, so rather than picking one
-# test's answer the order is chosen by an information criterion over the first training
-# window and then held fixed, and the selected order is printed below.
+# 三项检验未达成一致，恰好指出了真正的不确定之处：是否以及如何差分。因此不单取某个检验的答案，改用第一个训练窗口上的信息准则选择阶数，此后固定，并在下方打印选定值。
 
 # %%
 NIXTLA_FREQUENCY = "B"
@@ -533,6 +490,7 @@ series = pd.DataFrame(
 selector = StatsForecast(models=[AutoARIMA(season_length=1)], freq=NIXTLA_FREQUENCY, n_jobs=1)
 selector.fit(series.head(ARIMA_WINDOW))
 p, q, _seasonal_p, _seasonal_q, _season, d, _seasonal_d = selector.fitted_[0, 0].model_["arma"]
+# 显示文字：在前 `{ARIMA_WINDOW}` 个交易日选出的阶数：ARIMA(`{p}`, `{d}`, `{q}`)
 print(f"Order selected on the first {ARIMA_WINDOW} sessions: ARIMA({p}, {d}, {q})")
 
 # %%
@@ -545,8 +503,7 @@ rolling = StatsForecast(
 forecasts = pd.DataFrame(
     {
         "timestamp": rolling["ds"].to_numpy(),
-        # On the log scale the interval is symmetric, so half its width over the z-score is
-        # the forecast standard deviation. That quantity does not survive the back-transform.
+        # 在对数尺度上区间对称，因此其半宽除以相应 z 值可还原预测标准差。变回原尺度后，这一计算不再具有相同的标准差含义。
         "log_forecast_std": (
             rolling[f"ARIMA-hi-{CONFIDENCE}"].to_numpy()
             - rolling[f"ARIMA-lo-{CONFIDENCE}"].to_numpy()
@@ -562,7 +519,9 @@ forecasts = pd.DataFrame(
 forecasts["interval_ratio"] = forecasts["upper"] / forecasts["lower"]
 forecasts["interval_width"] = forecasts["upper"] - forecasts["lower"]
 
+# 显示文字：一步预测数：`{len(forecasts):,}`
 print(f"One-step forecasts: {len(forecasts):,}")
+# 显示文字：所报区间的实际覆盖率：`{((forecasts['actual'] >= forecasts['lower']) & (forecasts['actual'] <= forecasts['upper'])).mean():.1%}`，名义覆盖率 `{CONFIDENCE}`%
 print(
     "Coverage of the stated interval: "
     f"{((forecasts['actual'] >= forecasts['lower']) & (forecasts['actual'] <= forecasts['upper'])).mean():.1%}"
@@ -570,15 +529,13 @@ print(
 )
 
 # %% [markdown]
-# The coverage line is the check the interval exists to pass, and it is the one number in
-# this section that says whether the uncertainty estimate is any good. An interval that
-# contains the outcome far more often than it claims is too wide and one that contains it
-# less often is too narrow; either way the width is not the quantity it says it is.
+# 覆盖率是检验区间是否可信的关键，也是本节直接衡量不确定性估计好坏的一个数。覆盖明显高于名义值，说明区间太宽；低于名义值则太窄。无论哪种，区间宽度都未达到标签所承诺的含义。
 
 # %%
 fig, axes = plt.subplots(3, 1, figsize=FIGSIZE["grid_3x2"], sharex=True)
 
 ax = axes[0]
+# 显示文字：`{CONFIDENCE}`% 区间
 ax.fill_between(
     forecasts.index,
     forecasts["lower"],
@@ -595,6 +552,7 @@ ax.plot(
     color=COLORS["neutral"],
     label="Realized",
 )
+# 显示文字：预测中位数
 ax.plot(
     forecasts.index,
     forecasts["median_forecast"],
@@ -602,22 +560,30 @@ ax.plot(
     color=COLORS["blue"],
     label="Median forecast",
 )
+# 显示文字：年化波动率
 ax.set_ylabel("Annualized volatility")
+# 显示文字：预测及区间，由对数尺度反变换
 ax.set_title("Forecast and interval, back-transformed from the log scale")
 ax.legend(fontsize=7)
 
 ax = axes[1]
 ax.plot(forecasts.index, forecasts["log_forecast_std"], linewidth=0.8, color=COLORS["amber"])
+# 显示文字：对数点
 ax.set_ylabel("Log points")
+# 显示文字：在具有标准差含义的对数尺度上展示预测标准差
 ax.set_title("Forecast standard deviation, on the scale where it is one")
 
 ax = axes[2]
 ax.plot(forecasts.index, forecasts["interval_ratio"], linewidth=0.8, color=COLORS["copper"])
+# 显示文字：上界除以下界
 ax.set_ylabel("Upper over lower")
 ax.set_xlabel("Session")
+# 显示文字：将区间表示为倍数：对数正态区间的自然表示
 ax.set_title("The interval as a multiple, which is what a log-normal interval is")
 
+# 显示文字：哪些不确定性在变，哪些几乎不变？
 fig.suptitle("Uncertainty that moves, and uncertainty that does not")
+# 显示文字：三幅图共用时间轴。上图将已实现波动率与预测中位数画在阴影区间内，波动率越高区间越宽。中图是对数尺度的预测标准差，在样本内逐渐下降，每次重估略有上跳，并未随波动率大起大落。下图是区间上界与下界之比，全程在较窄范围内。
 show_with_alt(
     fig,
     "Three stacked panels sharing a time axis. The top draws the realized volatility and "
@@ -637,72 +603,41 @@ display(
 )
 
 # %% [markdown]
-# The three columns are not three features. On a log-normal interval the ratio of the
-# endpoints is the exponential of twice the z-score times the forecast standard deviation,
-# a function of that standard deviation and nothing else, so it carries exactly the
-# information the middle panel does and adds none.
-# The width in the original units is that same quantity multiplied by the level, so it is
-# mostly a volatility feature wearing an uncertainty label.
+# 三列没有提供三项独立特征。对数正态区间的两端之比等于「二乘 z 值乘预测标准差」的指数，仅是预测标准差的函数，所以与中图信息完全相同。原单位的区间宽度又随水平按比例放大，因此主要是换上「不确定性」名称的波动率特征。
 #
-# The describe table says how little room the ratio has: its spread across the whole sample
-# is a small fraction of its mean, because the forecast standard deviation of a fixed-order
-# model barely moves. **The uncertainty of this model is nearly constant.** Its interval
-# widens in volatile periods because the level widens, not because the model becomes less
-# sure, and a feature built from the width would be a volatility feature.
+# 描述统计表显示，两端之比在全样本的离散程度相对其均值很小，因为固定阶数模型的预测标准差几乎不变。**这个模型自身的不确定性接近常数。** 高波动期区间变宽主要因为所在水平升高，不能解释为模型信心下降。用其原单位宽度作特征，得到的主要是波动率。
 #
-# That is the useful negative result of this half of the notebook, and it separates the two
-# sources cleanly. The sampler's posterior width above changes because the data changes what
-# is knowable; a fixed-order ARIMA's interval width changes almost entirely with the level
-# it is centered on.
+# 这个缺乏新增信息的结果有助于分清两种来源。上面的后验宽度会随数据对未知量的约束而变化；固定阶数 ARIMA 的区间宽度，却几乎完全随中心水平变化。
 
 # %% [markdown]
-# ## The features this notebook produces
+# <a id="the-features-this-notebook-produces"></a>
 #
-# | Column | What it is | Cadence |
+# ## 本笔记本生成的特征
+#
+# | 列 | 含义 | 更新频率 |
 # |---|---|---|
-# | `persistence`, `vol_of_vol` | posterior means of the two volatility-process parameters | one value per refit, and only where the Monte Carlo error is small beside their spread |
-# | `posterior_std`, `interval_width` | how wide the posterior over the filtered volatility is | one value per refit |
-# | `relative_width` | that width over the level, so it is comparable across refits | one value per refit |
-# | `log_forecast_std` | the forecast standard deviation on the log scale | every session |
-# | `median_forecast` | the back-transformed point forecast | every session |
+# | `persistence`、`vol_of_vol` | 波动率过程两个参数的后验均值 | 每次重估一个值，只在蒙特卡洛误差相对跨期离散程度较小时使用 |
+# | `posterior_std`、`interval_width` | 滤波波动率的后验分布宽度 | 每次重估一个值 |
+# | `relative_width` | 以后验宽度除以水平，使不同重估期可比 | 每次重估一个值 |
+# | `log_forecast_std` | 对数尺度上的预测标准差 | 每个交易日 |
+# | `median_forecast` | 反变换后的点预测 | 每个交易日 |
 #
-# `interval_ratio` and the original-scale `interval_width` are deliberately absent. The
-# first is a function of `log_forecast_std` alone and the second is that function times the
-# level, so a model given either alongside the columns above is given nothing new.
+# 表中有意未列 `interval_ratio` 和原尺度的 `interval_width`。前者只取决于 `log_forecast_std`，后者则在相同宽度因子上乘入水平。与上述列一起提供给模型，都没有新增信息。
 #
-# The posterior columns are causal: each is the posterior at the last session of a training
-# window that ended before the sessions it is stamped on. The level column is causal in the
-# same sense and stale for the reason the section above gives.
+# 后验列符合历史时点要求。各值来自某个训练窗口最后一日的后验，而在各值生效的交易日之前，该窗口已经结束。水平列也满足同样的时点条件，但按上文所述会逐渐陈旧。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **A posterior width is a second feature, free with the first.** A model fitted by
-#    sampling produces a distribution at every session, and how wide it is says something
-#    the point estimate does not.
-# 2. **Cost decides cadence, and cadence decides which features survive it.** A model that
-#    takes minutes to fit is refitted quarterly, which is fine for parameters that describe
-#    a window and useless for a level that describes a session.
-# 3. **Check that the sampler converged, and then check whether it matters.** Divergences,
-#    the between-chain to within-chain variance ratio, and the effective sample size say
-#    whether the posterior was explored. What decides whether a parameter is usable as a
-#    feature is the next comparison: its Monte Carlo standard error against how much it
-#    moves between refits. This model's geometry makes both numbers bad for exactly the two
-#    parameters that would otherwise be the features.
-# 4. **On a log scale the forecast standard deviation is a standard deviation; after the
-#    back-transform nothing is.** Keep the uncertainty on the scale it was estimated on and
-#    exponentiate only the endpoints, which is exact.
-# 5. **Check whether the uncertainty feature moves.** A fixed-order model's interval width
-#    tracks the level it is centered on, which makes it a volatility feature with a
-#    misleading name; the coverage check and the spread of the ratio are what reveal that.
+# ## 要点回顾
 #
-# **Known limitations.** Four refits over one year is too few to say anything about how the
-# posterior width behaves across regimes. The sampler's effective sample sizes for the
-# persistence and the volatility of volatility are low enough that their posterior means
-# carry real Monte Carlo error, which is stated rather than corrected. The ARIMA order is
-# selected once on the first window and held for the whole sample. And the coverage check
-# is over one symbol with overlapping windows, so it establishes the level of coverage and
-# not its standard error.
+# 1. **后验宽度随点估计一同产生，是另一项特征。** 以采样拟合的模型可为各交易日输出分布，宽度包含点估计没有的信息。
+# 2. **成本决定更新频率，更新频率决定哪些特征仍有用。** 单次拟合需数分钟的模型按季重估，适合描述整段窗口的参数，却无法提供日内持续更新的水平估计。
+# 3. **先查采样是否收敛，再看诊断问题是否影响特征。** 发散次数、链间与链内方差之比、有效样本量共同说明后验是否探索充分。要判断参数能否作特征，还应将其蒙特卡洛标准误与跨重估的变动幅度比较。这个模型的后验几何结构，使原本最想当特征的两个参数在这些诊断上恰好都表现不佳。
+# 4. **预测标准差的原有解释只在拟合所用的对数尺度上成立。** 保留该尺度的不确定性，只对区间两端取指数，就能精确反变换区间。
+# 5. **检查不确定性特征有无真正变化。** 固定阶数模型的原尺度区间宽度可能只是跟着中心水平变化，导致标为不确定性的列主要衡量波动率。覆盖率检查与上下界比值的离散程度可帮助揭示这一点。
 #
-# **Previous**: `09_har_rough_volatility` for the volatility target used here.
-# **Next**: `11_hmm_regimes`, which infers a hidden state rather than a hidden level.
+# **已知限制。** 一年仅重估四次，不足以讨论后验宽度在不同市场状态的规律。持续性与波动率的波动率两项有效样本量偏低，后验均值确有蒙特卡洛误差，本篇报告但未消除它。ARIMA 阶数只在首个窗口选择一次，此后全程不变。覆盖率检查也只在单只证券的重叠窗口上进行，能报告实际覆盖水平，不能据此确定其标准误。
+#
+# **上一篇**：`09_har_rough_volatility` 讨论本篇使用的波动率目标。
+# **下一步**：`11_hmm_regimes` 将推断不可直接观测的市场状态，而不只估计隐藏的水平。

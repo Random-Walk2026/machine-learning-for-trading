@@ -1712,6 +1712,18 @@ print(
 #     Return r* = (r*_1, ..., r*_T)
 # ```
 #
+# <!-- ml4t-zh-fence:b1f64a59309df33a -->
+# **围栏内容（中文对照）**
+#
+# ```text
+# 对每个长度为 T 的自助抽样样本：
+#     令 t 从 1 取到 T：
+#         从 {1, ..., N} 中等概率抽取索引 i
+#         令 r*_t = r_i   （原始序列的第 i 个收益率）
+#     返回 r* = (r*_1, ..., r*_T)
+# ```
+# <!-- /ml4t-zh-fence -->
+#
 # <a id="properties"></a>
 #
 # ### 性质
@@ -1812,6 +1824,19 @@ print(f"arch IIDBootstrap (100 samples): mean of means = {np.mean(means):.6f}")
 #         Append block (r_i, r_{i+1}, ..., r_{i+b-1})
 #     Trim to length T
 # ```
+#
+# <!-- ml4t-zh-fence:c207f1628c54ffca -->
+# **围栏内容（中文对照）**
+#
+# ```text
+# 选择区块长度 b
+# 对每个长度为 T 的自助抽样样本：
+#     只要样本长度 < T：
+#         从 {1, ..., N-b+1} 中等概率抽取起始索引 i
+#         追加区块 (r_i, r_{i+1}, ..., r_{i+b-1})
+#     将样本截取到长度 T
+# ```
+# <!-- /ml4t-zh-fence -->
 #
 # <a id="block-length-selection"></a>
 #
@@ -1929,6 +1954,22 @@ print(f"arch MovingBlockBootstrap (100 samples): mean of means = {np.mean(means)
 #         t = t + L
 #     Trim to length T
 # ```
+#
+# <!-- ml4t-zh-fence:288d176d3c5052e1 -->
+# **围栏内容（中文对照）**
+#
+# ```text
+# 选择区块长度的期望值 b
+# 对每个长度为 T 的自助抽样样本：
+#     令 t = 0
+#     只要 t < T：
+#         从 {1, ..., N} 中等概率抽取起始索引 i
+#         从几何分布 Geometric(1/b) 中抽取区块长度 L
+#         依次追加 (r_i, r_{i+1}, ..., r_{i+L-1})，越过序列末端时回绕到起点
+#         t = t + L
+#     将样本截取到长度 T
+# ```
+# <!-- /ml4t-zh-fence -->
 #
 # <a id="why-stationary"></a>
 #

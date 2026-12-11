@@ -14,44 +14,41 @@
 # ---
 
 # %% [markdown]
-# # Regime Detection with Hidden Markov Models
+# <a id="regime-detection-with-hidden-markov-models"></a>
 #
-# **Chapter 9 | Section 9.5**
+# # 用隐马尔可夫模型识别市场状态
 #
-# **Docker image**: `ml4t`
+# **第 9 章｜第 9.5 节**
 #
-# A **regime** is a period during which the market behaves one way rather than another:
-# calm or stressed, trending or reverting. Nobody observes it. What a regime model does is
-# infer, from what is observable, which of a small number of unobserved states the market is
-# probably in now, and how likely it is to be in a different one tomorrow.
+# **Docker 镜像**：`ml4t`
 #
-# The distinction that matters more than the model is between an inference that uses only
-# what had happened by a given session and one that uses the whole sample. The second is
-# better in every way except the one that counts.
+# **市场状态**（regime）指市场在一段时期呈现某种行为，例如平静或承压、趋势运行或均值回归。它本身不能直接观测。状态模型利用可见数据，在少量隐藏状态中推断市场目前最可能处于哪一种，以及明天切换状态的可能性。
 #
-# **Learning objectives**
+# 比模型形式更重要的是区分两种推断：一种只用截至该交易日已发生的事情，另一种利用完整样本。后者回顾历史往往更准确，却无法在当时使用。
 #
-# - Build two regime indicators from observable quantities alone, and treat them as the bar
-#   any estimated model has to clear.
-# - Work through the recursion that infers a hidden state from observations one at a time,
-#   on an example small enough to check by hand.
-# - Say what separates that recursion's answer from the one that reads the whole sample, and
-#   measure the difference on real data.
-# - Fit the model to returns, handle the three things that go wrong when you do, and turn
-#   the result into columns.
+# **学习目标**
 #
-# **Book reference**
+# - 只用可见量构建两个状态指标，以它们作为估计型模型必须超越的基准。
+# - 用小到可以手算核对的例子，演示怎样按观测逐一递推隐藏状态的概率。
+# - 区分递推结果与全样本回看结果，并在真实数据上衡量差异。
+# - 对收益数据拟合状态模型，处理估计时的三个常见问题，将结果构造成列。
 #
-# Chapter 9, Section 9.5 (Regime features).
+# **对应书中内容**
 #
-# **Prerequisites**
+# 第 9 章第 9.5 节（市场状态特征）。
 #
-# `01_visual_diagnostics` for stationarity. Probability and matrix multiplication.
+# **先修知识**
+#
+# 平稳性见 `01_visual_diagnostics`。还需了解概率与矩阵乘法。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 准备工作
 
 # %%
+# 中文说明
+# 用隐马尔可夫模型识别状态：滤波推断及由此生成的特征。
 """Regime detection with hidden Markov models - filtered inference and its features."""
 
 import logging
@@ -85,10 +82,9 @@ from data import load_etfs, load_macro
 from utils.reproducibility import set_global_seeds
 from utils.style import COLORS, FIGSIZE, show_with_alt
 
-# The switching model indexes by position and warns once per fit that the date index it was
-# handed carries no declared frequency. Trading days have none to declare.
+# 状态切换模型按位置索引，每次拟合都会提示传入的日期索引未声明固定频率。交易日原本就没有固定的自然日频率可声明。
 warnings.filterwarnings("ignore", category=ValueWarning, module="statsmodels.tsa.base.tsa_model")
-setup_logging(level=logging.ERROR)  # per-call timing notices from the indicator library
+setup_logging(level=logging.ERROR)  # 指标库每次调用给出的耗时提示
 
 # %% tags=["parameters"]
 START_DATE = "2006-01-01"
@@ -101,27 +97,19 @@ SEED = 42
 set_global_seeds(SEED)
 
 # %% [markdown]
-# ## The data
+# <a id="the-data"></a>
 #
-# SPY daily bars with three derived series: the log return, a rolling standard deviation of
-# it, and a long moving average of the price. The first two are what the model reads; the
-# moving average is one of the two rules in Part 1.
+# ## 数据
 #
-# A Gaussian model reading returns alone can already separate states that differ only in
-# variance, because two emissions with the same mean and different variances are two
-# different distributions. So that is not why the volatility column is here. It is here for
-# what it is: a summary of the last month rather than of one session, which makes the state
-# inferred at each session a statement about recent history and not about the latest return.
+# 使用 SPY 日线及三个派生序列：对数收益率、其滚动标准差、价格长期移动平均。模型读取前两项；第三项用于第 1 部分的其中一条规则。
 #
-# The frame keeps only sessions where all three are defined, which puts the first session
-# one moving-average window after the data begins. That window is the price of the rule in
-# Part 1: over those sessions the moving average is missing, and a comparison against a
-# missing value is false rather than missing, so a frame that kept them would report them as
-# sessions the price was not below its average.
+# 即使只读收益率，高斯模型也能区分仅方差不同的状态，因为相同均值与不同方差仍对应不同分布。加入波动率列的理由，是它概括过去一个月，而非只描述单日。因此每日推断的状态能体现近期历史。
+#
+# 表中只保留三个派生量都有效的交易日，首行因此要在原始数据起点之后等待一个移动平均窗口。这些预热日是使用第 1 部分规则的代价：若均线缺失，某些比较会把「价格低于均线」记作假；若保留便会误报成这些天价格并未低于均线。
 
 # %%
 VOLATILITY_WINDOW = 21
-TREND_WINDOW = 200  # sessions in the long moving average: about ten months
+TREND_WINDOW = 200  # 长期移动平均的交易日数，约十个月
 SESSIONS_PER_YEAR = 252
 
 spy = (
@@ -143,27 +131,24 @@ spy = (
 frame = spy.to_pandas().set_index("timestamp")
 frame.index = pd.DatetimeIndex(frame.index)
 
+# 显示文字：SPY：`{len(frame):,}` 个交易日，`{frame.index.min().date()}` 至 `{frame.index.max().date()}`
 print(f"SPY: {len(frame):,} sessions, {frame.index.min().date()} to {frame.index.max().date()}")
+# 显示文字：存在派生量缺失的交易日数：`{int(frame.isna().sum().sum())}`
 print(f"Sessions with a missing derived value: {int(frame.isna().sum().sum())}")
 
 # %% [markdown]
-# # Part 1: what a rule can do without estimating anything
+# <a id="part-1-what-a-rule-can-do-without-estimating-anything"></a>
 #
-# Two indicators, both computable by hand, both available the moment the data is. They are
-# not a warm-up: an estimated model that does not beat them is not worth its estimation
-# risk, and stating them first is what makes the rest of the notebook a comparison rather
-# than a demonstration.
+# # 第 1 部分：不估计参数，规则能做到什么？
 #
-# The **volatility index** at a level is the classic stress rule. The index is the option
-# market's expectation of near-term volatility, so it is a forward-looking quantity nobody
-# has to fit, and a level around twenty has been the conventional line between calm and
-# stressed for decades.
+# 下列两项指标都可手算，数据一到即可使用。它们是检验后文模型价值的基准：若估计型模型不比简单规则多提供什么，就不值得承担估计风险。先明确基准，后文才是比较。
 #
-# A price against its own **long moving average** is the classic trend rule. Above the
-# average is an uptrend, below it a downtrend, and the only choice is the length.
+# **波动率指数**超过某一水平，是经典的压力识别规则。指数衡量期权市场对近期波动率的预期，前瞻性来自观测价格，无须自行拟合。几十年来，二十左右常被当作平静与承压的经验分界。
+#
+# 价格与其自身**长期移动平均**的相对位置，是经典趋势规则。线上为上升趋势，线下为下降趋势，需选的只是窗口长度。
 
 # %%
-VOLATILITY_INDEX_THRESHOLD = 20  # the conventional line between calm and stressed
+VOLATILITY_INDEX_THRESHOLD = 20  # 平静与承压的惯用分界
 
 macro = load_macro().select(["timestamp", "vixcls"]).drop_nulls().rename({"vixcls": "vix"})
 vix = macro.to_pandas().set_index("timestamp")
@@ -173,10 +158,13 @@ frame = frame.join(vix, how="left").ffill()
 frame["stressed_by_index"] = (frame["vix"] > VOLATILITY_INDEX_THRESHOLD).astype(int)
 frame["below_average"] = (frame["close"] < frame["moving_average"]).astype(int)
 
+# 显示文字：指数高于 `{VOLATILITY_INDEX_THRESHOLD}` 的交易日数：`{frame['stressed_by_index'].mean():.1%}`
 print(
     f"Sessions with the index above {VOLATILITY_INDEX_THRESHOLD}: {frame['stressed_by_index'].mean():.1%}"
 )
+# 显示文字：价格低于 `{TREND_WINDOW}` 个交易日均线的交易日数：`{frame['below_average'].mean():.1%}`
 print(f"Sessions below the {TREND_WINDOW}-session average: {frame['below_average'].mean():.1%}")
+# 显示文字：两条规则同时触发的交易日数：`{(frame['stressed_by_index'] & frame['below_average']).mean():.1%}`
 print(
     f"Sessions flagged by both: {(frame['stressed_by_index'] & frame['below_average']).mean():.1%}"
 )
@@ -185,7 +173,9 @@ print(
 fig, axes = plt.subplots(3, 1, figsize=FIGSIZE["grid_3x2"], sharex=True)
 
 ax = axes[0]
+# 显示文字：收盘价
 ax.plot(frame.index, frame["close"], linewidth=0.7, color=COLORS["blue"], label="Close")
+# 显示文字：`{TREND_WINDOW}` 个交易日均线
 ax.plot(
     frame.index,
     frame["moving_average"],
@@ -201,14 +191,18 @@ ax.fill_between(
     alpha=0.12,
     color=COLORS["negative"],
 )
+# 显示文字：美元
 ax.set_ylabel("US dollars")
+# 显示文字：价格与其长期均线，低于均线时加阴影
 ax.set_title("Price against its own long average, shaded where it is below")
 ax.legend(fontsize=7)
 
 ax = axes[1]
 ax.fill_between(frame.index, 0, frame["vix"], alpha=0.35, color=COLORS["amber"])
 ax.axhline(VOLATILITY_INDEX_THRESHOLD, color=COLORS["negative"], linestyle="--", linewidth=0.7)
+# 显示文字：指数水平
 ax.set_ylabel("Index level")
+# 显示文字：波动率指数与惯用阈值
 ax.set_title("The volatility index against the conventional threshold")
 
 ax = axes[2]
@@ -220,11 +214,15 @@ ax.fill_between(
     color=COLORS["copper"],
 )
 ax.set_yticks([0, 1, 2])
+# 显示文字：已触发规则数
 ax.set_ylabel("Rules firing")
 ax.set_xlabel("Session")
+# 显示文字：两条规则中有几条同时触发？
 ax.set_title("How many of the two rules fire at once")
 
+# 显示文字：两条无需拟合的规则，其判断有多常一致？
 fig.suptitle("Two rules that need no fitting, and how often they agree")
+# 显示文字：三幅图共用时间轴。上图绘出 SPY 收盘价与 200 日均线，标出低于均线的时期，主要集中于 2008、2020 和 2022 年前后。中图绘波动率指数与二十处的虚线，在相同时期指数也越过该线。下图以阶梯线记录触发规则数，在上述阶段达到二。
 show_with_alt(
     fig,
     "Three stacked panels sharing a time axis. The upper panel draws the SPY close with "
@@ -235,34 +233,29 @@ show_with_alt(
 )
 
 # %% [markdown]
-# # Part 2: inferring a state you cannot see
+# <a id="part-2-inferring-a-state-you-cannot-see"></a>
 #
-# A **hidden Markov model** has three parts. A small number of hidden states; a **transition
-# matrix** giving the probability of moving from each state to each other one; and an
-# **emission** distribution per state saying what observations that state tends to produce.
-# The states are never observed. What is observed is a sequence of numbers, and the model's
-# job is to say which state each of them probably came from.
+# # 第 2 部分：推断看不见的状态
 #
-# The **forward algorithm** does that one observation at a time. It carries a probability
-# over states, advances it through the transition matrix, multiplies by how likely the new
-# observation is under each state, and renormalizes. What comes out at each step is
-# $P(\text{state}_t \mid \text{observations up to } t)$, which is called the **filtered**
-# probability and is the quantity a feature has to be.
+# **隐马尔可夫模型**包括少量隐藏状态、一张规定各状态相互切换概率的**转移矩阵**，以及说明各状态倾向生成什么观测的**发射分布**。我们看不到状态，只能观察一串数，模型要推断每个数最可能由哪种状态产生。
 #
-# The example below is ten observations from a two-state model whose parameters are known,
-# small enough to read off the printed table and check.
+# **前向算法**逐个处理观测。先保留上一时点的各状态概率，通过转移矩阵推进，再乘以各状态下新观测的似然并重新归一化。每一步得到 $P(\text{state}_t \mid \text{observations up to } t)$，称为**滤波概率**，也是实时特征所需要的推断口径。
+#
+# 下例是已知参数的双状态模型产生的十次观测，足够小，可以读表手算核查。
 
 # %%
 N_STATES_TOY = 2
 TOY_LENGTH = 10
 
-transition = np.array([[0.95, 0.05], [0.10, 0.90]])  # states are sticky in both directions
-state_means = np.array([0.05, -0.10])  # calm drifts up, stressed drifts down
-state_deviations = np.array([0.06, 0.08])  # and stressed is the more volatile
+transition = np.array([[0.95, 0.05], [0.10, 0.90]])  # 两个状态都倾向于延续自身
+state_means = np.array([0.05, -0.10])  # 平静时略向上漂移，承压时略向下漂移
+state_deviations = np.array([0.06, 0.08])  # 承压状态的波动也更大
 initial = np.array([0.8, 0.2])
 
 
 def sample_toy_path(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+    # 中文说明
+    # 一条隐藏状态路径及它依次发出的观测。
     """One path of hidden states and the observations they emitted."""
     states = np.zeros(TOY_LENGTH, dtype=int)
     observations = np.zeros(TOY_LENGTH)
@@ -274,29 +267,28 @@ def sample_toy_path(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
     return states, observations
 
 
-# A path that never switches state has nothing to illustrate, so the first seed whose path
-# visits both is taken. The generator is local, so nothing else in the notebook moves.
+# 一条从未切换状态的路径无法说明问题，所以在随机种子中选择首次产生两种状态的那个。使用局部随机生成器，避免影响笔记本的其他结果。
 for toy_seed in range(500):
     true_states, observations = sample_toy_path(np.random.default_rng(toy_seed))
     if true_states.min() == 0 and true_states.max() == 1:
         break
 
+# 显示文字：隐藏状态：`{true_states}`
 print(f"Hidden states: {true_states}")
+# 显示文字：观测值：`{np.round(observations, 4)}`
 print(f"Observations:  {np.round(observations, 4)}")
 
 
 # %% [markdown]
-# The recursion in two lines. Start with the initial distribution weighted by how likely
-# the first observation is under each state:
+# 两行即可写出递推。初始状态分布先按各状态下首个观测的似然加权：
 #
 # $$\alpha_1(k) = \pi_k\, b_k(o_1)$$
 #
-# then advance:
+# 然后逐步推进：
 #
 # $$\alpha_t(k) = b_k(o_t) \sum_{j} \alpha_{t-1}(j)\, A_{jk}$$
 #
-# Normalizing $\alpha_t$ across states gives the filtered probability. Nothing after step
-# $t$ enters it, which is the whole point.
+# 在所有状态间对 $\alpha_t$ 归一化，得到滤波概率。第 $t$ 步之后的任何数据都不进入这一步的计算。
 
 
 # %%
@@ -307,6 +299,8 @@ def forward_algorithm(
     deviations: np.ndarray,
     initial: np.ndarray,
 ) -> np.ndarray:
+    # 中文说明
+    # 滤波状态概率，每次观测一行。
     """Filtered state probabilities, one row per observation."""
     n_states = len(initial)
     alpha = np.zeros((len(observations), n_states))
@@ -330,22 +324,19 @@ display(
         }
     )
 )
+# 显示文字：概率最高的状态等于真实状态的交易日数：`{(toy_filtered.argmax(axis=1) == true_states).mean():.0%}`
 print(
     f"Sessions where the most likely state is the true one: {(toy_filtered.argmax(axis=1) == true_states).mean():.0%}"
 )
 
 # %% [markdown]
-# ## Filtered against smoothed
+# <a id="filtered-against-smoothed"></a>
 #
-# The **smoothed** probability $P(\text{state}_t \mid \text{all observations})$ answers a
-# different question: given everything that eventually happened, what state was the market
-# in at $t$? It is the better estimate of the past and it is unusable as a feature, because
-# at time $t$ the observations it conditions on had not happened.
+# ## 对比滤波与平滑
 #
-# The difference between the two is not a technicality. A smoothed probability rises before
-# a transition, because the observations after the transition tell it the transition was
-# coming. A model trained on that column learns to predict an event from a feature that
-# already knows the event happened.
+# **平滑**概率 $P(\text{state}_t \mid \text{all observations})$ 回答的是另一个问题：已知最终发生的全部事情，市场在 $t$ 处于什么状态？它通常能更好地回顾过去，却不能作为当时特征，因为在 $t$，当作条件的未来观测尚未发生。
+#
+# 这一区别会实际影响回测。平滑概率可能在状态转换前就已上升，因为转换之后的观测反过来影响了此前状态的判断。如果用这列训练，模型就在用已知道事件发生的特征去「预测」该事件。
 
 # %%
 toy_hmm = GaussianHMM(n_components=N_STATES_TOY, covariance_type="diag", n_iter=1)
@@ -373,18 +364,24 @@ ax.plot(
 )
 ax.set_ylim(-0.05, 1.05)
 ax.ticklabel_format(useOffset=False, axis="y")
+# 显示文字：平静状态的概率
 ax.set_ylabel("Probability of the calm state")
+# 显示文字：同样十个观测，两种读法
 ax.set_title("The same ten observations, read two ways")
 ax.legend(fontsize=7)
 
 ax = axes[1]
 ax.bar(steps, toy_difference, color=COLORS["copper"])
 ax.axhline(0, color=COLORS["neutral"], linewidth=0.6)
+# 显示文字：平滑概率减滤波概率
 ax.set_ylabel("Smoothed minus filtered")
 ax.set_xlabel("Step")
+# 显示文字：逐步观察未来信息额外带来多少变化
 ax.set_title("What the future adds, step by step")
 
+# 显示文字：平滑结果已经知道序列如何结束
 fig.suptitle("The smoothed reading knows how the sequence ends")
+# 显示文字：两幅图涵盖十个步骤。上图对照平静状态的滤波与平滑概率，大多数时候一致，转换附近则出现分歧，平滑序列已转向，滤波尚未转向。下图用柱表示两者之差，大多接近零，只有转换当时及稍前的几根柱较大。
 show_with_alt(
     fig,
     "Two stacked panels over ten steps. The top plots the filtered and smoothed probability "
@@ -395,38 +392,31 @@ show_with_alt(
 )
 
 # %%
+# 显示文字：十步的平均绝对差：`{np.abs(toy_difference).mean():.4f}`
 print(f"Mean absolute difference across the ten steps: {np.abs(toy_difference).mean():.4f}")
+# 显示文字：单步最大差：`{np.abs(toy_difference).max():.4f}`，出现在第 `{np.abs(toy_difference).argmax()}` 步
 print(
     f"Largest at a single step: {np.abs(toy_difference).max():.4f}, at step {np.abs(toy_difference).argmax()}"
 )
 
 # %% [markdown]
-# # Part 3: fitting it to returns
+# <a id="part-3-fitting-it-to-returns"></a>
 #
-# Three things go wrong when this model is estimated rather than given, and each has a
-# standard answer.
+# # 第 3 部分：用收益拟合模型
 #
-# **The optimizer finds a local maximum.** Expectation-maximization climbs from wherever it
-# starts and stops at the first peak it reaches, so different starts give different models.
-# The answers are to start from several places and keep whichever reached the highest
-# likelihood, or to start somewhere sensible: a clustering of the observations puts the initial emission parameters near
-# where they will end up.
+# 参数由数据估计、而非事前已知时，会遇到三个常见问题，各有相应处理办法。
 #
-# **The number of states is a choice.** More states always fit better, so the criterion has
-# to charge for them.
+# **优化器可能到达局部极大值。** 期望最大化算法从初值不断向上，停在遇到的第一个峰，不同起点可能产生不同模型。可从多个起点重复拟合，保留似然最高的版本；也可用合理初值，例如先将观测聚类，让各状态初始发射参数接近最终位置。
 #
-# **The states have no order.** Nothing in the model says which state is which, so the same
-# fit run twice can return them swapped, and a feature built from a state label means
-# different things in different windows. The answer is to sort them by something the model
-# does define, here the size of each state's variance.
+# **状态数需要选择。** 更多状态总能提高样本内拟合，因此选型准则要对额外状态收费。
 #
-# All four helpers below live in `case_studies.utils.temporal` rather than in this
-# notebook, because filtered inference in particular needs a private hmmlearn call that is
-# worth having in one place: `predict_proba` returns the smoothed posterior and there is no
-# public method that returns the emission term the forward recursion needs.
+# **状态编号没有天然顺序。** 同一模型拟合两次可能交换编号，若直接按数字构造特征，不同窗口中的同一列可能含义相反。可按模型定义的某个量重新排序，本例以各状态方差大小为序。
+#
+# 下方四个辅助函数都放在 `case_studies.utils.temporal` 中，便于统一维护。滤波推断尤其依赖 hmmlearn 的一个私有调用：`predict_proba` 返回平滑后验，而该库没有公开方法单独返回前向递推所需的发射项。
 
 # %%
 observations_matrix = frame[["returns", "volatility"]].to_numpy()
+# 显示文字：观测：`{observations_matrix.shape[0]:,}` 个交易日，`{observations_matrix.shape[1]}` 条序列
 print(
     f"Observations: {observations_matrix.shape[0]:,} sessions, {observations_matrix.shape[1]} series"
 )
@@ -462,24 +452,22 @@ display(
 )
 
 # %% [markdown]
-# The spread across random starts is the size of the problem: it is how much of the fitted
-# log-likelihood is decided by where the optimizer happened to begin rather than by the
-# data. A seeded start reaches its answer once, which is not the same as reaching a better
-# one, and the two numbers beside each other say which happened here.
+# 随机起点造成的对数似然离散程度，就是初值问题的规模：它量化有多少拟合差异源自优化器从哪里出发。按聚类等方式选定初值，能一次到达可重复的结果，却不保证该结果更好。将两种结果并列才能判断本例如何。
 
 # %% [markdown]
-# ## How many states
+# <a id="how-many-states"></a>
 #
-# The **Bayesian information criterion** charges each parameter a penalty that grows with
-# the sample size, and the smallest value picks the model. For a Gaussian model with $K$
-# states over $d$ series the parameter count is the initial distribution, the transition
-# matrix, the means and the covariances.
+# ## 应用几个状态？
+#
+# **贝叶斯信息准则**随样本量增加而提高每个参数的惩罚，数值越小越优。对 $d$ 条序列、$K$ 个状态的高斯模型，自由参数来自初始分布、转移矩阵、各状态均值和协方差。
 
 # %%
 STATE_COUNTS = [2, 3, 4]
 
 
 def parameter_count(n_states: int, n_series: int) -> int:
+    # 中文说明
+    # 计算使用完整协方差矩阵的高斯隐马尔可夫模型的自由参数数。
     """Free parameters of a Gaussian hidden Markov model with full covariances."""
     return (
         (n_states - 1)
@@ -509,25 +497,17 @@ for n_states in STATE_COUNTS:
 
 selection = pd.DataFrame(selection_rows)
 display(selection)
+# 显示文字：BIC 在 `{selection.loc[selection['BIC'].idxmin(), 'states']}` 个状态时最低
 print(f"Lowest BIC at {selection.loc[selection['BIC'].idxmin(), 'states']} states")
 
 # %% [markdown]
-# The criterion's answer and the choice made here are not the same, and the reason is worth
-# stating rather than hiding. A criterion computed in sample rewards any structure the model
-# can fit, and on a long return series more states always find more volatility clustering to
-# describe. Whether those extra states are regimes a person could act on is a different
-# question that the criterion does not ask.
+# 准则给的答案与本篇实际使用的状态数并不相同，应说明原因。样本内准则会奖励模型能拟合的结构；在长收益序列里，更多状态往往能描述更多波动聚集。但这些额外状态是否构成可据以行动的市场阶段，并不是该准则会问的问题。
 #
-# The rest of this notebook uses two states, on the grounds that calm and stressed is the
-# distinction the features are for and that a two-state fit is the one whose labels stay
-# interpretable when the model is refitted. That is a judgement about what the feature is
-# for, and it is stated so a reader can disagree with it.
+# 后文采用两个状态，因为特征想区分的就是平静和承压，而且双状态模型重估后标签仍较容易解释。这属于对特征用途的判断，明确说出依据，读者可以据此选择其他设定。
 
 # %%
 N_STATES = 2
-# The grid above decides which counts were fitted; this line decides which fit the rest of
-# the notebook reads. Nothing else ties the two together, so editing STATE_COUNTS to drop
-# 2 would reach `fitted_models[N_STATES]` below as a bare KeyError.
+# 上面的网格决定拟合了哪些状态数，这一行则决定后文读取哪个结果。两处没有额外联动，如果修改 STATE_COUNTS 并移除 2，下面读取 `fitted_models[N_STATES]` 就会直接抛出 KeyError。
 assert N_STATES in STATE_COUNTS, (
     f"N_STATES={N_STATES} was never fitted; STATE_COUNTS={STATE_COUNTS}"
 )
@@ -552,25 +532,23 @@ display(
 )
 
 # %% [markdown]
-# Sorting by variance is what makes the table above readable, and it is the step most
-# easily skipped. Without it the row labeled zero would be whichever state the optimizer
-# happened to number first, so the same column computed in two windows could carry opposite
-# meanings and a model reading it across a refit would learn nothing.
+# 按方差排序让上表的行具有稳定含义，这也最容易被遗漏。如果不排序，编号为零的只是优化器恰好排在第一的状态，同一列在两个窗口中可能表示截然相反的市场环境，跨重估训练的模型就无法学到一致关系。
 #
-# The hard state above is the argmax of the **filtered** probabilities rather than the
-# model's own `predict`, which runs the Viterbi algorithm over the whole sequence and
-# therefore reads the future. Two ways of labeling the same sessions, one of which is a
-# feature.
+# 这里的硬状态标签是**滤波概率**的最大值索引，而不是模型自己的 `predict`。后者用 Viterbi 算法解码整段序列，会读取未来。同一批日期可得两种标签，只有前一种在推断方式上适合当特征。
 
 # %% [markdown]
-# ## The same difference, on real data
+# <a id="the-same-difference-on-real-data"></a>
+#
+# ## 在真实数据上比较两种推断
 
 # %%
 fig, axes = plt.subplots(3, 1, figsize=FIGSIZE["grid_3x2"], sharex=True)
 
 ax = axes[0]
 ax.plot(frame.index, frame["close"], linewidth=0.6, color=COLORS["blue"])
+# 显示文字：美元
 ax.set_ylabel("US dollars")
+# 显示文字：SPY 收盘价
 ax.set_title("SPY close")
 
 ax = axes[1]
@@ -585,7 +563,9 @@ ax.plot(
     color=COLORS["copper"],
     label="Smoothed",
 )
+# 显示文字：概率
 ax.set_ylabel("Probability")
+# 显示文字：较高方差状态的概率，两种推断
 ax.set_title("Probability of the higher-variance state, both readings")
 ax.legend(fontsize=7)
 
@@ -597,11 +577,15 @@ ax.plot(
     color=COLORS["copper"],
 )
 ax.axhline(0, color=COLORS["neutral"], linewidth=0.6)
+# 显示文字：平滑概率减滤波概率
 ax.set_ylabel("Smoothed minus filtered")
 ax.set_xlabel("Session")
+# 显示文字：逐日量度读取整个样本带来的差额
 ax.set_title("What reading the whole sample buys, session by session")
 
+# 显示文字：同一次拟合的两种解读及其分歧
 fig.suptitle("Two readings of one fit, and the gap between them")
+# 显示文字：三幅图共用时间轴。上图为 SPY 收盘价；中图为较高方差状态的滤波与平滑概率，两者在长段接近零或一的时期基本一致，在各段压力期的边缘出现分歧；下图绘两者之差，大多接近零，却在这些边缘集中出现向上或向下的尖峰。
 show_with_alt(
     fig,
     "Three stacked panels sharing a time axis. The top draws the SPY close. The middle "
@@ -613,29 +597,25 @@ show_with_alt(
 
 # %%
 difference = frame["smoothed_stressed"] - frame["filtered_stressed"]
+# 显示文字：平均绝对差：`{difference.abs().mean():.4f}`
 print(f"Mean absolute difference: {difference.abs().mean():.4f}")
+# 显示文字：差距超过十分之一的交易日数：`{(difference.abs() > 0.1).mean():.1%}`
 print(f"Sessions where it exceeds a tenth: {(difference.abs() > 0.1).mean():.1%}")
+# 显示文字：两种推断对哪个状态更可能得出不同判断的交易日数：`{((frame['smoothed_stressed'] > 0.5) != (frame['filtered_stressed'] > 0.5)).mean():.1%}`
 print(
     "Sessions where the two disagree about which state is more likely: "
     f"{((frame['smoothed_stressed'] > 0.5) != (frame['filtered_stressed'] > 0.5)).mean():.1%}"
 )
 
 # %% [markdown]
-# The two agree for most of the sample and disagree exactly where a feature would be used:
-# at the edges of a stressed period, where the smoothed reading has already turned and the
-# filtered one has not. The last line is the number to carry: on that share of sessions the
-# two readings would put the market in different states, and a backtest built on the
-# smoothed column gets those sessions right for free.
+# 大多数时期两者一致，却在最需要状态特征的地方分歧：压力期的起点和终点，平滑已转向，滤波尚未转向。应记住最后一行所衡量的比例：这些交易日里两种方法会给出不同状态，基于平滑列的回测无须付出任何代价就获得了来自未来的信息。
 
 # %% [markdown]
-# # Part 4: the columns
+# <a id="part-4-the-columns"></a>
 #
-# Four features come out of a fitted model, and they are different kinds of thing. The
-# probability changes every session. The transition probabilities and the expected duration
-# they imply are properties of the fit, so they change only when the model is refitted. The
-# entropy of the state distribution is the model's own statement about how sure it is,
-# which is the uncertainty feature `10_uncertainty_features` is about, available here for
-# free.
+# # 第 4 部分：特征列
+#
+# 从已拟合模型提取四类性质不同的量。状态概率每个交易日改变；转移概率及由其推得的预期持续期属于拟合参数，只有重估才变；状态分布的熵则表明模型自己有多确信，它就是 `10_uncertainty_features` 讨论的不确定性特征，在这里无需另行拟合。
 
 # %%
 transition_matrix = spy_hmm.transmat_[order][:, order]
@@ -648,6 +628,7 @@ display(
         columns=[f"to state {k}" for k in range(N_STATES)],
     )
 )
+# 显示文字：各状态在退出前预期持续的交易日数：
 print(
     "Expected sessions in each state before leaving: "
     + ", ".join(f"state {k} {duration:.0f}" for k, duration in enumerate(expected_duration))
@@ -665,28 +646,18 @@ display(
 )
 
 # %% [markdown]
-# The expected duration follows from the diagonal of the transition matrix and nothing
-# else: a state the model leaves with probability $p$ each session lasts $1/p$ sessions on
-# average. It takes exactly as many distinct values as there are states, so as a column it
-# is the state label wearing a unit, and it is worth carrying only where the model is
-# refitted often enough for the diagonal to move.
+# 预期持续期仅由转移矩阵对角线决定。若某状态每交易日以概率 $p$ 退出，平均便会持续 $1/p$ 个交易日。一次拟合中它的不同取值数只等于状态数，所以把它做成逐日列，只是给状态标签加了单位。只有重估足够频繁、对角线确实会变化时，才值得携带。
 #
-# The entropy is the column with the most to say. It is near zero when the filtered
-# probability is close to zero or one and at its maximum when the model cannot tell, so it
-# marks the sessions on which the regime feature should not be trusted. A model given both
-# the probability and its entropy can learn to ignore the first when the second is high.
+# 熵是信息很直观的一列。当滤波概率靠近零或一，熵趋于零；模型在两种状态间难以判断时，熵最大。所以可用它标出哪些交易日不应过分信任状态判断。模型如果同时得到概率与熵，可以学习在熵高时淡化概率。
 
 # %% [markdown]
-# # Part 5: a second model of the same idea
+# <a id="part-5-a-second-model-of-the-same-idea"></a>
 #
-# **Markov switching autoregression** describes the same picture with a different mechanism.
-# Instead of a state that emits observations, it fits an autoregression whose variance, and
-# optionally whose coefficients, switch between regimes. It is estimated by maximum
-# likelihood rather than by expectation-maximization, and it produces the same two readings.
+# # 第 5 部分：用第二种模型描述同一想法
 #
-# Fitting both is worth the cell it costs, because agreement between two differently
-# specified models is much better evidence that a regime is in the data than either one's
-# own confidence.
+# **马尔可夫状态切换自回归**用不同机制描述同一现象。它拟合自回归过程，让方差及可选的回归系数随状态转换，而不是直接描述各状态会发出何种观测。此处用最大似然优化估计，与上面的期望最大化实现不同，同样能产生滤波与平滑两种结果。
+#
+# 多拟合一次值得，因为两种设定不同的模型若都识别出相同状态，比只听某一个模型说自己很确信更有说服力。
 
 # %%
 switching = MarkovAutoregression(
@@ -695,20 +666,20 @@ switching = MarkovAutoregression(
 
 variances = np.array([switching.params[f"sigma2[{k}]"] for k in range(N_STATES)])
 higher_variance_regime = int(np.argmax(variances))
+# 显示文字：按状态估出的方差：`{np.round(variances, 4)}`
 print(f"Fitted variance by regime: {np.round(variances, 4)}")
+# 显示文字：方差较高的是状态 `{higher_variance_regime}`
 print(f"The higher-variance regime is regime {higher_variance_regime}")
 
 switching_filtered = switching.filtered_marginal_probabilities[higher_variance_regime]
 frame["switching_stressed"] = switching_filtered.reindex(frame.index)
 
 # %% [markdown]
-# ## Where the four readings agree
+# <a id="where-the-four-readings-agree"></a>
 #
-# Four statements about the same sessions: the two rules from Part 1, the hidden Markov
-# model's filtered probability, and the switching model's. They are not measuring the same
-# thing. The index threshold reads an option market's expectation, the moving average reads
-# a trend, and the two fitted models read the size of recent moves. Agreement between them
-# is informative and disagreement is not an error in any of them.
+# ## 四种判断何时一致？
+#
+# 对同一批交易日，我们有第 1 部分的两条规则，以及隐马尔可夫和状态切换模型的滤波概率，共四种陈述。它们衡量的对象不同：指数阈值反映期权市场预期，移动平均描述趋势，两种拟合模型则读取近期波动幅度。一致值得关注，分歧也不能简单判为某个方法出错。
 
 # %%
 comparison = frame[
@@ -733,7 +704,9 @@ display(
         }
     ).round(3)
 )
+# 显示文字：四者全部触发的交易日数：`{indicators.all(axis=1).mean():.1%}`
 print(f"Sessions flagged by all four: {indicators.all(axis=1).mean():.1%}")
+# 显示文字：四者均未触发的交易日数：`{(~indicators).all(axis=1).mean():.1%}`
 print(f"Sessions flagged by none: {(~indicators).all(axis=1).mean():.1%}")
 
 # %%
@@ -741,7 +714,9 @@ fig, axes = plt.subplots(4, 1, figsize=FIGSIZE["grid_3x2"], sharex=True)
 
 ax = axes[0]
 ax.plot(frame.index, frame["close"], linewidth=0.6, color=COLORS["blue"])
+# 显示文字：美元
 ax.set_ylabel("US dollars")
+# 显示文字：SPY 收盘价
 ax.set_title("SPY close")
 
 for ax, column, color, title in [
@@ -751,11 +726,14 @@ for ax, column, color, title in [
 ]:
     ax.fill_between(frame.index, 0, frame[column].fillna(0), alpha=0.7, color=color)
     ax.set_ylim(0, 1)
+    # 显示文字：概率
     ax.set_ylabel("Flag" if column == "stressed_by_index" else "Probability")
     ax.set_title(title)
 axes[-1].set_xlabel("Session")
 
+# 显示文字：同一批交易日上，三种市场压力判断
 fig.suptitle("Three readings of stress, on the same sessions")
+# 显示文字：四幅图共用时间轴，最上方为 SPY 收盘价，下方三个填充序列依次为波动率指数的二元标志、隐马尔可夫模型及状态切换模型的滤波概率。2008、2011、2020 和 2022 年三者均明显着色。切换模型改变状态最频繁，隐马尔可夫模型常长期维持同一状态，期间指数标志则会来回闪动。
 show_with_alt(
     fig,
     "Four stacked panels sharing a time axis. The top draws the SPY close. Below it, three "
@@ -767,13 +745,11 @@ show_with_alt(
 )
 
 # %% [markdown]
-# # Part 6: regime without a model
+# <a id="part-6-regime-without-a-model"></a>
 #
-# `ml4t.engineer.features.regime` supplies indicators that classify a regime from price
-# structure alone, by fixed rules. They are deterministic, need no fitting, and are
-# available the same session. What they classify is a trend regime rather than a volatility
-# regime, so they answer a different question from the models above and the overlap between
-# them is a measurement rather than a validation.
+# # 第 6 部分：无需拟合模型的状态识别
+#
+# `ml4t.engineer.features.regime` 提供按固定规则、只依据价格结构分类的指标。它们是确定性的，不需拟合，当日即可取得。它们分类的是趋势状态，而非波动率状态，因此与前述模型回答不同问题。重叠程度可量化描述，却不能用来相互验证。
 
 # %%
 INDICATOR_WINDOWS = {"choppiness": 14, "hurst": 100, "efficiency": 20, "trend": 30}
@@ -798,6 +774,7 @@ display(
     .loc[["mean", "std", "min", "max"]]
     .round(3)
 )
+# 显示文字：各类别所占的交易日比例：
 print(
     "Share of sessions in each classification: "
     + ", ".join(
@@ -811,89 +788,60 @@ shared = frame.index.intersection(indicator_frame.index)
 model_stressed = frame.loc[shared, "filtered_stressed"] > 0.5
 classifier_range_bound = indicator_frame.loc[shared, "classification"] == -1
 
+# 显示文字：模型判为承压的交易日数：`{model_stressed.mean():.1%}`
 print(f"Sessions the model calls stressed: {model_stressed.mean():.1%}")
+# 显示文字：分类规则判为区间震荡的交易日数：`{classifier_range_bound.mean():.1%}`
 print(f"Sessions the classifier calls range-bound: {classifier_range_bound.mean():.1%}")
+# 显示文字：两者判断一致的交易日数：`{(model_stressed == classifier_range_bound).mean():.1%}`
 print(f"Sessions where the two agree: {(model_stressed == classifier_range_bound).mean():.1%}")
 joint = float((model_stressed & classifier_range_bound).mean())
 independent = float(model_stressed.mean() * classifier_range_bound.mean())
+# 显示文字：同时判为承压与区间震荡：`{joint:.1%}`
 print(f"Stressed and range-bound together: {joint:.1%}")
+# 显示文字：假设两者独立时的预期值：`{independent:.1%}`
 print(f"What independence would give: {independent:.1%}")
+# 显示文字：两者之比：`{joint / independent:.2f}`
 print(f"Ratio of the two: {joint / independent:.2f}")
 
 # %% [markdown]
-# The agreement rate is the number to ignore. The two labels flag very different shares of
-# the sample, so most of their agreement is both saying no, and a rate above a half here
-# means almost nothing.
+# 不宜把总体一致率作为重点。两标签各自触发的日期占比相差很大，多数「一致」只是都没有触发，在这里超过一半也不能说明太多。
 #
-# The last three lines are the ones with content, and they are worth reading twice. The two
-# labels co-occur *less* often than they would if they were unrelated.
+# 最后三行才揭示实际现象：两个标签的共现次数*低于*假设两者无关时的预期。
 #
-# The classifier's -1 is worth naming precisely before that number is read: it is the
-# range-bound class, fired when the ADX and choppiness rules agree that price is not
-# trending. It says nothing about direction and nothing about the size of the moves, and a
-# choppy market can have large ones. The two labels therefore measure different properties,
-# and how far their overlap falls short of independence is a result about this sample
-# rather than something the definitions require. On another sample it could go the other
-# way.
+# 先明确分类器中的 -1：它指区间震荡，当 ADX 与震荡度规则都认为价格没有趋势时触发。它不描述方向，也不描述波幅有多大，震荡市场完全可能大起大落。因此两个标签确实衡量不同性质，重叠低于独立预期多少，是本样本的结果；定义并不要求如此，另一段样本也可能相反。
 #
-# That is a reason to carry both rather than either. One says how large the moves are and
-# the other says whether they are trending; a conditioning rule usually wants each
-# separately, and a single label that has collapsed them into one is the thing to avoid.
+# 所以两者都值得保留。一项说明波幅有多大，另一项说明是否存在趋势。条件规则通常需要分别看到这两个维度，若合并为一个标签反会丢失信息。
 
 # %% [markdown]
-# ## The features this notebook produces
+# <a id="the-features-this-notebook-produces"></a>
 #
-# | Column | What it is | Causal |
+# ## 本笔记本生成的特征
+#
+# | 列 | 含义 | 是否只用当时及此前信息 |
 # |---|---|---|
-# | `filtered_stressed` | probability of the higher-variance state, from the forward recursion | in its inference, not in its parameters |
-# | `state` | which state that probability favours | same |
-# | `state_entropy` | how undecided the model is between states | same |
-# | `expected_duration` | how long the model expects the current state to last | a property of the fit |
-# | `switching_stressed` | the same probability from the switching model | same |
-# | `stressed_by_index`, `below_average` | the two rules from Part 1 | fully, they estimate nothing |
+# | `filtered_stressed` | 前向递推得到的较高方差状态概率 | 推断阶段满足，参数估计不满足 |
+# | `state` | 此概率更支持哪个状态 | 同上 |
+# | `state_entropy` | 模型在各状态间有多犹豫 | 同上 |
+# | `expected_duration` | 模型预计当前状态能维持多久 | 属于拟合结果的性质 |
+# | `switching_stressed` | 状态切换模型给出的同类概率 | 同上 |
+# | `stressed_by_index`、`below_average` | 第 1 部分的两条规则 | 完全满足，不需估计参数 |
 #
-# The middle column of that table needs its qualifier read. Every probability here is
-# filtered, so its **inference** uses only observations up to its own session. But the
-# **parameters** were estimated by fitting the model to the whole sample, so a session's
-# probability was produced by a transition matrix that had seen every later session. A
-# strictly point-in-time pipeline refits the model on each fold's training block and
-# extracts the filtered probabilities per fold, which is what
-# `case_studies/etfs/04_model_based_features.py` does and what a backtest should read.
+# 读表时要留意这个限定：各概率均为滤波值，因此**推断**只用截至本交易日的观测。但**参数**是用全样本估出来的，计算较早交易日概率的转移矩阵已间接见过所有后续数据。严格遵守历史时点的流程要在每一折的训练段重新拟合，再逐折提取滤波概率。`case_studies/etfs/04_model_based_features.py` 实现了这种做法，回测应读取那样得出的结果。
 #
-# This notebook keeps a single fit because the point being taught is the difference between
-# filtered and smoothed inference, and refitting per fold would put a second thing in the
-# same figure. Nothing here is written to disk, so nothing downstream can read a column
-# whose parameters saw its own future.
+# 为集中比较滤波与平滑推断，这里只用一次拟合；若逐折重估，图上就会混入第二种差异。本例不向磁盘写入这些结果，避免下游把含有未来参数信息的列误作回测特征。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Two rules that need no fitting set the bar.** An index threshold and a long moving
-#    average are transparent, immediate, and free of estimation risk. A fitted model earns
-#    its place by beating them at something.
-# 2. **Filtered, never smoothed.** The forward recursion conditions on the past; the
-#    smoothed posterior conditions on everything. They disagree exactly at the transitions a
-#    regime feature exists to catch, and the notebook measures on what share of sessions.
-# 3. **A hard label needs the same care as a probability.** The model's own `predict` runs
-#    a decode over the whole sequence, so a state label taken from it reads the future even
-#    when the probabilities beside it do not.
-# 4. **Three things break a fitted regime model, and each has an answer.** Local optima,
-#    answered by seeded or repeated starts; the number of states, answered by a criterion
-#    that charges for them and then by judgement about what the feature is for; and the
-#    arbitrary ordering of states, answered by sorting them on something the model defines.
-# 5. **Filtered inference is not the same as a point-in-time feature.** The parameters are
-#    fitted too, and a fit over the whole sample puts every later session into every earlier
-#    probability. Refitting per fold closes that, at the cost of one fit per fold, and
-#    `case_studies/etfs/04_model_based_features.py` is where it is done.
+# ## 要点回顾
 #
-# **Known limitations.** One symbol, one fit, one sample. The two-state choice is made
-# against the criterion rather than by it, on stated grounds a reader may reject. The
-# comparison between the model and the indicators measures overlap between two different
-# definitions of a regime and establishes nothing about either. And nothing here evaluates
-# whether a regime feature improves a downstream model, which is the only question that
-# decides whether any of it is worth carrying; `13_regime_as_feature` is where that is
-# asked.
+# 1. **以两条无需拟合的规则设立基准。** 指数阈值与长期均线都透明、即时，不承担参数估计风险。拟合模型必须在某个方面胜过它们，才有使用理由。
+# 2. **特征应采用滤波推断。** 前向递推只以过去为条件，平滑后验使用整个样本。它们尤其容易在状态特征最关心的切换点分歧，本篇已量化这类交易日的占比。
+# 3. **硬标签与概率一样要查时间口径。** 模型自带的 `predict` 对全序列解码，因此即使旁边的概率没有读未来，由它给出的状态标签却可能有前视。
+# 4. **拟合状态模型时有三个典型问题。** 局部最优可用有依据的初值或多次初始化缓解；状态数可先用惩罚复杂度的准则参考，再依据特征用途判断；标签顺序任意，则按模型定义的可解释量重排。
+# 5. **滤波推断本身不足以保证历史时点正确。** 参数也需拟合，全样本拟合会把未来信息带入较早时点的概率。逐折重估可以解决，代价是每折多做一次拟合，见 `case_studies/etfs/04_model_based_features.py`。
 #
-# **Next**: `12_wasserstein_regimes` clusters whole distributions instead of fitting a
-# state model, and `13_regime_as_feature` puts a regime probability into a model and
-# measures what it does.
+# **已知限制。** 本例只有一只证券、一次拟合和一个样本。双状态是基于已明确说明的判断选定，并非信息准则的最优结果，读者可以对其理由持不同看法。模型与规则的比较仅衡量两种状态定义的重叠，无法单独验证任一方。这里也未评价状态特征能否改善下游模型，而这才是决定是否值得保留它的直接问题，见 `13_regime_as_feature`。
+#
+# **下一步**：`12_wasserstein_regimes` 通过聚类整个分布来识别状态，
+# `13_regime_as_feature` 则将状态概率加入下游模型，衡量实际效果。

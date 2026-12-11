@@ -14,46 +14,39 @@
 # ---
 
 # %% [markdown]
-# # Kalman Filters for Financial Feature Extraction
+# <a id="kalman-filters-for-financial-feature-extraction"></a>
 #
-# **Chapter 9 | Section 9.2**
+# # 用卡尔曼滤波提取金融特征
 #
-# **Docker image**: `ml4t`
+# **第 9 章｜第 9.2 节**
 #
-# A moving average answers "what is the price, ignoring the noise" by averaging a fixed
-# number of past observations with fixed weights. The **Kalman filter** answers the same
-# question by carrying an explicit model of what the price is doing and how noisily it is
-# observed, and it decides how much to trust each new observation from those two
-# quantities rather than from a window length. Where a moving average has one setting, the
-# filter has a model, and every new observation updates both the estimate and how uncertain
-# that estimate is.
+# **Docker 镜像**：`ml4t`
 #
-# **Learning objectives**
+# 移动平均用固定权重对过去一定数量的观测取平均，以回答「排除噪声，价格是多少」。**卡尔曼滤波**则明确描述价格如何变化、观测的噪声有多大，并据此决定对每个新观测信任多少。移动平均用一个窗口设定，滤波器用一套模型；每次获得新观测，估计值及其不确定性都会更新。
 #
-# - Write down a two-part model of a price series, one part saying how the underlying level
-#   and its rate of change evolve and one saying how noisily the price is observed, and
-#   implement the recursion that updates both as observations arrive.
-# - Read the four quantities the recursion produces as features: the estimated level, its
-#   rate of change, the surprise in each new observation, and how uncertain the estimate is.
-# - Fit the two noise settings to data by maximum likelihood instead of choosing them by
-#   hand, and refit them forward through the sample so no feature reads a setting estimated
-#   from its own future.
-# - Estimate a hedge ratio between two assets that is allowed to change over time, and say
-#   what the filter does that a rolling regression does not.
+# **学习目标**
 #
-# **Book reference**
+# - 写出价格序列的两部分模型，分别描述潜在水平及其变化速度怎样演变、观测价格含有多大噪声，并实现随着观测到来更新状态与不确定性的递推。
+# - 将递推产生的四个量作为特征解读：估计水平、水平变化率、新观测的意外程度及估计的不确定性。
+# - 用最大似然从数据拟合噪声参数，并随着样本向前推进重新拟合，使特征不会使用根据自身未来数据估出的设置。
+# - 估计随时间可变的两资产对冲比率，并说明滤波器相较滚动回归有哪些不同。
 #
-# Chapter 9, Section 9.2 (Transforming signals to uncover hidden structure).
+# **对应书中内容**
 #
-# **Prerequisites**
+# 第 9 章第 9.2 节（通过信号变换揭示潜在结构）。
 #
-# Matrix multiplication and inversion. `01_visual_diagnostics` for what a stationary series
-# is, which is what the innovation below is supposed to be.
+# **先修知识**
+#
+# 矩阵乘法与求逆。平稳序列的含义见 `01_visual_diagnostics`；在模型设定正确时，下文的新息应是平稳的。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 准备工作
 
 # %%
+# 中文说明
+# 卡尔曼滤波：用状态空间模型为交易系统提取特征。
 """Kalman Filters - state-space feature extraction for trading systems."""
 
 import matplotlib.pyplot as plt
@@ -72,11 +65,11 @@ START_DATE = "2018-01-01"
 END_DATE = "2023-12-31"
 
 # %% [markdown]
-# ## The series
+# <a id="the-series"></a>
 #
-# Six years of daily SPY closes, and later the same window of QQQ for the pair. The filter
-# is applied to the price level rather than to returns, because the quantity it is built to
-# estimate is a level that moves slowly under an observation that jumps around.
+# ## 示例序列
+#
+# 取六年的 SPY 日收盘价，配对示例另取同一时段的 QQQ。滤波作用在价格水平上，因为目标是从跳动的观测中估计缓慢移动的潜在水平。
 
 # %%
 etfs = load_etfs()
@@ -90,64 +83,47 @@ spy = (
 
 prices = spy["close"].to_numpy()
 sessions = spy["timestamp"].to_list()
+# 显示文字：SPY：`{len(prices):,}` 个交易日（`{sessions[0]}` 至 `{sessions[-1]}`）
 print(f"SPY: {len(prices):,} sessions ({sessions[0]} to {sessions[-1]})")
 
 # %% [markdown]
-# ## The model
+# <a id="the-model"></a>
 #
-# The filter needs two statements. The first says what the thing being estimated does when
-# nobody is looking, the second says how the observation relates to it.
+# ## 模型
 #
-# **The state** is what we are tracking, and here it has two parts: the level of the price
-# and the amount that level moves per session.
+# 滤波器要求指定两个关系：待估对象在没有观测时如何演化，以及实际观测与它有什么关系。
+#
+# **状态**是追踪的对象，本例含两部分：价格水平，以及该水平每个交易日的变化量。
 #
 # $$\mathbf{x}_t = [\text{level}_t, \; \text{slope}_t]^\top$$
 #
-# **The transition** says the level advances by its own slope and the slope stays where it
-# was, both disturbed by noise. This is the *local linear trend* model: a level that drifts
-# and a drift that itself drifts.
+# **状态转移**规定水平按当前斜率前进，斜率延续自身原值，两者另受噪声扰动。这是*局部线性趋势*模型：水平有漂移，漂移速度本身也会漂移。
 #
 # $$\mathbf{x}_t = \mathbf{F}\mathbf{x}_{t-1} + \mathbf{w}_t, \qquad
 # \mathbf{F} = \begin{bmatrix} 1 & 1 \\ 0 & 1 \end{bmatrix}, \qquad
 # \mathbf{w}_t \sim N(\mathbf{0}, \mathbf{Q})$$
 #
-# **The observation** says the closing price is the level plus noise. The slope is never
-# observed; it is inferred entirely from how the level has been moving.
+# **观测方程**规定收盘价等于潜在水平加噪声。斜率无法直接观察，完全由水平的运动推断。
 #
 # $$y_t = \mathbf{H}\mathbf{x}_t + v_t, \qquad \mathbf{H} = [1, \; 0], \qquad
 # v_t \sim N(0, R)$$
 #
-# $\mathbf{Q}$ and $R$ are the two settings that decide everything the filter does.
-# $\mathbf{Q}$ says how much the state is allowed to move on its own; $R$ says how noisy
-# the observation is. Their ratio is the whole behaviour of the filter: a large $R$ next to
-# a small $\mathbf{Q}$ means observations are noise and the state is steady, so the estimate
-# barely moves; the reverse means the observation is nearly the truth and the estimate
-# tracks it.
+# $\mathbf{Q}$ 和 $R$ 是决定滤波表现的两组设定。$\mathbf{Q}$ 规定状态本身能变化多少，$R$ 规定观测有多大噪声。两者的相对大小决定行为：若 $R$ 大而 $\mathbf{Q}$ 小，表示观测很吵、状态稳定，估计就很少移动；反过来，观测近似真实水平，估计就会紧跟观测。
 
 # %% [markdown]
-# ## The recursion
+# <a id="the-recursion"></a>
 #
-# Each session runs three steps.
+# ## 递推
 #
-# **Predict.** Advance the state and its covariance through the transition, which moves the
-# estimate forward and makes it less certain, because $\mathbf{Q}$ is added to the
-# covariance.
+# 每个交易日执行三步。
 #
-# **Innovate.** The **innovation** is the part of the new observation the prediction did not
-# account for, $y_t - \mathbf{H}\hat{\mathbf{x}}_{t|t-1}$. If the model is right this is
-# unpredictable noise, so it is both the filter's own diagnostic and a feature: a large
-# innovation is a session that surprised the model.
+# **预测。** 按状态转移推进状态及其协方差，让估计前进一期。此时将 $\mathbf{Q}$ 加入协方差，预测也因此比更新前更不确定。
 #
-# **Update.** The **Kalman gain** $\mathbf{K}$ decides how much of the innovation to
-# believe. It is the ratio of the state's uncertainty to the total uncertainty of the
-# prediction, so it is large when the state is poorly pinned down and small when the
-# observation is noisy. The estimate moves by the gain times the innovation, and the
-# covariance shrinks.
+# **计算新息。** **新息**是新观测中未被预测解释的部分，即 $y_t - \mathbf{H}\hat{\mathbf{x}}_{t|t-1}$。如果模型正确，它应是不可预测的噪声，因此既可诊断滤波器，也可作特征。新息很大说明当日结果出乎模型预期。
 #
-# The function also accumulates the **log-likelihood** of the observations under these
-# settings, which is what the next section maximises. Its first terms are dominated by the
-# deliberately vague starting covariance rather than by the settings, so `burn_in` drops
-# them.
+# **更新。** **卡尔曼增益** $\mathbf{K}$ 决定要相信多少新息。它反映状态不确定性相对于预测总不确定性的比例；状态估计不可靠时增益较大，观测噪声较大时增益较小。估计值按「增益乘新息」调整，协方差随之收缩。
+#
+# 函数还累计观测在当前参数下的**对数似然**，下一节将最大化这个量。最早几项主要受刻意设得很宽的初始协方差影响，因此用 `burn_in` 排除这些项。
 
 
 # %%
@@ -158,6 +134,8 @@ def kalman_local_linear(
     slope_noise: float | np.ndarray,
     burn_in: int = 0,
 ) -> dict:
+    # 中文说明
+    # 局部线性趋势滤波。噪声设定可以是标量，也可以是逐交易日的数组。
     """Local linear trend filter. Noise settings may be scalars or per-session arrays."""
     n = len(prices)
     obs_noise = np.broadcast_to(np.asarray(observation_noise, dtype=float), (n,))
@@ -198,15 +176,15 @@ def kalman_local_linear(
 
 
 # %% [markdown]
-# ## What the filter produces
+# <a id="what-the-filter-produces"></a>
 #
-# Run it once with settings chosen by hand, deliberately in the smoothing direction: an
-# observation variance well above the level variance, so the filter treats each close as
-# noisy and moves its estimate slowly. The four panels are the four features.
+# ## 滤波器输出什么？
+#
+# 先用手选参数跑一次，刻意偏向平滑：令观测方差明显高于水平方差，使滤波器把每次收盘价视为含有较多噪声，缓慢修正估计。四幅图分别对应四项特征。
 
 # %%
 HAND_SET = {"observation_noise": 1.0, "level_noise": 0.01, "slope_noise": 0.001}
-LIKELIHOOD_BURN_IN = 20  # sessions the vague starting covariance dominates
+LIKELIHOOD_BURN_IN = 20  # 较宽的初始协方差占主导的交易日数
 
 kf_hand = kalman_local_linear(prices, **HAND_SET, burn_in=LIKELIHOOD_BURN_IN)
 
@@ -214,31 +192,42 @@ kf_hand = kalman_local_linear(prices, **HAND_SET, burn_in=LIKELIHOOD_BURN_IN)
 fig, axes = plt.subplots(4, 1, figsize=FIGSIZE["grid_3x2"], sharex=True)
 
 ax = axes[0]
+# 显示文字：收盘价
 ax.plot(sessions, prices, linewidth=0.5, alpha=0.5, color=COLORS["neutral"], label="Close")
+# 显示文字：估计水平
 ax.plot(sessions, kf_hand["level"], linewidth=1, color=COLORS["blue"], label="Estimated level")
+# 显示文字：美元
 ax.set_ylabel("US dollars")
+# 显示文字：收盘价与估计水平
 ax.set_title("Close and estimated level")
 ax.legend(fontsize=7)
 
 ax = axes[1]
 ax.plot(sessions, kf_hand["slope"], linewidth=0.8, color=COLORS["amber"])
 ax.axhline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.5)
+# 显示文字：每个交易日的美元变化量
 ax.set_ylabel("Dollars per session")
+# 显示文字：斜率：水平移动得多快
 ax.set_title("Slope: how fast the level is moving")
 
 ax = axes[2]
 ax.plot(sessions, kf_hand["innovation"], linewidth=0.5, alpha=0.8, color=COLORS["copper"])
 ax.axhline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.5)
 ax.set_ylabel("US dollars")
+# 显示文字：新息：各日收盘价超出预测的部分
 ax.set_title("Innovation: what each close did that the prediction did not expect")
 
 ax = axes[3]
 ax.plot(sessions, kf_hand["uncertainty"], linewidth=0.8, color=COLORS["slate"])
+# 显示文字：方差
 ax.set_ylabel("Variance")
 ax.set_xlabel("Session")
+# 显示文字：见到足够多观测后，不确定性趋于稳定
 ax.set_title("Uncertainty settles once the filter has seen enough")
 
+# 显示文字：滤波一次生成四条序列
 fig.suptitle("One pass of the filter produces four series")
+# 显示文字：四幅图上下排列并共用时间轴。首幅用灰线绘 SPY 收盘价，叠加估计水平，在当前纵轴尺度下几乎重合。第二幅是斜率，围绕零变化，在 2022 年转负。第三幅是新息，形成围绕零的噪声带，2020 年初偏离最大。第四幅是水平方差，最初几个交易日急降，随后在其余样本期几乎不变。
 show_with_alt(
     fig,
     "Four stacked panels sharing a time axis. The first draws the SPY close in grey with "
@@ -251,32 +240,18 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The top panel is drawn over a range of hundreds of dollars, and the estimate is within a
-# few dollars of the close throughout, so the two lines lie on top of each other. How far
-# apart they are is the thing the settings control, and the next section measures it rather
-# than asking the reader to see it.
+# 首图纵轴跨数百美元，而估计值与收盘价之间一直只差几美元，因此两线几乎重叠。参数控制的正是两线的间距；下一节直接量化，而不靠目测。
 #
-# The bottom panel is worth pausing on. The starting covariance says the filter knows
-# nothing, so its first estimates are uncertain; within a few sessions the uncertainty
-# reaches a level and stays there. That level is a property of the settings and not of the
-# data: with a constant $\mathbf{Q}$ and $R$, the covariance recursion converges to a fixed
-# point and the gain converges with it. After convergence the filter is a fixed linear
-# filter, and the uncertainty feature stops carrying information until the settings change.
+# 特别留意底图。初始协方差表达滤波器起初所知甚少，因此最早的估计不确定性高。几个交易日后它收敛并保持在固定水平。该水平由参数决定：当 $\mathbf{Q}$ 与 $R$ 固定时，协方差递推收敛到固定点，增益也随之收敛。此后它成为固定的线性滤波器，直到参数再次改变，不确定性特征都不再提供变化中的信息。
 
 # %% [markdown]
-# ## Fitting the two settings instead of choosing them
+# <a id="fitting-the-two-settings-instead-of-choosing-them"></a>
 #
-# The settings were picked by hand, and the panel above shows the consequence: the level
-# lags because the hand-set observation noise is a hundred times the level noise, which is
-# an assertion about SPY nobody checked. **Maximum likelihood** replaces the assertion with
-# an estimate. The filter already computes the likelihood of the observed prices under a
-# given set of noise variances, so maximising it over those variances picks the settings
-# that make the data most probable.
+# ## 用数据拟合噪声参数
 #
-# The optimiser searches over logs of the variances so that any value it tries is positive.
-# It is run here on a **training cut** rather than the whole sample, because the settings
-# are a fitted object and every use of them below is a claim about data they were not fitted
-# to.
+# 上图已体现手选参数的后果：观测噪声设为水平噪声的一百倍，使估计水平反应滞后。这是未经验证的 SPY 假设。**最大似然**改用数据进行估计。既然滤波器已能计算给定噪声方差时观测价格的似然，在这些方差上最大化似然就能选出最能解释数据的设定。
+#
+# 优化器搜索方差的对数，如此换算回来的方差总为正。这里只在**训练区间**拟合，原因是这些参数也是拟合结果，而下文关心的是它们在未参与拟合的数据上如何表现。
 
 # %%
 TRAIN_FRACTION = 0.6
@@ -285,6 +260,8 @@ LOG_START = np.log([1.0, 0.01, 0.001])
 
 
 def negative_log_likelihood(log_params: np.ndarray, series: np.ndarray) -> float:
+    # 中文说明
+    # 将滤波器的负对数似然写成噪声对数方差的函数。
     """The filter's log-likelihood, negated, as a function of the log noise variances."""
     result = kalman_local_linear(series, *np.exp(log_params), burn_in=LIKELIHOOD_BURN_IN)
     return -result["log_likelihood"]
@@ -322,10 +299,7 @@ display(
 )
 
 # %% [markdown]
-# The variances themselves are hard to read against each other, so compare what the two
-# settings make the filter do. The gap between the level estimate and the close says
-# whether the filter smooths or tracks, in dollars, and the log-likelihood says which
-# settings the data prefer.
+# 几个方差直接并列不易解释，更直观的是比较两套参数使滤波器怎样行动。估计水平到收盘价的美元差距，说明它更偏平滑还是跟踪；对数似然则说明数据更支持哪套参数。
 
 # %%
 behaviour = []
@@ -341,34 +315,21 @@ for label, params in [("hand set", tuple(HAND_SET.values())), ("fitted", tuple(f
 display(pd.DataFrame(behaviour))
 
 # %% [markdown]
-# The fit moves decisively away from smoothing. Both the likelihood and the gap to the
-# close say the hand-set settings were wrong about SPY in the same direction: at daily
-# frequency the close is close to an exact observation of a level that moves a great deal
-# on its own, which is another way of saying the series looks like a random walk. The
-# filter that follows tracks the close, and its slope is near the last session's price
-# change rather than a trend over weeks.
+# 拟合明显削弱了平滑。无论从似然还是估计与收盘价的距离看，手选参数对 SPY 的误判方向一致：在日频下，收盘价近乎精确地观测到一个自身变化颇大的水平，也可以说该序列看起来接近随机游走。按这组参数滤波时，估计紧跟收盘价，斜率也更接近上个交易日的价格变化，而非数周趋势。
 #
-# Which of the two state variances absorbs that movement is much less determined than the
-# fact that one of them must. The level may move because the level itself is noisy, or
-# because the slope is noisy and drags it; no observation distinguishes the two, since
-# neither is observed. The likelihood surface is therefore nearly flat along that trade,
-# and an unbounded search started elsewhere reaches a different corner with a comparable
-# likelihood. That weak identification is the reason the walk-forward fit below runs a
-# bounded optimiser rather than this one.
+# 数据较能确定两种状态方差中至少有一个必须吸收这些波动，却难以分辨究竟是哪一个。水平可能因其自身噪声变化，也可能被有噪声的斜率带动；两者均未被直接观测。似然面沿这种替代关系近乎平坦，无界搜索从其他初值出发可能落在另一角落，却有近似的似然。因此下方逐期拟合改用有界优化器，以处理弱识别。
 
 # %% [markdown]
-# ## Refitting forward
+# <a id="refitting-forward"></a>
 #
-# One fit on one training cut is still one set of numbers applied to years it never saw.
-# Refitting on a moving window gives each part of the sample settings estimated from the
-# window that ended before it. `REFIT_WINDOW` is how much history each fit reads and
-# `REFIT_STEP` is how often the fit is repeated; the bounds keep the optimiser away from
-# the flat corner the unbounded fit walked into.
+# ## 滚动重估
+#
+# 在单一训练区间拟合，仍是把同一组数值用到它从未见过的后续多年。滚动重估使每一段使用其开始之前已结束的窗口估计参数。`REFIT_WINDOW` 是每次使用的历史长度，`REFIT_STEP` 是重估间隔；参数边界让优化器避开上面无界搜索走入的平坦角落。
 
 # %%
-REFIT_WINDOW = 504  # sessions each fit reads: about two years
-REFIT_STEP = 63  # sessions between fits: about one quarter
-LOG_BOUNDS = [(-5, 5), (-5, 5), (-15, 5)]  # log variances; the third may go much smaller
+REFIT_WINDOW = 504  # 每次拟合的交易日数，约两年
+REFIT_STEP = 63  # 两次拟合间隔的交易日数，约一季
+LOG_BOUNDS = [(-5, 5), (-5, 5), (-15, 5)]  # 对数方差；第三项允许更小的值
 
 refits = []
 for start in range(0, len(prices) - REFIT_WINDOW, REFIT_STEP):
@@ -402,6 +363,7 @@ ax = axes[0]
 ax.plot(
     refit_df.index, refit_df["observation_variance"], linewidth=1, color=COLORS["blue"], label="R"
 )
+# 显示文字：水平分量的 Q
 ax.plot(
     refit_df.index,
     refit_df["level_variance"],
@@ -410,7 +372,9 @@ ax.plot(
     label="Q for the level",
 )
 ax.set_yscale("log")
+# 显示文字：方差，对数刻度
 ax.set_ylabel("Variance, log scale")
+# 显示文字：两种方差均随窗口改变
 ax.set_title("Both variances move with the window")
 ax.legend(fontsize=7)
 
@@ -418,11 +382,16 @@ ax = axes[1]
 ax.plot(refit_df.index, refit_df["level_over_observation"], linewidth=1, color=COLORS["copper"])
 ax.axhline(1, color=COLORS["neutral"], linestyle="--", linewidth=0.5)
 ax.set_yscale("log")
+# 显示文字：比值，对数刻度
 ax.set_ylabel("Ratio, log scale")
+# 显示文字：参数开始生效的交易日
 ax.set_xlabel("Session the settings take effect")
+# 显示文字：线以上偏向跟踪，线以下偏向平滑
 ax.set_title("Above the line the filter tracks; below it the filter smooths")
 
+# 显示文字：每 `{REFIT_STEP}` 个交易日重估参数，每次用 `{REFIT_WINDOW}` 个交易日
 fig.suptitle(f"Settings refitted every {REFIT_STEP} sessions, on {REFIT_WINDOW} sessions")
+# 显示文字：两幅图按重估日期上下排列。上图以对数尺度绘观测方差和水平方差，后者持续上升，前者在最后几个窗口降至下界。下图以对数尺度绘两者的比值，以虚线标出一。比值全程位于线上，末段上升了三个数量级。
 show_with_alt(
     fig,
     "Two stacked panels over the refit dates. The top panel plots the observation variance "
@@ -433,36 +402,29 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The ratio is the readable quantity: above one the filter believes the observation more
-# than the model and tracks the price, below one it believes the model more and smooths.
-# It moves by orders of magnitude across the sample, which is the argument for refitting.
-# One set of settings applied to six years asserts that the balance between how much the
-# level moves and how noisily it is measured did not change, and the panel says it did.
+# 比值较容易解读：大于一时，相较模型推演，滤波器更相信观测，因而跟踪价格；小于一时更相信模型，因而平滑。样本期间比值变化了几个数量级，说明有必要重估。把同一组参数用于六年，就等于断定水平自身的波动与观测噪声的相对重要性一直不变，而图中显示它改变了。
 #
-# The late windows are also where the bound starts doing work. Count how many refits leave
-# the observation variance sitting on the floor the bounds impose: at those windows the
-# likelihood would go on shrinking it, which is the model saying the close is measured
-# without error and the filter should simply copy it. The bound is the only thing standing
-# between this filter and the identity function, and it is a modelling choice rather than a
-# result.
+# 后期窗口也体现了边界的作用。数一数有几次拟合的观测方差停在规定下限：这些窗口中似然本会推动它继续缩小，相当于模型认为收盘价无测量误差，滤波器直接复制即可。此时滤波器没有退化为恒等变换，全靠人为所设的边界，这属于建模选择。
 
 # %%
 at_lower_bound = np.isclose(np.log(refit_df["observation_variance"]), LOG_BOUNDS[0][0])
+# 显示文字：观测方差达到下限的重估次数：共 `{len(refit_df)}` 次，其中 `{at_lower_bound.sum()}` 次触及下限
 print(
     f"Refits with the observation variance on its lower bound: {at_lower_bound.sum()} of {len(refit_df)}"
 )
 
 # %% [markdown]
-# ## Features from settings the feature did not see
+# <a id="features-from-settings-the-feature-did-not-see"></a>
 #
-# The refits are turned into features by running the filter once with the settings carried
-# forward from the most recent fit, so each session is filtered with settings estimated on a
-# window that closed before it. Sessions before the first refit have no fitted settings and
-# are excluded from everything below rather than being filtered with a guess.
+# ## 使用特征日期之前拟合的参数
+#
+# 把最近一次拟合的参数向前沿用，再运行一次滤波，就能将各次重估转化为特征。每个交易日使用的参数都来自该日之前已关闭的窗口。首次拟合之前没有可用设置，后文会排除这段时期，以免用猜测参数生成数值。
 
 
 # %%
 def schedule_from_refits(refit_frame: pd.DataFrame, index: list, column: str) -> np.ndarray:
+    # 中文说明
+    # 每个交易日一个数值，沿用最近已生效的重估结果。
     """One value per session, held from the refit that most recently took effect."""
     series = pd.Series(refit_frame[column].to_numpy(), index=refit_frame.index)
     return series.reindex(pd.DatetimeIndex(index), method="ffill").to_numpy()
@@ -480,21 +442,19 @@ fitted_from = ~np.isnan(schedule["observation_noise"])
 filled = {name: np.nan_to_num(values, nan=1.0) for name, values in schedule.items()}
 
 kf_walk = kalman_local_linear(prices, **filled)
+# 显示文字：使用事前拟合参数完成滤波的交易日：共 `{len(prices):,}` 个，其中 `{fitted_from.sum():,}` 个有效
 print(
     f"Sessions filtered with settings fitted before them: {fitted_from.sum():,} of {len(prices):,}"
 )
 
 # %% [markdown]
-# ## Against a moving average and a rolling regression
+# <a id="against-a-moving-average-and-a-rolling-regression"></a>
 #
-# Two baselines, both fixed-window. The exponential moving average smooths the level with a
-# fixed decay; the rolling ordinary least squares slope estimates the trend by fitting a
-# straight line to the last `BASELINE_WINDOW` closes. Both apply the same weights in every
-# market, and neither has any notion of how uncertain its answer is; the filter's weights
-# follow the settings, and the settings follow the window they were fitted on.
+# ## 与移动平均及滚动回归比较
 #
-# The figures below cover only the sessions a refit reaches, for the same reason the scores
-# further down do: before the first refit there are no fitted settings to filter with.
+# 两个基准均采用固定的窗口设定。指数移动平均以固定衰减率平滑价格水平；滚动普通最小二乘回归对最近 `BASELINE_WINDOW` 个收盘价拟合直线，以斜率估计趋势。两者在各种市场中使用相同权重，也不会输出答案有多不确定。滤波器则按参数改变权重，而参数又随拟合窗口改变。
+#
+# 下图与稍后的评分都只覆盖已有重估结果的交易日，因为首次拟合前没有可用的参数。
 
 # %%
 BASELINE_WINDOW = 20
@@ -507,11 +467,12 @@ for t in range(BASELINE_WINDOW, len(prices)):
     rolling_slope[t] = linregress(steps, prices[t - BASELINE_WINDOW : t]).slope
 
 # %%
-shown = np.where(fitted_from, 1.0, np.nan)  # blanks the sessions no refit reaches
+shown = np.where(fitted_from, 1.0, np.nan)  # 将尚无生效重估结果的交易日留空
 
 fig, axes = plt.subplots(2, 1, figsize=FIGSIZE["dual_v"], sharex=True)
 
 ax = axes[0]
+# 显示文字：滤波水平
 ax.plot(
     sessions,
     (kf_walk["level"] - prices) * shown,
@@ -519,6 +480,7 @@ ax.plot(
     color=COLORS["blue"],
     label="Filter level",
 )
+# 显示文字：`{BASELINE_WINDOW}` 个交易日的 EMA
 ax.plot(
     sessions,
     (ema - prices) * shown,
@@ -528,11 +490,14 @@ ax.plot(
     label=f"{BASELINE_WINDOW}-session EMA",
 )
 ax.axhline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.5)
+# 显示文字：美元
 ax.set_ylabel("US dollars")
+# 显示文字：与收盘价之差：衡量各估计的平滑程度
 ax.set_title("Distance from the close: how much each estimate smooths")
 ax.legend(fontsize=7)
 
 ax = axes[1]
+# 显示文字：滤波斜率
 ax.plot(
     sessions,
     kf_walk["slope"] * shown / np.nanstd(kf_walk["slope"][fitted_from]),
@@ -540,6 +505,7 @@ ax.plot(
     color=COLORS["blue"],
     label="Filter slope",
 )
+# 显示文字：`{BASELINE_WINDOW}` 个交易日的 OLS 斜率
 ax.plot(
     sessions,
     rolling_slope * shown / np.nanstd(rolling_slope[fitted_from]),
@@ -549,12 +515,16 @@ ax.plot(
     label=f"{BASELINE_WINDOW}-session OLS slope",
 )
 ax.axhline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.5)
+# 显示文字：标准差倍数
 ax.set_ylabel("Standard deviations")
 ax.set_xlabel("Session")
+# 显示文字：两种趋势估计的平滑程度不同
 ax.set_title("The two trend estimates are not equally smooth")
 ax.legend(fontsize=7)
 
+# 显示文字：自适应权重与固定权重的比较
 fig.suptitle("Adaptive weights against fixed weights")
+# 显示文字：两幅图覆盖参数重估已生效的交易日。上图绘出各水平估计与收盘价之差：滤波结果始终在零附近几美元内，移动平均向正负两侧偏离得更远，单次最大偏离出现在 2020 年初，连续的大幅偏离则出现在 2022 年。下图按标准差单位比较趋势估计：滚动回归斜率多次穿过零线，滤波斜率则平滑得多，会长时间维持同一符号。
 show_with_alt(
     fig,
     "Two stacked panels covering the sessions the refits reach. The top plots how far each "
@@ -567,14 +537,13 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## Do they predict anything
+# <a id="do-they-predict-anything"></a>
 #
-# The **information coefficient** is the correlation between a feature read at a session and
-# the return over the following sessions. It answers whether the feature carries any signal
-# about what comes next, and its sign says in which direction.
+# ## 它们能预测什么？
 #
-# Only sessions filtered with settings fitted beforehand are scored, and the forward return
-# is the return the feature could not have seen.
+# **信息系数**是某个交易日读取的特征与随后若干交易日收益之间的相关系数。它衡量特征是否包含关于后续行情的信号，符号则给出方向。
+#
+# 只给使用事前拟合参数处理的交易日评分，前瞻收益是生成当时特征时还看不见的结果。
 
 # %%
 FORWARD_SESSIONS = 5
@@ -604,55 +573,30 @@ for name, feature in candidates.items():
 display(pd.DataFrame(ic_rows))
 
 # %% [markdown]
-# Read the sign before the size. A negative information coefficient says a rising estimate
-# is followed by a falling price, which is short-horizon reversal rather than momentum, and
-# it is the expected sign at this horizon for a broad index.
+# 先看方向再看大小。信息系数为负，表示上升中的估计之后较常伴随价格下跌，指向短期反转。这与宽基指数在该期限上的预期符号相符。
 #
-# Read neither as a significance test. The forward windows overlap: consecutive sessions
-# share four of their five days, so the scored sessions are nowhere near that many
-# independent observations, and a standard error computed as though they were would be
-# several times too small. `01_visual_diagnostics` closes on the same problem for its
-# rolling stationarity columns, which are refitted on overlapping windows for the same
-# reason and are dependent in the same way.
+# 无论符号还是大小都不等于显著性检验。相邻的五日收益窗口共享其中四天，参与评分的交易日远远不等于同样数量的独立观测。若按独立假设计算，标准误可能小上数倍。`01_visual_diagnostics` 的结尾也讨论了滚动平稳性列的相同问题，其重估窗口彼此重叠，数值同样有依赖。
 #
-# The size invites a comparison the previous figure has already ruled out. The bounded fit
-# puts almost all of the state's movement in the level and almost none in the slope, so the
-# filter's slope changes far more slowly than a four-week regression line does: the two
-# panels above show one crossing zero repeatedly while the other holds a sign for months.
-# They are trend estimates over different horizons, scored against a five-session forward
-# return, so whichever comes out ahead the comparison is between horizons rather than
-# between estimators.
+# 信息系数大小容易引出一个已被前图否定的比较。有界拟合将几乎全部状态变动归到水平，留给斜率的极少，因此滤波斜率变化远慢于四周回归直线。上图一条反复改变符号，另一条可维持几个月。两个估计衡量的趋势期限不同，却一起对五个交易日的前瞻收益评分。无论谁领先，所比较的主要是期限。
 #
-# Making it a comparison between estimators means fixing the horizon first: either
-# constrain the filter's settings so that its level estimate has the same smoothness as the
-# rolling window implies, or score each estimate against the forward window its own horizon
-# covers. Both are more work than reading two numbers off a table, which is the point.
+# 若要比较估计方法，应先让期限可比。可以约束滤波参数，使水平估计的平滑程度与滚动窗口相当；也可让各个估计分别与自身所代表期限的前瞻收益比较。两种方案都须做比读取表格中的两个数更多的工作。
 
 # %% [markdown]
-# ## A hedge ratio that is allowed to move
+# <a id="a-hedge-ratio-that-is-allowed-to-move"></a>
 #
-# A pairs trade holds one asset against a multiple of another, and that multiple is the
-# **hedge ratio**. Estimating it by regression over a fixed window forces a choice nobody
-# can make well: a short window is noisy and a long one is slow, and the ratio is not
-# constant either way.
+# ## 随时间变动的对冲比率
 #
-# The same filter estimates it with a different reading of the same equations. The state is
-# the pair of regression coefficients, the transition says they follow a random walk, and
-# the observation row carries the explanatory asset's price, so the model is
-# $y_t = \beta_t x_t + \alpha_t + \varepsilon_t$ with both coefficients free to drift.
+# 配对交易持有一种资产，同时以另一种资产的一定倍数作对冲。这个倍数就是**对冲比率**。固定窗口回归逼人作一个棘手选择：短窗口噪声大，长窗口反应慢，而无论怎样选，真实比率也未必固定。
 #
-# Two settings control it. `DELTA` sets how much the coefficients may move per session,
-# through $\mathbf{Q} = \frac{\delta}{1-\delta}\mathbf{I}$: at the value used here the
-# coefficients move very little per session and a great deal over a year. `PAIR_OBS_VAR`
-# is the variance of the pricing error, in squared dollars, and it is set from the residual
-# a fixed regression leaves rather than assumed. That regression is fitted on a burn-in
-# period at the start, and the section reports nothing inside it, because a variance read
-# off the whole pair would put later prices into the gain that produced every earlier
-# hedge ratio.
+# 同一套滤波方程换个解释即可估计它。状态变成两个回归系数，转移方程令它们按随机游走变化，观测方程的行向量中放入解释变量资产的价格，得到 $y_t = \beta_t x_t + \alpha_t + \varepsilon_t$，两个系数均可漂移。
+#
+# 两个参数控制行为。`DELTA` 通过 $\mathbf{Q} = \frac{\delta}{1-\delta}\mathbf{I}$ 规定每个交易日系数可以移动多少。本例取值使其单日变化很小，但一年可累积明显变动。`PAIR_OBS_VAR` 是以美元平方计的定价误差方差，从固定回归残差估计。该回归仅在开头的预热期内拟合，本节也不报告预热区间的结果。若从整段配对数据估计方差，未来价格就会通过增益进入每个较早的对冲比率。
 
 
 # %%
 def kalman_hedge_ratio(x: np.ndarray, y: np.ndarray, delta: float, obs_var: float) -> dict:
+    # 中文说明
+    # 以 *x* 解释 *y* 的时变回归，系数按随机游走演变。
     """Time-varying regression of *y* on *x* with random-walk coefficients."""
     n = len(x)
     state = np.array([0.0, 0.0])
@@ -680,8 +624,8 @@ def kalman_hedge_ratio(x: np.ndarray, y: np.ndarray, delta: float, obs_var: floa
 # %%
 PAIR_SYMBOL = "QQQ"
 DELTA = 1e-3
-HEDGE_WINDOW = 60  # sessions in the rolling regression the filter is compared against
-HEDGE_BURN_IN = 252  # sessions used to set the observation variance, and reported on nothing
+HEDGE_WINDOW = 60  # 用于与滤波器比较的滚动回归窗口交易日数
+HEDGE_BURN_IN = 252  # 用于设定观测方差的交易日数，该段不纳入结果报告
 
 pair = (
     etfs.filter(pl.col("symbol") == PAIR_SYMBOL)
@@ -698,9 +642,7 @@ spy_px = paired["close"].to_numpy()
 pair_px = paired["pair_close"].to_numpy()
 pair_sessions = paired["timestamp"].to_list()
 
-# The observation variance is the residual variance of one fixed regression, fitted on the
-# burn-in and on nothing after it. Reading it off the whole pair would put later prices
-# into the gain that produces every earlier hedge ratio.
+# 观测方差取自一个固定回归的残差方差，此回归只在预热期拟合。如果从全段配对数据估计，就会把未来价格引入决定较早对冲比率的增益。
 burn_in = slice(0, HEDGE_BURN_IN)
 static = linregress(pair_px[burn_in], spy_px[burn_in])
 PAIR_OBS_VAR = float(np.var(spy_px[burn_in] - (static.slope * pair_px[burn_in] + static.intercept)))
@@ -711,18 +653,18 @@ rolling_hedge = np.full(len(spy_px), np.nan)
 for t in range(HEDGE_WINDOW, len(spy_px)):
     rolling_hedge[t] = linregress(pair_px[t - HEDGE_WINDOW : t], spy_px[t - HEDGE_WINDOW : t]).slope
 
-# The burn-in is the training period, so nothing computed inside it is shown or used.
+# 预热期为训练期，其中计算的结果都不展示，也不用于后续评价。
 after_burn_in = np.where(np.arange(len(spy_px)) >= HEDGE_BURN_IN, 1.0, np.nan)
 
+# 显示文字：用 `{HEDGE_BURN_IN}` 个交易日拟合的预热期回归斜率：`{static.slope:.3f}`
 print(f"Burn-in regression slope, fitted on {HEDGE_BURN_IN} sessions: {static.slope:.3f}")
+# 显示文字：按其残差设定的观测方差：`{PAIR_OBS_VAR:,.1f}` 美元平方
 print(f"Observation variance set from its residual: {PAIR_OBS_VAR:,.1f} squared dollars")
+# 显示文字：配对分析部分报告的交易日数：共 `{len(spy_px):,}` 个，报告 `{len(spy_px) - HEDGE_BURN_IN:,}` 个
 print(f"Sessions the pair section reports: {len(spy_px) - HEDGE_BURN_IN:,} of {len(spy_px):,}")
 
 # %% [markdown]
-# The spread is what is left after the hedge: the price of one asset minus the estimated
-# multiple of the other. Its band is drawn from an **expanding** standard deviation, so the
-# band on any session is computed from that session and the ones before it, and a spread
-# marked as extreme was extreme against the history available at the time.
+# 对冲后剩余的是价差，即一种资产的价格减去估计倍数乘以另一种资产的价格。上下带用**扩展窗口**标准差绘制，因此任一天的边界仅用该日及之前的数据计算。标成极端的价差，是相对于当时实际可见的历史而言。
 
 # %%
 spread = (spy_px - hedge["beta"] * pair_px - hedge["alpha"]) * after_burn_in
@@ -734,6 +676,7 @@ ax = axes[0]
 ax.plot(
     pair_sessions, hedge["beta"] * after_burn_in, linewidth=1, color=COLORS["blue"], label="Filter"
 )
+# 显示文字：`{HEDGE_WINDOW}` 个交易日的回归
 ax.plot(
     pair_sessions,
     rolling_hedge * after_burn_in,
@@ -743,7 +686,9 @@ ax.plot(
     alpha=0.8,
     label=f"{HEDGE_WINDOW}-session regression",
 )
+# 显示文字：对冲比率
 ax.set_ylabel("Hedge ratio")
+# 显示文字：SPY 对 `{PAIR_SYMBOL}`：两种让对冲比率随时间变化的方法
 ax.set_title(f"SPY against {PAIR_SYMBOL}, two ways of letting the ratio move")
 ax.legend(fontsize=7)
 
@@ -752,7 +697,9 @@ ax.plot(pair_sessions, spread, linewidth=0.8, color=COLORS["blue"])
 ax.plot(pair_sessions, 2 * expanding_std, linewidth=0.6, linestyle=":", color=COLORS["negative"])
 ax.plot(pair_sessions, -2 * expanding_std, linewidth=0.6, linestyle=":", color=COLORS["negative"])
 ax.axhline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.5)
+# 显示文字：美元
 ax.set_ylabel("US dollars")
+# 显示文字：价差及上下两个扩展窗口标准差
 ax.set_title("Spread, against two expanding standard deviations")
 
 ax = axes[2]
@@ -762,11 +709,15 @@ ax.plot(
     linewidth=0.8,
     color=COLORS["slate"],
 )
+# 显示文字：标准差倍数
 ax.set_ylabel("Standard deviations")
 ax.set_xlabel("Session")
+# 显示文字：对冲比率有多不确定？
 ax.set_title("How uncertain the hedge ratio is")
 
+# 显示文字：配对价格改变时，滤波器相应修订对冲比率
 fig.suptitle("A hedge ratio the filter revises as the pair moves")
+# 显示文字：三幅图覆盖预热结束后的交易日。上图比较滤波对冲比率与六十个交易日的滚动回归估计；两者均随样本漂移，滚动回归的摆幅大得多。中图以虚线标出残差价差正负两个扩展窗口标准差的边界，数月内趋稳。下图展示对冲比率估计的标准差，开始时快速收窄，2022 年再扩大，到样本末期最窄。
 show_with_alt(
     fig,
     "Three stacked panels covering the sessions after the burn-in. The top compares the "
@@ -779,53 +730,35 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The two estimates disagree in a way worth naming. The rolling regression jumps whenever a
-# large observation enters or leaves its window, so it moves for reasons that have nothing
-# to do with the pair; the filter has no window to leave and moves only when the innovation
-# says the old ratio is not explaining the new prices. What the filter does not give is a
-# free lunch on the setting: `DELTA` plays the role the window length played, and the
-# estimate is as responsive as that setting makes it.
+# 两种估计的分歧有具体原因。大观测进入或退出窗口都会让滚动回归跳动，所以即便这对资产当前并无新变化，估计也可能改变。滤波器没有观测到期退出的窗口，只在新息显示旧比率无法解释新价格时调整。然而滤波仍要选响应速度，`DELTA` 起着类似窗口长度的作用，设定直接决定反应灵敏程度。
 
 # %% [markdown]
-# ## The features this notebook produces
+# <a id="the-features-this-notebook-produces"></a>
 #
-# | Column | What it is | What it is read for |
+# ## 本笔记本生成的特征
+#
+# | 列 | 含义 | 用途 |
 # |---|---|---|
-# | `level` | the filtered level of the price | a smoothed price whose smoothing follows the data |
-# | `slope` | the filtered rate of change | a trend estimate with no window length |
-# | `innovation` | the part of each close the prediction missed | how surprising a session was |
-# | `uncertainty` | the variance of the level estimate | how much to trust the other three |
-# | `beta` | the filtered hedge ratio between two assets | what to hold against what, and its spread |
+# | `level` | 价格的滤波水平 | 平滑强度随数据改变的价格 |
+# | `slope` | 滤波所得变化率 | 不用固定窗口长度的趋势估计 |
+# | `innovation` | 每日收盘价中预测未解释的部分 | 衡量当天的意外程度 |
+# | `uncertainty` | 水平估计的方差 | 衡量其他三项有多可信 |
+# | `beta` | 两种资产间的滤波对冲比率 | 确定持仓配比与相应价差 |
 #
-# Every one is **filtered** rather than smoothed: the value at a session uses observations
-# up to that session and no later. A smoother, which revises earlier states using later
-# observations, produces better estimates of the past and cannot be used as a feature at
-# all.
+# 所有特征用的都是**滤波**：某日数值只用截至该日的观测。若改做平滑，就会读入未来观测来修订过去状态，虽能更准确地回顾历史，却不能作为过去那个交易日的特征。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **The settings are the model, and their ratio is the behaviour.** How much the state
-#    may move against how noisily it is observed decides everything the filter does; a
-#    window length is what a fixed-weight method has instead.
-# 2. **Fitting the settings by maximum likelihood is what makes them an estimate**, and
-#    fitting them forward on a moving window is what stops the estimate from reading its own
-#    future. On this sample the fit reverses the hand-set assumption entirely.
-# 3. **A slope with no window still has a horizon**, and it is set by the fitted settings.
-#    Comparing it against a fixed-window slope compares two horizons unless the horizons are
-#    fixed first.
-# 4. **Filtered, never smoothed.** Every quantity here uses observations up to its own
-#    session. The smoothed version of each is a better estimate and is not a feature.
-# 5. **A time-varying hedge ratio moves when the pair moves**, where a rolling regression
-#    also moves when an old observation leaves the window.
+# ## 要点回顾
 #
-# **Known limitations.** The local linear trend model assumes normal noise with constant
-# variance inside each refit window, and the innovation panel shows the variance is not
-# constant; a filter with time-varying observation noise, which is what the volatility
-# models later in the chapter estimate, is the natural repair. The information coefficients
-# here are single numbers over one symbol and one horizon and carry no confidence interval.
-# And the uncertainty feature converges to a constant under fixed settings, so it carries
-# information only across refits.
+# 1. **参数定义模型，方差比决定行为。** 状态能自行移动多少、观测有多嘈杂，这两者的相对大小共同支配滤波器。固定权重方法通常改以窗口长度作此取舍。
+# 2. **用最大似然才能将手选参数变为从样本估出的参数**；在只包含过去的滚动窗口上重新拟合，才能避免读取未来。本样本拟合出的结论完全反转了手选参数的假设。
+# 3. **没有固定窗口的斜率仍有时间尺度**，由拟合参数决定。若不先控制期限，与固定窗口斜率的比较很容易变成期限之比。
+# 4. **使用滤波值。** 这里每项特征仅使用截至自身日期的观测。平滑值可能更准确地估计过去，却不能回填为当时的特征。
+# 5. **时变对冲比率随配对行情调整。** 滚动回归还可能仅仅因为一条旧观测滑出窗口就改变。
 #
-# **Next**: `05_spectral_features` for describing a series by its frequencies, and
-# `06_path_signatures` for features of the path rather than of the level.
+# **已知限制。** 局部线性趋势模型假设每个重估窗口内噪声正态且方差不变，新息图却显示方差并不恒定。自然的修正是采用时变观测噪声，本章稍后的波动率模型可以估计这类变化。这里的信息系数只基于一只证券和一个期限，没有置信区间。此外，参数固定时不确定性特征会收敛为常数，主要在各次重估之间才含有新增信息。
+#
+# **下一步**：`05_spectral_features` 按频率描述序列，
+# `06_path_signatures` 则介绍关于路径而非单一水平的特征。

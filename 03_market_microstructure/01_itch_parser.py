@@ -64,6 +64,13 @@
 # python data/equities/market/microstructure/nasdaq_itch_download.py          # Download default sample
 # ```
 #
+# <!-- ml4t-zh-fence:4a06bec9d2a9c1cb -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：列出可用文件
+# - 第 2 行：下载默认样本
+# <!-- /ml4t-zh-fence -->
+#
 # 压缩文件约 5GB，来源为 https://emi.nasdaq.com/ITCH/
 
 # %% [markdown]
@@ -620,6 +627,13 @@ for msg_dir in written:
 # cargo build --release
 # ```
 #
+# <!-- ml4t-zh-fence:7cb930da799376be -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：克隆仓库
+# - 第 5 行：构建发布版二进制程序
+# <!-- /ml4t-zh-fence -->
+#
 # <a id="usage"></a>
 #
 # ### 用法
@@ -633,6 +647,13 @@ for msg_dir in written:
 # # Example
 # ./target/release/itch_parser data/01302020.NASDAQ_ITCH50.gz ./messages 01302020
 # ```
+#
+# <!-- ml4t-zh-fence:fd4aa04eb6f2d883 -->
+# **代码注释（中文对照）**
+#
+# - 第 1 行：解析 ITCH 文件（支持 .gz 压缩或未压缩文件）
+# - 第 4 行：示例
+# <!-- /ml4t-zh-fence -->
 #
 # 输出与 Python 解析器相同，都是按消息类型分区的 Parquet 文件，兼容本 Notebook 的 Python 代码及下游分析。
 #

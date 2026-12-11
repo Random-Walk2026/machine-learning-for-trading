@@ -14,46 +14,41 @@
 # ---
 
 # %% [markdown]
-# # HAR and Rough Volatility
+# <a id="har-and-rough-volatility"></a>
 #
-# **Chapter 9 | Section 9.3**
+# # HAR 模型与粗糙波动率
 #
-# **Docker image**: `ml4t`
+# **第 9 章｜第 9.3 节**
 #
-# The GARCH model in the previous notebook has one memory: a single decay rate that
-# governs how long a shock lasts. This notebook covers two things that memory cannot
-# express. **HAR** replaces the single decay with three horizons at once, on the argument
-# that the people trading at a daily, weekly and monthly rhythm are different people.
-# **Roughness** asks a different question entirely: not how long volatility remembers, but
-# how jagged its path is, and the answer for real markets is far jaggeder than the models
-# that were standard for thirty years assume.
+# **Docker 镜像**：`ml4t`
 #
-# Both need a measurement of volatility to work on, and getting that measurement right is
-# the first third of the notebook.
+# 上一篇的 GARCH 只有一种记忆，由单一衰减率决定冲击持续多久。本篇讨论这种记忆无法表达的两件事。**HAR** 同时使用三种期限，因为按日、按周与按月操作的往往是不同的交易者。**粗糙度**问的是另一个问题：波动率路径究竟有多锯齿，而非波动率能记住过去多久。真实市场的路径比沿用三十年的标准模型所假定的粗糙得多。
 #
-# **Learning objectives**
+# 两种分析首先都要有合适的波动率度量。本篇前三分之一用于辨明应如何测量。
 #
-# - Compute volatility from within-session data, and use it to check what the estimators
-#   available from daily bars alone are actually measuring.
-# - Fit a model of volatility across three horizons, and read its coefficients as a
-#   statement about which horizon is driving the current level.
-# - Correct the standard errors of that fit for the overlap its own regressors contain.
-# - Estimate how jagged a series is over time, apply it to returns and to volatility, and
-#   read the two answers as the different things they are.
+# **学习目标**
 #
-# **Book reference**
+# - 用日内数据计算波动率，并用它检查只靠日线就能计算的估计量实际衡量什么。
+# - 拟合三个期限共同解释波动率的模型，根据系数判断哪个期限在驱动当前水平。
+# - 考虑回归变量的窗口重叠，校正拟合的标准误。
+# - 估计一条路径随时间变化有多粗糙，将方法分别用于收益率和波动率，并区分两种结果的含义。
 #
-# Chapter 9, Section 9.3 (Volatility Features).
+# **对应书中内容**
 #
-# **Prerequisites**
+# 第 9 章第 9.3 节（波动率特征）。
 #
-# `08_garch_volatility` for conditional volatility and for what persistence means.
-# Chapter 8 introduced the range-based estimators this notebook tests.
+# **先修知识**
+#
+# 条件波动率和持续性的含义见 `08_garch_volatility`。第 8 章介绍了本篇将检验的基于高低价区间的估计量。
 
 # %% [markdown]
-# ## Setup
+# <a id="setup"></a>
+#
+# ## 准备工作
 
 # %%
+# 中文说明
+# HAR 与粗糙波动率：多期限波动率及 Hurst 指数。
 """HAR and rough volatility - multi-horizon volatility and the Hurst exponent."""
 
 import warnings
@@ -81,8 +76,7 @@ from scipy import stats
 from data import load_etfs, load_nasdaq100_bars
 from utils.style import COLORS, FIGSIZE, show_with_alt
 
-# Building the exchange session index applies a date offset element by element, which pandas
-# reports as slow twenty times over. It is a speed notice about one calendar build.
+# 构建交易所交易日索引时需逐个应用日期偏移，pandas 会重复二十次提示该操作较慢。这些只是建立同一份日历时的速度提示。
 warnings.filterwarnings(
     "ignore", category=PerformanceWarning, module="exchange_calendars.exchange_calendar"
 )
@@ -92,26 +86,21 @@ START_DATE = "2006-01-01"
 END_DATE = "2024-12-31"
 INTRADAY_SYMBOL = "AAPL"
 DAILY_SYMBOL = "SPY"
-MINIMUM_BARS_PER_SESSION = 360  # a full session is about 390 one-minute bars
-EXCHANGE = "XNYS"  # the calendar that says which dates are sessions at all
+MINIMUM_BARS_PER_SESSION = 360  # 完整交易时段约有 390 根一分钟价格柱
+EXCHANGE = "XNYS"  # 判断哪些日期实际开市的交易所日历
 SESSIONS_PER_YEAR = 252
-ROLLING_WINDOW = 20  # sessions in every rolling average below: about one month
+ROLLING_WINDOW = 20  # 下方各滚动平均所用交易日数，约一个月
 
 # %% [markdown]
-# # Part 1: what "volatility" is being measured
+# <a id="part-1-what-volatility-is-being-measured"></a>
 #
-# Everything in this notebook models a series called realized volatility, and there are
-# several different things that name refers to. The definition with the strongest claim to
-# it is computed from within-session data: sum the squared returns of every minute in a
-# session, and the total estimates that session's variance with an error that falls as the
-# bars get finer.
+# # 第 1 部分：这里测量的「波动率」究竟是什么？
+#
+# 本篇所有模型都围绕所谓已实现波动率展开，但同一名称可能指不同的量。最贴近原始定义的做法是使用日内数据：将交易时段内每分钟收益的平方相加，所得总量估计该时段方差；采样粒度提高时，相应估计误差会降低。
 #
 # $$RV_t = \sum_{i=1}^{M} r_{t,i}^2$$
 #
-# It measures the **trading session** and nothing else, and that is the first thing to be
-# clear about, because a daily estimator's target is the whole day. This section
-# establishes the relation between the two on a symbol where both are available, and turns
-# up two data traps on the way.
+# 这只衡量**开市交易时段**。要先分清这一点，因为日频估计量往往用于描述全天。本节在同时具备两种来源的一只证券上考察两者的关系，途中将遇到两个数据陷阱。
 
 # %%
 minute_bars = (
@@ -122,6 +111,7 @@ minute_bars = (
     .sort(["date", "time"])
 )
 
+# 显示文字：`{INTRADAY_SYMBOL}` 分钟线：`{minute_bars.height:,}` 行，覆盖 `{minute_bars['date'].n_unique()}` 个交易日，`{minute_bars['date'].min()}` 至 `{minute_bars['date'].max()}`
 print(
     f"{INTRADAY_SYMBOL} minute bars: {minute_bars.height:,} rows over "
     f"{minute_bars['date'].n_unique()} sessions, "
@@ -129,31 +119,13 @@ print(
 )
 
 # %% [markdown]
-# Two choices in the cell above are worth stating rather than leaving in the code. The
-# returns are taken from the **last trade price** of each minute rather than from the
-# minute's volume-weighted average. A volume-weighted average is an average over the
-# minute, so a series of them is smoother than the price actually was, and squared returns
-# built from it understate the variance. On this sample the difference is not small.
+# 上述单元有两处选择值得说清。其一，收益采用每分钟的**最后成交价**，而非该分钟的成交量加权均价。后者是分钟内平均数，跨分钟连成的价格序列会比实际价格平滑，算出的平方收益便低估方差。本样本中差距并不小。
 #
-# And the bars cover 09:30 to 16:00 only, so the sum below is the variance of the trading
-# session. What happens between one session's close and the next one's open is a separate
-# quantity, measured separately here.
+# 其二，价格柱只覆盖 09:30 至 16:00，故下方的平方和仅是开市时段方差。前日收盘至次日开盘之间的变化属于另一项，本例另行测量。
 #
-# Three details in the cell below are load-bearing. The session's open and close come from
-# the bars as loaded, not from a frame reduced to the minutes that have a previous close;
-# an open read from such a frame would be the second minute's price, and the overnight
-# return would then swallow the opening minute. The opening minute keeps its own
-# open-to-close return in the variance sum for the same reason: without it the sum covers
-# one minute less than the session return it is compared against.
+# 下方计算还有三个关键细节。应从加载的原始价格柱取当日开盘和收盘。若先只保留存在前收盘价的分钟再取开盘，就会取到第二分钟的价格，导致隔夜收益吞进开盘首分钟。同样，首分钟自身的开盘至收盘收益应计入方差和，否则平方和会比用于比较的整段开收盘收益少一分钟。
 #
-# And an overnight return is only an overnight return if the two rows are consecutive
-# sessions of the exchange. Bar counts cannot establish that, and neither can the number of
-# calendar days between the dates: a Monday-to-Wednesday pair is three days apart and still
-# contains all of Tuesday's trading if Tuesday is missing from the data. What settles it is
-# the exchange calendar, which says which dates are sessions independently of what the data
-# holds. Each pair is required to be one session apart on that calendar, which keeps
-# holiday weekends and drops a missing weekday. On a reduced test fixture, which keeps
-# separated blocks of sessions, an unchecked gap can be weeks long.
+# 再者，只有当相邻两行对应交易所日历中的连续交易日时，才是真正的隔夜收益。仅凭价格柱数量或自然日差都无法确认。若周二数据缺失，从周一到周三虽横跨三个自然日期，却还混入了整个周二的交易。应借助独立于行情记录的交易所日历，要求两行恰好相隔一个交易日。这样会保留假日长周末，排除缺失的工作日。测试用的精简数据只保留彼此分隔的若干日期块，若不核查，间隔甚至可能长达数周。
 
 # %%
 boundaries = (
@@ -168,9 +140,7 @@ boundaries = (
 
 variances = (
     minute_bars.with_columns(
-        # The first bar of a session has no previous close, and dropping it leaves the
-        # opening minute out of the sum while the aggregate open-to-close return contains
-        # it. Its own open-to-close return is what belongs there.
+        # 每个时段的首根柱没有上一个分钟收盘，直接删除就会让日内平方和漏掉首分钟，而整段开收盘收益仍包含它。此处应使用首根柱自身的开盘至收盘收益。
         minute_return=pl.when(pl.col("last_trade_price").log().diff().over("date").is_null())
         .then((pl.col("last_trade_price") / pl.col("first_trade_price")).log())
         .otherwise(pl.col("last_trade_price").log().diff().over("date"))
@@ -212,51 +182,46 @@ intraday = (
     .drop_nulls()
 )
 
+# 显示文字：保留的交易日：共 `{boundaries.height}` 个，保留 `{intraday.height:,}` 个
 print(f"Sessions kept: {intraday.height:,} of {boundaries.height}")
+# 显示文字：样本期间交易所的交易日数：`{len(exchange_sessions):,}`
 print(f"Exchange sessions in the sample period: {len(exchange_sessions):,}")
+# 显示文字：所保留配对之间最长的自然日间隔：`{intraday['days_apart'].max()}` 天
 print(f"Longest calendar gap among the kept pairs: {intraday['days_apart'].max()} days")
 
 # %% [markdown]
-# ## The first trap: these prices are not adjusted
+# <a id="the-first-trap-these-prices-are-not-adjusted"></a>
 #
-# A close-to-close return computed from raw trade prices crosses every corporate action as
-# though it were a price move. The check below finds any session whose return is too large
-# to be one, and on this symbol and period it finds exactly one.
+# ## 第一个陷阱：这些价格没有复权
+#
+# 直接用原始成交价计算收盘到收盘的收益，会将跨过的公司行动误当市场涨跌。下方筛查大到不像正常价格变动的交易日，在本证券和本时段恰好发现一次。
 
 # %%
-IMPLAUSIBLE_RETURN = 0.25  # a one-session log return larger than this is a corporate action
+IMPLAUSIBLE_RETURN = 0.25  # 将绝对值超过此阈值的单日对数收益标为可能的公司行动
 
 implausible = intraday.filter(pl.col("close_to_close_return").abs() > IMPLAUSIBLE_RETURN)
+# 显示文字：收益超过 `{IMPLAUSIBLE_RETURN:.0%}` 的交易日数：`{implausible.height}`
 print(f"Sessions with a return beyond {IMPLAUSIBLE_RETURN:.0%}: {implausible.height}")
 for row in implausible.iter_rows(named=True):
+    # 显示文字：`{row['date']}`：对数收益为 `{row['close_to_close_return']:+.3f}`
     print(f"  {row['date']}: {row['close_to_close_return']:+.3f} in logs")
 
 clean = intraday.filter(pl.col("close_to_close_return").abs() <= IMPLAUSIBLE_RETURN)
 
 # %% [markdown]
-# One session, and it is the four-for-one share split. The intraday variance of that
-# session is unaffected, because a split happens between sessions and every minute return
-# inside the session is a real price move; what is corrupted is anything computed across
-# the boundary. That asymmetry is worth carrying: the same raw data can be sound for one
-# statistic and unusable for another, and which is which depends on whether the statistic
-# crosses a session boundary.
+# 唯一一日对应一拆四的拆股。该日的日内方差不受影响，因为拆股发生在两个交易时段之间，时段内每分钟的收益都是真实价格变动。受损的是跨越边界的计算。这种不对称很重要：同样的原始数据对某个统计量可以可靠，对另一个却不适用，关键是计算是否跨越时段边界。
 
 # %% [markdown]
-# ## The second trap: a session is not a day
+# <a id="the-second-trap-a-session-is-not-a-day"></a>
 #
-# A close-to-close return is the overnight move plus the session that follows it, exactly,
-# because both are logarithms. So the identity below holds term by term with no
-# approximation:
+# ## 第二个陷阱：交易时段不等于全天
+#
+# 收盘到收盘的对数收益严格等于隔夜收益加随后交易时段的收益。由于使用对数，下面的恒等式逐项精确成立，无须近似：
 #
 # $$\mathbb{E}[r_{cc}^2] = \mathbb{E}[r_{on}^2] + \mathbb{E}[r_{oc}^2]
 #   + 2\,\mathbb{E}[r_{on} r_{oc}]$$
 #
-# where $r_{oc}$ is the **aggregate** open-to-close return of the session. That is not the
-# same quantity as the realized variance measured from minute bars: the realized variance
-# is the sum of squared minute returns and the aggregate is the square of their sum, so
-# they differ by every cross-product between minutes. Both are reported below, separately,
-# because they answer different questions and conflating them is how a decomposition comes
-# out looking exact when it is not.
+# 其中 $r_{oc}$ 是整个时段从开盘到收盘的**合计**收益。这与分钟线计算的已实现方差不同：前者的平方是分钟收益之和的平方，后者是逐分钟平方再求和，两者相差各分钟之间的交叉乘积。下方分别报告，因为两者回答不同问题，混淆就会让一个本来不精确的分解看起来精确。
 
 # %%
 annualize = np.sqrt(SESSIONS_PER_YEAR)
@@ -281,38 +246,33 @@ display(
         ]
     )
 )
+# 显示文字：日收益平方中隔夜部分的份额：`{overnight_variance / close_to_close_variance:.1%}`
 print(
     f"Share of the daily square that happens overnight: {overnight_variance / close_to_close_variance:.1%}"
 )
+# 显示文字：逐分钟计算的交易时段方差：年化 `{np.sqrt(realized_variance) * annualize:.4f}`
 print(f"Session variance minute by minute: {np.sqrt(realized_variance) * annualize:.4f} annualized")
+# 显示文字：按整段开收盘收益估计的时段方差：年化 `{np.sqrt(session_aggregate_variance) * annualize:.4f}`
 print(
     "Session variance from the aggregate open-to-close return: "
     f"{np.sqrt(session_aggregate_variance) * annualize:.4f} annualized"
 )
+# 显示文字：两者之比：`{realized_variance / session_aggregate_variance:.3f}`
 print(f"Ratio of the two: {realized_variance / session_aggregate_variance:.3f}")
 
 # %% [markdown]
-# The identity closes to the last digit, which it must; what it buys is the size of each
-# term. The overnight square is a large fraction of the daily square for a symbol whose
-# market is open six and a half hours out of twenty-four, and the cross-product is small
-# beside the other two, so the two components are close to uncorrelated.
+# 恒等式精确到最后一位，这是必然的；真正获得的信息是各项有多大。该市场每天二十四小时中只开市六个半小时，隔夜收益平方占日收益平方的比例不小。交叉项相对于其余两项很小，说明两段收益接近不相关。
 #
-# The last ratio is the separate question. Summing squared minute returns and squaring the
-# aggregate open-to-close return are two estimates of the same session's variance and they
-# do not agree: the minute-by-minute sum picks up movement that reverses before the close
-# and the aggregate does not. Neither is wrong, and which one a model wants depends on
-# whether reversals inside a session are risk it is exposed to. A position held through the
-# session sees the aggregate; one traded inside it sees the sum.
+# 最后一个比值回答不同问题。单分钟收益平方和与整段开收盘收益的平方，都可估计交易时段方差，但不一定相同。分钟平方和会记录收盘前已反向抵消的变动，整段收益却不会。两者的适用性取决于策略是否暴露于盘中往返过程。整段持有的头寸面对首尾合计变化，盘中交易则会面对过程中各次变化。
 #
-# Either way, a comparison between an intraday measurement and a daily estimator has to
-# account for the overnight term, and a strategy holding overnight is exposed to a risk no
-# intraday measurement sees.
+# 无论如何，将日内测量与日频估计量比较时必须考虑隔夜部分。隔夜持仓承担的那一段风险，是日内指标看不到的。
 
 # %%
 fig, axes = plt.subplots(2, 1, figsize=FIGSIZE["dual_v"], sharex=True)
 
 sessions = clean["date"].to_list()
 ax = axes[0]
+# 显示文字：开市交易时段
 ax.plot(
     sessions,
     clean["minute_variance"].sqrt() * annualize,
@@ -328,7 +288,9 @@ ax.plot(
     color=COLORS["amber"],
     label="Overnight",
 )
+# 显示文字：年化波动率
 ax.set_ylabel("Annualized volatility")
+# 显示文字：同一自然日的两项组成
 ax.set_title("Two components of the same day")
 ax.legend(fontsize=7)
 
@@ -349,10 +311,13 @@ ax.plot(
 )
 ax.set_ylabel("Annualized volatility")
 ax.set_xlabel("Session")
+# 显示文字：相同两项在 `{ROLLING_WINDOW}` 个交易日上的均值
 ax.set_title(f"The same two, averaged over {ROLLING_WINDOW} sessions")
 ax.legend(fontsize=7)
 
+# 显示文字：市场一天大部分时间休市，休市期间价格也会变化
 fig.suptitle("The market is shut for most of the day, and it moves then too")
+# 显示文字：上下两幅图共用横跨两年的时间轴。上图对照分钟线测得的时段波动率与隔夜变动绝对值，二者逐日都较嘈杂，时段波动率一般更高，并且都在 2020 年 3 月出现尖峰。下图取二十个交易日平均，时段波动率全程高于隔夜指标，两者同步起伏。
 show_with_alt(
     fig,
     "Two stacked panels sharing a time axis over two years. The top draws the session "
@@ -363,27 +328,21 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## Which daily estimator to use
+# <a id="which-daily-estimator-to-use"></a>
 #
-# Ranking estimators by accuracy needs a target measured the same way, and the section
-# above is the reason there is not one here: the intraday measurement covers the session
-# and every daily estimator covers something else.
+# ## 应选哪种日频估计量？
 #
-# What is measured below instead is each estimator's **dispersion around its own trailing
-# average**, session by session on the ETF panel's adjusted daily bars. Be clear about what
-# that is and is not. It is not the estimator's sampling error: the underlying volatility
-# genuinely moves within twenty sessions, so real movement is in the number, and the
-# trailing average in the denominator carries the estimator's own noise as well. Nor are
-# the four measuring the same interval, since the close-to-close estimator spans a session
-# boundary and the other three do not.
+# 要按准确度排名，需要一致口径的目标。上一节已经说明这里没有这样的目标：日内测量只覆盖交易时段，各种日频估计的覆盖范围又不尽相同。
 #
-# What it does show is how jagged each column would be if a model read it, which is a
-# property of the column rather than of the estimator, and is the thing that decides
-# whether a feature needs smoothing before use.
+# 以下改用 ETF 面板复权日线，逐个交易日衡量各估计量**围绕自身历史移动平均的离散程度**。应明确它并非估计量的抽样误差：真实波动率在二十个交易日内确实会改变，所以该量包含真实变化，而分母里的移动平均也含估计量自身的噪声。四种估计量也未针对完全相同的区间，收盘到收盘的估计跨交易时段边界，其余三种不跨。
+#
+# 它能说明的是：模型实际读到的特征列有多锯齿。这是输出列的性质，可以帮助决定使用前需不需要平滑。
 
 
 # %%
 def range_volatility(frame: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 计算单个交易日的 Garman-Klass 波动率并年化，同时给出收盘到收盘的收益。
     """Per-session Garman-Klass volatility, annualized, plus the close-to-close return."""
     return frame.with_columns(
         log_return=pl.col("close").log().diff(),
@@ -455,10 +414,13 @@ for name, color in zip(
     ESTIMATORS, [COLORS["recede"], COLORS["amber"], COLORS["blue"], COLORS["copper"]]
 ):
     ax.plot(smooth["timestamp"], smooth[name], linewidth=0.8, alpha=0.9, color=color, label=name)
+# 显示文字：年化波动率
 ax.set_ylabel("Annualized volatility")
 ax.set_xlabel("Session")
+# 显示文字：同一目标的四种估计，各在 `{ROLLING_WINDOW}` 个交易日上取均值
 ax.set_title(f"Four estimators of the same thing, averaged over {ROLLING_WINDOW} sessions")
 ax.legend(fontsize=7)
+# 显示文字：图中绘出同一证券全样本的四种波动率估计，均经二十个交易日平均。它们在相近日期同步升降，几乎贴在一起。收盘到收盘的序列噪声最大、峰值最高，三种区间估计更集中，峰值处也略低。
 show_with_alt(
     fig,
     "Four volatility estimators for the same symbol, each averaged over twenty sessions and "
@@ -469,32 +431,18 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The close-to-close column is the one that separates from the rest, on both of the
-# quantities reported. It is the most dispersed around its own average, and it is the only
-# one that puts a non-trivial number of sessions at zero: a session that closed where it
-# opened has no close-to-close movement to read, whatever happened in between. Reading the
-# high and the low is what removes that failure, and Chapter 8 is where the efficiency of
-# each formula is derived rather than measured.
+# 收盘到收盘这一列在所报两项指标上均与其余区分开来。它围绕自身均值的离散程度最高，也是唯一有相当数量交易日取零的列。若价格在日内波动后回到比较起点，只看两个收盘端点便读不到中间的活动。高低价可以补上这一信息。各公式效率的理论推导见第 8 章，本例仅作测量。
 #
-# The mean column ranks them on level, and there the ordering says nothing about which is
-# right. Each formula assumes something about the process, they cover different parts of
-# the day, and this notebook has no target to check any of them against. Read the level as
-# a scale each estimator carries, and never mix two of them in one feature without
-# rescaling.
+# 均值列给不同估计量的水平排序，但高低不能说明哪种更准确。各公式对生成过程的假设不同，覆盖时段也不同，本篇又没有统一真实目标供核验。应将均值看作各估计量自带的一套尺度，若未先调整尺度，不宜混在一个特征中。
 
 # %% [markdown]
-# ## The library's versions, and the one that sees the gap
+# <a id="the-librarys-versions-and-the-one-that-sees-the-gap"></a>
 #
-# `ml4t.engineer.features.volatility` supplies all five as Polars expressions. They take a
-# window rather than working session by session, and they average variances before taking
-# the square root where the cells above take the square root first, so the two do not agree
-# exactly even where they implement the same formula. The difference is the usual one
-# between a mean of roots and a root of means, and it is small next to the difference
-# between estimators.
+# ## 库中的实现，以及能看见隔夜缺口的估计量
 #
-# The fifth estimator is the reason to run this: **Yang-Zhang** adds an overnight component
-# to an intraday one, so it is the only one of the five whose target is the whole day that
-# Part 1 decomposed. Its level should sit above the others for exactly that reason.
+# `ml4t.engineer.features.volatility` 通过 Polars 表达式提供五种估计。它们在窗口上工作，先对方差取平均再开方；前面单元则先开方再取均值。因此即使实现同一公式，结果也不完全相同。这就是平方根的均值与均值的平方根之差，其大小远小于不同估计量之间的差异。
+#
+# 第五种估计量值得单独看：**Yang-Zhang** 将隔夜成分明确加到日内成分上，使估计目标覆盖第 1 部分分解的全天。因此相对于只纳入日内交易的公式，它的水平应更高。
 
 # %%
 library = (
@@ -530,29 +478,20 @@ display(
 )
 
 # %% [markdown]
-# Yang-Zhang and the close-to-close estimator are the two that cross a session boundary,
-# and they are the two whose target is the day rather than the session. The three purely
-# intraday estimators are measuring something smaller and should not be compared against
-# them on level, which is the same point Part 1 made with the decomposition and is the
-# reason a feature set should not mix them.
+# Yang-Zhang 与收盘到收盘的估计都会跨过交易时段边界，二者的目标均覆盖全天，而不仅是开市时段。三种纯日内估计衡量的范围较小，不能直接按水平与之比较。第 1 部分的分解揭示了同一点，也解释了为什么特征集不该混用这些量。
 
 # %% [markdown]
-# # Part 2: three horizons instead of one
+# <a id="part-2-three-horizons-instead-of-one"></a>
 #
-# The **heterogeneous autoregressive** model (Corsi, 2009) predicts tomorrow's volatility
-# from three averages of today's: yesterday's, the last week's, and the last month's.
+# # 第 2 部分：用三个期限代替一个期限
+#
+# **异质自回归**模型（HAR；Corsi，2009）使用三个期限的历史波动率预测下一交易日，即最近一日、过去一周平均和过去一月平均。
 #
 # $$RV_{t+1} = c + \beta_d\,RV^{(d)}_t + \beta_w\,RV^{(w)}_t + \beta_m\,RV^{(m)}_t + \varepsilon_{t+1}$$
 #
-# The argument for that shape is economic rather than statistical. Traders operating at
-# different frequencies watch volatility at different horizons and act on what they watch,
-# so the volatility a market produces is a superposition of their responses rather than a
-# single decay. The model is a linear regression, which makes it far easier to fit than
-# GARCH and far easier to read: each coefficient is the weight one horizon carries.
+# 这种形式的依据来自经济行为。按不同频率交易的人观察不同期限的波动率，并据此行动，市场波动率相当于多种反应叠加，很难用单一衰减表示。HAR 是线性回归，比 GARCH 更易拟合和解释，每个系数就是相应期限的权重。
 #
-# The regressors are built from a range-based estimator for the reason Part 1 established,
-# and each is lagged so that nothing on the right-hand side of the regression is known
-# later than the session it predicts from.
+# 基于第 1 部分的比较，回归变量由区间波动率构建，并分别施加滞后，保证预测右侧的所有量都在作出预测的交易日已知。
 
 # %%
 HORIZONS = {"daily": 1, "weekly": 5, "monthly": 22}
@@ -567,6 +506,8 @@ spy = (
 
 
 def range_volatility(frame: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 计算单个交易日的 Garman-Klass 波动率并年化，同时给出收盘到收盘的收益。
     """Per-session Garman-Klass volatility, annualized, plus the close-to-close return."""
     return frame.with_columns(
         log_return=pl.col("close").log().diff(),
@@ -581,6 +522,8 @@ def range_volatility(frame: pl.DataFrame) -> pl.DataFrame:
 
 
 def har_frame(frame: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 将三个滞后平均值和下一交易日波动率放在同一张表中。
     """The three lagged averages and the next session's volatility, as one table."""
     return (
         frame.with_columns(
@@ -596,39 +539,28 @@ def har_frame(frame: pl.DataFrame) -> pl.DataFrame:
 
 spy_volatility = range_volatility(spy)
 har = har_frame(spy_volatility)
+# 显示文字：`{DAILY_SYMBOL}`：`{spy_volatility.height:,}` 个交易日，其中 `{har.height:,}` 个可用于模型
 print(f"{DAILY_SYMBOL}: {spy_volatility.height:,} sessions, {har.height:,} usable for the model")
 display(har.select(["timestamp", *HORIZONS, "target"]).tail(3))
 
 # %% [markdown]
-# ## Fitting it, and correcting the standard errors
+# <a id="fitting-it-and-correcting-the-standard-errors"></a>
 #
-# The regression is ordinary least squares. Its textbook standard errors assume the
-# residuals are homoscedastic and serially uncorrelated, and neither assumption is safe on
-# a volatility series: volatility is heteroscedastic almost by definition, and a
-# misspecified dynamic leaves autocorrelation behind in the residuals.
+# ## 拟合模型并校正标准误
 #
-# Note what the overlapping regressors do and do not imply. The weekly and monthly
-# regressors are rolling averages, so consecutive rows share most of their inputs; that
-# makes the *regressors* correlated across rows, which ordinary least squares handles.
-# It does not by itself make the *residuals* correlated: a correctly specified model of
-# this shape can have independent innovations. So overlap is a reason to check rather than
-# a proof of a problem.
+# 回归采用普通最小二乘。教科书标准误假设残差同方差且无序列相关。这两个条件在波动率序列上均不可轻信：波动率本身会改变，若动态结构设得不对，残差还会留有自相关。
 #
-# Four standard errors for the same coefficients are computed below, and the reason there
-# are four rather than two is that isolating one relaxation requires holding the other
-# estimator choices fixed. The textbook ones assume homoscedastic, serially uncorrelated
-# residuals. `HC3` relaxes the first assumption with a leverage adjustment. The last two
-# are the same **Newey-West** estimator run twice, once with a zero-lag window and once
-# over a window set to the longest horizon in the model, which is where any dependence the
-# regressors' overlap could induce would reach. Those two differ in the lag window and in
-# nothing else, so their ratio is what the lagged covariance terms contribute; `HC3`
-# against the textbook column is a separate reading of heteroscedasticity alone.
+# 注意重叠回归变量意味着什么。周和月变量都是滚动平均，相邻行共用大部分输入，于是*解释变量*在行间相关，普通最小二乘能够处理这一点。它本身并不证明*残差*序列相关，正确设定的模型即使用滚动平均解释变量，也可能有独立的新息。因此重叠提醒我们检查，并非已证明存在问题。
+#
+# 下面为同一组系数计算四套标准误。只有固定估计方法的其他选择，才能单独辨认放松某个假设造成的变化。教科书方法假定同方差且残差不自相关。`HC3` 加入杠杆值调整并放宽同方差假设。最后两列使用同一 **Newey-West** 估计，一次取零阶滞后，一次取至模型中的最长期限，以覆盖回归窗口重叠可能伴随的依赖。两列仅滞后窗口不同，其比值说明滞后协方差项贡献多少；另将 `HC3` 与教科书结果比较，可单独观察异方差修正。
 
 # %%
 NEWEY_WEST_LAGS = max(HORIZONS.values())
 
 
 def fit_har(frame: pl.DataFrame):
+    # 中文说明
+    # 用 OLS 拟合，Newey-West 标准误覆盖最长期限的重叠区间。
     """OLS with Newey-West standard errors over the longest horizon's overlap."""
     design = sm.add_constant(frame.select(list(HORIZONS)).to_pandas())
     return sm.OLS(frame["target"].to_numpy(), design).fit(
@@ -660,37 +592,20 @@ display(
 print(f"R-squared: {har_fit.rsquared:.4f}")
 
 # %% [markdown]
-# Nothing about the coefficients changed. What changed is how much confidence the fit
-# reports in them, and the two ratio columns say where that change comes from.
+# 各系数完全未变。改变的是拟合对这些系数报告的不确定性，两列比值说明变化来自哪里。
 #
-# The first ratio is heteroscedasticity, read on its own. The second is the lag window, read
-# with everything else held fixed. A second ratio near one says the lagged covariance terms
-# add little to the zero-lag version; it is a statement about the estimate, not about the
-# residuals, because what Newey-West sums over the window is the covariance of the
-# regressor-residual products rather than of the residuals themselves. Serially correlated
-# residuals whose products with these regressors happen to be close to uncorrelated would
-# produce the same ratio.
+# 第一列比值单独衡量异方差修正，第二列固定其他设定，只衡量滞后窗口。若第二个比值接近一，说明在零阶基础上添加滞后协方差项带来的改变不大。这是关于估计值的结论，不能直接推断残差不相关。Newey-West 在窗口内加总的是「解释变量乘以残差」所得乘积的协方差；即使残差自己相关，乘上这些解释变量后碰巧接近不相关，也会得到相同比值。
 #
-# The coefficients themselves are the reason to fit HAR rather than GARCH. Each one is the
-# weight the model puts on one horizon, so their relative sizes say which horizon is
-# carrying the current level, and that is a statement a person can act on. GARCH answers
-# the same forecasting question with one decay rate and no such decomposition.
+# HAR 的优势在于系数本身有直观含义。每个系数对应一个期限，彼此大小说明当前波动率由哪个期限承载，能辅助实际判断。GARCH 也预测波动率，却以单一衰减率概括，无法给出相同分解。
 #
-# Two things to watch when reading them. They are not constrained to be positive, and a
-# negative coefficient on one horizon usually means it is collinear with another rather
-# than that volatility at that horizon predicts less volatility next session. And they sum
-# to close to one on a persistent series, so a rise in one is generally a fall in another;
-# read the three together rather than one at a time.
+# 阅读时注意两点。系数并未被约束为正，一个期限出现负系数，通常反映它与其他期限共线，并不一定表示该期限波动越强、下期波动就越弱。对于持续性序列，三个系数和接近一，因此一项权重上升时往往另一项下降。应合在一起阅读。
 
 # %% [markdown]
-# ## Against GARCH, out of sample
+# <a id="against-garch-out-of-sample"></a>
 #
-# Both models are fitted on the same training block and asked for one-step-ahead forecasts
-# over the same test block. They are not forecasting exactly the same quantity, which is
-# the first thing the comparison has to state: HAR targets the range-based volatility it
-# was built from, and GARCH targets the variance of close-to-close returns. The levels
-# therefore differ for a reason that has nothing to do with forecast quality, and the error
-# measures below carry that difference.
+# ## 与 GARCH 作样本外比较
+#
+# 两个模型使用相同训练段拟合，并在同一测试段给出一步预测。先说明目标并不完全一样：HAR 面向用于构建它的区间波动率，GARCH 面向收盘到收盘收益的方差。因此两者的水平差异有一部分源于定义，下面的误差指标也会包含这部分。
 
 # %%
 TRAIN_FRACTION = 0.7
@@ -740,10 +655,13 @@ fig, axes = plt.subplots(2, 1, figsize=FIGSIZE["dual_v"], sharex=True)
 
 test_sessions = test["timestamp"].to_list()
 ax = axes[0]
+# 显示文字：目标
 ax.plot(test_sessions, actual, linewidth=0.5, alpha=0.6, color=COLORS["neutral"], label="Target")
 ax.plot(test_sessions, har_out_of_sample, linewidth=0.9, color=COLORS["blue"], label="HAR")
 ax.plot(test_sessions, garch_out_of_sample, linewidth=0.9, color=COLORS["amber"], label="GARCH")
+# 显示文字：年化波动率
 ax.set_ylabel("Annualized volatility")
+# 显示文字：一步预测，参数在该区间开始前拟合
 ax.set_title("One-step-ahead forecasts, parameters fitted before the block")
 ax.legend(fontsize=7)
 
@@ -753,12 +671,16 @@ ax.plot(
     test_sessions, garch_out_of_sample - actual, linewidth=0.5, color=COLORS["amber"], label="GARCH"
 )
 ax.axhline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.5)
+# 显示文字：预测值减目标值
 ax.set_ylabel("Forecast minus target")
 ax.set_xlabel("Session")
+# 显示文字：同一刻度上的误差
 ax.set_title("Errors, on the same scale")
 ax.legend(fontsize=7)
 
+# 显示文字：两种波动率模型，预测目标的具体口径不同
 fig.suptitle("Two models of the same thing, forecasting two slightly different things")
+# 显示文字：两幅图覆盖测试段。上图对照目标波动率、HAR 及 GARCH 预测，两者都能跟随较大变动，但 HAR 更贴近目标，GARCH 全程高出一截。下图绘预测减目标的误差，GARCH 误差整体偏正，二者在相近日期一同扩大。
 show_with_alt(
     fig,
     "Two stacked panels over the test block. The top draws the target volatility against "
@@ -769,29 +691,20 @@ show_with_alt(
 )
 
 # %% [markdown]
-# Read the mean forecast column before the error columns. The two models sit at different
-# levels because they are estimating different quantities, and a squared error between a
-# forecast and a target measured a different way charges the model for that difference as
-# though it were inaccuracy. The correlation column is the part of the comparison that
-# the level difference does not touch, because a correlation is invariant to it.
+# 先看预测均值，再看误差列。两个模型估计的量不同，因而平均水平不同。若预测与目标采用不同测量方法，平方误差就会把口径差异也当成预测不准。相关系数不随恒定水平差异改变，更适合阅读这部分比较。
 #
-# So the comparison establishes less than it looks like it does. What it does establish is
-# that a linear regression on three lagged averages tracks realized volatility about as
-# well as a fitted GARCH does, at a fraction of the machinery, which is the reason HAR is
-# the standard baseline in the realized-volatility literature.
+# 因此能够证明的比表面看起来少。可以说的是：只用三个滞后均值做线性回归，跟踪已实现波动率的程度与拟合的 GARCH 大致相当，所需实现却简单得多。这就是 HAR 成为已实现波动率研究中标准基准的原因。
 
 # %% [markdown]
-# ## The coefficients as features
+# <a id="the-coefficients-as-features"></a>
 #
-# Refitting on a moving window turns the three weights into three slowly varying columns,
-# and their movement is a statement about which horizon is driving volatility now. The
-# window is long because the coefficients are estimated rather than observed, and the step
-# is a month because refitting daily would produce three columns whose variation is mostly
-# estimation noise.
+# ## 将回归系数用作特征
+#
+# 在移动窗口上重估，使三个权重形成三个缓慢变化的列，其变化反映当前哪个期限在主导波动率。系数需要估计，所以窗口取长；步长取一个月，因为每日重估很可能使列的变化主要来自估计噪声。
 
 # %%
-REFIT_WINDOW = 504  # sessions each fit reads: about two years
-REFIT_STEP = 22  # sessions between fits: about one month
+REFIT_WINDOW = 504  # 每次拟合读取的交易日数，约两年
+REFIT_STEP = 22  # 两次拟合间隔的交易日数，约一个月
 
 rolling_rows = []
 for start in range(0, har.height - REFIT_WINDOW, REFIT_STEP):
@@ -806,6 +719,7 @@ for start in range(0, har.height - REFIT_WINDOW, REFIT_STEP):
     )
 
 rolling_har = pd.DataFrame(rolling_rows).set_index("timestamp")
+# 显示文字：重估 `{len(rolling_har)}` 次，每次使用 `{REFIT_WINDOW}` 个交易日
 print(f"Refits: {len(rolling_har)}, each on {REFIT_WINDOW} sessions")
 
 # %%
@@ -815,7 +729,9 @@ ax = axes[0]
 for name, color in zip(HORIZONS, [COLORS["blue"], COLORS["amber"], COLORS["copper"]]):
     ax.plot(rolling_har.index, rolling_har[name], linewidth=1, color=color, label=name)
 ax.axhline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.5)
+# 显示文字：系数
 ax.set_ylabel("Coefficient")
+# 显示文字：各个时期由哪个期限承担主要权重？
 ax.set_title("Which horizon carries the weight, and when")
 ax.legend(fontsize=7)
 
@@ -823,10 +739,14 @@ ax = axes[1]
 ax.fill_between(rolling_har.index, 0, rolling_har["r_squared"], alpha=0.3, color=COLORS["blue"])
 ax.plot(rolling_har.index, rolling_har["r_squared"], linewidth=1, color=COLORS["blue"])
 ax.set_ylabel("R-squared")
+# 显示文字：窗口结束的交易日
 ax.set_xlabel("Session the window ends")
+# 显示文字：拟合能解释多少波动
 ax.set_title("How much of the variation the fit explains")
 
+# 显示文字：每 `{REFIT_STEP}` 个交易日重估一次，每次读取 `{REFIT_WINDOW}` 个交易日
 fig.suptitle(f"Refitted every {REFIT_STEP} sessions, each fit reading {REFIT_WINDOW}")
+# 显示文字：两幅图沿重估日期上下排列。上图绘三个 HAR 系数，它们变化明显，多次互相交叉。周度系数在许多时期最大，日度系数偶有超越，月度系数在几个窗口低于零。下图的决定系数 R² 在全样本内约于六分之一至四分之三之间起伏。
 show_with_alt(
     fig,
     "Two stacked panels over the refit dates. The top draws the three HAR coefficients, "
@@ -837,15 +757,11 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## The shape of the term structure
+# <a id="the-shape-of-the-term-structure"></a>
 #
-# The ratio of the short horizon to the long one is a single number saying whether
-# volatility right now is above or below where it has been. Above one, the recent past has
-# been more volatile than the month; below one, less. It is bounded in practice, means the
-# same thing in every year, and is the form a conditioning feature usually wants for the
-# reason `08_garch_volatility` gave about ranks. The figure draws it smoothed over a
-# month, because the unsmoothed daily ratio is dominated by whichever single session
-# sits in its numerator and reaches several times the average.
+# ## 期限结构的形状
+#
+# 短期限除以长期限，用一个数字表明当前波动率比近期历史高还是低。大于一，即最近比过去一个月更波动；小于一则更平静。它在实际中变化有一定范围，不同年份具有相同含义。与 `08_garch_volatility` 讨论排名的原因相同，作为状态条件特征往往需要这种形式。图中使用约一个月的平滑线，因为原始日度比值受分子中那一个交易日主导，峰值可达平均数的好几倍。
 
 # %%
 term_structure = (
@@ -868,9 +784,12 @@ ax.fill_between(
     frame.index, 1.0, smoothed, where=smoothed > 1.0, alpha=0.25, color=COLORS["copper"]
 )
 ax.fill_between(frame.index, 1.0, smoothed, where=smoothed <= 1.0, alpha=0.25, color=COLORS["blue"])
+# 显示文字：短期限除以长期限
 ax.set_ylabel("Short horizon over long")
 ax.set_xlabel("Session")
+# 显示文字：波动率何时高于、何时低于自身的月均水平？
 ax.set_title("Volatility above its own month, and below it")
+# 显示文字：单个交易日波动率与二十二日平均的比值，用浅线画每日原值，叠加平滑线，以一为虚线参考。平滑线围绕参考线振荡，上下分别着色；最剧烈的抛售时，高于参考线的偏幅最大。
 show_with_alt(
     fig,
     "The ratio of a one-session volatility to a twenty-two-session average, drawn faintly "
@@ -880,40 +799,25 @@ show_with_alt(
 )
 
 # %% [markdown]
-# # Part 3: how jagged is the path
+# <a id="part-3-how-jagged-is-the-path"></a>
 #
-# The **Hurst exponent** $H$ describes how the size of a series' movement scales with the
-# length of the interval measured. For a random walk the distance covered grows with the
-# square root of the interval, which is $H = 1/2$. Above a half the series is persistent:
-# a move is more likely to be followed by another in the same direction, so the path
-# wanders further than a random walk would. Below a half it is anti-persistent, or
-# **rough**: moves tend to be reversed, so the path is jagged and covers less ground.
+# # 第 3 部分：路径有多粗糙？
 #
-# Two things are worth separating before estimating it. Applied to **returns**, $H$ says
-# whether a price is trending or reverting, and for a liquid market it comes out near a
-# half because anything else would be a tradable pattern. Applied to **log-volatility**,
-# it says how jagged the volatility path is, and Gatheral, Jaisson and Rosenbaum (2018)
-# found it comes out near a tenth across every asset they measured, far below the half
-# that the standard volatility models had assumed for decades.
+# **Hurst 指数** $H$ 描述序列的移动幅度怎样随时间间隔长度缩放。对随机游走，移动距离按间隔的平方根增长，对应 $H = 1/2$。指数超过二分之一时有持续性：一次移动之后更可能沿相同方向再动，所以走得比随机游走更远。低于二分之一表示反持续，或称
+# **粗糙**：变动更常被反转，路径更锯齿，净移动距离更小。
+#
+# 估计前要区分两种用途。用于**收益率**的 $H$ 反映价格更偏趋势还是回归，流动性强的市场通常接近二分之一，否则可能存在可交易规律。用于**对数波动率**时，衡量的是波动率路径的粗糙程度。Gatheral、Jaisson 和 Rosenbaum（2018）在所研究的各项资产上得到接近十分之一的结果，远低于传统波动率模型数十年来假定的二分之一。
 
 # %% [markdown]
-# ## Two ways to estimate it
+# <a id="two-ways-to-estimate-it"></a>
 #
-# **Rescaled range** is the original method. Cut the series into windows of size $s$;
-# inside each, take the cumulative deviations from that window's mean, measure the range
-# they cover, and divide by the window's standard deviation. Average over windows, repeat
-# for several sizes, and the slope of the average against the size on a log scale is $H$.
+# ## 两种估计方法
 #
-# **Detrended fluctuation analysis** does the same and is unaffected by a trend. It
-# integrates the series first, removes a straight line from each window rather than a
-# mean, and measures what is left. The slope of that against the window size is the same
-# exponent, and it does not move when the series has a drift the rescaled range would
-# absorb into its estimate.
+# **重标极差法**是原始方法。把序列按 $s$ 大小分窗。在各窗口内累计相对该窗均值的偏差，取累计值的极差，除以该窗的标准差。然后跨窗口取平均，并对若干窗口长度重复。在双对数尺度上，平均重标极差相对于窗口长度的斜率即为 $H$。
 #
-# Both fit a straight line on a log scale, so both report an $R^2$ alongside the exponent,
-# and that $R^2$ is the check on whether the scaling relationship the method assumes holds
-# at all. An exponent read off a set of points that are not on a line is not an estimate
-# of anything.
+# **去趋势波动分析**做类似的事，但能消除趋势影响。先对序列积分，再分别从每个窗口去掉一条拟合直线而非仅去均值，测量剩余波动。将其对窗口长度作双对数回归，斜率对应同一指数。当序列有漂移、重标极差会吸收这一漂移时，去趋势方法的估计相对不受这类漂移影响。
+#
+# 两种方法都在对数尺度拟合直线，因此除指数外都报告 $R^2$。旁边的 $R^2$ 可检查这种方法所假定的幂律关系是否确实成立。若散点本来不落在直线附近，从中读出的斜率就很难视为有关标度的有效估计。
 
 # %%
 MINIMUM_WINDOW = 10
@@ -921,6 +825,8 @@ WINDOW_GROWTH = 1.5
 
 
 def window_sizes(n: int, minimum: int, maximum: int | None = None) -> list[int]:
+    # 中文说明
+    # 窗口长度按几何级数取值，使其在对数轴上均匀分布。
     """Geometrically spaced window sizes, so the log axis is evenly covered."""
     maximum = maximum if maximum is not None else n // 4
     sizes, size = [], minimum
@@ -931,6 +837,8 @@ def window_sizes(n: int, minimum: int, maximum: int | None = None) -> list[int]:
 
 
 def rescaled_range(series: np.ndarray, minimum: int = 20, maximum: int | None = None):
+    # 中文说明
+    # 通过重标极差估计 Hurst 指数，并返回直线所拟合的各点。
     """Hurst exponent by rescaled range, with the points the line was fitted to."""
     log_sizes, log_statistic = [], []
     for size in window_sizes(len(series), minimum, maximum):
@@ -951,6 +859,8 @@ def rescaled_range(series: np.ndarray, minimum: int = 20, maximum: int | None = 
 def detrended_fluctuation(
     series: np.ndarray, minimum: int = MINIMUM_WINDOW, maximum: int | None = None, order: int = 1
 ):
+    # 中文说明
+    # 通过去趋势波动分析估计 Hurst 指数，并返回对应拟合点。
     """Hurst exponent by detrended fluctuation analysis, with its fitted points."""
     profile = np.cumsum(series - series.mean())
     log_sizes, log_fluctuation = [], []
@@ -969,11 +879,11 @@ def detrended_fluctuation(
 
 
 # %% [markdown]
-# ## The two series, and what each one says
+# <a id="the-two-series-and-what-each-one-says"></a>
 #
-# Returns go in directly. Volatility goes in as the **increments of its logarithm**,
-# which is the quantity the rough-volatility result is about: the model it argues against
-# says those increments behave like a random walk's, and the finding is that they do not.
+# ## 两条不同序列，各自说明什么？
+#
+# 收益率直接输入。对波动率则先取**对数的一阶增量**。粗糙波动率的发现针对的正是这种增量：它所质疑的模型认为这些增量像随机游走的增量，而实测并非如此。
 
 # %%
 returns_series = spy_volatility["log_return"].to_numpy()
@@ -1021,10 +931,14 @@ for row, estimate in enumerate(estimates):
             color=COLORS["negative"],
         )
         ax.set_title(f"{label}, {estimate['series']}")
+        # 显示文字：窗口长度的对数
         ax.set_xlabel("Log window size")
+        # 显示文字：统计量的对数
         ax.set_ylabel("Log statistic")
 
+# 显示文字：指数是斜率，所以先看各点是否近似成直线
 fig.suptitle("The exponent is a slope, so the points have to be on a line")
+# 显示文字：二行二列的双对数散点图分别叠加虚线拟合。上行为收益率，下行为对数波动率增量；左列是重标极差，右列是去趋势波动。收益率的点靠近有清晰正斜率的直线；对数波动率的直线则平坦得多。
 show_with_alt(
     fig,
     "A two by two grid of log-log scatter plots with a dashed fitted line through each. "
@@ -1036,6 +950,7 @@ show_with_alt(
 
 # %%
 for estimate in estimates:
+    # 显示文字：`{estimate['series']}`：重标极差 `{estimate['H, rescaled range']:.3f}`，去趋势波动 `{estimate['H, detrended fluctuation']:.3f}`；随机游走的参照为 0.5
     print(
         f"{estimate['series']}: "
         f"rescaled range {estimate['H, rescaled range']:.3f}, "
@@ -1044,41 +959,29 @@ for estimate in estimates:
     )
 
 # %% [markdown]
-# Read the two rows against a half and against each other. Whichever method is used, the
-# two series land in different places, and the direction of the difference is the finding:
-# returns scale close to a random walk's, and the increments of log-volatility scale far
-# below it, meaning volatility reverses direction much more often than a random walk does.
+# 以二分之一为参照，也将两行互相对比。无论方法如何，两类序列都落在不同位置，差异方向才是发现：收益的标度接近随机游走，而对数波动率增量的指数远低于此，说明波动率改变方向的频率远高于随机游走。
 #
-# That is what "rough" means, and its consequence is practical. A model built on the
-# assumption that log-volatility is a random walk, which describes most of the standard
-# volatility models, is assuming a path smoother than the one the data traces. It will
-# be slow to follow volatility down after a spike, because it expects the level to persist
-# when in fact the next increment is more likely than not to reverse the last.
+# 这就是「粗糙」的实际含义。多数传统波动率模型将对数波动率建模为随机游走一类的过程，所假定的路径比数据更平滑。因此尖峰过后，它们可能追随下行得太慢：模型预计高水平持续，而数据中下一次增量更可能反转上一次变动。
 #
-# The two methods do not agree exactly, and neither is a measurement of a physical
-# constant. Each estimates a slope from a handful of points, the points are averages over
-# overlapping structure, and the estimate moves with the window range chosen. Read the
-# exponent together with the $R^2$ beside it, and treat a difference of a few hundredths
-# between methods as noise rather than as a finding.
+# 两种方法不会完全一致，任何一个结果也都不是物理常数。斜率仅从少数平均点估计，这些点依赖相互重叠的序列结构，所选窗口长度范围也会影响估值。读指数时应一起读旁边的 $R^2$，两种方法间几个百分之一的差距宜视作噪声。
 
 # %% [markdown]
-# ## Roughness over time
+# <a id="roughness-over-time"></a>
 #
-# Estimated on a moving window, the exponent becomes a column. For returns it is a slow
-# statement about whether the market is trending or reverting; for log-volatility it says
-# how bursty the current volatility regime is.
+# ## 随时间变化的粗糙度
+#
+# 将指数在移动窗口上计算，便得到一列特征。收益率的指数缓慢描述市场更偏趋势还是回归；对数波动率的指数则说明当前波动状态有多突发和锯齿。
 
 # %%
 HURST_WINDOW = 252
-HURST_STEP = 10  # sessions between estimates; each estimate is a fit over many sub-windows
+HURST_STEP = 10  # 两次估计之间的交易日数；每次估计还要拟合许多子窗口
 
 rolling_rows = []
 for end in range(HURST_WINDOW, len(returns_series), HURST_STEP):
     _, _, returns_exponent, _ = detrended_fluctuation(
         returns_series[end - HURST_WINDOW : end], maximum=HURST_WINDOW // 4
     )
-    # The increments series is one shorter than the returns series, so its window ends one
-    # index earlier and covers the same sessions.
+    # 增量序列比收益序列少一个观测，其窗口结束索引因此提前一位，实际覆盖相同的交易日。
     _, _, volatility_exponent, _ = detrended_fluctuation(
         log_volatility_increments[max(0, end - HURST_WINDOW - 1) : end - 1],
         maximum=HURST_WINDOW // 4,
@@ -1092,12 +995,15 @@ for end in range(HURST_WINDOW, len(returns_series), HURST_STEP):
     )
 
 rolling_hurst = pd.DataFrame(rolling_rows).set_index("timestamp")
+# 显示文字：滚动估计次数：`{len(rolling_hurst)}`，每次用 `{HURST_WINDOW}` 个交易日拟合
 print(f"Rolling estimates: {len(rolling_hurst)}, each fitted on {HURST_WINDOW} sessions")
+# 显示文字：指数中位数：收益率 `{rolling_hurst['returns'].median():.3f}`，对数波动率 `{rolling_hurst['log-volatility'].median():.3f}`
 print(
     "Median exponent: "
     f"returns {rolling_hurst['returns'].median():.3f}, "
     f"log-volatility {rolling_hurst['log-volatility'].median():.3f}"
 )
+# 显示文字：指数高于二分之一的窗口占比：收益率 `{(rolling_hurst['returns'] > 0.5).mean():.1%}`，对数波动率 `{(rolling_hurst['log-volatility'] > 0.5).mean():.1%}`
 print(
     "Share of windows above one half: "
     f"returns {(rolling_hurst['returns'] > 0.5).mean():.1%}, "
@@ -1113,6 +1019,7 @@ for ax, column, color, title in [
 ]:
     ax.plot(rolling_hurst.index, rolling_hurst[column], linewidth=0.9, color=color)
     ax.axhline(0.5, color=COLORS["negative"], linestyle="--", linewidth=0.7)
+    # 显示文字：随机游走
     ax.annotate(
         "A random walk",
         xy=(0.995, 0.5),
@@ -1125,9 +1032,12 @@ for ax, column, color, title in [
     )
     ax.set_ylabel("Exponent")
     ax.set_title(title)
+# 显示文字：窗口结束的交易日
 axes[1].set_xlabel("Session the window ends")
 
+# 显示文字：在 `{HURST_WINDOW}` 个交易日的移动窗口上估计指数
 fig.suptitle(f"The exponent on a {HURST_WINDOW}-session moving window")
+# 显示文字：上下两图将滚动 Hurst 指数与二分之一的虚线参照比较。上图是收益率，围绕参考值反复穿越；下图是对数波动率增量，全程明显低于参考值，甚至没有接近。
 show_with_alt(
     fig,
     "Two stacked panels, each drawing a rolling Hurst exponent against a dashed reference "
@@ -1137,22 +1047,16 @@ show_with_alt(
 )
 
 # %% [markdown]
-# The top panel is a feature and the bottom panel is a fact about markets. Returns cross
-# the line in both directions, so a column holding that exponent separates periods; the
-# log-volatility exponent never comes near it, so a column holding that one separates
-# almost nothing and its value is a property of the asset class rather than of the moment.
+# 上图的变化可作区分时期的特征，下图更像是关于市场的一条稳定事实。收益率指数可双向越过参考线，保留这一列能区分时期；对数波动率指数几乎从不靠近参考线，因此仅用它难以区分时段，其取值更像是该资产类别的性质。
 #
-# That asymmetry is the practical reading of the rough-volatility literature. The finding
-# is important because it says the standard model is wrong, and it is a poor feature for
-# exactly the same reason: it is wrong everywhere, in the same direction, all the time.
+# 这项不对称是粗糙波动率研究的实践含义。它重要，是因为说明标准模型在粗糙度上有系统偏差；它难当作有区分力的特征，也是因为这种偏差在各处、各时期都朝相同方向。
 
 # %% [markdown]
-# ## The library expression, and what it measures
+# <a id="the-library-expression-and-what-it-measures"></a>
 #
-# `hurst_exponent` computes a rolling estimate as a Polars expression, and it takes a
-# **price** column. That is a third series, different from both of the ones above: the
-# rescaled range of a price level rather than of its returns or of its volatility. The
-# three answer different questions and there is no reason for them to agree.
+# ## 库中的表达式实际测量什么？
+#
+# `hurst_exponent` 用 Polars 表达式计算滚动指数，接收的是**价格**列。这是第三种不同的序列：它对价格水平本身做重标极差，而非对收益率或波动率计算。三者回答不同问题，结果不必相同。
 
 # %%
 library_hurst = spy.with_columns(hurst=hurst_exponent("close", period=HURST_WINDOW))
@@ -1176,18 +1080,14 @@ display(
 )
 
 # %% [markdown]
-# The two differ, and the difference is the input rather than the implementation. Use the
-# expression where a rolling exponent of the price is what is wanted and the cost of the
-# manual version across a panel is prohibitive; use the manual version where the series
-# being characterized is a return or a volatility, which is most of the time in this
-# chapter.
+# 这里两个结果的差别来自输入，不是实现错误。如果目标是价格水平的滚动指数，而在整个面板手工计算的成本过高，就使用库表达式。如果要刻画收益或波动率，应采用前面的手工计算，本章多数情况下都是后一种需求。
 
 # %% [markdown]
-# # Part 4: across the panel
+# <a id="part-4-across-the-panel"></a>
 #
-# Every number above comes from one symbol. Fitting the same three quantities across the
-# ETF panel says which of them are properties of this symbol and which are properties of
-# the asset class.
+# # 第 4 部分：扩展到面板
+#
+# 以上数字均来自单只证券。用相同方法在 ETF 面板上估计这三类量，可以判断哪些仅属该证券、哪些更像是资产类别的共同性质。
 
 # %%
 MINIMUM_PANEL_SESSIONS = 600
@@ -1201,6 +1101,8 @@ panel_source = (
 
 
 def panel_row(symbol: str) -> dict | None:
+    # 中文说明
+    # 针对单只证券估计 HAR 系数及两种序列的指数；历史过短则返回 None。
     """HAR coefficients and both exponents for one symbol, or None where the history is short."""
     frame = panel_source.filter(pl.col("symbol") == symbol).select(
         ["timestamp", "open", "high", "low", "close"]
@@ -1230,6 +1132,7 @@ def panel_row(symbol: str) -> dict | None:
 panel = pd.DataFrame(
     [row for symbol in panel_source["symbol"].unique().sort() if (row := panel_row(symbol))]
 )
+# 显示文字：已拟合证券数：共 `{panel_source['symbol'].n_unique()}` 只，其中 `{len(panel)}` 只完成
 print(f"Symbols fitted: {len(panel)} of {panel_source['symbol'].n_unique()}")
 display(panel.describe().loc[["mean", "std", "min", "max"]].round(4))
 
@@ -1240,8 +1143,10 @@ ax = axes[0, 0]
 for name, color in zip(HORIZONS, [COLORS["blue"], COLORS["amber"], COLORS["copper"]]):
     ax.hist(panel[name], bins=25, alpha=0.6, color=color, label=name)
 ax.axvline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.6)
+# 显示文字：系数
 ax.set_xlabel("Coefficient")
 ax.set_ylabel("Symbols")
+# 显示文字：面板中各证券的三个 HAR 权重
 ax.set_title("The three HAR weights across the panel")
 ax.legend(fontsize=7)
 
@@ -1249,6 +1154,7 @@ ax = axes[0, 1]
 ax.hist(panel["r_squared"], bins=25, color=COLORS["blue"])
 ax.set_xlabel("R-squared")
 ax.set_ylabel("Symbols")
+# 显示文字：模型解释了多少波动率变化
 ax.set_title("How much of volatility the model explains")
 
 for ax, column, reference, title in [
@@ -1261,7 +1167,9 @@ for ax, column, reference, title in [
     ax.set_ylabel("Symbols")
     ax.set_title(title)
 
+# 显示文字：哪些指标在证券之间差异大，哪些较一致？
 fig.suptitle("What varies across symbols, and what does not")
+# 显示文字：二行二列的面板直方图。左上叠画三种 HAR 系数，其范围有别、部分重合；右上是 R²，集中于中等区间。左下的收益率指数聚在二分之一虚线附近，右下的对数波动率指数远低于同一基准，与收益指数的分布没有重合。
 show_with_alt(
     fig,
     "A two by two grid of histograms across the ETF panel. Top left overlays the three HAR "
@@ -1272,86 +1180,59 @@ show_with_alt(
 )
 
 # %%
+# 显示文字：收益率指数：中位数 `{panel['H returns'].median():.3f}`，共 `{len(panel)}` 只证券，`{(panel['H returns'] > 0.5).sum()}` 只高于二分之一
 print(
     "Exponent on returns: "
     f"median {panel['H returns'].median():.3f}, "
     f"{(panel['H returns'] > 0.5).sum()} of {len(panel)} symbols above one half"
 )
+# 显示文字：对数波动率指数：中位数 `{panel['H log-volatility'].median():.3f}`，共 `{len(panel)}` 只证券，`{(panel['H log-volatility'] > 0.5).sum()}` 只高于二分之一
 print(
     "Exponent on log-volatility: "
     f"median {panel['H log-volatility'].median():.3f}, "
     f"{(panel['H log-volatility'] > 0.5).sum()} of {len(panel)} symbols above one half"
 )
+# 显示文字：中位数最大的 HAR 系数：
 print(
     "HAR coefficient with the largest median: "
     + max(HORIZONS, key=lambda name: panel[name].median())
 )
 
 # %% [markdown]
-# The two bottom panels are the answer to the question the panel was fitted to settle. The
-# exponent on returns clusters close to a half with symbols on both sides of it, which is
-# what a liquid market should look like. The exponent on log-volatility sits far below a
-# half for every symbol, with no overlap at all between the two distributions, which
-# reproduces the rough-volatility finding across a hundred assets rather than one.
+# 底部两图回答了运行整个面板想解决的问题。收益率指数集中于二分之一附近，证券分布在其两侧，符合流动性市场的预期。每只证券的对数波动率指数都远低于二分之一，两类分布完全不重叠。这让粗糙波动率现象在约一百只资产上得到重现。
 #
-# Compare the returns figure here against the rolling one two sections up before reading
-# either as a level. This one estimates the exponent once over each symbol's whole history;
-# that one estimates it over 252 sessions at a time, and their medians differ. An exponent
-# is a slope through averaged points and the estimate moves with the range of window sizes
-# the fit was given, so the two numbers are answers to slightly different questions rather
-# than a disagreement about the market. What both agree on is the direction, which is that
-# returns sit near a half and volatility does not.
+# 在把指数当作固定水平之前，将这里的收益率结果与前两节的滚动估计比较。这里对每只证券的全部历史只估一次；前面每次只取 252 个交易日，两者中位数不同。指数是通过若干平均点拟合的斜率，会随计算时所用窗口尺度的范围而变。两者回答的是略有区别的问题，一致的是方向：收益率接近二分之一，波动率明显偏离。
 #
-# The HAR coefficients vary more across symbols than either exponent does, and that
-# variation is what makes them worth carrying per symbol rather than fitting once.
+# HAR 系数在证券间的差异大于任何一种指数。因此适合为各证券分别携带系数，不宜只估一套通用参数。
 
 # %% [markdown]
-# ## The features this notebook produces
+# <a id="the-features-this-notebook-produces"></a>
 #
-# | Column | What it is | Causal |
+# ## 本笔记本生成的特征
+#
+# | 列 | 含义 | 是否只用当时及此前信息 |
 # |---|---|---|
-# | `daily`, `weekly`, `monthly` | lagged averages of range-based volatility over three horizons | yes |
-# | HAR coefficients | the weight on each horizon, refitted on a moving window | yes, refit on past windows |
-# | term structure ratio | the short horizon over the long one | yes |
-# | exponent on returns | how trending or reverting the price has been, on a moving window | yes |
-# | exponent on log-volatility | how jagged the volatility path has been | yes |
+# | `daily`、`weekly`、`monthly` | 三个期限上的滞后区间波动率均值 | 是 |
+# | HAR 系数 | 各期限的权重，在移动窗口中重新拟合 | 是，只在过去窗口拟合 |
+# | 期限结构比值 | 短期限波动率除以长期限波动率 | 是 |
+# | 收益率指数 | 移动窗口内价格偏趋势还是偏回归 | 是 |
+# | 对数波动率指数 | 波动率路径的粗糙程度 | 是 |
 #
-# The realized volatility measured from minute bars is not on the list, because it exists
-# for two symbols and two years and the point of Part 1 was to establish which daily
-# estimator stands in for it.
+# 分钟线计算的已实现波动率未列入，因为相应日内数据只覆盖两只证券、两年时间。第 1 部分的目的在于辨明哪些日频估计可以作它的代理。
 
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# 1. **Check the estimator against a measurement where you can.** A squared close-to-close
-#    return misses a session that moved and came back; the range-based estimators see it,
-#    and comparing them against volatility measured from minute bars is how you find out by
-#    how much and in which direction each is biased.
-# 2. **HAR is a linear regression, and that is its advantage.** Three lagged averages track
-#    realized volatility about as closely as a fitted GARCH does, and unlike GARCH each
-#    coefficient is readable as the weight one horizon carries.
-# 3. **Overlapping regressors are a reason to widen the standard errors, not a proof the
-#    residuals are correlated.** A correctly specified model can have independent
-#    innovations despite rolling-average regressors. To read what one relaxed assumption
-#    costs, change only that assumption: the same Newey-West estimator at zero lags and at
-#    the model's longest horizon differs in the window alone, which no comparison across two
-#    different covariance estimators can claim.
-# 4. **Two models forecasting differently-measured targets cannot be ranked by their
-#    errors.** Report the mean of each forecast next to the mean of the target, and read
-#    the correlation, which the level difference does not touch.
-# 5. **Roughness is a finding about markets and a poor feature.** The exponent on
-#    log-volatility sits far below a half for every symbol in the panel, which is why the
-#    standard models are wrong and also why a column holding it separates nothing. The
-#    exponent on returns crosses a half in both directions and is the one worth carrying.
+# ## 要点回顾
 #
-# **Known limitations.** Part 1 compares estimators on one symbol over two years, both
-# chosen by what intraday data exists rather than by what would be representative. The HAR
-# and GARCH comparison uses one split at one date. Every Hurst estimate is a slope through
-# a handful of averaged points and moves with the window range chosen, so differences of a
-# few hundredths between methods carry no information. And the panel's ETFs overlap
-# heavily in what they hold, so its hundred rows are far fewer than a hundred independent
-# observations.
+# 1. **有条件时，用直接测量核验估计量。** 如果盘中波动后回到原处，收盘到收盘收益的平方捕捉不到往返过程，区间估计能看见。用分钟线测得的波动率对照，有助于了解各估计的偏差方向和量级。
+# 2. **HAR 的线性回归形式正是优点。** 三个滞后均值跟踪已实现波动率的效果与拟合 GARCH 接近，而且每个系数都可直接解读为相应期限的权重。
+# 3. **解释变量窗口重叠有理由检查并调整标准误，却不能证明残差必然相关。** 即使回归量是滚动平均，设定正确时新息仍可能独立。要看放松一个假设的影响，应只改变该假设。把同一 Newey-West 估计分别设为零阶及模型最长期限，改变的只有窗口；比较两种不同协方差估计量则做不到这一点。
+# 4. **若模型预测的目标度量不同，不能直接按误差排名。** 将各预测均值与目标均值并列报告，另看不受水平差异影响的相关系数。
+# 5. **粗糙度是重要市场事实，却未必是好特征。** 面板各只证券的对数波动率指数都远低于二分之一，既说明传统模型有系统偏差，也意味着这一列难以区分资产或时期。收益率指数能向两边穿过二分之一，更值得作为动态特征保留。
 #
-# **Previous**: `08_garch_volatility` for a single-horizon volatility model.
-# **Next**: `10_uncertainty_features`, which treats the model's own uncertainty as the
-# feature rather than its estimate.
+# **已知限制。** 第 1 部分只在一只证券上比较了两年数据，证券与时期均受日内数据是否可得限制，不一定有代表性。HAR 与 GARCH 只在一个日期划分一次。各 Hurst 指数都从少数平均点估计斜率，随窗口范围改变，因此两法相差几个百分之一并无可靠含义。面板 ETF 的持仓高度重叠，约一百行结果远少于一百个独立观测。
+#
+# **上一篇**：`08_garch_volatility` 介绍单一记忆尺度的波动率模型。
+# **下一步**：`10_uncertainty_features` 将模型自身的不确定性
+# 作为特征，与只用模型的点估计有所不同。

@@ -1,3 +1,5 @@
+# 中文说明
+# PatchTST 层的实现——原样取自 yuqinie98/PatchTST（MIT 许可证）。
 """PatchTST layers — verbatim from yuqinie98/PatchTST (MIT License)."""
 
 __all__ = [
@@ -40,10 +42,12 @@ def get_activation_fn(activation):
     raise ValueError(f'{activation} is not available. You can use "relu", "gelu", or a callable')
 
 
-# decomposition
+# 时间序列分解
 
 
 class moving_avg(nn.Module):
+    # 中文说明
+    # 用于突出时间序列趋势的移动平均模块
     """
     Moving average block to highlight the trend of time series
     """
@@ -54,7 +58,7 @@ class moving_avg(nn.Module):
         self.avg = nn.AvgPool1d(kernel_size=kernel_size, stride=stride, padding=0)
 
     def forward(self, x):
-        # padding on the both ends of time series
+        # 在时间序列两端进行填充
         front = x[:, 0:1, :].repeat(1, (self.kernel_size - 1) // 2, 1)
         end = x[:, -1:, :].repeat(1, (self.kernel_size - 1) // 2, 1)
         x = torch.cat([front, x, end], dim=1)
@@ -64,6 +68,8 @@ class moving_avg(nn.Module):
 
 
 class series_decomp(nn.Module):
+    # 中文说明
+    # 时间序列分解模块
     """
     Series decomposition block
     """
@@ -129,7 +135,7 @@ def Coord1dPosEncoding(q_len, exponential=False, normalize=True):
 
 
 def positional_encoding(pe, learn_pe, q_len, d_model):
-    # Positional encoding
+    # 位置编码
     if pe == None:
         W_pos = torch.empty(
             (q_len, d_model)

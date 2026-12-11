@@ -14,34 +14,30 @@
 # ---
 
 # %% [markdown]
-# # ETFs: Feature Engineering
+# <a id="etfs-feature-engineering"></a>
 #
-# Every model here sees the world through this matrix, so what is computable now bounds what
-# can be learned later. Each feature answers one question: at the moment a position is decided,
-# which observations are already on the tape, and what does the feature make of them?
+# # ETF：特征工程
 #
-# ## Learning objectives
+# 这里每个模型都要借助这张矩阵观察市场。现在能计算什么，限定了后续有机会学到什么。设计每个特征时都要问：在决定仓位的那一刻，哪些观测已经出现，它们如何被转换成这个特征？
 #
-# - State a feature's timing contract - its lookback and its information lag - before writing
-#   the code that computes it
-# - Compute trailing and cross-sectional statistics that read no observation dated after the
-#   decision timestamp, and declare a lag where an input is not yet available at it
-# - Show that withholding later dates leaves every feature value unchanged, which is what
-#   separates a trailing statistic from one fitted over the whole sample
-# - Read a feature set for scale, dispersion, redundancy and decay before any model sees it
+# <a id="learning-objectives"></a>
 #
-# ## Book reference, prerequisites and artifacts
+# ## 学习目标
 #
-# Chapter 8, Sections 8.1-8.6. Reads split- and dividend-adjusted daily bars via `load_etfs()`,
-# the Treasury constant-maturity series via `load_macro()`, the tradability gate
-# `eligibility.csv` from [`01_feasibility_analysis`](01_feasibility_analysis.ipynb), and
-# `config/setup.yaml`. Writes `features/financial.parquet` with a `.digest.json` sidecar, read by
-# [`05_evaluation`](05_evaluation.ipynb), which tests fold by fold whether any of it predicts.
-# [`04_model_based_features`](04_model_based_features.ipynb) builds a second matrix from the same
-# prices, of features that are themselves model outputs, and `05_evaluation` evaluates the two
-# together.
+# - 在编写计算代码前，说明特征的时间约定，包括回看长度与信息滞后。
+# - 计算只读取决策时间戳或更早观测的历史统计量与截面统计量；输入当时尚不可用时，明确声明滞后。
+# - 通过移除较晚日期后特征值不变，区分滚动历史统计量与在全样本上拟合的变换。
+# - 在模型接触数据前，检查特征的尺度、离散程度、冗余和衰减。
+#
+# <a id="book-reference-prerequisites-and-artifacts"></a>
+#
+# ## 对应章节、准备工作与产物
+#
+# 第 8 章第 8.1–8.6 节。通过 `load_etfs()` 读取经拆股及股息复权的日线，通过 `load_macro()` 读取美国国债固定期限利率序列，同时读取 [`01_feasibility_analysis`](01_feasibility_analysis.ipynb) 生成的可交易资格表 `eligibility.csv` 和 `config/setup.yaml`。写出 `features/financial.parquet` 及其配套的 `.digest.json`，供 [`05_evaluation`](05_evaluation.ipynb) 逐折检验预测能力。[`04_model_based_features`](04_model_based_features.ipynb) 用相同的价格构建另一张矩阵，其特征本身就是模型输出。`05_evaluation` 将两组特征一同评估。
 
 # %%
+# 中文说明
+# ETF：特征工程。
 """ETFs: Feature Engineering."""
 
 import logging
@@ -94,20 +90,17 @@ CASE_DIR = get_case_study_dir("etfs")
 FEATURES_DIR = CASE_DIR / "features"
 
 # %% [markdown]
-# The start of the sample is a parameter so the matrix can be rebuilt over a shorter window
-# without editing the notebook; left unset it reads the whole history.
+# 样本起始日作为参数，因此无需修改笔记本就能用较短窗口重建矩阵；不设置则读取完整历史。
 
 # %% tags=["parameters"]
 START_DATE = None
 
 # %% [markdown]
-# ## Configuration
+# <a id="configuration"></a>
 #
-# Every window, the ranked feature list, the regime threshold, the decision horizon and the
-# holdout boundary are declared in `config/setup.yaml` and bound here. A value the notebook
-# invents is a second source of truth for a decision the rest of the pipeline reads from one
-# place. The horizon fixes how far the persistence figure has to look, because a feature has to
-# hold its ordering for at least one decision cycle to be usable at that cadence.
+# ## 配置
+#
+# 所有窗口、需计算排名的特征清单、市场状态阈值、决策期限及留出边界均在 `config/setup.yaml` 中声明，并在此绑定。若笔记本自行另设一个值，就会让本来统一读取的设置出现第二种定义。决策期限决定持续性图至少要观察多远：一个特征的排序至少应维持一个决策周期，策略才能按该频率使用它。
 
 # %%
 setup = yaml.safe_load((CASE_DIR / "config" / "setup.yaml").read_text())
@@ -121,48 +114,33 @@ MACRO_LAG_DAYS = setup["modeling"]["latent_factors"]["macro_context"]["availabil
 DECISION_CYCLE = int(resolve_label_horizon("etfs", setup["labels"]["primary"], setup).rstrip("Dd"))
 HOLDOUT_START = date.fromisoformat(setup["evaluation"]["holdout_start"])
 
+# 显示文字：已声明 `{len(FAMILIES)}` 类特征，各有自己的回看长度及信息滞后
 print(f"{len(FAMILIES)} feature families are declared, each with its own lookback and lag")
+# 显示文字：每 `{DECISION_CYCLE}` 个交易日重新决定仓位，特征的排序应维持相应时长，才适用于这一频率
 print(
     f"Positions are re-decided every {DECISION_CYCLE} sessions, so a feature has to hold its "
     f"ordering that long to be usable at this cadence"
 )
+# 显示文字：自 `{HOLDOUT_START}` 起的日期属于留出期；D.3 会排除这些日期重建矩阵，逐值比较两个版本
 print(
     f"Dates from {HOLDOUT_START} onward are the holdout; D.3 rebuilds the matrix without them "
     f"and compares the two builds value by value"
 )
 
 # %% [markdown]
-# ## A. What the thesis says should carry information
+# <a id="a-what-the-thesis-says-should-carry-information"></a>
 #
-# The hypothesis is cross-sectional and it is about persistence: among liquid ETFs spanning
-# equities, bonds, commodities and currencies, the ones that have gained relative to the rest
-# continue to over the following month. Three things follow.
+# ## A. 策略假设认为哪些信息有用
 #
-# What the ranking is formed on is trailing relative performance, so the matrix holds returns
-# and risk-adjusted returns at eight horizons rather than one - which horizon the effect lives
-# at is an empirical question, not a modelling assumption. The skip-recent construction drops the
-# most recent month from the six- and twelve-month windows, because that month reverses where
-# the ones before it continue.
+# 假设针对截面排序及其持续性：在涵盖股票、债券、商品和货币的高流动性 ETF 中，过去相对其他 ETF 升幅较大的基金在随后一个月有望继续领先。由此引出三点。
 #
-# The **conditioning** is regime: a cross-asset rotation only works while the assets disagree,
-# so the matrix also carries volatility, drawdown, trend strength, the equity-bond correlation
-# and the shape of the yield curve. These rank nothing against each other; they say which
-# environment a ranking is being formed in, which is what the register's `role` column records
-# and what no assertion can recover from the values.
+# 排名依据是历史相对表现，所以矩阵使用八个期限的收益与风险调整收益。动量效应出现在哪个期限，是实证问题。六个月和十二个月的动量窗口都另行计算跳过最近一个月的版本，因为最近一个月可能反转，而更早的走势则延续。
 #
-# The **representation** matters as much as the quantity. A raw return has a distribution that
-# drifts with the volatility of the period, so the three features `config/setup.yaml` lists as
-# ranked - the six-month return, its risk-adjusted version and the three-month volatility - are
-# carried as cross-sectional percentiles as well as levels, comparable across dates by
-# construction.
+# **条件信息**来自市场状态。只有不同资产之间表现分化，跨资产轮动才有发挥空间，因此矩阵还包括波动率、回撤、趋势强度、股债相关性及收益率曲线形态。这组信息不直接将基金相互排名，而是刻画形成排名时的市场环境。特征登记表的 `role` 列记录了这些角色，无法仅靠断言从数值本身还原。
 #
-# The register is declared in `config/setup.yaml`, one row per family: what it reads, how far
-# back, and with what delay. A `lag` of zero means the input is on the tape at the decision
-# itself, which every price-derived family here is: the decision is taken at the close and
-# executes at the next open. The yield curve is the one exception, at one session: a Treasury
-# series dated t is treated as available from the close of t+1, which is what
-# `config/setup.yaml` declares as the case study's macro policy. That lag is why it is a family
-# of its own rather than sharing one with the cross-asset correlation, which reads prices.
+# 特征的**表示方式**与所测量的量同样重要。原始收益的分布会随各期波动率漂移，因此 `config/setup.yaml` 声明需排名的三项特征——六个月收益、其风险调整版本以及三个月波动率——除原值外还保留截面百分位，使不同日期的数值具有可比性。
+#
+# 特征登记表在 `config/setup.yaml` 声明，每个特征族一行，列出读取的输入、回看长度及可用滞后。`lag` 等于零，表示决策时输入已经可见。本例在收盘决策、次日开盘执行，因此所有由价格推导的特征族均为零滞后。唯一例外是收益率曲线，滞后一个交易日：标记为 t 的国债观测从 t+1 的收盘时刻起才允许使用，这就是 `config/setup.yaml` 规定的宏观政策。因此它单独作为一个特征族，不与直接读价格的跨资产相关性合并。
 
 # %%
 register_frame(FAMILIES).select(
@@ -170,15 +148,11 @@ register_frame(FAMILIES).select(
 )
 
 # %% [markdown]
-# ## B. Inputs and their observability
+# <a id="b-inputs-and-their-observability"></a>
 #
-# Three inputs. Daily bars are split- and dividend-adjusted, so a trailing return spans a
-# corporate action without a jump. The tradability gate is a table of fund-years written by
-# [`01_feasibility_analysis`](01_feasibility_analysis.ipynb), which admits a fund to a year on
-# the turnover it averaged in the year before, so membership is decided by what was already
-# known and a fund listed in 2019 cannot appear in a 2011 ranking. The 10-year minus 2-year
-# Treasury spread is the third, and the only input not on the tape at the decision; C.4 says
-# what is done about that.
+# ## B. 输入及其何时可得
+#
+# 一共三类输入。日线已做拆股和股息复权，所以历史收益不会因公司行动而人为跳变。可交易资格表由 [`01_feasibility_analysis`](01_feasibility_analysis.ipynb) 按基金与年份生成，根据上一年的平均成交额，决定基金在当年是否合资格。这意味着 2019 年才上市的基金不可能出现在 2011 年的排名中。第三类是 10 年期减 2 年期美国国债利差，也是唯一在决策时尚不可用的输入，C.4 将说明其处理方式。
 
 # %%
 prices = (
@@ -196,12 +170,15 @@ yield_curve = (
     .drop_nulls()
     .sort("timestamp")
 )
+# 显示文字：`{len(prices):,}` 根日线，覆盖 `{len(setup['universe']['assets'])}` 只预设基金中的 `{prices['symbol'].n_unique()}` 只，日期自 `{prices['timestamp'].min()}` 至 `{prices['timestamp'].max()}`
 print(
     f"{len(prices):,} daily bars covering {prices['symbol'].n_unique()} of the "
     f"{len(setup['universe']['assets'])} declared funds, {prices['timestamp'].min()} to "
     f"{prices['timestamp'].max()}"
 )
+# 显示文字：可交易资格门槛共纳入 `{len(eligibility):,}` 个基金—年份组合
 print(f"The tradability gate admits {len(eligibility):,} fund-years")
+# 显示文字：国债利差有 `{len(yield_curve):,}` 行，自 `{yield_curve['timestamp'].min()}` 至 `{yield_curve['timestamp'].max()}` 每个日历日一行，周末及节假日沿用上次发布值
 print(
     f"The Treasury spread carries {len(yield_curve):,} rows, one per calendar day from "
     f"{yield_curve['timestamp'].min()} to {yield_curve['timestamp'].max()}, repeating the last "
@@ -209,14 +186,7 @@ print(
 )
 
 # %% [markdown]
-# The longest window below runs over 252 sessions, roughly one trading year, so how much history
-# a fund brings decides when it can carry a feature at all. Grouping the funds by the year of
-# their first bar says where that constraint bites. What to read off the table is the split
-# between the block present from the beginning, which fills every window inside the first year
-# and never falls out again, and the funds that arrive later, a handful at a time, each of which
-# spends its own first year producing nulls in the long-window families. That thin tail is what
-# F1's coverage dips are, what Section E's null policy removes, and why the matrix starts a year
-# after the price history does.
+# 最长窗口为 252 个交易日，约一个交易年，因此一只基金有多长历史，决定它何时开始产生相应特征。按首根日线所在年份把基金分组，就能找出约束最明显之处。注意区分两类：开头就在样本中的基金在第一年内填满全部窗口，此后不再缺少历史；后来每次只新增少数基金，它们各自在第一年会有长窗口特征空值。这些零星的新加入者解释了 F1 图中覆盖率的下探、第 E 节空值政策排掉的部分，也解释了特征矩阵为何比价格历史晚约一年开始。
 
 # %%
 prices.group_by("symbol").agg(
@@ -228,21 +198,21 @@ prices.group_by("symbol").agg(
 ).sort("first traded")
 
 # %% [markdown]
-# ## C. Feature construction, one subsection per family
+# <a id="c-feature-construction-one-subsection-per-family"></a>
 #
-# ### C.1 Momentum, volatility and their differences
+# ## C. 分特征族构建
 #
-# The trailing return, volatility and risk-adjusted return block comes from
-# `case_studies/utils`, shared with the other panel case studies, so `ret_126d` means one
-# construction and one denominator guard wherever it appears. What stays here is what is
-# specific to this universe: the skip-recent windows, the differences between horizons, and the
-# ratio of a short volatility window to a long one. The skip-recent pair counts both its start and
-# the stretch it drops in the month of sessions `config/setup.yaml` declares, so the month dropped
-# and the window it is dropped from cannot drift apart.
+# <a id="c1-momentum-volatility-and-their-differences"></a>
+#
+# ### C.1 动量、波动率及其跨期限差异
+#
+# 历史收益、波动率和风险调整收益的基础模块来自 `case_studies/utils`，与其他面板案例共享。因此 `ret_126d` 在各处采用相同构造和相同的分母保护。此处只保留本标的池特有的计算：跳过近期的窗口、不同期限的差分、短期与长期波动率之比。跳过近期的两个特征，其窗口起点和排除的区段都用 `config/setup.yaml` 定义的每月交易日数换算，确保“排除一个月”与窗口的月份尺度一致。
 
 
 # %%
 def momentum_features(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 共享的历史窗口模块，以及本案例在此基础上构造的差值。
     """The shared trailing block, plus the differences this case study builds on it."""
     df = momentum_volatility_block(
         df,
@@ -268,56 +238,27 @@ def momentum_features(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### C.2 Oscillators, trend ratios and range
+# <a id="c2-oscillators-trend-ratios-and-range"></a>
 #
-# Everything in this block reads one fund's price against its own recent path. The
-# constructions fall into four groups, and a reader who has not met them needs to know what
-# each measures before the matrix can be read at all.
+# ### C.2 振荡指标、趋势比率与价格振幅
 #
-# **Where the price sits inside its recent range.** The relative strength index weighs the
-# sessions that closed up against those that closed down over its window and reports the result
-# between 0 and 100, so 50 is a window with as much up movement as down. The stochastic reports
-# on the same scale where the close sits between the window's lowest low and its highest high.
-# The commodity channel index measures the same idea without bounds: how far the session's
-# average of high, low and close sits from that average over the window, in units of the
-# window's own mean deviation. Bollinger %B is the fourth, and the notebook assembles it from
-# the bands rather than taking it ready-made: 0 is two standard deviations below the window's
-# mean close, 1 is two above, and the value is where the close falls between them.
+# 本模块的每项特征都将单只基金当前价格与其近期走势比较。指标分成四组，解读矩阵前先要了解各组衡量什么。
 #
-# **How strongly the price is trending.** The average directional index summarizes how much of
-# the session-to-session movement went one way rather than back and forth, without saying which
-# way, so it separates a trend from a range without taking a side. Aroon counts how recently
-# the window's high and its low occurred; subtracting the two counts gives one number that is
-# positive when the high is the more recent. The moving-average convergence-divergence line is
-# the gap between a fast and a slow exponential average of the close, which widens as a move
-# accelerates and crosses zero when it turns.
+# **价格在近期区间中的位置。** 相对强弱指标（RSI）比较窗口内收涨与收跌的变动幅度，取值范围为 0 至 100，50 表示涨跌力度相当。随机指标在同一尺度上表示收盘价位于窗口最低价与最高价之间的什么位置。商品通道指数（CCI）不设上下界：它计算当日高、低、收盘价均值与其窗口均值的差，按窗口内的平均偏差标准化。第四项是布林带 %B，本篇用上下轨自行构造：0 对应收盘价窗口均值以下两个标准差，1 对应均值以上两个标准差，数值反映收盘价在两轨之间的位置。
 #
-# **How far the price moved and how much ground it covered doing so.** The normalized average
-# true range is the typical session's high-to-low span, counting any overnight gap, as a
-# percentage of the price - normalizing by price is what makes it comparable across funds
-# quoted at different levels. The choppiness index divides those spans summed session by session
-# by the span of the whole window: a market that ends near where it started after covering a lot
-# of ground reads high, one that travelled in a straight line reads low. The Hurst exponent asks
-# whether the size of a move grows with the length of the interval faster or slower than
-# independent increments would give. Above one half, a move tends to be followed by another in
-# the same direction; below one half, by a reversal; one half is what a random walk gives. It is
-# estimated by comparing the range of the cumulative move against its dispersion at many
-# interval lengths at once, which is why it needs a window several times longer than the others
-# here.
+# **价格趋势有多强。** 平均趋向指数（ADX）衡量相邻交易日之间的变动多大程度上沿同一方向、而非来回波动。指标本身不判断方向，只区分趋势与盘整。Aroon 衡量窗口的最高价和最低价距今有多久，两者相减，若高点更近则为正。指数平滑移动平均线的收敛与发散指标（MACD）取收盘价快、慢两条指数均线之差，行情加速时差值扩大，转向时穿过零点。
 #
-# **Where the price sits against its own averages.** The close divided by its 50- and
-# 200-session simple averages and by its 26-session exponential average. Above one, the fund is
-# trading above that average. Dividing rather than subtracting is what makes the three
-# comparable across funds, for the same reason the range is normalized by price.
+# **净位移有多远，过程中又走了多长的路。** 归一化平均真实波幅按价格百分比表示典型交易日的高低振幅，并计入隔夜跳空，因此不同价格水平的基金可以比较。震荡指数将逐日真实波幅之和除以整个窗口的价格区间：绕了很远却回到起点附近时读数高，沿直线移动时读数低。Hurst 指数考察区间延长时，波动尺度的增长比独立增量情形快还是慢。高于二分之一表示走势较可能延续，低于二分之一表示更可能反转，随机游走则为二分之一。估计时要在多种区间长度下比较累积变动的极差与离散程度，因此所需窗口比本组其余指标长数倍。
 #
-# All of them come from `ml4t.engineer.features` rather than being written here. The smoothing
-# convention inside an oscillator is where two implementations of one name diverge - Wilder's
-# recursive average and a simple moving average of the same gains give different numbers - and
-# a shared implementation is what keeps `rsi_14` meaning one thing across the nine case studies.
+# **价格与自身均线的相对位置。** 收盘价分别除以 50 日及 200 日简单均线，以及 26 日指数均线。大于一表示基金在相应均线之上交易。用比值表示，与真实波幅按价格归一化的道理相同，能跨基金比较。
+#
+# 上述指标都来自 `ml4t.engineer.features`。不同实现使用同一振荡指标名称却得出不同数字，往往是因为内部平滑约定不同，例如对同样一组涨幅使用 Wilder 递推平均或简单移动平均。共享实现，才能使 `rsi_14` 在全部九个案例中含义一致。
 
 
 # %%
 def oscillator_features(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 有界振荡指标、均线比率、归一化振幅及衡量市场状态的指数。
     """Bounded oscillators, moving-average ratios, normalized range and regime exponents."""
     adx_p, stoch_p, aroon_p = OSCILLATORS["adx"], OSCILLATORS["stochastic"], OSCILLATORS["aroon"]
     natr_p, chop_p, hurst_p = OSCILLATORS["natr"], OSCILLATORS["choppiness"], OSCILLATORS["hurst"]
@@ -358,31 +299,23 @@ def oscillator_features(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### C.3 Drawdown, volume and distance from extremes
+# <a id="c3-drawdown-volume-and-distance-from-extremes"></a>
 #
-# `max_dd_63d` is the share by which the price currently sits below its highest close of the
-# trailing quarter, so it is zero at a new high and negative otherwise - the *current*
-# drawdown, not the worst decline inside the window, which is a different statistic.
+# ### C.3 回撤、成交量及距价格极值的距离
 #
-# On-balance volume is a running total that adds the session's share volume when the fund
-# closed up and subtracts it when it closed down, so it rises while buying pressure leads and
-# falls while selling pressure does. The level of that total says nothing on its own, because it
-# depends on how long the fund has traded and how much it trades; what is carried is its
-# distance from its own trailing mean in trailing standard deviations, which is comparable
-# across funds and across time.
+# `max_dd_63d` 表示当前价格距过去一个季度最高收盘价的相对差距，创出新高时为零，否则为负。它是*当前*回撤，与窗口中曾出现过的最大跌幅是两个统计量。
 #
-# The last two read the 52-week extremes directly. The close over its highest close of the past
-# year is one at a new high and falls away below it; the close over its lowest is one at a new
-# low and rises above it. The share of the past quarter's sessions that closed up sits beside
-# them as the same question asked without reference to any extreme.
+# 能量潮指标（OBV）是累计量：收涨时加上当日成交股数，收跌时扣除。买方压力占优时通常上升，卖方压力占优时则下降。累计值本身取决于基金已交易多久、交易量多大，单看没有意义。因此使用其相对历史均值的距离，以滚动标准差为单位表达，以便跨基金和跨日期比较。
 #
-# Relative volume - the session's volume over its own trailing mean - is built with the same
-# per-fund block, and C.7 says why the extreme values it produces are cut back within the date
-# rather than here.
+# 最后两项直接使用 52 周价格极值：收盘价除以过去一年的最高收盘价，在创新高时为一，低于新高时下降；收盘价除以最低收盘价，在创新低时为一，之后可以上升。旁边还列出过去一季收涨交易日的比例，换一种不依赖极值的方法衡量走势。
+#
+# 相对成交量等于当日成交量除以自身历史均量，也在这个逐基金模块计算。C.7 会解释为何要在同一日期内才截断极端值。
 
 
 # %%
 def drawdown_and_extremes(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 回撤、能量潮及价格在 52 周区间的位置。
     """Drawdown, on-balance volume and position in the 52-week range."""
     obv_w, share_w, range_w = STATE["obv_zscore"], STATE["positive_share"], STATE["extremes"]
     df = drawdown_block(df, entity="symbol", windows=WINDOWS["drawdown"])
@@ -406,16 +339,17 @@ def drawdown_and_extremes(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### C.4 Cross-asset state and macro state
+# <a id="c4-cross-asset-state-and-macro-state"></a>
 #
-# The SPY-TLT correlation and the curve slope are one number per date, shared by every ETF. A
-# rolling window reads row order rather than the timestamp column, so the pair is re-sorted after
-# the join that builds it, and the curve is joined backward in time so a market holiday carries
-# the previous session's spread forward and never a later one's.
+# ### C.4 跨资产状态与宏观状态
+#
+# SPY 与 TLT 的相关性、收益率曲线斜率都是每天一个数值，各只 ETF 共用。滚动窗口依赖行顺序，因此构建配对并连接后须重新排序。收益率曲线则按时间向后查找最近可用数据，使市场假日延用上一交易日的利差，绝不引用之后的观测。
 
 
 # %%
 def equity_bond_correlation(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # SPY 与 TLT 历史收益的滚动相关，每个日期一行。
     """The trailing SPY-TLT return correlation, one row per date."""
     corr_w = STATE["correlation"]
     return (
@@ -439,21 +373,15 @@ def equity_bond_correlation(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# The Treasury spread is the one input that is not on the tape at the decision: the value
-# describing a day is published after that day has ended, so a decision taken at its close could
-# not have read it. `config/setup.yaml` declares the macro policy - `alfred_initial_release_close_lagged`
-# - and with it how long a published value waits before a decision may use it, and each value is
-# re-stamped with the date it becomes readable rather than the date it describes. F4 draws the
-# resulting gap; it is the only family in the register that has one.
+# 国债利差是唯一在作出决策时尚未发布的输入：描述某一日的数值在该日结束后才公布，当天收盘时无法读取。`config/setup.yaml` 声明宏观数据政策 `alfred_initial_release_close_lagged`，规定数值发布后需再等多久才能进入决策。每项数据的时间戳会重新标为可读日期。F4 展示两者之间的时差，这是登记表中唯一有这种时差的特征族。
 #
-# The stamped series is then reduced to the trading calendar before the z-score's window runs.
-# The register counts every family's lookback in trading sessions, and the Treasury frame carries
-# a row for every calendar day, so a window run over it before that reduction would be counting
-# weekends.
+# 更新时间戳后，先把序列缩至交易日历，再计算 z 分数的窗口。登记表的回看长度都以交易日计，而国债表包含每个日历日；若在缩减前滚动，就会把周末也计入窗口。
 
 
 # %%
 def yield_curve_state(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 按交易日历计算的曲线水平、市场状态标记和滚动 z 分数。
     """Curve level, regime flag and trailing z-score, on the session calendar."""
     zscore_w = STATE["curve_zscore"]
     available = yield_curve.select(
@@ -477,12 +405,13 @@ def yield_curve_state(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# Both state frames carry one row per date, so a left join broadcasts each to every ETF trading
-# that day without changing the panel's row count.
+# 两张状态表都是每日一行，因此可用左连接把它们分别复制到当日每只交易中的 ETF 上，面板行数不变。
 
 
 # %%
 def regime_and_state(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 将股债相关性与收益率曲线状态广播到每一行。
     """Equity-bond correlation and yield-curve state, broadcast to every row."""
     return (
         df.join(equity_bond_correlation(df), on="timestamp", how="left")
@@ -492,15 +421,17 @@ def regime_and_state(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### C.5 The tradability gate
+# <a id="c5-the-tradability-gate"></a>
 #
-# `01_feasibility_analysis` decided, one fund-year at a time, which ETFs traded at enough volume
-# to be worth ranking. Applying that here is a semi-join on the row's own calendar year, which
-# filters and cannot duplicate a row.
+# ### C.5 可交易资格门槛
+#
+# `01_feasibility_analysis` 已逐个基金—年份判定哪些 ETF 的交易量足以纳入排名。这里按各行所属日历年份作半连接，只过滤而不会复制行。
 
 
 # %%
 def gate_to_eligible(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 在任何排名之前，丢弃按年度可交易门槛排除的行。
     """Drop the rows the annual tradability gate excludes, before anything ranks them."""
     return (
         df.with_columns(pl.col("timestamp").dt.year().alias("_year"))
@@ -514,19 +445,17 @@ def gate_to_eligible(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### C.6 What is computable before the gate
+# <a id="c6-what-is-computable-before-the-gate"></a>
 #
-# None of the four blocks above needs the eligible cross-section: three read one fund's own
-# history, and the fourth reads two named funds and the Treasury series and broadcasts one value
-# per date. So they all run on every bar the ETF traded, before the gate removes any. The
-# relative-volume ratio runs in this group for the same reason:
-# its trailing mean has to see every bar, or a fund admitted to the universe this year divides by
-# the mean of its first few eligible days, and one that re-enters after a gap averages across the
-# gap.
+# ### C.6 应在资格筛选前计算什么
+#
+# 前四个模块都不依赖合资格截面：三个使用单只基金自身历史，第四个使用两只特定基金及国债序列，生成每日共用的状态数值。所以它们先在每只 ETF 的全部日线上计算，再用门槛删行。相对成交量同理：其滚动均量需要读取全部历史日线；否则，新进入标的池的基金只会以最初几天的合资格成交量为分母，时隔一段时间后重新进入的基金还会跨越缺口取平均。
 
 
 # %%
 def per_entity_features(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 资格筛选前可计算的全部内容：逐基金历史特征及每天共享的状态。
     """Everything computable before the gate: per-fund history plus the broadcast state."""
     return (
         df.pipe(momentum_features)
@@ -538,23 +467,19 @@ def per_entity_features(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### C.7 The two steps taken within a date
+# <a id="c7-the-two-steps-taken-within-a-date"></a>
 #
-# A percentile and a clip are properties of the cross-section they are taken over, so both run
-# after the gate: ranking an ETF against one the strategy cannot trade moves the number written
-# for every ETF that it can. Which features are carried as their percentile within the date as
-# well as their level is `config/setup.yaml`'s `ranked` list, so the same ones are ranked in
-# every stage that reads the register.
+# ### C.7 在同一日期内进行的两项运算
 #
-# The clip cuts relative volume back to the 1st and 99th percentile of its own date. An index
-# rebalance puts one fund's volume orders of magnitude above its own trailing mean for a single
-# session, and one such row otherwise sets the scale every model sees for the whole column.
-# Cutting within the date rather than over the column is what keeps the bound from being fitted
-# on the sample, which is the property D.3 checks.
+# 百分位和截尾都取决于参与计算的截面，因此均在筛选之后计算。若将无法交易的 ETF 也加入排名，则所有可交易 ETF 的记录值都会被影响。`config/setup.yaml` 的 `ranked` 清单规定哪些特征要同时保存原值和当日截面百分位，使各后续步骤对相同特征计算排名。
+#
+# 相对成交量按当日截面的第 1 与第 99 百分位截尾。指数调仓时，某基金某一日的成交量可能比自身历史均量高出数个数量级，如果不处理，这一行就可能决定模型接收的整列尺度。逐日截尾避免以整个样本拟合界限，D.3 将验证这项性质。
 
 
 # %%
 def clip_and_rank(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 只在合资格截面上执行的两项日期内运算。
     """The two within-date steps, over the eligible cross-section only."""
     clipped = clip_within_date(
         df, columns=[f"vol_ratio_{w}d" for w in WINDOWS["volume"]], time="timestamp"
@@ -565,22 +490,23 @@ def clip_and_rank(df: pl.DataFrame) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ### C.8 The construction as one function
+# <a id="c8-the-construction-as-one-function"></a>
 #
-# The three groups run in that order - per entity, then the gate, then within the date - and
-# wrapping them in one function is what lets D.3 re-run the identical construction on a shorter
-# panel and compare the results value by value.
+# ### C.8 将整个构造封装成一个函数
+#
+# 三组步骤依次为逐标的计算、资格筛选、同日期截面计算。将它们统一封装后，D.3 就能在较短面板上重复完全相同的构造，逐值比较结果。
 
 
 # %%
 def build_features(df: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 把全部构造放入一个函数，供第 D 节在较短面板上重复运行。
     """The whole construction, as one function Section D can re-run on a shorter panel."""
     return df.pipe(per_entity_features).pipe(gate_to_eligible).pipe(clip_and_rank)
 
 
 # %% [markdown]
-# The panel is built once here in two stages, because D.2 audits the warmup on the ungated frame:
-# the gate drops the early rows the warmup stretch is made of.
+# 这里分两步生成一次面板，因为 D.2 要在尚未筛选的记录上核查预热期：资格筛选会去掉本应构成预热区间的早期行。
 
 
 # %%
@@ -588,28 +514,25 @@ EXCLUDED = {"symbol", "timestamp", "open", "high", "low", "close", "volume", "lo
 per_entity = per_entity_features(prices)
 built = per_entity.pipe(gate_to_eligible).pipe(clip_and_rank)
 feature_cols = [c for c in built.columns if c not in EXCLUDED]
+# 显示文字：`{len(built):,}` 根合资格日线，包含 `{len(feature_cols)}` 项特征
 print(f"{len(built):,} eligible bars carrying {len(feature_cols)} features")
 
 # %% [markdown]
-# ## D. The timing contract
+# <a id="d-the-timing-contract"></a>
 #
-# ### D.1 What each construction reads
+# ## D. 时间约定
 #
-# Three kinds of operation appear above. A **rolling** window ends at its own row and reads a
-# fixed number of bars backward. A **cross-sectional** statistic - the three percentiles, and
-# the volume clip - is taken with `.over("timestamp")`, so it reads every ETF on that date and
-# no other. An **as-of join** carries the most recent macro value at or before the row's
-# timestamp. D.2 and D.3 establish that none of the three reaches forward.
+# <a id="d1-what-each-construction-reads"></a>
 #
-# ### D.2 Warmup
+# ### D.1 各类运算读取什么
 #
-# A trailing window cannot produce a value until it has enough bars to fill, so every family has
-# a leading stretch of nulls as long as its lookback. The audit checks that length rather than
-# describing it: a column carrying a value before its window could have filled is reading bars
-# that do not exist, and that is the failure it raises on. It runs on the panel before the
-# eligibility gate, because the gate drops the early rows the warmup stretch is made of. The
-# lengths it checks are the declared windows themselves, so each column is audited against the
-# number its own construction ran on.
+# 上文有三类运算。**滚动**窗口截至当前行，向后回看固定数量的日线。**截面统计量**包括三个百分位和成交量截尾，都通过 `.over("timestamp")` 只读取同一天的全部 ETF。**时点连接（as-of join）**只取在该行时间戳或更早的最新宏观值。D.2 和 D.3 将验证三者都不会读取未来。
+#
+# <a id="d2-warmup"></a>
+#
+# ### D.2 预热期
+#
+# 滚动窗口只有在积累足够日线后才能输出，所以每个特征族开头都有一段相当于回看长度的空值。这里实际核查这段长度：若某列在窗口可能填满之前已有值，就意味着使用了并不存在的历史日线，应当报错。检查在资格门槛前进行，因为筛选会删除最初的预热行。审查所依据的长度直接来自各列计算时使用的窗口声明。
 
 # %%
 longest_return = max(WINDOWS["momentum"])
@@ -633,16 +556,11 @@ warmup_audit(
 )
 
 # %% [markdown]
-# ### D.3 Withholding the holdout changes nothing
+# <a id="d3-withholding-the-holdout-changes-nothing"></a>
 #
-# Trailing and within-date statistics share a property worth checking directly: recomputed on a
-# panel that stops before the holdout, they reproduce the same values on the rows the two panels
-# share. A parameter fitted over a whole column - a winsorization bound, a scaler, an encoder -
-# does not, because truncating the column moves the parameter and with it every row it was
-# applied to. Building the panel twice and comparing tests the whole construction at once -
-# every emitted column, not a sample - and does not depend on anyone having flagged the
-# transform that fits. A value on one side against a null on the other counts as a difference,
-# because that is the form of the failure a null-skipping comparison hides.
+# ### D.3 移除留出期不影响较早数据
+#
+# 历史窗口与当日截面统计量拥有共同性质：若只用留出期之前的数据重新计算，两张面板共享的每一行应给出相同数值。若某参数是按整列拟合的，例如缩尾边界、缩放器或编码器，截短数据就会改变参数，继而影响采用该参数的每一行。构建两遍并逐值比较，能同时验证所有输出列，无需预先猜中哪种变换可能使用了全样本。一边有值、一边为空也算差异，以免漏掉跳过空值的比较本来会隐藏的错误。
 
 # %%
 seal = assert_values_agree(
@@ -654,15 +572,11 @@ seal = assert_values_agree(
 seal.filter(pl.col("column").is_in(["ret_126d", "ret_126d_rank", "yield_curve_zscore"]))
 
 # %% [markdown]
-# ## E. Matrix assembly and coverage
+# <a id="e-matrix-assembly-and-coverage"></a>
 #
-# The panel key is `symbol` + `timestamp`. Raw OHLC, volume and the intermediate log return are
-# excluded: they are the inputs the features are made of, and a model handed the contemporaneous
-# log return beside a label derived from the same prices would be reading its own answer. One
-# null policy is applied once - a row is kept when the six-month risk-adjusted return has warmed
-# up. Most of the warmup stretch is already gone by then, because the eligibility gate admits a
-# fund only from its second year, so what stays thin is the 252-session families, and F1 shows
-# where.
+# ## E. 矩阵组装及覆盖率
+#
+# 面板键为 `symbol` + `timestamp`。原始 OHLC、成交量及中间计算的对数收益均排除：它们本来是构建特征的输入；若同时交给模型由同批价格推导的标签及同期对数收益，便可能等于提供答案。空值政策只应用一次：六个月风险调整收益完成预热后才保留该行。可交易门槛最早从基金第二年起才准入，已去掉大部分预热区间。因此覆盖相对较薄的是使用 252 个交易日窗口的特征族，见 F1。
 
 # %%
 features = (
@@ -675,13 +589,11 @@ assignment = assign_families(feature_cols, FAMILIES)
 register_frame(FAMILIES, feature_cols).select(["family", "columns", "role", "representation"])
 
 # %% [markdown]
-# ### F1. Coverage through time
+# <a id="f1-coverage-through-time"></a>
 #
-# The axis is scaled to the data, not pinned to zero: this matrix is dense everywhere, and on a
-# zero-based axis every family would draw as one flat line at the top. What is left to see is
-# where the residual percent sits, and it sits in the families with the longest windows - an ETF
-# admitted by the eligibility gate partway through a year has not yet filled a 252-session
-# lookback.
+# ### F1. 覆盖率随时间的变化
+#
+# 纵轴按数据范围缩放。本矩阵几乎处处稠密，从零起画会使每个特征族都挤成顶部的一条平线。剩余的少量覆盖缺口主要集中于最长窗口的特征族：年中才符合资格的 ETF 可能尚未积累 252 个交易日的回看数据。
 
 # %%
 plot_coverage_through_time(
@@ -700,7 +612,9 @@ plot_coverage_through_time(
 )
 
 # %% [markdown]
-# ### F4. The timing contract
+# <a id="f4-the-timing-contract"></a>
+#
+# ### F4. 时间约定
 
 # %%
 plot_timing_contract(
@@ -717,14 +631,15 @@ plot_timing_contract(
 )
 
 # %% [markdown]
-# ## F. What the features look like
+# <a id="f-what-the-features-look-like"></a>
 #
-# Four properties decide whether this matrix can be used at all: the scale each feature arrives
-# on, whether the cross-section disagrees enough to rank on, how much of the set is one ordering
-# under several names, and how long a value lasts. `05_evaluation` is where the matrix is tested
-# fold by fold for whether any of it predicts.
+# ## F. 观察特征矩阵
 #
-# ### F2. Feature distributions
+# 有四项性质决定矩阵能否使用：各特征以何种尺度出现、截面是否分化到足以排名、是否有多个名称实际携带相同排序，以及每个数值能持续多久。`05_evaluation` 会逐折检验矩阵中哪些信息具备预测力。
+#
+# <a id="f2-feature-distributions"></a>
+#
+# ### F2. 特征分布
 
 # %%
 plot_feature_distributions(
@@ -743,10 +658,11 @@ plot_feature_distributions(
 )
 
 # %% [markdown]
-# ### F3. Cross-sectional dispersion through time
+# <a id="f3-cross-sectional-dispersion-through-time"></a>
 #
-# A cross-sectional strategy needs the cross-section to disagree. On a date where the band
-# narrows to nothing there is nothing to rank, whatever the average level of the feature.
+# ### F3. 截面离散程度随时间的变化
+#
+# 截面策略需要标的之间存在差异。某日若分布带收窄为零，无论特征的平均水平是多少，都没有差别可用于排名。
 
 # %%
 plot_cross_sectional_dispersion(
@@ -765,13 +681,11 @@ plot_cross_sectional_dispersion(
 )
 
 # %% [markdown]
-# ### F5. Redundancy structure
+# <a id="f5-redundancy-structure"></a>
 #
-# Clustering on the distance $1 - |\rho|$ groups features that carry the same ordering, whatever
-# the sign. Above the cut two features are close enough that a linear model cannot separate
-# their contributions. This states the clusters and stops there: `05_evaluation` measures each
-# feature's predictive content fold by fold and reports which pairs are one piece of evidence
-# counted twice, and the modelling notebooks decide what to keep.
+# ### F5. 冗余结构
+#
+# 按距离 $1 - |\rho|$ 聚类，可将携带相同排序信息的特征归组，无论相关方向正负。在设定的切割阈值上，两项足够相近的特征很难由线性模型区分其各自贡献。这里仅列出聚类；`05_evaluation` 将逐折衡量每个特征的预测内容，报告哪些特征对是同一份证据的重复计数，保留哪些则由建模笔记本决定。
 
 # %%
 clusters = plot_redundancy_clusters(
@@ -793,18 +707,13 @@ clusters = plot_redundancy_clusters(
 )
 
 # %% [markdown]
-# ### F6. Persistence and rank stability
+# <a id="f6-persistence-and-rank-stability"></a>
 #
-# The right-hand panel compares the ordering across consecutive **rebalances**, which
-# `config/setup.yaml` declares as `monthly_month_end` - a varying number of sessions apart, so
-# a fixed lag would correlate dates the strategy never puts side by side.
+# ### F6. 持续性与排名稳定性
 #
-# The autocorrelation on the left is of the feature, not of the return, and it runs past one
-# full decision cycle. A feature whose value has decayed inside a cycle cannot support that
-# rebalance cadence, however well it predicts on the day it is computed. It is estimated per ETF
-# on pairs of dates exactly one lag apart and summarized by the median over ETFs, with a
-# bootstrap interval over ETFs: a correlation pooled over every ETF-date pair would read high
-# whenever ETFs sit at different levels, whether or not any one of them persists.
+# 右图比较相邻两次**调仓**的排序。`config/setup.yaml` 将调仓安排声明为 `monthly_month_end`，间隔的交易日数并不恒定。用固定滞后会把策略实际不会相邻比较的日期拿来计算相关。
+#
+# 左图是特征本身的自相关，覆盖范围超过一个完整决策周期。特征值若在周期内已经衰减，无论计算当天多能预测，也难以支撑该调仓频率。对每只 ETF 使用恰好相隔指定滞后的日期对估计自相关，取各 ETF 的中位数，并通过对 ETF 自助抽样给出区间。如果把所有基金—日期对汇总后一次计算，只要不同基金有系统性的水平差异，就会得到较高相关，即使每只基金自身都没有持续性。
 
 # %%
 DECISION_DATES = (
@@ -838,20 +747,13 @@ plot_persistence(
 )
 
 # %% [markdown]
-# ## G. Emit
+# <a id="g-emit"></a>
 #
-# The matrix goes to a parquet file, and beside it a small JSON file records what was written.
-# Its purpose is to let a later stage tell whether the matrix it is reading is the one it was
-# tested against, without re-reading the whole file: it holds a digest of the values, the row
-# count, the key columns, and the digest of each input this notebook read.
+# ## G. 输出
 #
-# A digest is a short string computed from the contents, so that two files holding the same
-# values get the same string and any change in a value gets a different one. Computing it over
-# the values rather than over the bytes of the file is what makes it usable here: rewriting the
-# parquet with the rows in another order, or with different compression, leaves the digest
-# alone, while a single corrected feature value moves it. Recording the inputs' digests
-# alongside it is what makes the record a chain - a downstream stage can see not only that the
-# matrix changed but that it changed because its input did.
+# 矩阵写入 parquet 文件，旁边的小型 JSON 记录所写内容，使后续步骤无需重读整份文件即可判断当前矩阵是否就是当初检验过的版本。它包含数值内容摘要、行数、键列以及本篇读取的每个输入的摘要。
+#
+# 摘要是由内容计算的短字符串；同样数值应得到同一摘要，任一数值不同，摘要便会变化。这里基于数值而非文件字节计算，因此改变行序或压缩方式后重写 parquet，摘要仍保持一致；哪怕只订正一个特征值也会改变摘要。同时记录输入摘要，可形成连续的溯源记录：下游能查出矩阵改变，也能看出是否因输入改变而改变。
 
 # %%
 FEATURES_DIR.mkdir(parents=True, exist_ok=True)
@@ -869,45 +771,30 @@ record = write_artifact(
 print(f"Wrote {display_path(FEATURES_DIR / 'financial.parquet')}")
 
 # %% [markdown] tags=["results"]
-# The matrix carries **57 features** on **404,500 rows** across **99 ETFs**, from **2007-01-03**
-# to **2025-12-31**, under content digest **9c02a41ef4364257**. Cutting the redundancy tree
-# leaves **22 clusters**, so well over half the columns repeat an ordering another column
-# already carries.
+# 本矩阵含 **57 项特征**，覆盖 **99 只 ETF**，共 **404,500 行**，从 **2007-01-03** 到 **2025-12-31**，内容摘要为 **9c02a41ef4364257**。在设定阈值切割冗余树后得到 **22 个簇**，因而远超过半数的列重复了其他列已有的排序。
 
 # %%
+# 显示文字：`{len(feature_cols)}` 项特征，`{len(features):,}` 行，`{features['symbol'].n_unique()}` 只 ETF
 print(f"{len(feature_cols)} features, {len(features):,} rows, {features['symbol'].n_unique()} ETFs")
+# 显示文字：自 `{features['timestamp'].min()}` 至 `{features['timestamp'].max()}`，摘要 `{record['digest']}`
 print(f"{features['timestamp'].min()} to {features['timestamp'].max()}, digest {record['digest']}")
+# 显示文字：`{len(set(clusters.values()))}` 个冗余簇
 print(f"{len(set(clusters.values()))} redundancy clusters")
 
 # %% [markdown]
-# ## What the matrix holds, and what it owes
+# <a id="what-the-matrix-holds-and-what-it-owes"></a>
 #
-# Two questions about the file this stage just wrote. The first is what is in each column - nulls,
-# how much sits at exactly zero, how far the extreme values are from the body, whether anything is
-# constant. A threshold crossed there asks for a sentence of explanation and settles nothing on
-# its own: a 45% null share is a defect in a price and expected in a 252-session family on a fund
-# with three years of history.
+# ## 矩阵实际提供什么，又应当覆盖什么
 #
-# The second is the question a null count cannot reach. **Coverage is measured against the keys
-# the labels declare, not against the rows this matrix happens to hold.** A matrix emitting a
-# thousand rows where a million were owed carries no nulls at all and is wrong; nothing inside it
-# can say so, because the missing rows are not there to be counted. The labels are the right
-# reference because a `(symbol, timestamp)` carrying a label and no feature row is one no model can
-# be asked to score - it is lost to every family at once, before any of them is fitted.
+# 检查刚写出的文件要问两个问题。首先，每一列中有多少空值，多少恰好为零，极端值离主体多远，有无常量列？超过阈值时需要解释，却不能单凭阈值定性。例如价格缺 45% 是缺陷，但一只只有三年历史的基金，其 252 日窗口特征出现同样的空值比例可能符合预期。
 #
-# And a shortfall against that reference is not by itself a defect, so the matrix declares where
-# it is entitled to be short before the number is printed. Two mechanisms decide it and only one
-# of them is a window. The null policy keeps a row when the six-month risk-adjusted return has
-# warmed up, which costs `sharpe_126d`'s window. **The eligibility gate costs far more, and it
-# costs a different amount per fund**: it is annual and admits a fund only for the years it
-# cleared, so a fund that listed early and grew slowly loses years at the front, one that lost
-# liquidity mid-life loses a stretch out of the middle, and one that never cleared loses
-# everything. None of that is a session count, so the declaration below names the mechanism
-# without pretending to bound it, and the check after it is what makes the declaration worth
-# having: every missing key is tested against the fund-years the gate actually admitted.
+# 第二个问题仅靠空值计数无法回答。**应以标签声明的键为参照衡量覆盖，而不能只看矩阵已经输出的行。** 如果原本应有一百万行的矩阵只输出一千行，它可以一个空值也没有，但仍然有问题，因为缺少的行根本无从在矩阵内部计数。标签之所以是适当参照，是因为带标签却无特征行的 `(symbol, timestamp)` 无法交给任何模型评分，训练开始前就已对所有模型族一并丢失。
+#
+# 相对该参照缺行也不一定是缺陷，因此打印数量前，先声明哪些情况允许缺失。有两种机制，只有一种是窗口预热。空值政策要求六个月风险调整收益完成预热，成本为 `sharpe_126d` 的窗口长度。**资格筛选丢掉的行更多，而且各基金不一样**：它按年份决定是否准入。因此上市较早却增长缓慢的基金可能开头缺几年；中途一度失去流动性的基金可能在中间断档；从未满足条件的基金甚至全部缺失。这些都无法用固定交易日数界定，所以这里只命名机制。随后逐个将缺失键与资格表实际准入的基金—年份核对，才使声明变得可验证。
 
 # %%
 LEADING_BUDGET = WINDOWS["volatility"][2]
+# 显示文字：预热预算 `{LEADING_BUDGET}` 个交易日，即空值政策作为保留标准的 sharpe_126d 窗口
 print(f"warmup budget {LEADING_BUDGET} sessions = the sharpe_126d window the null policy keeps on")
 
 report = quality_report(
@@ -931,16 +818,13 @@ report = quality_report(
 render_quality_report(report)
 
 # %% [markdown]
-# Four declarations, one mechanism, and one check for all four. A key is owed a feature row only
-# when the gate admitted that fund for that key's year *and* the warmup has passed inside it; every
-# other missing key is the gate, wherever in a fund's life it happens to fall. Testing it against
-# the gate's own table is the whole point - the shape of the loss looks like four different
-# problems and is one.
+# 四类声明、同一机制，可用一次检查全部核验。只有当某基金在该键所在年度获准进入，*且*已完成预热时，该键才应具有特征行。其余缺失键来自资格门槛，无论出现在基金历史的哪个位置。应直接对照资格表：表面看来是四类问题的缺行，实际上可能同出一因。
 
 # %%
 admitted = eligibility.select("symbol", pl.col("eligible_year").alias("_year"))
 missing = report["missing_classified"].with_columns(pl.col("timestamp").dt.year().alias("_year"))
 outside = missing.join(admitted, on=["symbol", "_year"], how="anti")
+# 显示文字：`{missing.height:,}` 个缺失键中，`{outside.height:,}` 个（`{outside.height / missing.height:.2%}`）属于未获准入的基金—年份
 print(
     f"of {missing.height:,} missing keys, {outside.height:,} "
     f"({outside.height / missing.height:.2%}) fall in a fund-year the gate did not admit"
@@ -948,57 +832,37 @@ print(
 inside = missing.join(admitted, on=["symbol", "_year"], how="semi")
 if inside.height:
     per_fund = inside.group_by("symbol").len().sort("len", descending=True)
+    # 显示文字：有 `{inside.height:,}` 个键、涉及 `{per_fund.height}` 只基金，位于已准入年度；缺失最多的基金少 `{per_fund['len'].max()}` 个交易日，中位数 `{int(per_fund['len'].median())}`
     print(
         f"  {inside.height:,} key(s) across {per_fund.height} fund(s) sit in an admitted year; "
         f"worst fund short {per_fund['len'].max()} session(s), median {int(per_fund['len'].median())}"
     )
 
 # %% [markdown]
-# ### Sign-off
+# <a id="sign-off"></a>
 #
-# **Coverage is 85.93% - 404,500 of the 470,162 keys the labels declare - and every one of the
-# 66,132 missing keys falls in a fund-year the eligibility gate did not admit.** Not most of them,
-# and not most of them after a warmup is subtracted: all of them. The gate is annual, so a fund
-# enters the matrix in the first year it cleared and leaves in any year it did not, and the shape
-# that produces looks like four separate problems until it is tested against the gate's own table -
-# 46,795 keys before a fund's first feature row, 10,319 inside eleven funds' spans, 3,992 after
-# five funds' last row, and one fund with no row at all. One mechanism, four positions, nothing
-# else.
+# ### 核验结论
 #
-# The 126-session warmup the null policy applies is real but almost invisible here, because the
-# gate has already removed the stretch it would have taken: a fund is admitted from a year in which
-# it was already liquid, by which point its six-month window has long since filled. That is why the
-# budget is printed and then not needed, and it is worth seeing rather than assuming - a warmup
-# that *was* biting would show as keys inside an admitted year, and there are none.
+# **标签声明 470,162 个键，矩阵覆盖 404,500 个，覆盖率为 85.93%。全部 66,132 个缺失键都落在资格门槛未准入的基金—年份。** 无需扣除预热期，也无例外。门槛按年设置，基金到首次满足条件的一年才进入，未满足条件的年份则退出。若不对照资格表，看起来像四个不同的问题：46,795 个键在各基金首条特征记录之前，10,319 个位于十一只基金的历史中段，3,992 个在五只基金的末条记录之后，另有一只基金从未有任何特征行。这些都是同一机制在不同历史位置的表现。
 #
-# **470 keys carry a feature row and no label**, the mirror case, at 0.1% of the matrix. A feature
-# row with no label is never joined, so it is carried rather than dropped.
+# 空值政策的 126 日预热确实存在，却几乎观察不到单独影响，因为资格筛选已排除了原本会被预热剔除的区段。基金在已经具备流动性的年份才准入，届时其六个月窗口早已填满。因此虽然打印了预热预算，解释实际缺口时却无需动用。这一点应实测：如果预热确实造成缺口，就会在已准入年份发现缺失键，而本次一个也没有。
 #
+# **另有 470 个键具有特征行却没有标签**，这是相反情形，占矩阵的 0.1%。没有标签的特征行不会经过后续连接，因此这里保留即可。
 # %% [markdown]
-# ## Key takeaways
+# <a id="key-takeaways"></a>
 #
-# - **State the timing contract before writing the feature.** The configuration fixes each family's
-#   lookback and lag in the register and every window the construction runs, so the timing figure
-#   and the warmup assertion read those declarations rather than numbers retyped in the code.
-# - **Check that later dates were not read, by rebuilding rather than by inspecting.**
-#   Constructing the panel a second time with the holdout withheld and comparing the two value
-#   by value catches any transform that fits across the sample, including the ones nobody
-#   thought to flag.
-# - **Rank inside the date.** A percentile taken within one timestamp is comparable across dates
-#   in a way a raw level, whose distribution drifts with the period's volatility, is not.
-# - **Read the matrix before modelling it.** Distribution, dispersion, redundancy and decay each
-#   rule out a use: a feature with no cross-sectional spread cannot rank, and one whose ordering
-#   decays inside the rebalance cycle cannot be traded at that cadence.
+# ## 要点回顾
 #
-# ### Known limitations
+# - **先声明时间约定，再编写特征。** 配置在登记表中固定各特征族的回看期和滞后，并规定构建所需的每个窗口。时间图与预热断言都从这些声明读取，避免在代码中重复手填。
+# - **重建面板，检查是否读取了较晚日期。** 移除留出期后再计算一次，逐项比较全部数值，就能发现任何跨越样本拟合的变换，包括此前未想到应检查的变换。
+# - **在同一日期内排名。** 同时间戳内得到的百分位具有跨日期可比性，避免原始数值分布随市场波动状态漂移。
+# - **建模之前先读矩阵。** 分布、离散度、冗余和衰减各自能排除不适用的用法：没有截面离散度的特征不能排序，排序在调仓周期内已衰减的特征难以按该频率交易。
 #
-# - The cross-asset regime feature is one pair, SPY against TLT. It describes the equity-bond
-#   relationship and says nothing about the commodity and currency funds the universe also
-#   holds.
-# - The eligibility gate is annual, so an ETF that lost liquidity in June stays in the
-#   cross-section until December.
-# - The yield-curve features carry the configured one-session availability lag, but they read
-#   the revised Treasury history rather than the initial release. A value revised later is not
-#   the value the decision could have seen, whatever its timestamp says.
-# - Every feature here is a rule written in advance. `04_model_based_features` adds the features
-#   that are themselves model outputs, where the rule is estimated from the data.
+# <a id="known-limitations"></a>
+#
+# ### 已知局限
+#
+# - 跨资产状态特征只使用 SPY 与 TLT 这一对，描述股债关系，不能说明标的池中商品和货币基金的关系。
+# - 可交易资格按年判定，某 ETF 即使六月流动性下降，仍会留在截面中直至十二月。
+# - 收益率曲线特征使用设定的一个交易日可用滞后，但读取的是修订后国债历史。事后修订的值不同于决策当时可见的值，无论其时间戳如何标示。
+# - 本篇所有特征都按预先写定的规则计算。`04_model_based_features` 添加特征本身为模型输出的情况，规则由数据估计。

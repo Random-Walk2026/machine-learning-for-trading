@@ -1,3 +1,20 @@
+# 中文说明
+# 从 Jupytext .py 源文件同步与之配对的 Jupyter 笔记本（.ipynb）。
+#
+# 仓库以 Jupytext 百分号格式存储笔记本，以 `.py` 文件
+# 为准，`.ipynb` 则由它生成。如果审阅者打开
+# 一个 `.ipynb`，发现其内容相对于 `.py` 已经过时，就可以运行此脚本，
+# 根据各自配对的 `.py` 重新生成每个 `.ipynb`。
+#
+# 用法（在仓库根目录下运行）：
+#     uv run python scripts/sync_notebooks.py            # 正向同步（.py → .ipynb）
+#     uv run python scripts/sync_notebooks.py --check    # 仅报告差异
+#     uv run python scripts/sync_notebooks.py --safe-only  # 仅同步只涉及文档的差异
+#     uv run python scripts/sync_notebooks.py 19_risk_management   # 仅处理一个目录
+#
+# 脚本根据内容检测差异，直接比较 `.py` 和 `.ipynb` 的代码单元格，
+# 不依赖文件系统记录的修改时间（执行 `git clone` / `git checkout` 后，
+# 这些时间并不确定）。
 """Sync paired Jupyter notebooks (.ipynb) from their Jupytext .py sources.
 
 The repository stores notebooks in Jupytext percent format: the `.py` file is
@@ -31,6 +48,9 @@ EXCLUDE_PARTS = {".venv", ".git", "__pycache__", "archive", "_archive", "node_mo
 
 
 def _is_jupytext_paired_py(py: Path) -> bool:
+    # 中文说明
+    # 启发式判断：Jupytext 百分号格式的 `.py` 文件包含 Jupytext 头部块
+    # （`# ---` ... `jupytext:` ... `# ---`），或至少包含一个 `# %%` 单元格标记。
     """Heuristic: a Jupytext percent `.py` has either a Jupytext header block
     (`# ---` ... `jupytext:` ... `# ---`) or at least one `# %%` cell marker.
     """
@@ -60,6 +80,12 @@ def find_paired(root: Path) -> list[tuple[Path, Path]]:
 
 
 def ipynb_code_cells(ipynb: Path) -> list[str]:
+    # 中文说明
+    # 从 .ipynb 提取代码单元格的源码，跳过 Papermill 注入的单元格。
+    #
+    # 使用 `-p` 运行时，Papermill 会在开头插入一个 `injected-parameters` 单元格
+    # （标签存储在单元格元数据中）。该单元格由运行过程生成，不属于作者编写的内容，
+    # 因此在与 .py 比较之前先将其排除。
     """Code-cell sources from the .ipynb, skipping Papermill-injected cells.
 
     Papermill prepends an `injected-parameters` cell (tag stored in cell
@@ -79,6 +105,11 @@ def ipynb_code_cells(ipynb: Path) -> list[str]:
 
 
 def py_code_cells(py: Path) -> list[str]:
+    # 中文说明
+    # 从 Jupytext 百分号格式的 .py 文件中提取代码单元格。
+    #
+    # 各单元格以 `# %%` 标记分隔。只要标记行中不含
+    # `[markdown]` 或 `[raw]`，该单元格就算作代码单元格。
     """Extract code cells from a Jupytext percent .py file.
 
     Cells are delimited by `# %%` markers. A cell counts as "code" unless its
@@ -111,6 +142,12 @@ def ipynb_markdown_cells(ipynb: Path) -> list[str]:
 
 
 def py_markdown_cells(py: Path) -> list[str]:
+    # 中文说明
+    # 从 Jupytext 百分号格式的 `.py` 文件中提取 Markdown 单元格正文，并去掉注释前缀。
+    #
+    # Jupytext 写入 Markdown 单元格时，先写 `# %% [markdown]` 标记，随后为每行
+    # 加上 `# ` 前缀（正文中的空行只写一个 `#`）。去掉这个前缀后，
+    # 就可以将文本与 `.ipynb` 自身的 Markdown 源文本进行比较。
     """Markdown-cell bodies from a Jupytext percent `.py`, with the comment prefix removed.
 
     Jupytext writes a markdown cell as a `# %% [markdown]` marker followed by lines each
@@ -135,6 +172,13 @@ def py_markdown_cells(py: Path) -> list[str]:
 
 
 def _normalized(cells: list[str]) -> list[str]:
+    # 中文说明
+    # 仅移除单元格末尾的换行符，并跳过移除后为空的单元格。
+    #
+    # 这里不使用 `strip()`：行首缩进可以形成代码块，行末的两个空格可以在 Markdown 中产生
+    # 硬换行。去掉其中任何一种空白，都会掩盖一处会影响读者所见内容的改动。
+    # 带有 `# ` 前缀的 Jupytext 文本与 `.ipynb` 的源文本列表只在末尾的换行符上
+    # 存在差异，因此这里只移除末尾的换行符。
     """Drop only the cell-terminating newline, and skip cells that are empty after that.
 
     Not `strip()`: leading indentation makes a code block, and two trailing spaces make a
@@ -146,6 +190,13 @@ def _normalized(cells: list[str]) -> list[str]:
 
 
 def prose_drift(py: Path, ipynb: Path) -> bool:
+    # 中文说明
+    # 如果配对文件中的 Markdown 单元格不一致，则返回 True。
+    #
+    # `code_drift` 只比较代码单元格，因此过去无法检测到只涉及正文的改动：
+    # 工具会打印 `Nothing to sync`，而 `.ipynb` 仍保留旧文本。下文的 `doc_only`
+    # 类别正是为这种情况设置的，但此前没有任何文件对会被归入该类别，
+    # 因为只要代码一致，`classify` 就会返回 `None`。
     """True if the pair's markdown cells disagree.
 
     `code_drift` compares code cells only, so a change confined to prose was invisible:
@@ -157,6 +208,12 @@ def prose_drift(py: Path, ipynb: Path) -> bool:
 
 
 def code_drift(py: Path, ipynb: Path) -> bool:
+    # 中文说明
+    # 如果 .py 中的代码单元格与 .ipynb 内嵌的代码单元格不一致，则返回 True。
+    #
+    # 比较时忽略两个文件中的空单元格。笔记本执行到中途停止时，papermill 会注入一个空的
+    # "papermill-error-cell" 占位单元格，
+    # 我们不希望将其标记为作者改动造成的差异。
     """True if the .py's code cells don't match the .ipynb's embedded code cells.
 
     Empty cells are ignored on both sides — papermill injects an empty
@@ -191,6 +248,14 @@ class Drift:
 
 
 def classify(py: Path, ipynb: Path) -> Drift | None:
+    # 中文说明
+    # 根据内容分类。
+    #
+    # 是否存在差异完全取决于单元格源内容的比较结果。文件修改时间并不可靠
+    # （执行 `git checkout` 时，两个文件会在同一时间段内写入，先后顺序并不确定，
+    # 而且即使作者没有改动内容，运行 papermill 也会更新 `.ipynb` 的修改时间）。
+    # 代码一致时，无论两个文件的修改时间孰先孰后，都返回 None。
+    # 代码不同时，修改时间可作为判断同步方向的线索。
     """Content-based classification.
 
     Drift is determined entirely by source-cell comparison; mtimes are not
@@ -217,8 +282,8 @@ def classify(py: Path, ipynb: Path) -> Drift | None:
 
 
 def sync_one(py: Path) -> tuple[bool, str]:
-    # --update preserves existing cell outputs when cell structure matches;
-    # falls back to a full regenerate when it can't.
+    # 单元格结构匹配时，--update 会保留单元格已有的输出。
+    # 无法保留时，则重新生成整个笔记本。
     result = subprocess.run(
         ["uv", "run", "jupytext", "--update", "--to", "ipynb", str(py)],
         capture_output=True,
@@ -227,9 +292,9 @@ def sync_one(py: Path) -> tuple[bool, str]:
     if result.returncode != 0:
         return False, (result.stderr or result.stdout).strip()
 
-    # Jupytext sometimes considers the .ipynb already in sync and leaves the
-    # file untouched. Bump the .ipynb mtime to match the .py so later mtime
-    # checks recognize them as in sync.
+    # Jupytext 有时会判定 .ipynb 已同步，因此不会改动该文件。
+    # 将 .ipynb 的修改时间更新为与 .py 相同的时间，
+    # 以便后续检查修改时间时能识别出两者已同步。
     ipynb = py.with_suffix(".ipynb")
     if ipynb.exists() and ipynb.stat().st_mtime < py.stat().st_mtime:
         py_mt = py.stat().st_mtime
@@ -288,12 +353,14 @@ def main() -> int:
         pairs = find_paired(target)
 
     if not pairs:
+        # 显示文字：在 `{target}` 下未找到配对的 .py/.ipynb 文件。
         print(f"No paired .py/.ipynb pairs found under {target}.")
         return 0
 
     drifts = [d for d in (classify(py, ipynb) for py, ipynb in pairs) if d is not None]
     py_newer = [d for d in drifts if d.direction == "py_newer"]
     ipynb_newer_drift = [d for d in drifts if d.direction == "ipynb_newer"]
+    # 显示文字：共找到 `{len(pairs)}` 对笔记本文件，其中 `{len(drifts)}` 对存在差异（`{len(py_newer)}` 对的 .py 较新，`{len(ipynb_newer_drift)}` 对的 .ipynb 较新）。
     print(
         f"Found {len(pairs)} paired notebook(s); {len(drifts)} with drift "
         f"({len(py_newer)} .py-newer, {len(ipynb_newer_drift)} .ipynb-newer)."
@@ -313,9 +380,10 @@ def main() -> int:
         )
         return 1 if drifts else 0
 
-    # Sync mode. By default, sync forward (.py → .ipynb) for all py_newer entries.
-    # Refuse to overwrite when .ipynb is newer than .py (would lose work).
+    # 同步模式。默认对所有 py_newer 条目执行正向同步（.py → .ipynb）。
+    # 如果 .ipynb 比 .py 新，则拒绝覆盖，以免丢失所做的修改。
     if ipynb_newer_drift:
+        # 显示文字：警告：以下文件对中的 .ipynb 比 .py 新：
         print("\nWARNING: .ipynb is newer than .py for the following files:")
         for d in ipynb_newer_drift:
             print(f"  {d.py.relative_to(REPO_ROOT)}")
@@ -326,17 +394,19 @@ def main() -> int:
         )
 
     if args.safe_only:
-        # Sync only forward-direction drift that won't invalidate committed
-        # outputs: doc-only (outputs still match code) and code-drift-no-outputs
-        # (nothing to invalidate). Skip code-drift-with-outputs and reverse drift.
+        # 只同步不会使已提交的输出失效的正向差异，
+        # 包括仅文档有改动（输出仍与代码一致），以及代码有差异但没有输出
+        # （没有会失效的输出）。跳过代码有差异且带有输出的条目，以及存在反向差异的条目。
         targets = [d for d in py_newer if d.category in ("doc_only", "code_drift_no_outputs")]
         skipped = len(py_newer) - len(targets)
         if skipped:
+            # 显示文字：--safe-only：跳过 `{skipped}` 个代码有差异且带有输出的文件。
             print(f"--safe-only: skipping {skipped} code-drift-with-outputs file(s).")
     else:
         targets = py_newer
 
     if not targets:
+        # 显示文字：无需同步。
         print("Nothing to sync.")
         return 0 if not ipynb_newer_drift else 1
 
@@ -352,6 +422,7 @@ def main() -> int:
     if failures:
         print(f"\n{failures} file(s) failed to sync.", file=sys.stderr)
         return 1
+    # 显示文字：已同步 `{len(targets)}` 个笔记本。
     print(f"\nSynced {len(targets)} notebook(s).")
     return 1 if ipynb_newer_drift else 0
 

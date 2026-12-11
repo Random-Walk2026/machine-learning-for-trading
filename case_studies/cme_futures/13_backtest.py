@@ -14,48 +14,33 @@
 # ---
 
 # %% [markdown]
-# # CME Futures: Equal-Weight Signal Backtests
+# <a id="cme-futures-equal-weight-signal-backtests"></a>
 #
-# This notebook sends every complete model configuration and checkpoint through the same signal
-# baseline. At each weekly decision, the signal ranks products by the selected prediction row and
-# holds equal-weight long and short groups for each configured concentration. This is
-# `stage='signal'`; equal weight is not an allocation method in the next stage.
+# # CME 期货：等权重信号回测
 #
-# Reader-facing prices and decisions use `product`. The shared boundary records the front-contract
-# position, raw-to-adjusted roll identity, cumulative-ratio transitions, expiry reference, contract
-# specifications, prediction lineage, and state-transition policy before converting `product` to
-# the existing engine's internal `symbol` key.
+# 本笔记本用同一套信号基线回测每个完整的模型配置及其各个检查点。每周决策时，信号根据所选预测记录中的预测值对品种排序，并按每种设定的持仓集中度分别构建多头和空头组合，两组内部均为等权重。这是 `stage='signal'` 阶段；等权重并非下一阶段的一种配置方法。
+#
+# 向读者展示的价格和决策使用 `product`。共享接口先记录近月合约头寸、换月时原始价格与调整后价格的对应关系、累计调整比率的变化、到期参考信息、合约规格、预测的来源沿革以及状态转换策略，再将 `product` 转换为现有引擎的内部键 `symbol`。
 
 # %% [markdown]
-# ## What this stage is for, and what it deliberately does not do
+# <a id="what-this-stage-is-for-and-what-it-deliberately-does-not-do"></a>
 #
-# A model that predicts returns well is not yet a strategy, and the gap between the two is where
-# most of the disappointment in quantitative investing lives. A prediction is a number attached to
-# a product and a date. Turning it into a position requires deciding how many products to hold,
-# how much of each, when to change, and what that changing costs - and each of those decisions can
-# destroy a real edge or manufacture a fake one.
+# ## 本阶段要解决什么问题，又刻意把哪些问题留到以后
 #
-# This stage answers only the first of those questions, and answers it in the plainest way
-# available. At each weekly decision the products are ranked by their predicted return, the top
-# `k` are held long, the bottom `k` short, and every position in a leg is the same size. Nothing
-# is optimized. There is no covariance matrix, no risk target, no position limit, no cost model.
+# 即使模型能准确预测收益率，它本身也还不是策略。量化投资中，大多数令人失望的结果都出在从预测到策略的这段距离上。一个预测只是与某个品种和日期关联的数值。要把它转化为头寸，还要决定持有多少个品种、每个品种持有多少、何时调仓，以及调仓要付出多少成本。每一项决定都可能抹去真实的优势，也可能制造出虚假的优势。
 #
-# The plainness is the point. This is the **baseline** every later stage is measured against, so
-# it has to be a construction whose behaviour comes from the predictions and from nothing else.
-# When the portfolio-construction stage reports a higher Sharpe, the question a reader should be
-# able to ask is "higher than what?" - and the answer has to be a number that no modelling choice
-# of ours is hiding inside.
+# 本阶段只回答其中第一个问题，而且采用最简单的办法。每周决策时，按预测收益率对品种排序，做多排名最高的 `k` 个品种，做空排名最低的 `k` 个品种，多头和空头各自内部的头寸规模相同。这里不做任何优化，也不使用协方差矩阵、风险目标、头寸限额或成本模型。
 #
-# Two consequences follow, and both are easy to misread later:
+# 保持简单正是目的。这是衡量后续每个阶段的**基线**，因此组合的表现必须完全由预测决定。当组合构建阶段报告更高的夏普比率时，读者应当可以追问“比什么高？”，而答案必须是一个没有暗含我们任何建模选择的数值。
 #
-# - **Equal weight here is not an allocation method.** It is the absence of one. The next stage's
-#   allocation methods are compared against this, and one of them being equal-weight-like is a
-#   result about that stage rather than a repetition of this one.
-# - **These Sharpe ratios are not the case study's results.** They are the reference the results
-#   are quoted against. Reporting one of them as the strategy's performance would be quoting the
-#   control arm as the finding.
+# 由此可以得出两点，后文解读结果时都容易误读：
+#
+# - **这里的等权重并不是一种配置方法。** 它表示尚未采用任何配置方法。下一阶段的配置方法都以此为参照。如果某种方法得出的权重接近等权重，那是下一阶段的结果，并非重复本阶段的做法。
+# - **这些夏普比率并不是本案例研究的结果。** 它们是报告结果时使用的参照。把其中一个夏普比率当作策略业绩来报告，就相当于把对照组的表现当作研究发现。
 
 # %%
+# 中文说明
+# 运行完整的 CME 期货等权重验证基线回测。
 """Run the complete CME futures equal-weight validation baseline."""
 
 import polars as pl
@@ -80,41 +65,24 @@ WORKSPACE: str | None = None
 PREVIEW_LABELS: list[str] = []
 PREVIEW_MAX_PREDICTIONS = 0
 
-# The baseline population is immutable under its name, so a run whose members have moved has to
-# say which generation it retires. Anything upstream that changes a backtest identity moves them:
-# a corrected label, a changed accounting field, or a re-run after a registry reset all produce a
-# different member list under the same name, and `OfficialPopulation.create` refuses to write it
-# without being told what it replaces. `"live"` names the generation in force when the run
-# starts, so the committed value does not go stale when a run publishes; on a fresh checkout
-# there is no generation, nothing is offered, and the run writes the first snapshot.
+# 基线总体一经命名，其成员便不可更改，因此，如果本次运行的成员发生变化，就必须声明要替代哪一代。上游任何改变回测标识的操作都会改变成员：更正标签、修改核算字段，或在重置注册表后重新运行，都会在同一名称下产生不同的成员列表。如果未指明要替代哪一代，`OfficialPopulation.create` 就会拒绝写入。`"live"` 指运行开始时生效的那一代，因此，即使某次运行发布了新一代，提交到代码库中的这个值也不会过时。在刚检出的工作副本中，还没有任何一代可供替代，因此不会传入替代对象，运行时会写入第一份快照。
 BASELINE_POPULATION = "cme_futures-signal-validation-v1"
 SUPERSEDES_BASELINE_POPULATION: str = SUPERSEDES_LIVE
 
-# The per-label candidate sets this notebook freezes are immutable under their names too, and
-# for the same reason as the population above: `CandidateSet.create` refuses a changed member
-# list under a name that already exists. Nothing reached that argument before, so any run whose
-# membership moved - which a wider sweep does by construction - stopped at the freeze after the
-# fit, with no parameter able to answer it.
+# 本笔记本为各个标签冻结的候选集一经命名，其成员同样不可更改，原因与上述总体相同：`CandidateSet.create` 拒绝在已有名称下写入变更后的成员列表。此前没有给这个参数传值，因此，只要成员发生变化，运行就会在拟合完成后的冻结步骤停下，因为没有参数可以指明要替代哪一代。扩大遍历范围必然会触发这个问题。
 #
-# Each name maps to the generation this run retires. `"live"` names the lineage and looks the
-# generation up, which is the form that does not decay: naming the head instead is correct only
-# until the next publish, because `create` accepts the head and nothing else. The declaration is
-# resolved through `candidate_set_supersedes` rather than offered straight, so a reader's clean
-# clone - which has no generation to replace, and often no `candidate_sets` table at all -
-# publishes generation one instead of being refused. An unchanged re-run never reads it: a set's
-# hash is computed from its members and its contract, so the existing name binding answers.
+# 每个名称都映射到本次运行要替代的那一代。`"live"` 指定版本谱系，并据此查找当前代，因此这种写法不会过时。如果直接写明当前的最新一代，这个值就只在下次发布前有效，因为 `create` 只接受最新一代。程序会通过 `candidate_set_supersedes` 解析这项声明，而非直接传入声明值。因此，读者在全新克隆的副本中运行时，即使没有可替代的代次，往往连 `candidate_sets` 表都没有，也能发布第一代，不会遭到拒绝。原样重新运行时，程序根本不会读取这项声明：集合的哈希值由成员及其约定计算得出，已有的名称绑定就足以确定该集合。
 SUPERSEDES_CANDIDATE_SETS: dict[str, str] = {
     "cme_futures-signal-fwd_ret_5d-v1": "live",
     "cme_futures-signal-fwd_ret_21d-v1": "live",
 }
 
 # %% [markdown]
-# ## Futures data used by the strategy
+# <a id="futures-data-used-by-the-strategy"></a>
 #
-# The model predicts a continuous front-contract return. `raw_close` is the traded contract level;
-# `adj_close` is the multiplicatively back-adjusted level used for continuous returns. A change in
-# `cum_ratio` identifies a roll transition. The backtest consumes adjusted OHLC while retaining this
-# audit table and the product expiry rules in its identity.
+# ## 策略使用的期货数据
+#
+# 模型预测近月连续合约的收益率。`raw_close` 是实际交易合约的收盘价，`adj_close` 是按比例向历史回溯调整后的收盘价，用于计算连续收益率。`cum_ratio` 的变化标志着换月。回测使用调整后的开盘价、最高价、最低价和收盘价（OHLC），同时保留这张审计表和各品种的到期规则，作为回测标识的一部分。
 
 # %%
 study = open_study(execution_tier=EXECUTION_TIER, workspace=WORKSPACE)
@@ -153,33 +121,17 @@ market_contract = pl.concat(market_rows).sort("label", "product")
 market_contract
 
 # %% [markdown]
-# ## Complete baseline requests
+# <a id="complete-baseline-requests"></a>
 #
-# The source rows come from the six official model populations. Each population must be complete
-# before this cell can construct a request. No registry ordering, row cap, cached metric, or caught
-# failure can remove a candidate.
+# ## 完整的基线回测请求
 #
-# **Why completeness is enforced rather than assumed.** A backtest sweep that silently skipped a
-# configuration would still produce a leaderboard, and the leaderboard would still look sensible.
-# What it would no longer support is the comparison it exists for: selecting the best validation
-# Sharpe out of a population means nothing if the population is whatever happened to finish. The
-# failure mode is not a wrong number, it is a right-looking number computed over a set nobody can
-# reconstruct - so the completeness check runs before any request is built rather than after.
+# 源记录来自六个正式模型总体。只有每个总体的成员都齐全，本单元格才能构建请求。注册表中的排序方式、行数上限、缓存的指标或被捕获的异常都不能导致任何候选项被剔除。
 #
-# **What a request is.** One row here is one backtest to run: a prediction set identified by its
-# hash, the label it was fitted against, and a signal specification. The `allocation`, `risk` and
-# `costs` fields are all None, which is what makes these the baseline - later chapters fill them
-# in and re-run this same machinery.
+# **为什么必须检查完整性，不能假定数据齐全。** 即使批量回测悄无声息地跳过某个配置，仍然能生成一份看似合理的排行榜。但这份榜单已无法支持原本要做的比较：如果总体只包含碰巧运行完毕的成员，那么从中选出验证期夏普比率最高的成员就失去了意义。问题在于，算出的数值看似正确，却没有人能重建计算所用的集合。因此，完整性检查必须在构建任何请求之前执行。
 #
-# **Why several `top_k` values rather than one.** `top_k` is how many products each leg holds, and
-# it is the one dial this stage does turn. It decides concentration, and concentration trades two
-# things against each other: a small `k` puts more weight behind the predictions the model is most
-# confident about, and a large `k` averages across more of them so a single product's idiosyncratic
-# move matters less. Which wins is a property of the signal's strength and of how quickly its
-# ranking decays, neither of which is known before running it. Sweeping the values that
-# `get_top_k_values_for` derives from the tradeable universe answers the question with the data
-# rather than by picking a round number, and it means a configuration that only works at one
-# concentration is visible as such rather than being represented by its best case.
+# **一个请求包含什么。** 这里每一行都对应一次待运行的回测，包含由哈希值标识的预测集、拟合时使用的目标标签，以及信号规格。`allocation`、`risk` 和 `costs` 字段的值都是 None，这正是这些回测能作为基线的原因。后续章节会填入这些字段，再按同一流程运行回测。
+#
+# **为什么要测试 `top_k` 的多个取值。** `top_k` 表示多头和空头各持有多少个品种，也是本阶段唯一调整的参数。它决定持仓集中度，而集中度涉及两方面的权衡：`k` 较小时，模型最有把握的预测获得更高的权重；`k` 较大时，权重平摊到更多预测上，单个品种特有的价格波动影响就更小。哪种选择更好，取决于信号的强度，以及预测优势随排名下降而衰减的速度，这两点在运行前都无从得知。遍历 `get_top_k_values_for` 根据可交易品种范围推导出的各个取值，就能用数据回答这个问题，而不必随手选个整数。如果某个配置只在一种集中度下有效，遍历也能揭示这一点，不至于只展示它表现最好的情形。
 
 # %%
 if EXECUTION_TIER == "canonical":
@@ -208,53 +160,31 @@ requests = strategy_request_frame(request_rows)
 requests.select("request_name", "prediction_hash", "label", "signal")
 
 # %% [markdown]
-# ## Execute and freeze the comparable sets
+# <a id="execute-and-freeze-the-comparable-sets"></a>
 #
-# Target weights are canonical typed decisions with unique `product,timestamp` keys and exact
-# prediction eligibility. Expected backtest identities are snapshotted before the engine runs.
-# Every member must finish before the per-label validation candidate sets are created.
+# ## 执行回测并冻结可供比较的集合
 #
-# ### A population is named, and a name means one thing
+# 目标权重以类型明确的标准决策记录表示，每条记录的 `product,timestamp` 键唯一，并严格限定哪些预测可用于该决策。引擎运行前，先为预期的回测标识保存快照。所有成员的回测都必须完成，才能为各个标签创建验证候选集。
 #
-# The results of this sweep are written into the registry as an **official population**: a named,
-# frozen list of exactly which backtests belong to the comparison. Downstream notebooks select
-# from a population by name, so the name has to keep meaning the same set - otherwise a selection
-# made last month and a selection made today would be answering different questions while
-# appearing to answer the same one.
+# <a id="a-population-is-named-and-a-name-means-one-thing"></a>
 #
-# That is why the registry refuses to write a different member list under a name that already
-# exists. It is also why a re-run has to say what it retires. Anything that moves a backtest
-# identity moves the members: a corrected label, a changed accounting field, a re-run after a
-# registry reset. `SUPERSEDES_BASELINE_POPULATION` in the parameter cell is where that is
-# declared, and it names the generation this run replaces rather than deleting it - the retired
-# snapshot stays in the registry, so a result quoted from it remains traceable to the population
-# it was actually computed over.
+# ### 为总体命名，每个名称都有确定的含义
 #
-# A preview run publishes no population at all. It is discarded with its workspace, has no
-# lineage to extend, and offering a supersession from one would retire a canonical generation in
-# favour of something nobody kept.
+# 本次遍历的结果以**正式总体**的形式写入注册表，即一份有名称且已冻结的列表，明确列出哪些回测参与比较。下游笔记本按名称找到总体，再从中选择成员，因此同一名称必须始终指向同一集合。否则，上个月的选择和今天的选择看似在回答同一个问题，实际回答的却是不同的问题。
 #
-# ### What happens at a fold boundary, and what it costs to read
+# 正因如此，注册表拒绝在已有名称下写入不同的成员列表，重新运行时也必须指明要替代哪一代。更正标签、修改核算字段、在注册表重置后重新运行，凡是会改变回测标识的操作，都会改变总体成员。参数单元格中的 `SUPERSEDES_BASELINE_POPULATION` 用于声明本次运行替代哪一代，但不会删除被替代的那一代。旧快照仍保存在注册表中，因此引用其中的结果时，仍可追溯到当初计算该结果所用的总体。
 #
-# The five validation folds are consecutive stretches of calendar time, and this backtest runs
-# through them as one series of weekly decisions rather than as five separate simulations. At a
-# boundary the position **carries**; it is not flattened. The declared policy is
-# `StateTransitionPolicy(fold_boundary="continue")`.
+# 预览运行不发布任何总体。预览结果随工作区一同丢弃，也没有可延续的版本谱系。如果允许预览运行替代已有代次，就等于让无人保留的结果取代正式发布的一代。
 #
-# Two reasons, and the second is the harder one. Nothing happens in the market on the four dates
-# that separate the folds - they are an index this case study cut for evaluation, not events - so
-# flattening there would be an artifact of how the sample was divided. And the liquidation could
-# not be executed here in any case: the schedule decides on Friday's close and fills at Monday's
-# open, so there is no weight row for the engine to snap a reset onto, and it refuses to snap one
-# forward rather than carry the old state across the boundary and then charge a round trip for no
-# change in exposure.
+# <a id="what-happens-at-a-fold-boundary-and-what-it-costs-to-read"></a>
 #
-# **So a per-fold number in this pipeline is not computed from a flat start.** A fold inherits at
-# most one week of exposure from the fold before it. That is four of roughly 260 weekly decisions,
-# about 1.5% of them, and it is the reason not to read a per-fold Sharpe here or downstream as
-# though the fold were a standalone track record. The alternative - same-bar execution, which would
-# buy the flat start - is what makes a futures backtest implausible, and it is not a trade worth
-# making for four decisions.
+# ### 验证折交界处如何处理头寸，解读结果时有何影响
+#
+# 五个验证折在日历时间上首尾相接。本次回测以一系列连续的每周决策贯穿各折，并不拆成五次独立模拟。跨过折边界时，头寸**延续到下一折**，不作平仓处理。声明的策略为 `StateTransitionPolicy(fold_boundary="continue")`。
+#
+# 这样处理有两个原因，第二个更难理解。划分各折的四个日期没有对应的市场事件，只是本案例为评估而选取的分界点，在这些日期平仓只会人为引入样本划分的影响。况且，按这里的交易安排也无法在边界平仓：策略在周五收盘时决策，到周一开盘时成交，因此边界处没有可供引擎对齐重置操作的权重记录。引擎也拒绝将重置顺延到下一条记录，否则旧状态已经跨过边界延续下来，风险敞口没有变化，却要计入一次往返交易的成本。
+#
+# **因此，本流程中每一折的指标并非从空仓起点计算。** 每一折从前一折继承的风险敞口最多持续一周。在大约 260 次每周决策中，这只涉及四次，约占 1.5%。正因如此，解读本阶段或后续阶段的分折夏普比率时，不能把单折当成一段独立的业绩记录。另一种做法是在作出决策的同一根 K 线上成交，虽然能让各折从空仓开始，却会损害期货回测的可信度。为了四次决策而付出这样的代价并不值得。
 
 # %%
 execution = run_official_backtest_requests(
@@ -268,9 +198,7 @@ execution = run_official_backtest_requests(
         execution_tier=EXECUTION_TIER,
     ),
 )
-# A candidate set is canonical too - `CandidateSet.create` refuses a preview member
-# (research/comparison.py:50-51) - so a preview run leaves the funnel's named pools alone and
-# the notebooks downstream read its backtest catalog directly instead.
+# 候选集同样属于正式运行的结果，`CandidateSet.create` 会拒绝预览成员（research/comparison.py:50-51）。因此，预览运行不会改动筛选流程中已命名的候选池，下游笔记本会直接读取该次预览运行的回测目录。
 candidate_sets = (
     create_label_candidate_sets(
         study, execution, stage="signal", supersedes_by_set=SUPERSEDES_CANDIDATE_SETS
@@ -280,14 +208,11 @@ candidate_sets = (
 )
 
 # %% [markdown]
-# `source` says whether each member was computed by this run or served from the registry because
-# an identical identity was already recorded. A re-run of a registered sweep is entirely `reused`
-# and completes in seconds; without the column that is indistinguishable from having computed
-# every row.
+# `source` 标明每个成员是由本次运行计算得出，还是因为注册表中已有相同标识而从中直接读取。重新运行已登记的整批回测时，所有行都会标为 `reused`，几秒钟即可完成。如果没有这一列，就无法区分这种情况与逐行重新计算的情况。
 
 # %% tags=["results"]
 execution.catalog_rows.sort("label", "request_name")
 
 # %% [markdown]
-# `14_portfolio_management` ranks each immutable per-label set by validation backtest Sharpe.
-# `19_strategy_analysis` interprets the validated strategy results.
+# `14_portfolio_management` 按验证期回测的夏普比率，对各标签的不可变候选集中的成员排序。
+# `19_strategy_analysis` 对经过验证的策略结果进行解读。

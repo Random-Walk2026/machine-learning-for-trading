@@ -1,3 +1,5 @@
+# 中文说明
+# 共享交叉验证结果组装逻辑的行为测试。
 """Behavioral tests for shared cross-validation result assembly."""
 
 import polars as pl

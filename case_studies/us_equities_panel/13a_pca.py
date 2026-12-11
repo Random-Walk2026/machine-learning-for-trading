@@ -14,53 +14,36 @@
 # ---
 
 # %% [markdown]
-# # US equities panel: the few movements the whole panel shares
+# <a id="us-equities-panel-the-few-movements-the-whole-panel-shares"></a>
 #
-# Most of what three thousand stocks do on a given day is not three thousand different things.
-# One movement runs through nearly all of them, a few more run through overlapping groups, and
-# what is left over is specific to each name. **Principal component analysis** finds those shared
-# movements without being told anything about the stocks: it looks only at how the returns moved
-# together and extracts the directions that account for the most of that common variation, in
-# order.
+# # 美国股票面板：整个面板共有的少数几种变动
 #
-# Each extracted direction is a **factor**. Each stock gets a **loading** on each factor, saying
-# how much of that movement it takes. A prediction for a stock is then rebuilt from the factors
-# and that stock's loadings, so what the model can say about a stock is exactly what the stock has
-# in common with the rest of the panel - and nothing that is specific to it.
+# 三千只股票在某一天的多数涨跌并非三千件彼此独立的事。一种变动会贯穿几乎所有股票，另有少数变动分别贯穿成员部分重叠的股票组，剩下的才是个股特有的部分。**主成分分析**无需知道股票本身的其他信息就能找出共同变动：它只考察各股票收益如何联动，然后按能解释的共同变动量从多到少，依次提取对应的方向。
 #
-# **That is a compression, and the discarding is the point.** A handful of factors stand in for the
-# whole cross-section, so this model is deliberately blind to what separates two stocks that
-# load the same way. The notebooks before it are where stock-specific information lives; this
-# one asks how much is left once you keep only what is shared.
+# 提取的每个方向称为一个**因子**。每只股票在每个因子上有一个**载荷**，表示它承受该变动的程度。模型再用这些因子与该股票的载荷重构预测，因此它能描述的恰是这只股票与面板中其他股票共有的部分，而个股特有的成分无法进入预测。
 #
-# **Everything is fitted on training rows only.** Factors and loadings are both estimated inside
-# each fold's training window and then applied to the validation rows, because a factor extracted
-# from the whole sample would have been computed partly from the returns it is later asked to
-# predict.
+# **这是一种压缩，而舍弃信息正是目的。** 用少数因子代表整个横截面，因此如果两只股票的载荷完全相同，模型就有意忽略它们之间的差异。前面的笔记本利用个股特有信息，这一本则问：只保留共同部分，还能留下多少预测能力？
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **所有估计都只用训练记录。** 每一折都只在训练窗口内估计因子和载荷，随后将它们用于验证行。如果在全样本提取因子，就等于提前从一部分将要预测的收益中获得了信息。
 #
-# - Say what a factor and a loading are in terms of a panel of returns, without reference to an
-#   algorithm.
-# - Explain what a few-factor reconstruction of a stock's return can and cannot contain.
-# - Say why the factors have to be extracted inside a fold's training window, and what a
-#   whole-sample extraction would have used.
-# - State what the declared factor count does and does not establish about the right number.
+# **学习目标。** 完成本笔记本后，你将能够：
 #
-# **Book reference**: Chapter 13.
+# - 直接从收益面板出发解释因子和载荷，无需借助特定算法的定义。
+# - 说明仅用少数因子重构股票收益时，结果能够和不能够包含什么。
+# - 解释为什么必须在每一折的训练窗口内提取因子，以及全样本提取会使用哪些信息。
+# - 说明声明因子数量后，能够和不能够据此判断什么，特别是能否判断数量合适。
 #
-# **Prerequisites**: [`03_financial_features`](03_financial_features.ipynb) and
-# [`04_model_based_features`](04_model_based_features.ipynb) have written the feature matrices,
-# [`02_labels`](02_labels.ipynb) the labels, and [`05_evaluation`](05_evaluation.ipynb) has
-# established the walk-forward folds.
+# **书中对应内容**：第 13 章。
 #
-# **What it writes**: one training run and one complete validation prediction set per label, in
-# `run_log/registry.db` and under `run_log/training/` and `run_log/predictions/`, frozen under a
-# name per label. [`13_latent_factors`](13_latent_factors.ipynb) indexes them,
-# [`15_model_analysis`](15_model_analysis.ipynb) compares them against the other families, and
-# [`16_backtest`](16_backtest.ipynb) backtests every one. **Selection happens there, not here.**
+# **前置条件**：[`03_financial_features`](03_financial_features.ipynb) 和
+# [`04_model_based_features`](04_model_based_features.ipynb) 已写入特征矩阵，[`02_labels`](02_labels.ipynb) 已写入标签，[`05_evaluation`](05_evaluation.ipynb) 已确定向前滚动验证折。
+#
+# **写入内容**：每个标签产生一次训练运行和一套完整的验证预测，分别记录于
+# `run_log/registry.db` 以及 `run_log/training/` 和 `run_log/predictions/` 下，并按标签分别命名冻结。[`13_latent_factors`](13_latent_factors.ipynb) 为其建立索引，[`15_model_analysis`](15_model_analysis.ipynb) 将其与其他模型族比较，[`16_backtest`](16_backtest.ipynb) 则逐一回测。**筛选发生在后面的回测阶段。**
 
 # %%
+# 中文说明
+# 通过共用研究接口生成 PCA 验证预测。
 """Generate PCA validation predictions through the shared research interface."""
 
 import matplotlib.pyplot as plt
@@ -92,40 +75,26 @@ PREVIEW_FOLD_IDS = []
 PREVIEW_N_FACTORS = 0
 
 # %% [markdown]
-# ## 1. Which labels, and how many factors
+# <a id="1-which-labels-and-how-many-factors"></a>
 #
-# What each setting a run may pass decides:
+# ## 1. 采用哪些标签和多少个因子
 #
-# - **`LABELS`** empty fits every label whose menu at `config/training/{label}.yaml` declares a
-#   latent-factor model, which in this case study is the primary label alone. A subset fits only
-#   those.
-# - **The factor count** is how many common movements are extracted. It is read from the preset at
-#   `case_studies/config/pca/pca.yaml` rather than set here, so there is one place to change it
-#   and one place to look. It is declared rather than searched, and that is a design choice with
-#   consequences: too few and distinct common movements are forced into one direction, too many
-#   and the later ones are fitting noise that will not repeat out of sample. Nothing in this case
-#   study tunes it, so no result here is evidence that the declared count is right - only evidence
-#   of what it gives.
-# - **`OVERRIDES`** changes a resolved model parameter. An override moves the training identity, so
-#   an overridden run registers beside the published one rather than replacing it.
-# - **`EXECUTION_TIER`** is `canonical` or `preview`. A canonical run fits the whole panel on every
-#   fold. A preview run declares its reductions and carries them in the identity, so its results
-#   can never be compared against canonical ones or reach a holdout decision.
-# - **`PREVIEW_FOLD_IDS`** and **`PREVIEW_MAX_SYMBOLS`** are the reductions a preview declares.
+# 运行时可传入的各项设置作用如下：
+#
+# - **`LABELS`** 为空时，会拟合所有在 `config/training/{label}.yaml` 菜单中声明潜在因子模型的标签。本案例中只有主标签符合条件。传入子集则只拟合指定标签。
+# - **因子数**决定提取多少种共同变动。这里直接从 `case_studies/config/pca/pca.yaml` 的预设读取，方便集中查看与修改。因子数来自声明，未经搜索，这项设计有实际后果：过少会迫使不同的共同变动挤进一个方向；过多时，靠后的因子可能在拟合样本外不会重现的噪声。本案例未调优该数值，所以只能看到给定数量的结果，不能据此证明数量本身合适。
+# - **`OVERRIDES`** 修改解析后的模型参数。覆盖参数会改变训练标识，新的运行会与已发布运行并列登记。
+# - **`EXECUTION_TIER`** 可取 `canonical` 或 `preview`。正式运行在每折使用整个面板拟合；预览运行须声明规模缩减，并将缩减记录在标识中，因此预览结果不会用于正式比较，也不能进入留出期决策。
+# - **`PREVIEW_FOLD_IDS`** 和 **`PREVIEW_MAX_SYMBOLS`** 指定预览运行声明的规模缩减。
 
 # %%
 case_dir = get_case_study_dir(CASE_STUDY_ID)
 setup = yaml.safe_load((case_dir / "config" / "setup.yaml").read_text())
-# "Published" here is the labels that declare a latent-factor model, not every label the case
-# study declares. The two differ: `config/training/{label}.yaml` declares `latent_factors` on the
-# primary label alone, so a canonical run fits that label and the population it publishes holds
-# exactly what was declared. Reading the wider label list here would make every canonical run
-# narrow its own scope and forfeit the published population under the guard below.
+# 这里所说的“已发布”标签，只指声明了潜在因子模型的标签。范围小于案例声明的全部标签：`config/training/{label}.yaml` 只对主标签声明 `latent_factors`，所以正式运行只拟合该标签，发布的总体与声明精确相符。若此处改为读取更宽泛的标签清单，每次正式运行都会显得缩小了自己的范围，并因下面的保护条件而失去发布总体的资格。
 
 
 def declares_latent_factors(label: str) -> bool:
-    # load_configs raises rather than returning an empty list when a label's menu omits the family,
-    # so absence is read from the exception.
+    # 当某个标签的菜单里没有这个模型族时，load_configs 会抛出异常，而非返回空列表，所以代码通过异常识别缺项。
     try:
         return bool(load_configs(CASE_STUDY_ID, label, family="latent_factors"))
     except ConfigError:
@@ -155,8 +124,7 @@ for label in selected_labels:
     if "pca" not in configured:
         raise ValueError(f"PCA is not configured for {label}")
     declared_factors.add(int(configured["pca"]["params"]["n_factors"]))
-# One declaration, read rather than restated. A count typed here as well would be a second
-# declaration free to disagree with the preset, and the preset would then decide nothing.
+# 只保留一处声明，其他地方读取即可。如果这里也手填一次数量，就会多出一个可能与预设冲突的声明，让预设失去决定作用。
 if len(declared_factors) != 1:
     raise ValueError(f"the selected labels declare different factor counts: {declared_factors}")
 N_FACTORS = declared_factors.pop()
@@ -171,11 +139,7 @@ label_menu = pl.DataFrame(
 label_menu
 
 # %% [markdown]
-# A run that narrows the labels or overrides a parameter produces a different set of predictions
-# from the one the canonical name stands for. Publishing it under that name would leave the name
-# meaning two different member sets at two different times, so the guard below requires such a run
-# to say what to call its own population, and the frozen set names in Section 6 are withheld from
-# it for the same reason.
+# 缩小标签范围或覆盖参数后，产生的预测集合将不同于正式名称所代表的集合。若仍以该名发布，同一个名称就会在不同时点指向不同成员。下方的保护条件因此要求该类运行另行指定自己的总体名称，第 6 节的冻结集合名称也不会提供给它。
 
 # %%
 is_published_population = (
@@ -188,10 +152,7 @@ if EXECUTION_TIER == "canonical" and not is_published_population and not POPULAT
     )
 
 # %% [markdown]
-# Both tiers resolve the study through `open_study`. It reads the labels and features in place
-# and redirects only writes, so a preview run scores the same inputs a canonical one does and
-# cannot publish over it. A preview must be given a workspace to write into; a canonical run
-# leaves `WORKSPACE` empty and regenerates the case study's own artifacts in place.
+# 两个层级都通过 `open_study` 定位案例，就地读取标签与特征，只将写入重定向。因此预览与正式运行在相同输入上评分，且预览不会覆盖正式结果。预览必须得到一个可写的工作区；正式运行则将 `WORKSPACE` 留空，在原位置重新生成案例自身的产物。
 
 # %%
 preview_reductions = {}
@@ -205,16 +166,13 @@ if PREVIEW_N_FACTORS:
 study = open_study(CASE_STUDY_ID, execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
 
 # %% [markdown]
-# ## 2. Binding the declarations to the data
+# <a id="2-binding-the-declarations-to-the-data"></a>
 #
-# One request per label. A **request** is the declaration bound to a label and an execution
-# tier, with its overrides resolved; it holds no data, so the table below can be read before
-# anything is loaded.
+# ## 2. 将声明与数据绑定
 #
-# The labels get separate requests rather than one shared fit because a label defines which
-# rows are scorable and over what horizon. Fitting once and scoring several ways would give every
-# label a common estimate built partly from rows that only one of them can see. Only `fwd_ret_1d`
-# declares a latent-factor model here, so this run builds one request.
+# 每个标签各对应一个请求。**请求**把声明绑定到一个标签和一个执行层级，并解析好覆盖参数。它不包含实际数据，因此可以在载入数据前先检查下表。
+#
+# 各标签分别提出请求，因为标签决定了哪些行可以评分，以及评分的预测期限。如果只拟合一次，再用多种方式评分，各标签就会共用一个估计，而这一估计有一部分来自只有其中某个标签能看到的行。这里只有 `fwd_ret_1d` 声明了潜在因子模型，所以本次运行构建一个请求。
 
 # %%
 requests = tuple(
@@ -222,8 +180,7 @@ requests = tuple(
         family="latent_factors",
         label=label,
         config_name="pca",
-        # The preset supplies the factor count; a value passed here would win over it, which is
-        # what OVERRIDES is for and what makes such a run unpublishable.
+        # 因子数由预设给出。在此传入的值会覆盖预设，这就是 OVERRIDES 的用途，也正是这类运行不能按正式名称发布的原因。
         overrides=dict(OVERRIDES),
         execution_tier=EXECUTION_TIER,
         preview_reductions=preview_reductions,
@@ -245,17 +202,13 @@ request_table = pl.DataFrame(
 request_table
 
 # %% [markdown]
-# ## 3. Planning, then fitting
+# <a id="3-planning-then-fitting"></a>
 #
-# **Planning resolves every identity before any fitting starts**, and the list of them is written
-# down as a population the run then has to fill completely - so a run that came out short reads as
-# a failure rather than as a smaller experiment.
+# ## 3. 先规划，再拟合
 #
-# The planner resolves every label-specific training and checkpoint identity before fitting and
-# writes the canonical checkpoint population first. Each fold then fits PCA on its training return
-# panel only. The runner persists the fitted components
-# and reconstructs each registered prediction set from those artifacts before accepting cached
-# work.
+# **规划阶段会在任何拟合开始前解析所有标识**，并将完整名单写为一个总体。运行必须逐项填满名单，因此缺项会被识别为失败，不会伪装成规模较小的实验。
+#
+# 规划器先解析各标签对应的训练标识和检查点标识，优先写入正式的检查点总体。随后每一折仅在本折的训练收益面板上拟合 PCA。运行器会保存拟合得到的主成分，并在接受缓存结果前，先从这些产物重构每个已登记的预测集合。
 
 # %%
 plan = plan_models(study, requests=requests)
@@ -273,18 +226,9 @@ planned_population = pl.DataFrame(
 planned_population
 
 # %% [markdown]
-# `run_model_population` takes the plan, writes the population down, fits every member and then
-# checks that what came out is what was declared. The same call serves both tiers: a canonical run
-# registers an immutable population that the later notebooks bind to, and a preview run gets a
-# declaration that is verified and then discarded with its workspace, so no notebook here has to
-# branch on the tier to decide what to publish.
+# `run_model_population` 接受计划，写下总体，拟合每个成员，最后检查实际产出与声明是否相符。同一调用适用于两个运行层级：正式运行登记不可变的总体，供后续笔记本绑定；预览运行得到一份经过验证的声明，随后会随其工作区一同丢弃，因此笔记本无须按层级分别决定发布内容。
 #
-# `SUPERSEDES_POPULATION` names the population hash this run replaces. A population is a set of
-# prediction identities, so anything that moves a training identity - a changed preset as much as a
-# changed menu - produces a different population under the same name, and the registry refuses to
-# write it without being told which snapshot it supersedes. Leaving it empty is right for a first
-# run and for a reader's clean clone, and `supersedes_for_run` withholds a declared hash wherever
-# offering it would be refused.
+# `SUPERSEDES_POPULATION` 指明本次运行将替代的总体哈希。总体由一组预测标识组成，任何改变训练标识的操作，无论更改预设还是更改菜单，都会在同一名称下生成不同总体。若不指明替代哪个快照，登记系统就会拒绝写入。首次运行或读者全新克隆后应留空；若提交声明的哈希值会被拒绝，`supersedes_for_run` 就不提供该值。
 
 # %%
 population_name = POPULATION_NAME or "us-equities-pca-checkpoints-v1"
@@ -300,16 +244,15 @@ execution, official_population = run_model_population(
     ),
 )
 
+# 显示文字：总体 `{official_population.name}`：`{len(official_population.members)}` 个预测集合
 print(f"population {official_population.name}: {len(official_population.members)} prediction sets")
 
 # %% [markdown]
-# ## 4. What was actually fitted
+# <a id="4-what-was-actually-fitted"></a>
 #
-# The fully resolved specification, including every default nothing above restated: the factor
-# count, the feature count, the fold count, and the cross-validation identity. This is the
-# record a result is checked against, and it is what the training hash is computed from - so
-# two rows with the same hash were fitted under the same declaration, and two with different
-# hashes were not.
+# ## 4. 实际拟合了什么
+#
+# 这里列出完全解析后的规格，包含前面未重复列出的每个默认设置：因子数、特征数、折数和交叉验证标识。结果依据这份记录核查，训练哈希也由它计算得出。因此哈希相同的两行在相同声明下拟合，哈希不同则所用声明也有差别。
 
 # %%
 resolved_rows = []
@@ -332,16 +275,13 @@ resolved_table = pl.DataFrame(resolved_rows).sort("label")
 resolved_table
 
 # %% [markdown]
-# ## 5. What came out
+# <a id="5-what-came-out"></a>
 #
-# One row per label, each a complete set of validation predictions carrying the hash of the
-# training run behind it and of the predictions themselves, so any row traces back to the
-# fitted state that produced it.
+# ## 5. 运行结果
 #
-# Coverage is checked exactly rather than approximately: a factor model reconstructs a
-# prediction for every stock-date its loadings cover, so a shortfall means a stock or a
-# session the reconstruction could not reach, and that is a fact about the fit rather than a
-# rounding difference.
+# 每个标签各占一行，对应一套完整的验证预测。每行同时保留背后训练运行及预测本身的哈希，因此可以追溯到产生它的拟合状态。
+#
+# 精确检查覆盖率，而非仅作近似比较。因子模型应对载荷覆盖的每个“股票—日期”都重构一个预测；缺少任何记录，都意味着重构未能覆盖某只股票或某个交易日，这是拟合的实际情况，不能归为四舍五入误差。
 
 # %% tags=["results"]
 catalog_columns = [
@@ -392,18 +332,13 @@ execution_diagnostics = pl.DataFrame(execution.diagnostics)
 execution_diagnostics
 
 # %% [markdown]
-# ### How the ranking held across the walk-forward folds
+# <a id="how-the-ranking-held-across-the-walk-forward-folds"></a>
 #
-# The headline information coefficient above is an average over the folds, and an average says
-# nothing about whether the folds agreed. Each fold is a different year of the market with a
-# different set of names quoting in it, so a factor model can rank the cross-section well in a few
-# of them and not at all in the rest and still show a respectable mean.
+# ### 各向前滚动验证折中的排名能力
 #
-# The per-fold values come from the registry rather than from the raw predictions: each fold's
-# information coefficient is registered alongside the prediction set, so reading it back costs a
-# query rather than a seven-million-row load. A model built only from what a stock shares with
-# the panel has no name-specific information to fall back on, so a fold where the panel moved
-# together for reasons the factors did not capture is where this one has least to say.
+# 上面的主要信息系数取各折平均值，平均数无法说明各折是否一致。每折对应市场中不同的一年，参与报价的股票也不同。因子模型可能只在少数年份能给横截面排好序，在其他年份完全失效，却仍取得看似不错的均值。
+#
+# 分折结果直接读取登记库：每折的信息系数都随预测集合登记，所以只需一次查询，无需加载七百万行原始预测。只利用股票与面板共有信息的模型没有个股信息可供补充。如果某一折中股票因因子未能捕捉的原因共同变动，这个模型在该折最难提供有用判断。
 
 # %%
 fold_rows = []
@@ -414,7 +349,7 @@ for run in execution.runs:
 folds_frame = pl.concat(fold_rows, how="vertical_relaxed").sort("label", "fold_id")
 
 fold_labels = folds_frame.get_column("label").unique(maintain_order=True).to_list()
-# `ml4t_palette` returns a list of that many colours, so it is called once and indexed.
+# `ml4t_palette` 返回一个含指定数量颜色的列表，因此只调用一次，再按索引选取颜色。
 palette = ml4t_palette(len(fold_labels), categorical=True)
 
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
@@ -430,22 +365,26 @@ for index, fold_label in enumerate(fold_labels):
         label=fold_label,
     )
 zero_line(ax)
+# 显示文字：向前滚动验证折
 ax.set_xlabel("Walk-forward fold")
+# 显示文字：验证集平均 IC
 ax.set_ylabel("Mean validation IC")
 ax.legend(fontsize=8, frameon=False)
+# 显示文字：各向前滚动验证折的验证集平均 IC
+# 显示文字：每条线代表一个已声明的标签，横跨评估阶段确定的各折
 add_message_title(
     ax,
     "Mean validation IC by walk-forward fold",
     subtitle="One line per declared label, over the folds the evaluation stage established",
 )
-# The alt text counts rather than asserts: how many folds land above zero is a fact about the
-# frame, and a line described as steady when it is not is a claim the data refutes.
+# 替代文本使用实际计数。有多少折的值高于零可以直接从数据框中得知；若曲线并不稳定，却被描述为稳定，数据会推翻这种说法。
 _signs = (
     folds_frame.group_by("label").agg(above=(pl.col("ic") > 0).sum(), total=pl.len()).sort("label")
 )
 _sign_text = " and ".join(
     f"{row['above']} of {row['total']} for {row['label']}" for row in _signs.iter_rows(named=True)
 )
+# 显示文字：折线图显示验证集平均信息系数与向前滚动验证折的关系，每个已声明标签各有一条线，零值由虚线标出。根据底层数据框计数，信息系数高于零的验证折为 `{_sign_text}`。
 show_with_alt(
     fig,
     "A line chart of mean validation information coefficient against walk-forward fold, one line "
@@ -454,20 +393,13 @@ show_with_alt(
 )
 
 # %% [markdown]
-# ## 6. Naming the sets the later notebooks open
+# <a id="6-naming-the-sets-the-later-notebooks-open"></a>
 #
-# One frozen set per label, under a name the later notebooks open by. Only an unnarrowed
-# canonical run publishes one: a name must not mean two different member sets at two different
-# times, so a run that overrode a parameter, narrowed the labels or ran under the preview tier
-# keeps its rows and publishes no name.
+# ## 6. 为后续笔记本要打开的集合命名
 #
-# Each label gets two names, the same pair every other model notebook publishes: a **full set**
-# that [`16_backtest`](16_backtest.ipynb) backtests member by member, and a **bounded diagnostic
-# set** that [`15_model_analysis`](15_model_analysis.ipynb) loads raw predictions for. Here the
-# two hold the same single member, because this family declares one configuration and fits it
-# once rather than checkpointing it, so there is nothing to bound away. The two names still exist
-# so that every family is opened the same way downstream; the registry stores one set and binds
-# both names to it.
+# 每个标签冻结一个集合，后续笔记本按名称读取。只有未缩小范围的正式运行才会发布，因为一个名称不能在不同时点代表两个成员集合。覆盖了参数、缩小了标签范围或以预览层级执行的运行，会保留自己的结果行，但不会发布该名称。
+#
+# 每个标签有两个名称，与其他模型笔记本发布的一对名称相同：一个是供 [`16_backtest`](16_backtest.ipynb) 逐成员回测的**完整集合**，另一个是供 [`15_model_analysis`](15_model_analysis.ipynb) 加载原始预测的**限定规模诊断集合**。本模型族只声明一个配置，且仅拟合一次，不设置多个检查点，没有成员需要缩减，所以这里两者都只包含同一个成员。仍然使用两个名称，是为了让下游可以按同一方式打开任何模型族；登记系统实际保存一个集合，并将两个名称绑定到它。
 
 # %% tags=["results"]
 set_rows = []
@@ -514,31 +446,19 @@ compatible_sets = pl.DataFrame(
 compatible_sets
 
 # %% [markdown]
-# `15_model_analysis` reopens both names per label: the full set to confirm the run filled every
-# member it promised, and the diagnostic set to read raw predictions. `16_backtest` passes every
-# full-set catalog row to the shared backtest runner. Neither the metrics here nor the ones there
-# choose a configuration or a checkpoint; selection is on validation backtest Sharpe in
-# `16_backtest`.
+# `15_model_analysis` 再次打开每个标签的两个名称：用完整集合确认运行填满了所有承诺的成员，用诊断集合读取原始预测。`16_backtest` 将完整集合中的每一行目录记录传给共用回测运行器。这里和下游的预测诊断指标都不用来选择配置或检查点；选择要到 `16_backtest` 才按验证回测夏普比率进行。
 
 # %% [markdown]
-# ## What to notice
+# <a id="what-to-notice"></a>
 #
-# **A factor has no name.** It is a direction in the returns, ordered by how much common variation
-# it accounts for. The first one usually looks like the market because the market is what most
-# stocks share, but nothing in the method labels it, and reading an economic story into the second
-# or third is an interpretation this notebook does not support.
+# ## 解读要点
 #
-# **What this model cannot say is as informative as what it can.** A prediction is built only from
-# what a stock shares with the panel, so where it ranks the cross-section well, the ranking is
-# coming from common movement rather than from anything specific to a name.
+# **因子本身没有名称。** 它是收益空间中按所解释的共同变动多少排序的一个方向。第一个方向通常看起来像市场，因为市场是大多数股票的共同因素，但方法本身不会为它贴上标签。给第二或第三个因子赋予具体经济叙事，超出本笔记本结果所能支持的解释。
 #
-# **A loading is fitted per stock, on the stocks a fold had.** A stock with no training history in
-# a fold gets none, and a stock whose character changes over a decade keeps the loading it was
-# fitted with. [`13b_ipca`](13b_ipca.ipynb) is the answer to both, and the
-# comparison between the two is what the pair is for.
+# **模型的盲点与能力同样值得关注。** 它只依据个股与面板共有的部分构造预测，所以凡是排序良好的地方，这种排序都来自共同变化，而非个股特有的信息。
 #
-# **Known limitations.** The factor count is declared rather than searched, so nothing here says
-# the declared one is right. Everything is measured on validation folds read many times over by the
-# time a case study reaches this notebook, and ranking accuracy is not strategy performance.
+# **载荷按每折实际拥有的股票逐只拟合。** 如果某只股票在该折缺少训练历史，就不会有载荷；即使一家公司的特征在十年间发生变化，模型仍沿用为其拟合的载荷。[`13b_ipca`](13b_ipca.ipynb) 应对这两个问题，对照两种模型正是并列安排这两本笔记本的目的。
 #
-# **Next**: [`13b_ipca`](13b_ipca.ipynb) makes a stock's loading a function of what the stock is.
+# **已知局限。** 因子数由预设声明，未经过搜索，所以本结果无法确认该数量是否合适。所有测量都基于当案例推进到这里时已被反复查看的验证折，而且排序准确性并不等于策略业绩。
+#
+# **下一步**：[`13b_ipca`](13b_ipca.ipynb) 将股票的载荷写成该股票自身特征的函数。

@@ -14,76 +14,43 @@
 # ---
 
 # %% [markdown]
-# # US equities panel: the simplest thing that reads a window
+# <a id="us-equities-panel-the-simplest-thing-that-reads-a-window"></a>
 #
-# [`06_linear`](06_linear.ipynb), [`07_gbm`](07_gbm.ipynb) and
-# [`08_tabular_dl`](08_tabular_dl.ipynb) all read the same flat table: one row per stock per
-# session, one column per feature, and nothing in the representation saying the rows are ordered
-# in time. A model on that table sees the past only through columns somebody computed in advance -
-# a 21-session momentum, a rolling volatility. It never sees the sequence itself.
+# # 美国股票面板：能读取时间窗口的最简单模型
 #
-# A **sequence model** is handed the sequence. Each training example here is a **window**: the 60
-# most recent sessions of one stock's features, in order, as a matrix of sessions by features -
-# about three months. The model reads the window and emits one number, the predicted return.
+# [`06_linear`](06_linear.ipynb)、[`07_gbm`](07_gbm.ipynb) 和 [`08_tabular_dl`](08_tabular_dl.ipynb) 都读取同一种平面表：每只股票每个交易日占一行，每项特征占一列。这种表示本身没有告诉模型各行按时间排列。模型只能通过事先计算的列看到历史，例如 21 个交易日动量或滚动波动率；它看不到序列本身。
 #
-# **A window has to be 60 consecutive sessions of the same stock, and on this panel that binds.**
-# A stock that lists part-way through a fold, halts, or delists leaves a gap, and a window
-# spanning a gap would treat the two sides as consecutive sessions and read the jump across it as
-# one day's move. Windows are therefore built only where the sessions are unbroken, which is why
-# the number of training examples is far smaller than the number of rows and differs between
-# folds.
+# **序列模型**直接接收序列。这里的每个训练样本是一个**窗口**：把一只股票最近 60 个交易日的特征按时间排列为“交易日 × 特征”矩阵，覆盖约三个月。模型读取整个窗口，输出一个数，即预测收益。
 #
-# **NLinear is deliberately the least elaborate sequence model there is**, and that is why it
-# comes first. It works one feature at a time. For each feature column of the window it subtracts
-# that column's last value, maps the 60 sessions to a single number with a linear layer, and adds
-# the last value back - so each feature is summarised into one number on its own, with no
-# reference to any other. A final linear layer then combines those per-feature numbers into the
-# one number the notebook predicts. There is no nonlinearity, no recurrence and no attention
-# anywhere in it.
+# **一个窗口必须由同一只股票连续 60 个交易日构成，这在本面板上确实限制了样本量。** 股票在某一折中途上市、停牌或退市，都会留下缺口。若窗口跨过缺口，就会把两侧当成相邻交易日，把跨越整段缺口的变化看成单日变动。因此只在交易日连续的地方构窗，训练样本数由此远少于面板行数，且因折而异。
 #
-# It is here as the control the two notebooks after it are read against. A recurrent network and a
-# mixing architecture are both far more expressive, and expressiveness is only worth its cost if it
-# buys something a linear map on a normalised window did not already have. This number is what
-# tells a good result from an easy one.
+# **NLinear 有意采用极其简单的序列结构**，因此最先介绍。它逐一处理每列特征：减去该列最后一个值，用一个线性层将 60 个交易日映射成一个数，再把最后一个值加回来。如此，每项特征都独立地压缩成一个数，无需参考其他特征。最后一个线性层将各特征的结果合成为本笔记本要预测的单一数值。整个模型没有非线性、循环或注意力机制。
 #
-# **The subtract-and-add-back is the whole of the normalisation, and on price-derived features it
-# matters.** A feature that drifts makes a model reading raw levels spend its capacity tracking
-# where that series happens to sit rather than how it is moving. Removing each column's last value
-# before the linear map, and restoring it after, leaves the map looking at the shape of the window
-# rather than its level.
+# 它作为后续两个笔记本的对照。循环网络和混合架构的表达能力都强得多，但额外能力只有能发现归一化时间窗口的线性映射尚未捕获的内容，才值得付出代价。这个基准能帮助区分：更复杂的模型确实表现出色，还是任务本身就容易。
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **减去后再加回，就是全部归一化操作；这对价格衍生特征很重要。** 如果特征水平会漂移，读取原始水平的模型就得花容量追踪序列碰巧处于什么位置，而不是学习它如何变化。在线性映射之前减去每列最后一个值，之后再加回，可以使映射聚焦于窗口形状。
 #
-# - Describe what NLinear does to each feature column of a window and how the per-feature results
-#   become one prediction, and say which part of that is the normalisation.
-# - Say why the least expressive model in a comparison is the one to run first, and what a result
-#   from a more elaborate model means without it.
-# - Explain why a window has to be built from consecutive sessions, and what a window spanning a
-#   gap would silently claim.
-# - Read the epoch schedule out of a declared configuration and say how many scoreable models the
-#   run publishes for it.
+# **学习目标。** 完成本笔记本后，你将能够：
 #
-# **A neural fit has a meaningful state at every epoch**, in the way a boosted model has one at
-# every iteration and a linear fit does not. An **epoch** is one pass over the training windows.
-# Each configuration here trains for 100 of them and saves its weights every 5, so it publishes
-# twenty scoreable models rather than one, each registered with its own identity. The count that
-# matters downstream is configurations times checkpoints.
+# - 描述 NLinear 对窗口的每列特征做什么，各列结果如何合成一次预测，并指出哪一部分构成归一化。
+# - 说明为什么在模型比较中应先运行表达能力最低的模型，以及没有这个基准时，复杂模型的结果能说明多少。
+# - 说明为什么窗口必须由连续交易日构成，以及跨越缺口的窗口会不声不响地引入什么假设。
+# - 从声明的配置中读出训练轮数和检查点安排，并说出一次运行会为该配置发布多少个可评分模型。
 #
-# **Book reference**: Chapter 13. Chapter 6, Section 6.7 (Search accounting and run logging)
-# introduces the run log this notebook writes to.
+# **神经网络每完成一轮训练都有一个有意义的模型状态**，类似提升模型在每次迭代后的状态，这与一次求解的线性模型不同。一个**训练轮次（epoch）**指遍历训练窗口一次。这里每种配置训练 100 轮，每 5 轮保存一次权重，因而会发布二十个可评分模型，每个都有独立登记的标识。下游真正关心的数量是配置数乘以检查点数。
 #
-# **Prerequisites**: [`03_financial_features`](03_financial_features.ipynb) and
-# [`04_model_based_features`](04_model_based_features.ipynb) have written the feature matrices, and
-# [`05_evaluation`](05_evaluation.ipynb) has established the walk-forward folds.
+# **书中对应内容**：第 13 章。第 6 章第 6.7 节（搜索次数核算与运行日志）
+# 介绍了本笔记本要写入的运行日志。
 #
-# **What it writes**: one training run per configuration and one complete validation prediction set
-# per configuration and epoch checkpoint, in `run_log/registry.db` and under `run_log/training/`
-# and `run_log/predictions/`, grouped under a named population.
-# [`15_model_analysis`](15_model_analysis.ipynb) compares that population against the other
-# families and [`16_backtest`](16_backtest.ipynb) backtests every member and selects on validation
-# backtest Sharpe. **Selection happens there, not here.**
+# **前置条件**：[`03_financial_features`](03_financial_features.ipynb) 和
+# [`04_model_based_features`](04_model_based_features.ipynb) 已写入特征矩阵，[`05_evaluation`](05_evaluation.ipynb) 已确定向前滚动验证折。
+#
+# **写入内容**：每种配置对应一次训练运行；对每种配置与每个轮次检查点的组合，各生成一套完整的验证预测，
+# 写入 `run_log/registry.db` 以及 `run_log/training/` 和 `run_log/predictions/` 下，归入一个具名总体。[`15_model_analysis`](15_model_analysis.ipynb) 将其与其他模型族比较，[`16_backtest`](16_backtest.ipynb) 对每个成员回测并按验证回测夏普比率做选择。**选择留到这一阶段。**
 
 # %%
+# 中文说明
+# 通过共用研究接口生成 NLinear 验证预测。
 """Generate NLinear validation predictions through the shared research interface."""
 
 import matplotlib.pyplot as plt
@@ -118,35 +85,19 @@ PREVIEW_FOLD_IDS = []
 PREVIEW_MAX_TRAIN_SEQUENCES = 0
 
 # %% [markdown]
-# ## 1. Which configurations, and on which label
+# <a id="1-which-configurations-and-on-which-label"></a>
 #
-# The menu at `config/training/{label}.yaml` lists the sequence configurations declared for a
-# label, and this notebook takes the ones whose architecture is `nlinear`. Each name resolves to a
-# preset holding the full parameter set - here a 60-session lookback, 100 epochs, a checkpoint
-# every 5, and dropout on the hidden units. The frame below prints the resolved values.
+# ## 1. 哪些配置，以及采用哪个标签
 #
-# What each setting a run may pass decides:
+# `config/training/{label}.yaml` 的菜单列出某个标签已声明的序列模型配置，本笔记本选取架构为 `nlinear` 的条目。每个名称都解析为含完整参数的预设：这里采用 60 个交易日的回看期，训练 100 轮，每 5 轮设一个检查点，并对隐藏单元使用 dropout。下面的数据框显示解析后的数值。
 #
-# - **`CONFIG_NAMES`** empty fits every declared `nlinear` configuration. A named subset fits only
-#   those, which is what to do first: at panel scale a full run is hours, and the point of a first
-#   pass is to find out whether the plumbing works.
-# - **`COMMON_OVERRIDES`** changes a parameter for every selected configuration, and
-#   **`CONFIG_OVERRIDES`** changes one named configuration and takes precedence. An override moves
-#   a training identity, so an overridden run registers beside the published one rather than
-#   replacing it.
-# - **`EXECUTION_TIER`** is `canonical` or `preview`. A canonical run fits every eligible window on
-#   every fold at the published epoch schedule. A preview run has to declare at least one
-#   reduction and carries it in the identity, so its results can never be compared against
-#   canonical ones or reach a holdout decision.
+# 运行时可传入的各项设置作用如下：
 #
-# A shortened training schedule is not among the reductions a preview may declare, and
-# deliberately. This family's preview contract - `SEQUENCE_PREVIEW_FIELDS` in
-# `case_studies/utils/preview_fields.py` - accepts a narrower universe, a fold subset and a cap on
-# training sequences, and no epoch count, because a model trained for fewer epochs is a different
-# model rather than the same one measured sooner. To train a short schedule, pass `n_epochs` in
-# `COMMON_OVERRIDES`. It moves the training identity, so the result registers beside the published
-# one, and a run carrying any override publishes neither the canonical population nor the
-# canonical set names.
+# - **`CONFIG_NAMES`** 为空则拟合所有已声明的 `nlinear` 配置；指定名称子集则只拟合该子集。首次尝试应从子集开始，因为完整面板运行需数小时，而第一次的目标只是确认整条流程能够正常工作。
+# - **`COMMON_OVERRIDES`** 对每个选中配置修改某项参数，**`CONFIG_OVERRIDES`** 只修改某个具名配置，且优先级更高。覆盖参数会改变训练标识，因此修改后的运行会与已发布运行并列登记。
+# - **`EXECUTION_TIER`** 可取 `canonical` 或 `preview`。正式运行在每折按已发布的轮次安排拟合所有合格窗口；预览运行必须至少声明一项规模缩减，并将缩减计入标识。因此预览结果不能与正式结果比较，也不能进入留出期决策。
+#
+# 预览可声明的缩减中有意不含缩短训练轮次。本模型族的预览约定是 `case_studies/utils/preview_fields.py` 中的 `SEQUENCE_PREVIEW_FIELDS`，可缩小股票池、选取部分验证折或限制训练序列数，但不接受训练轮数，因为训练轮数较少会得到不同模型，并非只是提前测量同一个模型。若确实想缩短训练，在 `COMMON_OVERRIDES` 中传入 `n_epochs` 即可。这会改变训练标识，使结果与已发布运行并列登记。只要含有任何覆盖参数，运行就不会发布正式总体或正式集合名称。
 
 # %%
 case_dir = get_case_study_dir(CASE_STUDY_ID)
@@ -185,11 +136,7 @@ menu = pl.DataFrame(
 menu
 
 # %% [markdown]
-# A run that narrows the selection, overrides a parameter or fits on another device produces a
-# different set of predictions from the one the canonical name stands for. Publishing it under
-# that name would leave the name meaning two different member sets at two different times, so the
-# guard below requires such a run to say what to call its own population, and the frozen set names
-# in Section 6 are withheld from it for the same reason.
+# 如果运行缩小范围、覆盖参数或换设备拟合，所得预测集合就与正式名称所指代的集合不同。仍使用该名称发布，会使它在不同时点代表不同成员。因此下方的检查要求这类运行另行给自己的总体命名，同样的原因也使它无法获得第 6 节的冻结集合名称。
 
 # %%
 is_published_population = (
@@ -206,10 +153,7 @@ if EXECUTION_TIER == "canonical" and not is_published_population and not POPULAT
     )
 
 # %% [markdown]
-# Both tiers resolve the study through `open_study`. It reads the labels and features in place
-# and redirects only writes, so a preview run scores the same inputs a canonical one does and
-# cannot publish over it. A preview must be given a workspace to write into; a canonical run
-# leaves `WORKSPACE` empty and regenerates the case study's own artifacts in place.
+# 两个层级都通过 `open_study` 定位案例，就地读取标签与特征，只将写入重定向。因此预览与正式运行在相同输入上评分，且预览不会覆盖正式结果。预览必须得到一个可写的工作区；正式运行则将 `WORKSPACE` 留空，在原位置重新生成案例自身的产物。
 
 # %%
 preview_reductions = {}
@@ -223,9 +167,11 @@ if PREVIEW_MAX_TRAIN_SEQUENCES:
 study = open_study(CASE_STUDY_ID, execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
 
 # %% [markdown]
-# ## 2. Binding the declarations to the data
+# <a id="2-binding-the-declarations-to-the-data"></a>
 #
-# Each selected NLinear configuration becomes one request with the declared sequence reductions.
+# ## 2. 将声明与数据绑定
+#
+# 每个选中的 NLinear 配置成为一个请求，并包含已声明的序列规模缩减。
 
 # %%
 requests = []
@@ -260,14 +206,11 @@ request_table = pl.DataFrame(
 request_table
 
 # %% [markdown]
-# ## 3. Planning, then fitting
+# <a id="3-planning-then-fitting"></a>
 #
-# The planner resolves every training and epoch-checkpoint identity before fitting and writes the
-# canonical checkpoint population first. Execution builds only sequences that follow the declared
-# observation calendar and excludes
-# windows that cross missing expected periods. Each epoch checkpoint stores the fitted
-# preprocessing state, model weights, predictions, and exact eligible-key evidence. A retry reuses
-# valid candidate-fold checkpoints and recomputes incomplete work.
+# ## 3. 先规划，再拟合
+#
+# 规划器在拟合之前解析所有训练标识和各轮检查点标识，并优先写入正式检查点总体。执行时只构建遵循已声明观测日历的序列，排除跨越预期观测缺口的窗口。每个轮次检查点会保存拟合后的预处理状态、模型权重、预测，以及合格观测键的精确记录。重试时复用有效的“候选—折”检查点，只重新计算未完成的工作。
 
 # %%
 plan = plan_models(study, requests=requests)
@@ -285,18 +228,9 @@ planned_population = pl.DataFrame(
 planned_population
 
 # %% [markdown]
-# `run_model_population` takes the plan, writes the population down, fits every member and then
-# checks that what came out is what was declared. The same call serves both tiers: a canonical run
-# registers an immutable population that the later notebooks bind to, and a preview run gets a
-# declaration that is verified and then discarded with its workspace, so no notebook here has to
-# branch on the tier to decide what to publish.
+# `run_model_population` 接受计划，写下总体，拟合每个成员，最后检查实际产出与声明是否相符。同一调用适用于两个运行层级：正式运行登记不可变的总体，供后续笔记本绑定；预览运行得到一份经过验证的声明，随后会随其工作区一同丢弃，因此笔记本无须按层级分别决定发布内容。
 #
-# `SUPERSEDES_POPULATION` names the population hash this run replaces. A population is a set of
-# prediction identities, so anything that moves a training identity - a changed preset as much as a
-# changed menu - produces a different population under the same name, and the registry refuses to
-# write it without being told which snapshot it supersedes. Leaving it empty is right for a first
-# run and for a reader's clean clone, and `supersedes_for_run` withholds a declared hash wherever
-# offering it would be refused.
+# `SUPERSEDES_POPULATION` 指明本次运行将替代的总体哈希。总体由一组预测标识组成，任何改变训练标识的操作，无论更改预设还是更改菜单，都会在同一名称下生成不同总体。若不指明替代哪个快照，登记系统就会拒绝写入。首次运行或读者全新克隆后应留空；若提交声明的哈希值会被拒绝，`supersedes_for_run` 就不提供该值。
 
 # %%
 population_name = POPULATION_NAME or "us-equities-nlinear-checkpoints-v1"
@@ -312,13 +246,15 @@ execution, official_population = run_model_population(
     ),
 )
 
+# 显示文字：总体 `{official_population.name}`：`{len(official_population.members)}` 个预测集合
 print(f"population {official_population.name}: {len(official_population.members)} prediction sets")
 
 # %% [markdown]
-# ## 4. What was actually fitted
+# <a id="4-what-was-actually-fitted"></a>
 #
-# These rows expose the feature, fold, sequence, runtime, model, and checkpoint settings used by
-# the runner, including defaults that were not repeated in the notebook parameters.
+# ## 4. 实际拟合了什么
+#
+# 这些行显示运行器实际采用的特征、验证折、序列、运行环境、模型与检查点设置，包括未在笔记本参数中重复列出的默认值。
 
 # %%
 resolved_rows = []
@@ -345,11 +281,11 @@ resolved_table = pl.DataFrame(resolved_rows).sort("config_name")
 resolved_table
 
 # %% [markdown]
-# ## 5. What came out
+# <a id="5-what-came-out"></a>
 #
-# Each catalog row is one complete validation prediction set for one training identity and epoch.
-# Downstream notebooks filter these rows with Polars and pass the selected table directly to
-# backtesting. The hashes remain visible for exact provenance and artifact reads.
+# ## 5. 运行结果
+#
+# 目录中每一行是一个训练标识和轮次对应的完整验证预测集合。下游用 Polars 筛选这些行，并将入选数据表直接交给回测。哈希值保留在表中，便于准确追溯来源和读取产物。
 
 # %% tags=["results"]
 catalog_columns = [
@@ -371,11 +307,7 @@ catalog_rows = execution.catalog_rows.select(
 catalog_rows
 
 # %% [markdown]
-# A prediction set can be registered complete and still have scored no dates. Cross-sectional
-# information coefficient needs a minimum number of names quoted on a date before the ranking on
-# that date means anything, so a universe whose stocks do not overlap in time yields no scorable
-# dates and a null IC at every checkpoint while every coverage check passes. That is a run which
-# reports nothing and looks successful, so it is asserted on rather than left to be noticed.
+# 预测集合可以登记为完整，却没有任何一个日期能够评分。计算横截面信息系数需要同一日期至少有一定数量的股票报价，否则排序没有意义。如果股票的交易日期彼此不重叠，每个检查点都可能得不到可评分日期，IC 也都为空，但全部覆盖检查仍能通过。这种运行什么结果都没给，却看似成功，所以必须用断言主动检查。
 
 # %% tags=["results"]
 scored = execution.catalog_rows.select("config_name", "checkpoint_value", "ic_mean", "ic_n_days")
@@ -385,28 +317,20 @@ if not unscored.is_empty():
 scored
 
 # %% [markdown]
-# ### Where more training stopped helping
+# <a id="where-more-training-stopped-helping"></a>
 #
-# Each line traces one configuration's validation information coefficient as epochs are added to
-# it. This is the figure the checkpoint dimension exists to produce, and it separates two things a
-# single end-of-training number cannot.
+# ### 从何时起增加训练轮次不再有益
 #
-# A line that rises and then falls has an interior optimum: the model was still learning, then
-# began fitting the training windows at the expense of the validation folds. For a model this small - one linear map per feature
-# column and no nonlinearity - an interior optimum is evidence that even that much capacity
-# outruns the number of windows this panel yields.
-# A line that wanders around zero without trend never had anything to learn, and its highest point
-# is wherever the noise happened to peak. Both produce a respectable-looking maximum, which is why
-# the curve rather than the maximum is what to read.
+# 每条线追踪一个配置随训练轮次增加时的验证集信息系数。保存多个检查点正是为了能画出这张图，区分只看训练终点的单一数字无法分辨的两种情形。
 #
-# Nothing here selects a checkpoint. Every one of them is registered as its own candidate, and
-# which one a strategy would use is decided by validation backtest Sharpe in
-# [`16_backtest`](16_backtest.ipynb).
+# 先升后降的曲线有内部最优点：模型最初还在学习，之后开始过度贴合训练窗口，损害验证折表现。对于一个每列特征只有一次线性映射、没有非线性的微型模型，出现内部最优点说明即使这点容量也可能超出本面板所能提供的窗口数。如果曲线只在零附近无趋势地游走，可能根本没有可学的信息，最高点只是噪声碰巧达到的峰值。两种情况都能给出看似不错的最大值，所以要读整条曲线。
+#
+# 此处不选检查点。每个检查点都会作为独立候选登记，策略最终使用哪个，将由 [`16_backtest`](16_backtest.ipynb) 中的验证回测夏普比率决定。
 
 # %%
 curves = scored.sort("config_name", "checkpoint_value")
 config_names = curves.get_column("config_name").unique(maintain_order=True).to_list()
-# `ml4t_palette` returns a list of that many colours, so it is called once and indexed.
+# `ml4t_palette` 返回一个含指定数量颜色的列表，因此只调用一次，再按索引选取颜色。
 palette = ml4t_palette(len(config_names), categorical=True)
 
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
@@ -422,16 +346,19 @@ for index, config_name in enumerate(config_names):
         label=config_name,
     )
 zero_line(ax)
+# 显示文字：训练轮次
 ax.set_xlabel("Training epochs")
+# 显示文字：验证集平均 IC
 ax.set_ylabel("Mean validation IC")
 ax.legend(fontsize=8, frameon=False)
+# 显示文字：不同训练轮次的验证集平均 IC
+# 显示文字：每条线代表一个配置，覆盖训练计划中设有检查点的各轮次
 add_message_title(
     ax,
     "Mean validation IC against training epoch",
     subtitle="One line per configuration, over the epochs the schedule checkpoints at",
 )
-# The alt text counts rather than asserts: whether a curve turns over is the question the figure
-# exists to answer, and a line described as peaking when it does not is a claim the data refutes.
+# 替代文本使用实际计数。曲线是否在中途转折正是图要回答的问题；若没有中途峰值却被描述为见顶，便与数据不符。
 _peaks = (
     curves.group_by("config_name")
     .agg(
@@ -444,6 +371,7 @@ _peaks = (
     )
 )
 _n_interior = int(_peaks.get_column("interior").sum())
+# 显示文字：折线图以训练轮次为横轴，验证集平均信息系数为纵轴，每个配置各有一条线，零值以虚线表示。由底层数据计数，`{_peaks.height}` 个配置中有 `{_n_interior}` 个在既非第一轮也非最后一轮时取得最高信息系数；这就是图中的内部最优点。
 show_with_alt(
     fig,
     "A line chart of mean validation information coefficient against training epoch, one line per "
@@ -485,22 +413,15 @@ execution_diagnostics = pl.DataFrame(execution.diagnostics)
 execution_diagnostics
 
 # %% [markdown]
-# ## 6. Naming the sets the later notebooks open
+# <a id="6-naming-the-sets-the-later-notebooks-open"></a>
 #
-# A canonical default CUDA run freezes what it produced under two stable names, and preview or
-# customized canonical requests publish neither.
+# ## 6. 为后续笔记本要打开的集合命名
 #
-# The first name is the **full set**: every prediction row this run returned, which
-# [`16_backtest`](16_backtest.ipynb) backtests member by member.
+# 使用默认 CUDA 配置的正式运行会把产出冻结在两个稳定名称下。预览或自定义的正式请求均不会发布这两个名称。
 #
-# The second is the **bounded diagnostic set**, and it is bounded hard.
-# [`15_model_analysis`](15_model_analysis.ipynb) loads every diagnostic member's raw prediction
-# frame and holds them all while it joins them pairwise; one frame on this panel is over seven
-# million rows and about 225 MB in memory, so a set that grew with the checkpoint count would not fit
-# beside the other seven families'. The bound is the last checkpoint of each published
-# configuration - one member here, because the menu declares one NLinear configuration. The
-# epoch dimension is still read, in the learning-curve figure above, which is drawn from registry
-# metrics rather than from raw frames.
+# 第一个名称指**完整集合**，含本次运行返回的全部预测记录，供 [`16_backtest`](16_backtest.ipynb) 逐成员回测。
+#
+# 第二个名称指**限定规模的诊断集合**，而且规模有严格上限。[`15_model_analysis`](15_model_analysis.ipynb) 同时加载所有诊断成员的原始预测数据框，以便两两连接。此面板的一张表超过七百万行，内存约 225 MB。若诊断集合随检查点数扩张，就无法与其他七个模型族的数据一起装入内存。这里每个已发布配置只取最后一个检查点；菜单只声明一个 NLinear 配置，所以这里只有一个成员。轮次维度仍可从上面的学习曲线解读，绘图所用数据取自登记指标，而非原始预测表。
 
 # %% tags=["results"]
 set_rows = []
@@ -515,8 +436,7 @@ if is_published_population:
         ),
     )
     diagnostic_rows = execution.catalog_rows.filter(
-        # `.fill_null(True)` covers a family that publishes no checkpoint value at all, where the
-        # comparison is null rather than false and would otherwise empty the frame.
+        # `.fill_null(True)` 处理完全不发布检查点值的模型族，此时比较结果为空值而非假。若不作处理，会把表中全部行都滤掉。
         (
             pl.col("checkpoint_value") == pl.col("checkpoint_value").max().over("config_name")
         ).fill_null(True)
@@ -548,29 +468,18 @@ compatible_sets = pl.DataFrame(
 compatible_sets
 
 # %% [markdown]
-# `15_model_analysis` reopens both names: the full set to confirm the run filled every member it
-# promised, and the diagnostic set to read raw predictions. `16_backtest` passes every full-set
-# catalog row to the shared backtest runner. Neither the metrics here nor the ones there choose a
-# configuration or a checkpoint; selection is on validation backtest Sharpe in `16_backtest`.
+# `15_model_analysis` 重新打开这两个名称：用完整集合核实所有承诺的成员都已生成，用诊断集合读取原始预测。`16_backtest` 将完整集合的每条目录记录交给共用回测运行器。这里和下游的预测诊断指标都不用于选配置或检查点；选择要到 `16_backtest` 才按验证回测夏普比率进行。
 
 # %% [markdown]
-# ## What to notice
+# <a id="what-to-notice"></a>
 #
-# **This is the number the next two notebooks are measured against.** NLinear has one linear map
-# and no nonlinearity, so whatever it reaches is what a window contains before any architecture is
-# brought to bear on it. A recurrent or mixing model that does not clear it has not shown that its
-# extra capacity found anything.
+# ## 解读要点
 #
-# **A checkpoint is part of a configuration, not a detail of how it was fitted.** Twenty
-# checkpoints per configuration are twenty candidates, each registered separately, because keeping
-# each configuration's own best epoch after seeing the results would report the maximum of twenty
-# numbers as though it were one.
+# **后两本笔记本将以此结果为基准。** NLinear 采用线性映射，没有非线性，它达到的水平反映了复杂架构介入之前，时间窗口本身已经包含多少信息。循环模型或混合模型若不能超过它，就没有证据表明额外容量找到了新东西。
 #
-# **Known limitations.** Every window is built from consecutive sessions, so a stock's history
-# around a halt or a listing contributes nothing and the training set is not a uniform sample of
-# the panel. What is measured is ranking accuracy on validation folds that have been read many
-# times over by the time a case study reaches this notebook, and it says nothing about what a
-# strategy trading those rankings would earn after costs.
+# **检查点也是配置的一部分。** 每种配置的二十个检查点就是二十个候选，各自单独登记。如果看过结果后才保留每个配置表现最好的轮次，就等于把二十个数的最大值当成一次测量报告。
 #
-# **Next**: [`10_dl_lstm`](10_dl_lstm.ipynb) gives the same windows to a model that carries state
-# across them.
+# **已知局限。** 所有窗口都须由连续交易日构成，因此股票停牌或上市前后不够连续的历史无法贡献窗口，训练集并非面板的均匀样本。这里测量的是到本阶段为止已被反复查看的验证折上的排名准确性，无法说明按这些排名交易的策略在扣除成本后能赚多少钱。
+#
+# **下一步**：[`10_dl_lstm`](10_dl_lstm.ipynb) 把相同窗口交给一个能沿时间
+# 传递状态的模型。

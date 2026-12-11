@@ -269,7 +269,7 @@ data_mean = real_data.mean(axis=0)
 data_std = real_data.std(axis=0) + 1e-8
 data_normalized = (real_data - data_mean) / data_std
 
-# 截去离群值。
+# 将超出上下限的离群值截断至相应边界值。
 data_normalized = np.clip(data_normalized, -3, 3)
 
 # 显示文字：特征矩阵形状：`{data_normalized.shape}`
@@ -279,7 +279,7 @@ print(f"Features: {feature_names}")
 
 # 创建 DataLoader。
 dataset = TensorDataset(torch.FloatTensor(data_normalized))
-# 说明：Opacus 在配置固定的名义批量大小时表现较好。
+# 说明：使用固定批量大小时，Opacus 表现最佳。
 train_loader = DataLoader(dataset, batch_size=CONFIG["batch_size"], shuffle=True, drop_last=True)
 
 # %% [markdown]
@@ -670,7 +670,7 @@ show_with_alt(
 )
 
 # %% [markdown]
-# **解读**：差分隐私生成流程加入经校准的噪声以保护单条训练记录。相比没有隐私约束的 GAN，这通常会降低真实与合成分布的重合程度。这一取舍是有意的：隐私保证越强（ε 越低），噪声越多、保真度越低。下方会量化这种取舍。
+# **解读**：采用差分隐私时，生成器会加入经校准的噪声，以保护单条训练记录。（译注：按本节前述训练步骤，实际由 Opacus 在判别器的梯度更新中加噪，生成器通过判别器副本进行训练。）与未采用差分隐私的 GAN 相比，这通常会使真实数据分布与合成数据分布的重合程度降低。这是有意作出的取舍：隐私保证越强（ε 越低），噪声就越多，保真度也越低。下文用定量指标衡量这一取舍。
 
 # %% [markdown]
 # <a id="8-evaluate-synthetic-data-quality"></a>

@@ -46,11 +46,11 @@
 
 ### 9.3 波动率特征
 
-在本章的问题中，波动率是相对最可预测的部分，本节把这种可预测性转为特征列。ARIMA 的残差和预测区间、GARCH 模型家族的条件方差和持续性、HAR 模型不同期限的权重，以及粗糙度指数，分别从不同侧面概括持续性、非对称性或期限结构。
+波动率是这个问题中最容易预测的部分，本节将这种可预测性转化为特征列。ARIMA 的残差和预测区间、GARCH 模型家族的条件方差和持续性、HAR 模型在各个期限上的权重，以及粗糙度指数，各自概括了持续性、非对称性或期限结构的某个方面。
 
-- [`07_arima_features`](07_arima_features.ipynb) — 将 ARIMA 作为特征提取器使用，除了预测值，还取其残差和预测区间宽度。使用 etfs 数据。
-- [`08_garch_volatility`](08_garch_volatility.ipynb) — 提取条件波动率、持续性参数，以及价格上涨与下跌之间的不对称性。使用 etfs 数据。
-- [`09_har_rough_volatility`](09_har_rough_volatility.ipynb) — 在一个线性模型中结合三种期限的波动率，考察构造这些波动率的价格区间估计量，以及粗糙度指数。使用 etfs 与纳斯达克 100 分钟数据。
+- [`07_arima_features`](07_arima_features.ipynb) — 将 ARIMA 用作特征提取器，提取其残差、预测值和预测区间宽度。使用 etfs 数据。
+- [`08_garch_volatility`](08_garch_volatility.ipynb) — 考察条件波动率、持续性参数，以及价格上涨与下跌对波动率影响的不对称性。使用 etfs 数据。
+- [`09_har_rough_volatility`](09_har_rough_volatility.ipynb) — 在同一个线性模型中纳入三个期限的波动率，考察构建模型所用的基于价格极差的波动率估计量，以及粗糙度指数。使用 etfs 数据和 Nasdaq-100 分钟级数据。
 
 <a id="94-uncertainty-features"></a>
 

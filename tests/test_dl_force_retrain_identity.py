@@ -1,3 +1,11 @@
+# 中文说明
+# 强制重新训练时，必须清除即将用于重新登记结果的训练哈希下的记录。
+#
+# ``run_dl_cv`` 为每个配置构建一次训练规格，将调用方的 ``identity_params`` 纳入其中，并以由此确定的标识登记结果。过去，它的 ``force_retrain`` 分支会自行重新构建规格，却漏掉 ``extra_params``，于是它要求 ``clear_prediction_sets`` 清除的哈希下从来没有登记过任何记录。
+#
+# 后续流程无法区分“什么都没清除”和“本来就没有东西需要清除”：``clear_prediction_sets`` 返回的是计数，返回零也很平常。因此，即使一次运行没有使任何过时的预测失效，只是在旧预测旁边登记了新结果，看起来也与清除旧预测后重新训练完全一样。
+#
+# 此前，这项测试以严格的 ``xfail`` 模式运行，修复要等到一批运行标识变更时再一并实施，以便共同承担重新拟合的成本。将训练设备纳入运行标识正是这样一次变更，因此该分支现在直接复用已经构建的规格，这项测试对此进行断言。
 """Forced retraining must clear the training hash it re-registers under.
 
 ``run_dl_cv`` builds each config's training spec once, folding in the caller's
@@ -65,9 +73,7 @@ def test_force_retrain_clears_the_hash_it_registers(
         "n_epochs": 2,
         "params": {"architecture": "lstm", "lookback": 2},
     }
-    # Training cannot run on an empty panel; it raises while resolving the fixture case study,
-    # which is downstream of the clear. The assertions below check the run actually got that far
-    # rather than trusting that an exception means the branch executed.
+    # 无法在空面板数据上训练。程序会在解析测试夹具中的案例研究时抛出异常，而这一步在清除操作之后。下面的断言检查程序是否确实执行到了这一步，而不单凭出现异常就认定该分支已经执行。
     with pytest.raises(KeyError):
         deep_learning.run_dl_cv(
             pd.DataFrame(),

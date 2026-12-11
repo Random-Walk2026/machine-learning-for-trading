@@ -129,7 +129,7 @@ features_df = pl.read_parquet(FEATURES_PATH)
 prices_df = load_etfs()
 
 # %% [markdown] tags=[]
-# 特征选择是在开发阶段作出的决策，因此不能查看留出集。边界取自 `evaluation.holdout_start` 下该案例自身的 `setup.yaml`，遵循 `06_strategy_definition/02_cv_foundations` 规定的规则。下方所有环节只读边界之前的行，包括 IC 排名、多重检验校正、稳定性选择及模型重要性。未来收益标签也根据已筛选的价格计算，因此标签不会跨越边界。
+# 特征选择是在开发阶段作出的决策，因此不能使用留出集数据。留出集的起始日期取自该案例自身的 `setup.yaml` 文件中的 `evaluation.holdout_start` 配置项，所遵循的规则见 `06_strategy_definition/02_cv_foundations`。下文的 IC 排名、多重检验校正、稳定性选择和模型重要性计算都只读取留出集起始日期之前的数据行。未来收益率标签也使用已按此边界筛选的价格计算，因此每个标签的计算都只涉及边界之前的价格。
 
 # %% tags=[]
 setup = yaml.safe_load((CASE_DIR / "config" / "setup.yaml").read_text())
@@ -541,7 +541,7 @@ if ic_pvalues:
     print(f"Significant at p<{FDR_ALPHA} (raw):     {n_significant_raw}")
     # 显示文字：经 BH-FDR 校正后仍显著：`{n_significant_fdr}`
     print(f"Significant after BH-FDR:        {n_significant_fdr}")
-    # 显示文字：校正后减少的表面显著项：`{n_significant_raw - n_significant_fdr}`
+    # 显示文字：避免的错误发现数：`{n_significant_raw - n_significant_fdr}`（译注：该差值是校正后不再显著的项数，无法据此确定其中实际有多少项属于错误发现。）
     print(f"False discoveries prevented:     {n_significant_raw - n_significant_fdr}")
 
     survivors = [ic_feature_names[i] for i, r in enumerate(bh_result["rejected"]) if r]
@@ -768,7 +768,7 @@ if len(X) > 100:
 
     # 显示文字：=== 基于机器学习的特征重要性（LightGBM）===
     print("=== ML Feature Importance (LightGBM) ===\n")
-    # 显示文字：两种方法共同看好的特征：`{importance_result['consensus_ranking'][:10]}`
+    # 显示文字：综合排名前 10 的特征：`{importance_result['consensus_ranking'][:10]}`
     print(f"Consensus top features: {importance_result['consensus_ranking'][:10]}")
     # 显示文字：已运行的方法：`{importance_result['methods_run']}`
     print(f"Methods run: {importance_result['methods_run']}")

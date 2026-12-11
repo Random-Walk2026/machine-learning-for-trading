@@ -889,7 +889,7 @@ show_with_alt(
 
 # %% tags=[]
 icir_leader = icir.row(0, named=True)
-# 显示文字：**`{icir_leader['short_name']}`** 的折间 ICIR 最大（`{icir_leader['icir']:.3f}`）。该估计只基于 `{icir_leader['n_folds']}` 折，因此仍只是稳定性的描述性诊断，无法取代逐日 HAC 区间。
+# 显示文字：**`{icir_leader['short_name']}`** 的折间 ICIR 最大（`{icir_leader['icir']:.3f}`）。该估计只基于 `{icir_leader['n_folds']}` 折，因此仍只是稳定性的描述性诊断，无法取代日均 IC 的 HAC 置信区间。
 display(
     Markdown(
         f"**{icir_leader['short_name']}** has the largest fold ICIR "
@@ -1131,7 +1131,7 @@ def _mean_daily_auc(merged: pl.DataFrame) -> tuple[float, int] | None:
 # %% tags=[]
 def _direction_b_auc(cs: str, reg_label: str, dir_label: str) -> dict | None:
     # 中文说明
-    # 将完整回归结果中 IC 最高的配置转换为日均二分类 AUC。
+    # 从完整回归结果中选取 IC 最高的配置，用该配置的预测得分对照二元方向标签计算日均 AUC。
     """Highest-IC complete regression config to mean daily binary AUC."""
     reg_metrics = load_complete_metrics(cs, label=reg_label)
     if reg_metrics.is_empty():

@@ -1,4 +1,17 @@
 #!/usr/bin/env python3
+# 中文说明
+# ML4T 安装验证脚本。
+#
+# 验证 ML4T 第三版笔记本所需的所有库能否导入，
+# 并打印版本信息。脚本还会检查运行时要求
+# （CUDA、仓库根目录下的包能否导入、matplotlib 样式、Plotly）。
+#
+# 在仓库根目录运行：
+#     python scripts/verify_installation.py
+#     # 或者
+#     uv run python scripts/verify_installation.py
+#     # 或者在 Docker 中运行
+#     docker compose run --rm ml4t python scripts/verify_installation.py
 """ML4T Installation Verification Script.
 
 Validates that all libraries required by the ML4T Third Edition notebooks
@@ -22,11 +35,13 @@ import time
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
-# CUDA library path fix (must happen before any torch import)
+# 修正 CUDA 库路径（必须在首次导入 torch 之前完成）
 # ---------------------------------------------------------------------------
 
 
 def _setup_cuda_library_path():
+    # 中文说明
+    # 必要时，将 LD_LIBRARY_PATH 设为 torch 自带的 CUDA 库所在的路径。
     """Set LD_LIBRARY_PATH to torch's bundled CUDA libs if needed."""
     if os.environ.get("LD_LIBRARY_PATH", "").startswith("/usr/local/cuda"):
         return
@@ -47,7 +62,7 @@ def _setup_cuda_library_path():
 _setup_cuda_library_path()
 
 # ---------------------------------------------------------------------------
-# Helpers
+# 辅助函数
 # ---------------------------------------------------------------------------
 
 PASS = "\033[92mPASS\033[0m"
@@ -56,10 +71,12 @@ SKIP = "\033[93mSKIP\033[0m"
 BOLD = "\033[1m"
 RESET = "\033[0m"
 
-results: list[tuple[str, str, str, str]] = []  # (category, name, status, detail)
+results: list[tuple[str, str, str, str]] = []  # (类别, 名称, 状态, 详情)
 
 
 def _version(mod: object) -> str:
+    # 中文说明
+    # 尝试从模块对象中获取版本字符串。
     """Best-effort version string from a module object."""
     for attr in ("__version__", "VERSION", "version"):
         v = getattr(mod, attr, None)
@@ -69,6 +86,8 @@ def _version(mod: object) -> str:
 
 
 def check_import(category: str, import_name: str, package_label: str | None = None):
+    # 中文说明
+    # 尝试导入 *import_name* 并记录结果。
     """Try to import *import_name* and record the result."""
     label = package_label or import_name
     try:
@@ -80,6 +99,8 @@ def check_import(category: str, import_name: str, package_label: str | None = No
 
 
 def check_from_import(category: str, module: str, names: list[str], label: str | None = None):
+    # 中文说明
+    # 尝试执行 'from module import names' 并记录结果。
     """Try 'from module import names' and record the result."""
     display = label or f"{module} ({', '.join(names)})"
     try:
@@ -94,7 +115,7 @@ def check_from_import(category: str, module: str, names: list[str], label: str |
 
 
 # ---------------------------------------------------------------------------
-# Category 1: Core Data Science
+# 类别 1：数据科学基础库
 # ---------------------------------------------------------------------------
 
 
@@ -110,7 +131,7 @@ def check_core_data_science():
 
 
 # ---------------------------------------------------------------------------
-# Category 2: Visualization
+# 类别 2：可视化
 # ---------------------------------------------------------------------------
 
 
@@ -127,14 +148,14 @@ def check_visualization():
 
 
 # ---------------------------------------------------------------------------
-# Category 3: Machine Learning (sklearn, boosting, optimization)
+# 类别 3：机器学习（sklearn、提升法、优化）
 # ---------------------------------------------------------------------------
 
 
 def check_ml():
     cat = "Machine Learning"
     check_import(cat, "sklearn", "scikit-learn")
-    # Key sklearn submodules actually used
+    # 实际用到的关键 sklearn 子模块
     for sub in [
         "sklearn.linear_model",
         "sklearn.ensemble",
@@ -165,7 +186,7 @@ def check_ml():
 
 
 # ---------------------------------------------------------------------------
-# Category 4: Deep Learning
+# 类别 4：深度学习
 # ---------------------------------------------------------------------------
 
 
@@ -177,14 +198,14 @@ def check_deep_learning():
     check_import(cat, "torch.utils.data", "torch.utils.data")
     check_import(cat, "pytorch_lightning", "pytorch-lightning")
     check_import(cat, "torchdiffeq", "torchdiffeq")
-    # torchode: optional, Ch5 NB04 has try/except fallback to torchdiffeq
-    # Broken with torch 2.10+ due to torchtyping dependency
+    # torchode：可选依赖，第 5 章笔记本 04 使用 try/except 在出错时改用 torchdiffeq
+    # 由于依赖 torchtyping，torchode 无法与 torch 2.10+ 配合使用
     check_import(cat, "einops", "einops")
     check_import(cat, "opacus", "opacus")
 
 
 # ---------------------------------------------------------------------------
-# Category 5: NLP / Transformers
+# 类别 5：自然语言处理 / Transformers
 # ---------------------------------------------------------------------------
 
 
@@ -197,7 +218,7 @@ def check_nlp():
 
 
 # ---------------------------------------------------------------------------
-# Category 6: Time Series
+# 类别 6：时间序列
 # ---------------------------------------------------------------------------
 
 
@@ -218,13 +239,13 @@ def check_time_series():
     check_import(cat, "pywt", "PyWavelets")
     check_import(cat, "ruptures", "ruptures")
 
-    # Granite & Chronos (time series foundation models)
+    # Granite 与 Chronos（时间序列基础模型）
     check_import(cat, "tsfm_public", "granite-tsfm")
     check_import(cat, "chronos", "chronos-forecasting")
 
 
 # ---------------------------------------------------------------------------
-# Category 7: Causal Inference
+# 类别 7：因果推断
 # ---------------------------------------------------------------------------
 
 
@@ -234,14 +255,14 @@ def check_causal():
     check_import(cat, "econml", "econml")
     check_import(cat, "causalml", "causalml")
     check_import(cat, "tigramite", "tigramite")
-    # tfcausalimpact (BSTS, Ch15 NB06) lives in the py312 image only; pycausalimpact
-    # was removed (2020-dead). Not part of the core ml4t environment — do not check here.
+    # tfcausalimpact（BSTS，第 15 章笔记本 06）仅在 py312 镜像中提供。pycausalimpact
+    # 已移除（自 2020 年起停止维护）。两者均不属于 ml4t 核心环境，因此不要在此检查。
     check_import(cat, "causallearn", "causal-learn")
     check_import(cat, "linearmodels", "linearmodels")
 
 
 # ---------------------------------------------------------------------------
-# Category 8: Portfolio / Finance
+# 类别 8：投资组合 / 金融
 # ---------------------------------------------------------------------------
 
 
@@ -252,11 +273,11 @@ def check_finance():
     check_import(cat, "skfolio", "skfolio")
     check_import(cat, "vectorbt", "vectorbt")
     check_import(cat, "exchange_calendars", "exchange-calendars")
-    # pfhedge: moved to py312 image (Python 3.12, numpy<2 constraint)
+    # pfhedge：已移至 py312 镜像（Python 3.12，要求 numpy<2）
 
 
 # ---------------------------------------------------------------------------
-# Category 9: RL
+# 类别 9：强化学习
 # ---------------------------------------------------------------------------
 
 
@@ -267,7 +288,7 @@ def check_rl():
 
 
 # ---------------------------------------------------------------------------
-# Category 10: Data Sources / Providers
+# 类别 10：数据源 / 数据提供商
 # ---------------------------------------------------------------------------
 
 
@@ -275,7 +296,7 @@ def check_data_sources():
     cat = "Data Sources"
     check_import(cat, "yfinance", "yfinance")
     check_import(cat, "edgar", "edgartools")
-    # sec-edgar-api: removed from deps (no notebook imports it, uses edgartools)
+    # sec-edgar-api：已从依赖项中移除（没有笔记本导入它，笔记本使用的是 edgartools）
     check_import(cat, "iex_parser", "iex-parser")
     check_import(cat, "bs4", "beautifulsoup4")
     check_import(cat, "databento", "databento")
@@ -284,7 +305,7 @@ def check_data_sources():
 
 
 # ---------------------------------------------------------------------------
-# Category 11: Technical Analysis
+# 类别 11：技术分析
 # ---------------------------------------------------------------------------
 
 
@@ -295,7 +316,7 @@ def check_ta():
 
 
 # ---------------------------------------------------------------------------
-# Category 12: Synthetic Data
+# 类别 12：合成数据
 # ---------------------------------------------------------------------------
 
 
@@ -305,7 +326,7 @@ def check_synthetic():
 
 
 # ---------------------------------------------------------------------------
-# Category 13: Utilities / Infrastructure
+# 类别 13：实用工具 / 基础设施
 # ---------------------------------------------------------------------------
 
 
@@ -326,7 +347,7 @@ def check_utilities():
 
 
 # ---------------------------------------------------------------------------
-# Category 14: Jupyter / Notebook Tooling
+# 类别 14：Jupyter / 笔记本工具
 # ---------------------------------------------------------------------------
 
 
@@ -344,7 +365,7 @@ def check_jupyter():
 
 
 # ---------------------------------------------------------------------------
-# Category 15: File Formats / Storage
+# 类别 15：文件格式 / 存储
 # ---------------------------------------------------------------------------
 
 
@@ -357,16 +378,16 @@ def check_storage():
 
 
 # ---------------------------------------------------------------------------
-# Category 16: ML4T Libraries (PyPI)
+# 类别 16：ML4T 库（PyPI）
 # ---------------------------------------------------------------------------
 
 
 def check_ml4t_libraries():
-    # Every ``ml4t.<sub>`` the repository imports has to appear here, and
-    # tests/test_publish_gate_sees_subpackages.py fails when one does not.
-    # Nothing else looks at this granularity: the publish smoke test scans
-    # top-level names, so `from ml4t.live.brokers.ib import ...` reaches it as
-    # `ml4t`, and importing `ml4t` never executes `ml4t/live/__init__.py`.
+    # 仓库代码导入的每个 ``ml4t.<sub>`` 都必须列在这里，只要遗漏一个，
+    # tests/test_publish_gate_sees_subpackages.py 就会失败。
+    # 没有其他检查细化到子包这一级。发布冒烟测试只扫描
+    # 顶层名称，因此它会将 `from ml4t.live.brokers.ib import ...` 识别为
+    # `ml4t`，而导入 `ml4t` 时绝不会执行 `ml4t/live/__init__.py`。
     cat = "ML4T Libraries"
     check_import(cat, "ml4t.data", "ml4t-data")
     check_import(cat, "ml4t.diagnostic", "ml4t-diagnostic")
@@ -375,7 +396,7 @@ def check_ml4t_libraries():
     check_import(cat, "ml4t.backtest", "ml4t-backtest")
     check_import(cat, "ml4t.live", "ml4t-live")
 
-    # Key submodules that notebooks import directly
+    # 笔记本直接导入的关键子模块
     sub = "ML4T Sub-modules"
     check_from_import(sub, "ml4t.data", ["DataManager"], "ml4t.data.DataManager")
     check_from_import(sub, "ml4t.diagnostic.signal", ["analyze_signal"], "ml4t.diagnostic.signal")
@@ -395,7 +416,7 @@ def check_ml4t_libraries():
 
 
 # ---------------------------------------------------------------------------
-# Category 17: Repo-Root Imports (utils, data, case_studies)
+# 类别 17：从仓库根目录导入包（utils、data、case_studies）
 # ---------------------------------------------------------------------------
 
 
@@ -429,7 +450,7 @@ def check_repo_imports():
     check_from_import(cat, "utils.modeling", ["load_modeling_dataset"], "utils.modeling")
     check_from_import(cat, "utils.cv_splits", ["generate_cv_splits"], "utils.cv_splits")
 
-    # data package
+    # data 包
     try:
         import data  # noqa: F401,F811 - the import IS the check
 
@@ -441,7 +462,7 @@ def check_repo_imports():
         cat, "data", ["load_etfs", "load_us_equities", "load_cme_futures"], "data (loaders)"
     )
 
-    # case_studies package
+    # case_studies 包
     try:
         import case_studies  # noqa: F401,F811 - the import IS the check
 
@@ -451,14 +472,14 @@ def check_repo_imports():
 
 
 # ---------------------------------------------------------------------------
-# Category 18: Runtime Checks
+# 类别 18：运行时检查
 # ---------------------------------------------------------------------------
 
 
 def check_runtime():
     cat = "Runtime"
 
-    # 1. PYTHONPATH / repo root on sys.path
+    # 1. PYTHONPATH / 仓库根目录是否在 sys.path 中
     repo_root = Path(__file__).resolve().parent.parent
     on_path = any(Path(p).resolve() == repo_root for p in sys.path if p)
     if on_path:
@@ -466,7 +487,7 @@ def check_runtime():
     else:
         results.append((cat, "Repo root on sys.path", "FAIL", f"{repo_root} not found in sys.path"))
 
-    # 2. CUDA / GPU detection
+    # 2. 检测 CUDA / GPU
     try:
         import torch
 
@@ -491,21 +512,21 @@ def check_runtime():
     except Exception as exc:
         results.append((cat, "CUDA (GPU)", "FAIL", str(exc)[:120]))
 
-    # 3. matplotlibrc detection
+    # 3. 检测 matplotlibrc
     matplotlibrc_path = repo_root / "matplotlibrc"
     if matplotlibrc_path.exists():
         results.append((cat, "matplotlibrc", "PASS", str(matplotlibrc_path)))
     else:
         results.append((cat, "matplotlibrc", "FAIL", "matplotlibrc not found at repo root"))
 
-    # 4. Matplotlib styling active
+    # 4. Matplotlib 样式是否生效
     try:
         import matplotlib
 
-        matplotlib.use("Agg")  # non-interactive backend for script mode
+        matplotlib.use("Agg")  # 脚本模式使用的非交互式后端
         import matplotlib.pyplot as plt
 
-        # Check that our matplotlibrc settings took effect
+        # 检查本项目的 matplotlibrc 设置是否生效
         spines_top = plt.rcParams.get("axes.spines.top", True)
         if not spines_top:
             results.append(
@@ -528,7 +549,7 @@ def check_runtime():
     except Exception as exc:
         results.append((cat, "Matplotlib styling (matplotlibrc)", "FAIL", str(exc)[:120]))
 
-    # 5. Plotly renderer available
+    # 5. Plotly 渲染器是否可用
     try:
         import plotly.io as pio
 
@@ -537,11 +558,11 @@ def check_runtime():
     except Exception as exc:
         results.append((cat, "Plotly renderer", "FAIL", str(exc)[:120]))
 
-    # 6. ML4T Plotly template registered
+    # 6. ML4T 的 Plotly 模板是否已注册
     try:
         import plotly.io as pio
 
-        # The template is registered when utils.style is imported
+        # 导入 utils.style 时会注册该模板
         if "ml4t" not in pio.templates:
             try:
                 from utils.style import _register_plotly_template
@@ -563,12 +584,12 @@ def check_runtime():
     except Exception as exc:
         results.append((cat, "Plotly ML4T template", "FAIL", str(exc)[:120]))
 
-    # 7. The startup hook. sitecustomize.py is what puts the chapter directories on
-    # sys.path and anchors ML4T_DATA_PATH to the repo. Debian and Ubuntu ship their
-    # own sitecustomize.py in the stdlib directory, which shadows this repo's when the
-    # venv is built on the system interpreter — and nothing else reports that it did
-    # not load. Everything downstream of it then fails for reasons that name the
-    # symptom rather than the cause, so this check names the cause.
+    # 7. 启动钩子。sitecustomize.py 负责将各章目录加入
+    # sys.path，并将 ML4T_DATA_PATH 指向仓库中的路径。Debian 和 Ubuntu 都在标准库目录中提供
+    # 自己的 sitecustomize.py。使用系统解释器创建虚拟环境时，系统自带的文件会遮蔽仓库中的同名文件，
+    # 而其他检查都不会报告仓库中的文件未加载。
+    # 随后，所有依赖该钩子的操作都会失败，报错信息也只会描述表面症状，
+    # 因此这项检查会指出根本原因。
     try:
         import sitecustomize
 
@@ -588,15 +609,15 @@ def check_runtime():
     except Exception as exc:
         results.append((cat, "sitecustomize (startup hook)", "FAIL", str(exc)[:120]))
 
-    # 8. Chapter helper imports, the contract sitecustomize exists to provide.
+    # 8. 检查能否导入各章的辅助模块，这是 sitecustomize 应当保证的功能。
     try:
         importlib.import_module("limit_orderbook")
         results.append((cat, "Chapter helper imports", "PASS", "import limit_orderbook"))
     except Exception as exc:
         results.append((cat, "Chapter helper imports", "FAIL", str(exc)[:120]))
 
-    # 9. ML4T_DATA_PATH set and exists. sitecustomize anchors it to the repo at
-    # interpreter startup, so an unset value means the startup hook did not run.
+    # 9. 检查是否已设置 ML4T_DATA_PATH，以及它指向的目录是否存在。sitecustomize 会在
+    # 解释器启动时将其指向仓库中的路径，因此未设置该变量就意味着启动钩子没有运行。
     data_path = os.environ.get("ML4T_DATA_PATH")
     if data_path:
         p = Path(data_path)
@@ -611,50 +632,50 @@ def check_runtime():
             (cat, "ML4T_DATA_PATH", "FAIL", "not set - the startup hook above did not run")
         )
 
-    # 10. Python version
+    # 10. Python 版本
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
     results.append((cat, "Python version", "PASS", py_ver))
 
 
 # ---------------------------------------------------------------------------
-# Category 19: Optional / Docker-Profile Extras
+# 类别 19：可选依赖 / Docker 配置组合的附加依赖
 # ---------------------------------------------------------------------------
 
 
 def check_optional():
     cat = "Optional"
-    # gensim: separate docker profile (word2vec)
+    # gensim：独立的 Docker 配置组合（word2vec）
     check_import(cat, "gensim", "gensim (word2vec Docker profile)")
-    # signatory: separate env (signatures)
+    # signatory：独立环境（signatures）
     check_import(cat, "signatory", "signatory (signatures env)")
-    # Bayesian
+    # 贝叶斯方法
     check_import(cat, "pymc", "pymc (bayesian extra)")
     check_import(cat, "arviz", "arviz (bayesian extra)")
-    # Agents
+    # 智能体
     check_import(cat, "crewai", "crewai (agents extra)")
     check_import(cat, "langgraph", "langgraph (agents extra)")
-    # DB benchmark extras
+    # 数据库基准测试的附加依赖
     check_import(cat, "arcticdb", "arcticdb (db-benchmark extra)")
     check_import(cat, "clickhouse_connect", "clickhouse-connect (db-benchmark extra)")
     check_import(cat, "influxdb_client", "influxdb-client (db-benchmark extra)")
-    # Live trading
+    # 实盘交易
     check_import(cat, "ib_async", "ib_async (live extra)")
     check_import(cat, "alpaca", "alpaca-py (live extra)")
     # Feast / MLOps
     check_import(cat, "feast", "feast (mlops extra)")
-    # COT reports
+    # 交易商持仓报告（COT）
     check_import(cat, "cot_reports", "cot-reports")
     # secedgar
     check_import(cat, "secedgar", "secedgar")
 
 
 # ---------------------------------------------------------------------------
-# Summary
+# 汇总
 # ---------------------------------------------------------------------------
 
 
 def print_summary():
-    # Group by category
+    # 按类别分组
     categories: dict[str, list[tuple[str, str, str]]] = {}
     for cat, name, status, detail in results:
         categories.setdefault(cat, []).append((name, status, detail))
@@ -666,6 +687,7 @@ def print_summary():
 
     print()
     print("=" * 78)
+    # 显示文字：`{BOLD}`ML4T 第三版 - 安装验证`{RESET}`
     print(f"{BOLD}ML4T Third Edition - Installation Verification{RESET}")
     print("=" * 78)
     print()
@@ -689,27 +711,33 @@ def print_summary():
                 indicator = SKIP
             else:
                 indicator = FAIL
-            # Truncate detail for display
+            # 截短过长的详情以便显示
             detail_short = detail[:60] + "..." if len(detail) > 63 else detail
             print(f"  {indicator}  {name:<45s} {detail_short}")
         print()
 
-    # Separate required vs optional failures
+    # 分别列出未通过的必需检查和可选检查
     required_fails = [(c, n, d) for c, n, s, d in results if s == "FAIL" and c not in optional_cats]
     optional_fails = [(c, n, d) for c, n, s, d in results if s == "FAIL" and c in optional_cats]
 
-    # Final summary
+    # 最终汇总
     print("=" * 78)
     if not required_fails and not optional_fails:
+        # 显示文字：`{BOLD}``{PASS}`  全部 `{total}` 项检查均已通过。`{RESET}`
         print(f"{BOLD}{PASS}  All {total} checks passed.{RESET}")
     elif not required_fails:
+        # 显示文字：`{BOLD}``{PASS}`  所有必需检查均已通过（`{passed - len(optional_fails)}`/`{total - len(optional_fails)}`）。`{RESET}`
         print(
             f"{BOLD}{PASS}  All required checks passed ({passed - len(optional_fails)}/{total - len(optional_fails)}).{RESET}"
         )
+        # 显示文字：`{len(optional_fails)}` 个可选包尚未安装（仅用于 Docker 的附加依赖）。
         print(f"     {len(optional_fails)} optional packages not installed (Docker-only extras).")
+        # 显示文字：常规使用无需这些包。如需安装，请运行：
         print("     These are not needed for standard usage — install with:")
+        # 显示文字：安装可选依赖的命令：uv sync --extra db-benchmark --extra bayesian --extra agents --extra mlops
         print("       uv sync --extra db-benchmark --extra bayesian --extra agents --extra mlops")
     else:
+        # 显示文字：`{BOLD}``{FAIL}`  `{len(required_fails)}` 个必需包未通过检查：`{RESET}`
         print(f"{BOLD}{FAIL}  {len(required_fails)} REQUIRED package(s) failed:{RESET}")
         print()
         for cat, name, detail in required_fails:
@@ -717,6 +745,7 @@ def print_summary():
             print(f"       {detail[:100]}")
         if optional_fails:
             print()
+            # 显示文字：另有 `{len(optional_fails)}` 个可选包未通过检查（非必需）。
             print(f"  Plus {len(optional_fails)} optional packages (not required).")
     print("=" * 78)
 
@@ -724,19 +753,19 @@ def print_summary():
 
 
 # ---------------------------------------------------------------------------
-# Main
+# 主程序
 # ---------------------------------------------------------------------------
 
 
 def main():
     start = time.time()
 
-    # Ensure repo root is on sys.path (so utils/data/case_studies are importable)
+    # 确保 sys.path 包含仓库根目录（以便导入 utils/data/case_studies）
     repo_root = Path(__file__).resolve().parent.parent
     if str(repo_root) not in sys.path:
         sys.path.insert(0, str(repo_root))
 
-    # Run all checks
+    # 运行所有检查
     check_core_data_science()
     check_visualization()
     check_ml()
@@ -759,9 +788,10 @@ def main():
 
     elapsed = time.time() - start
     print_summary()
+    # 显示文字：已完成，耗时 `{elapsed:.1f}`s
     print(f"\nCompleted in {elapsed:.1f}s")
 
-    # Exit code: 0 if all required (non-Optional) checks pass
+    # 退出码：如果所有必需检查（非 Optional 类别）均通过，则返回 0
     required_failures = sum(
         1 for cat, _, status, _ in results if status == "FAIL" and cat != "Optional"
     )

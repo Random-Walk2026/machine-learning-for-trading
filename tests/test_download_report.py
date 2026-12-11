@@ -1,3 +1,11 @@
+# 中文说明
+# 即使日志丢失，也必须保留 `download_all.py` 对每个数据集的下载结果。
+#
+# `Reader install` 会访问七个第三方数据源，其中任何一个不可用，
+# 整个作业就会失败。应对方式取决于哪个数据源出了问题：如果是上游中断，就等它恢复；
+# 如果全部失败，则问题可能出在运行器的出站网络连接上。过去，出错数据源的名称只记录在
+# 步骤日志里。运行 33988501549 在 Windows 上失败，`gh run view --log` 又没有返回
+# 任何内容，因此只能从提供原始作业日志的端点查找原因。
 """The per-dataset result of `download_all.py` must survive a lost log.
 
 `Reader install` reaches seven third-party sources and fails as a whole when one of
@@ -22,7 +30,7 @@ from publish_download_report import render  # noqa: E402
 
 from data.download_all import write_report  # noqa: E402
 
-# The seven free datasets, and the one that was down on 2026-09-05.
+# 七个免费数据集及其下载结果，其中一个在 2026-09-05 不可用。
 FREE_RESULTS = {
     "ETFs": True,
     "Crypto": False,
@@ -48,6 +56,8 @@ def test_report_names_the_dataset_that_failed(tmp_path: Path) -> None:
 
 
 def test_report_distinguishes_one_outage_from_a_total_failure(tmp_path: Path) -> None:
+    # 中文说明
+    # 七个数据集中有六个下载失败和只有一个下载失败，报告必须能区分这两种情况。
     """Six of seven failing and one of seven failing must not read the same."""
     one_down = tmp_path / "one.json"
     all_down = tmp_path / "all.json"
@@ -60,6 +70,8 @@ def test_report_distinguishes_one_outage_from_a_total_failure(tmp_path: Path) ->
 
 
 def test_no_report_path_writes_nothing(tmp_path: Path) -> None:
+    # 中文说明
+    # 读者手动运行脚本时会看到打印的摘要，不会生成文件。
     """A reader running the script by hand gets the printed summary and no file."""
     write_report(None, FREE_RESULTS, mode="free-only")
 
@@ -97,6 +109,8 @@ def test_publisher_appends_to_the_step_summary(
 def test_publisher_is_quiet_when_the_download_never_ran(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 此步骤使用 if: always() 运行，因此此前已失败的作业不得在此处再次报错。
     """The step runs with if: always(), so a job that died earlier must not fail here."""
     step_summary = tmp_path / "step-summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(step_summary))

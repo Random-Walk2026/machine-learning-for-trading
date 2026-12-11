@@ -260,7 +260,7 @@ def check_duplicates(
     n_key_dupes = dupes["len"].sum() - len(dupes) if len(dupes) > 0 else 0
     results["key_duplicates"] = n_key_dupes
 
-    # 若存在重复键且指定了数值列，检查近似重复记录
+    # 若存在重复键，且已指定要比较取值的列，则检查近似重复记录。
     if n_key_dupes > 0 and value_cols:
         # 近似重复：键相同而取值不同
         dupe_keys = dupes.select(key_cols)
@@ -270,7 +270,7 @@ def check_duplicates(
         near_dupes = dupe_rows.group_by(key_cols).agg(
             [pl.col(c).n_unique().alias(f"{c}_nunique") for c in value_cols]
         )
-        # 统计存在任一数值列的不同取值数大于 1 的记录数
+        # 统计符合以下条件的键组数：组内至少有一个参与比较的列出现了 1 个以上的不同取值。
         vary_cols = [f"{c}_nunique" for c in value_cols]
         has_variation = near_dupes.select([(pl.col(c) > 1) for c in vary_cols]).select(
             pl.any_horizontal(pl.all())
@@ -1111,7 +1111,7 @@ if crypto_perps is not None:
     crypto_perps = ensure_symbol_alias(crypto_perps)
     crypto_perps = filter_from_start(crypto_perps, "timestamp", CRYPTO_START_DATE)
 
-    # 显示文字：已加载 `{len(crypto_perps):,}` 行，`{crypto_perps['symbol'].n_unique()}` 个证券代码
+    # 显示文字：已加载 `{len(crypto_perps):,}` 行，涵盖 `{crypto_perps['symbol'].n_unique()}` 个不同的合约代码
     print(f"Loaded {len(crypto_perps):,} rows, {crypto_perps['symbol'].n_unique()} symbols")
 
     idx_check = check_index_integrity(crypto_perps, config["time_col"], config["symbol_col"])
@@ -1151,7 +1151,7 @@ if crypto_premium is not None:
     crypto_premium = ensure_symbol_alias(crypto_premium)
     crypto_premium = filter_from_start(crypto_premium, "timestamp", CRYPTO_START_DATE)
 
-    # 显示文字：已加载 `{len(crypto_premium):,}` 行，`{crypto_premium['symbol'].n_unique()}` 个证券代码
+    # 显示文字：已加载 `{len(crypto_premium):,}` 行，涵盖 `{crypto_premium['symbol'].n_unique()}` 个不同的交易品种代码
     print(f"Loaded {len(crypto_premium):,} rows, {crypto_premium['symbol'].n_unique()} symbols")
 
     idx_check = check_index_integrity(crypto_premium, config["time_col"], config["symbol_col"])

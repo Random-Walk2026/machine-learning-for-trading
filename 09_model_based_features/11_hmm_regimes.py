@@ -158,13 +158,13 @@ frame = frame.join(vix, how="left").ffill()
 frame["stressed_by_index"] = (frame["vix"] > VOLATILITY_INDEX_THRESHOLD).astype(int)
 frame["below_average"] = (frame["close"] < frame["moving_average"]).astype(int)
 
-# 显示文字：指数高于 `{VOLATILITY_INDEX_THRESHOLD}` 的交易日数：`{frame['stressed_by_index'].mean():.1%}`
+# 显示文字：指数高于 `{VOLATILITY_INDEX_THRESHOLD}` 的交易日占比：`{frame['stressed_by_index'].mean():.1%}`
 print(
     f"Sessions with the index above {VOLATILITY_INDEX_THRESHOLD}: {frame['stressed_by_index'].mean():.1%}"
 )
-# 显示文字：价格低于 `{TREND_WINDOW}` 个交易日均线的交易日数：`{frame['below_average'].mean():.1%}`
+# 显示文字：价格低于 `{TREND_WINDOW}` 个交易日均线的交易日占比：`{frame['below_average'].mean():.1%}`
 print(f"Sessions below the {TREND_WINDOW}-session average: {frame['below_average'].mean():.1%}")
-# 显示文字：两条规则同时触发的交易日数：`{(frame['stressed_by_index'] & frame['below_average']).mean():.1%}`
+# 显示文字：两条规则同时触发的交易日占比：`{(frame['stressed_by_index'] & frame['below_average']).mean():.1%}`
 print(
     f"Sessions flagged by both: {(frame['stressed_by_index'] & frame['below_average']).mean():.1%}"
 )
@@ -324,7 +324,7 @@ display(
         }
     )
 )
-# 显示文字：概率最高的状态等于真实状态的交易日数：`{(toy_filtered.argmax(axis=1) == true_states).mean():.0%}`
+# 显示文字：概率最高的状态与真实状态一致的交易日占比：`{(toy_filtered.argmax(axis=1) == true_states).mean():.0%}`
 print(
     f"Sessions where the most likely state is the true one: {(toy_filtered.argmax(axis=1) == true_states).mean():.0%}"
 )
@@ -599,9 +599,9 @@ show_with_alt(
 difference = frame["smoothed_stressed"] - frame["filtered_stressed"]
 # 显示文字：平均绝对差：`{difference.abs().mean():.4f}`
 print(f"Mean absolute difference: {difference.abs().mean():.4f}")
-# 显示文字：差距超过十分之一的交易日数：`{(difference.abs() > 0.1).mean():.1%}`
+# 显示文字：两种概率的绝对差超过十分之一的交易日占比：`{(difference.abs() > 0.1).mean():.1%}`
 print(f"Sessions where it exceeds a tenth: {(difference.abs() > 0.1).mean():.1%}")
-# 显示文字：两种推断对哪个状态更可能得出不同判断的交易日数：`{((frame['smoothed_stressed'] > 0.5) != (frame['filtered_stressed'] > 0.5)).mean():.1%}`
+# 显示文字：两种推断对市场当日最可能处于的状态判断不一致的交易日占比：`{((frame['smoothed_stressed'] > 0.5) != (frame['filtered_stressed'] > 0.5)).mean():.1%}`
 print(
     "Sessions where the two disagree about which state is more likely: "
     f"{((frame['smoothed_stressed'] > 0.5) != (frame['filtered_stressed'] > 0.5)).mean():.1%}"
@@ -704,9 +704,9 @@ display(
         }
     ).round(3)
 )
-# 显示文字：四者全部触发的交易日数：`{indicators.all(axis=1).mean():.1%}`
+# 显示文字：四项指标全部触发的交易日占比：`{indicators.all(axis=1).mean():.1%}`
 print(f"Sessions flagged by all four: {indicators.all(axis=1).mean():.1%}")
-# 显示文字：四者均未触发的交易日数：`{(~indicators).all(axis=1).mean():.1%}`
+# 显示文字：四项指标均未触发的交易日占比：`{(~indicators).all(axis=1).mean():.1%}`
 print(f"Sessions flagged by none: {(~indicators).all(axis=1).mean():.1%}")
 
 # %%
@@ -788,11 +788,11 @@ shared = frame.index.intersection(indicator_frame.index)
 model_stressed = frame.loc[shared, "filtered_stressed"] > 0.5
 classifier_range_bound = indicator_frame.loc[shared, "classification"] == -1
 
-# 显示文字：模型判为承压的交易日数：`{model_stressed.mean():.1%}`
+# 显示文字：模型判为承压的交易日占比：`{model_stressed.mean():.1%}`
 print(f"Sessions the model calls stressed: {model_stressed.mean():.1%}")
-# 显示文字：分类规则判为区间震荡的交易日数：`{classifier_range_bound.mean():.1%}`
+# 显示文字：分类器判为区间震荡的交易日占比：`{classifier_range_bound.mean():.1%}`
 print(f"Sessions the classifier calls range-bound: {classifier_range_bound.mean():.1%}")
-# 显示文字：两者判断一致的交易日数：`{(model_stressed == classifier_range_bound).mean():.1%}`
+# 显示文字：两者判断一致的交易日占比：`{(model_stressed == classifier_range_bound).mean():.1%}`
 print(f"Sessions where the two agree: {(model_stressed == classifier_range_bound).mean():.1%}")
 joint = float((model_stressed & classifier_range_bound).mean())
 independent = float(model_stressed.mean() * classifier_range_bound.mean())

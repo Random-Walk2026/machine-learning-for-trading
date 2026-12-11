@@ -271,7 +271,7 @@ if NEED_TRAINING:
             "y_pred": y_pred,
             "shap_values": shap_values,
             "expected_value": expected_value,
-            # 记录本次归因使用的背景。下文缓存有效性检查只比较折数和行数。若旧缓存是在抽样背景上计算，也能通过数量检查，尽管值与闭式解相差约百分之一。
+            # 记录计算这些归因值时使用的背景数据。下文对折数和行数的检查只核对数量，因此，即使缓存使用背景数据的子样本生成，其中的归因值与闭式解相差约 0.01，也能通过这两项检查。
             "background": "full",
             "fold_importance": fold_importance,
         },
@@ -339,7 +339,7 @@ if not NEED_TRAINING and (_cache_fold_stale or _cache_data_stale or _cache_backg
     model.fit(X_train, y_train)
     y_pred = model.predict(X_test)
 
-    # 与上方 NEED_TRAINING 代码块使用同样的背景。若用库默认的 100 行，该分支的归因会与校验单元格的闭式解相差约百分之一；本分支也会写入 shap_arrays.npz。
+    # 使用与上方 NEED_TRAINING 代码块相同的背景。若采用库默认的 100 行背景数据，此分支算出的归因值与验证单元格核对的闭式解会相差约 0.01。此分支也会写入 shap_arrays.npz。
     masker = shap.maskers.Independent(X_train, max_samples=len(X_train))
     explainer = shap.LinearExplainer(model, masker)
     explanation = explainer(X_test)
@@ -369,7 +369,7 @@ if not NEED_TRAINING and (_cache_fold_stale or _cache_data_stale or _cache_backg
             "y_pred": y_pred,
             "shap_values": shap_values,
             "expected_value": expected_value,
-            # 记录本次归因使用的背景。下文缓存有效性检查只比较折数和行数。若旧缓存是在抽样背景上计算，也能通过数量检查，尽管值与闭式解相差约百分之一。
+            # 记录计算这些归因值时使用的背景数据。下文对折数和行数的检查只核对数量，因此，即使缓存使用背景数据的子样本生成，其中的归因值与闭式解相差约 0.01，也能通过这两项检查。
             "background": "full",
             "fold_importance": fold_importance,
         },
@@ -440,13 +440,13 @@ print(f"SHAP values shape: {shap_values.shape}")
 # %% [markdown] tags=[]
 # <a id="verify-shap-matches-coefficient-attribution"></a>
 #
-# ## 验证 SHAP 与回归系数归因是否一致
+# ## 验证 SHAP 与系数归因是否一致
 #
-# 在线性模型中，每个 SHAP 值都恰好等于该特征的系数乘以其取值偏离背景均值的幅度：
+# 对于线性模型，每个 SHAP 值恰好等于该特征的系数乘以该特征取值与其背景均值之差：
 #
 # $$\phi_j^{(i)} = \beta_j \cdot \bigl(x_j^{(i)} - \bar{x}_j\bigr)$$
 #
-# 这使线性 SHAP 很透明，每项贡献都能手算核对。下面的单元格显示二者在浮点精度范围内一致。恒等式在这里成立，是因为背景为整个训练集，公式中的 $\bar{x}_j$ 正好与库积分所用的均值一致。如果背景改用子样本，两者就会有差距：`shap.maskers.Independent` 默认取一百行，此时在小数点后第二位就会不同。第 12 章会对照树模型，那里的 SHAP 需要专门的算法计算。
+# 因此，线性 SHAP 的每项归因都可以手算核对。下面的单元格显示，两种算法的结果在浮点精度范围内一致。这个等式在这里成立，是因为背景采用整个训练集，公式中的 $\bar{x}_j$ 正是库对该背景分布积分时使用的均值。如果对背景取子样本，两种结果就会出现差距：`shap.maskers.Independent` 默认取一百行，在该设置下，两种结果在小数点后第二位就会出现差异。第 12 章将与树模型作对照，树模型的 SHAP 值需要通过算法计算。
 
 # %% tags=[]
 coef_attribution = model.coef_ * (X_test - X_train.mean(axis=0))
@@ -505,7 +505,7 @@ importance.head(15)
 #
 # ### 检查系数符号是否符合预期
 #
-# 第一步经济解释是看模型学到的系数符号是否合乎预期。如果模型给动量负系数、给波动率正系数，它可能在拟合噪声。
+# 构建经济解释的第一步，是检查模型学到的系数符号是否符合预期。如果动量系数为负，或波动率系数为正，模型就很可能在拟合噪声。
 
 # %% tags=[]
 # 主要特征的预期符号（依据因子理论）
@@ -674,7 +674,7 @@ n_wrong = wrong_mask.sum()
 print(f"High-magnitude predictions (top 20%): {n_high:,}")
 # 显示文字：正确（符号一致）：`{n_right:,}`（`{n_right / n_high:.0%}`）
 print(f"  Right (correct sign): {n_right:,} ({n_right / n_high:.0%})")
-# 显示文字：错误（符号相反）：`{n_wrong:,}`（`{n_wrong / n_high:.0%}`）
+# 显示文字：错误（符号不一致）：`{n_wrong:,}`（`{n_wrong / n_high:.0%}`）
 print(f"  Wrong (incorrect sign): {n_wrong:,} ({n_wrong / n_high:.0%})")
 # 显示文字：预测收益绝对值的均值：
 print("\nMean |predicted return|:")
@@ -693,7 +693,7 @@ print(f"  Wrong: {np.mean(y_test[wrong_mask]):+.4f}")
 #
 # ### SHAP 归因对照：正确与错误
 #
-# 对每组分别计算各特征的平均 |SHAP|。若某特征在“错误”组中的 SHAP 幅度特别高，就值得改进：模型高度依赖它，却被它引向了错误判断。
+# 分别在两组中计算每个特征的平均 |SHAP|。如果某个特征在错误组中的平均 |SHAP| 明显高于它在正确组中的平均 |SHAP|，就可以考虑改进这个特征：模型在判断错误时很依赖它，却受到了它的误导。
 
 # %% tags=[]
 shap_right = shap_values[right_mask]
@@ -958,9 +958,9 @@ else:
 # %% [markdown] tags=[]
 # <a id="bootstrap-confidence-bands-within-fold"></a>
 #
-# ## 单折内的自助法置信区间
+# ## 自助法置信带（折内）
 #
-# 折间变动同时包含*市场状态随时间的变化*（我们关注）与*有限样本估计噪声*（我们希望区分）。在单折*内部*对 SHAP 值做自助重抽样，可以单独考察后者：对测试行进行有放回抽样，重算主要特征的平均 $|\phi_j|$，再报告百分位置信区间。若一个跨折排名靠前的特征区间很宽，说明该特征在*这一折*的平均 $|\phi_j|$ 本身就估得不准。
+# 折间变动混合了两种来源：一是我们关注的*市场状态随时间的变化*，二是*有限样本带来的估计噪声*。在*同一折内*对 SHAP 值做自助重抽样，可以单独考察后一种来源。具体做法是从测试集的交易日中有放回地抽样，每次抽中一个交易日就纳入当天的全部观测行，然后重新计算每个主要特征的平均 $|\phi_j|$，并用重抽样结果的百分位数给出区间。即使某个特征跨折排名靠前，较宽的置信带也表明，我们对它在*这一折*的平均 $|\phi_j|$ 仍有较大的估计不确定性。
 
 # %% tags=[]
 N_BOOT = 200

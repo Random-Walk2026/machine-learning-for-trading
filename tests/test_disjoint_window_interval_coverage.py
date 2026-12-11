@@ -1,3 +1,9 @@
+# 中文说明
+# 用实测确定验证集与留出集之间的差值区间针对什么目标进行了校准，而非仅凭推论。
+#
+# ``compute_independent_diff_uncertainty`` 在每个窗口内按该窗口自身的长度进行自助抽样，再对两个窗口的抽样结果求差。过去为这种做法提供依据的论断是，两个窗口互不重叠，所以它们的夏普比率相互独立。这个论断是错的，当时一并提出的修正说法（忽略正协方差会高估 ``Var(A - B)``，因而区间偏保守）也错判了偏差的方向。
+#
+# 在窗口内重采样，相当于以该窗口的已实现收益率为条件，因此每一侧的离散程度反映的都是给定这些收益率时的抽样噪声。由此得到的区间适用于两个窗口之间的实际差距，却无法反映同一市场状态对两个窗口的不同影响，而恰恰是市场状态决定了同一策略优势能否贯穿两个窗口。下面的测试模拟影响两个窗口的市场状态，改变两个窗口共享该状态的程度，并测量区间对各个目标的覆盖率。
 """What the validation-to-holdout interval is calibrated for, measured rather than argued.
 
 ``compute_independent_diff_uncertainty`` bootstraps each window over its own length and
@@ -25,14 +31,17 @@ PERIODS_PER_YEAR = 252
 DAILY_VOL = 0.01
 EDGE = 0.0005
 WINDOW = 126
-# A regime shift four times the edge, so the effect is far larger than the Monte Carlo
-# error of 120 replications and the assertions below need no wide tolerance bands.
+# 市场状态的偏移幅度为策略优势的四倍，因此其影响远大于 120 次重复模拟的蒙特卡洛误差，下面的断言无需设置很宽的容差范围。
 REGIME_VOL = 0.002
 REPLICATIONS = 120
 DRAWS = 200
 
 
 def _coverage(regime_correlation: float, seed: int = 7) -> tuple[float, float]:
+    # 中文说明
+    # 两种目标的覆盖率（两个窗口具有同一策略优势时的夏普比率差，按各窗口自身的夏普比率计算的差值）。
+    #
+    # ``regime_correlation`` 表示两个窗口共享市场状态偏移的程度：+1 表示两个窗口的市场状态完全相同，0 表示两次独立抽样，-1 表示市场状态在两个窗口的交界处反转。策略优势在每次重复模拟中都相同，因此第一个目标是零差值，第二个目标则是两个窗口在各自实际出现的市场状态下具有的差值。
     """Coverage of (one edge across both windows, each window's own Sharpe).
 
     ``regime_correlation`` is how much of the regime shift the two windows share: +1 is
@@ -72,6 +81,10 @@ def _coverage(regime_correlation: float, seed: int = 7) -> tuple[float, float]:
 def test_the_interval_covers_the_gap_between_the_two_windows(
     regime_correlation: float,
 ) -> None:
+    # 中文说明
+    # 无论两个窗口共享多少市场状态成分，这个区间都适用于该待估量。
+    #
+    # 这一点之所以成立，是因为重采样以各窗口的已实现收益率为条件：市场状态的影响已经体现在两个样本中，却没有在任一重采样分布中体现为变异来源，因此不会改变区间对实际差距的覆盖率。
     """The estimand the interval is right for, whatever the windows share.
 
     Conditioning on each window's realized returns is what makes this hold: the regime
@@ -83,6 +96,10 @@ def test_the_interval_covers_the_gap_between_the_two_windows(
 
 
 def test_a_regime_the_two_windows_share_leaves_nothing_uncovered() -> None:
+    # 中文说明
+    # 如果两个窗口的市场状态偏移完全相同，就没有非共享成分会被遗漏。
+    #
+    # 这是下一个测试的前提。如果这里的覆盖率也不足，原因就另有所在，把问题归因于市场状态就是误判。
     """With an identical shift in both windows there is no unshared part to miss.
 
     This is the premise of the test below. If coverage were short here too, the shortfall
@@ -93,6 +110,12 @@ def test_a_regime_the_two_windows_share_leaves_nothing_uncovered() -> None:
 
 
 def test_a_regime_that_reverses_across_the_boundary_is_not_covered() -> None:
+    # 中文说明
+    # 各笔记本对区间的解读，以及误差的方向。
+    #
+    # “策略在两个窗口中具有同一优势，这个差距是噪声吗？”这个区间回答不了这个问题。如果市场状态使两个窗口拉开距离，差值的真实离散程度就会增大，区间却不会随之变宽，因为重采样始终局限在各自的窗口内，无法捕捉这种影响。
+    #
+    # 这驳斥了这样一种说法：忽略正协方差会高估 ``Var(A - B) = Var A + Var B - 2 Cov(A, B)``，从而使区间偏保守。在这里，按这种解读写出的断言 ``one_edge >= 0.95`` 会失败，实测值为 0.400。以窗口内的收益率为条件，在去掉协方差项的同时，也从两个边际方差中各减去了相同的量，因此偏差只会导致覆盖不足，绝不会导致过度覆盖。
     """The reading the notebooks take, and the direction the error runs.
 
     "The strategy has one edge; is this gap noise?" is not what the interval answers. A
@@ -111,6 +134,10 @@ def test_a_regime_that_reverses_across_the_boundary_is_not_covered() -> None:
 
 
 def test_the_interval_does_not_widen_for_what_it_cannot_see() -> None:
+    # 中文说明
+    # 覆盖率下降是因为区间宽度保持不变，而非目标值发生了移动。
+    #
+    # 如果没有这项检验，就可能把上面的覆盖率不足误解为区间在一种市场状态下理应比在另一种状态下更窄，而忽略了两种情形下的区间其实一样宽。
     """Coverage is lost through the width staying put, not through the target moving.
 
     Without this, a shortfall above could be read as the interval being correctly

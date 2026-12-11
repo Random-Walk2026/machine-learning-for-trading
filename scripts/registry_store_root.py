@@ -1,4 +1,18 @@
 #!/usr/bin/env python3
+# 中文说明
+# 为需要在运行前读取案例研究注册表的脚本确定注册表的位置。
+#
+# 两个运行前检查脚本都需要这个位置，之前也都以同样的方式找错了地方，因此用一个函数统一确定位置。
+#
+# **这个函数要修复的缺陷。** `scripts/check_supersedes_literals.py` 和 `scripts/check_input_artifact_vintage.py` 原先都默认使用硬编码路径 `~/ml4t/artifacts/case_studies`。制品一直存放在这个目录中，直到 2026-09-24 整合存储时，所有注册表都迁到了 `~/Dropbox/ml4t/case-studies/<cs>/`，原目录也随之删除。此后，两个脚本都没有报错。注册表缺失是正常情况：Git 会忽略 `run_log/`，所以读者克隆的仓库里没有注册表。两个脚本遇到这种情况都会报告注册表缺失，然后以状态码零退出。替代关系检查脚本对全部九个案例研究都输出了 `no registry on disk`，最后以 `0 live generation(s) declared
+# nowhere` 结束检查。制品版本检查脚本则输出了 `0 artifact/label pair(s)`。整整三周，每次运行都由这两项检查看关，却没有检查到任何数据。
+#
+# 2026-10-19，这个缺陷造成了实际损失：`us_equities_panel/08_tabular_dl` 花了 13 h 49 m 完成了 48 个折次的拟合，却在冻结阶段被拒绝，报错为 `a changed candidate set named
+# 'us-equities-fwd-ret-1d-tabular-dl-v1' must explicitly supersedes f30d95e1fe5d`。将替代关系检查脚本指向实际存储目录后，它会列出这条谱系及其对应的诊断谱系，并输出用于声明这两条谱系的启动参数。
+#
+# **因此，根目录要从实际存在的注册表推导，绝不预先指定。** `--case-study` 工作树通过符号链接将 `case_studies/<cs>/run_log` 指向工作树之外的规范存储位置，因此笔记本打开的目录与源码旁的目录分属两棵目录树。无论存储目录迁到哪里，只要解析其中一个链接，再从目标目录向上两级，就能找到存储目录。硬编码路径做不到这一点。普通检出的仓库可能有一个实际的 `run_log` 目录，也可能没有。两种情况下都返回 `<repo>/case_studies`，因为注册表若存在，就应位于这棵目录树中。
+#
+# `scripts/artifact_audit.py` 对 `features`/`labels` 使用相同的推导方法来定位制品目录树，而非注册表目录树，并有自己的测试。这段逻辑有意保留在原处，因为它解决的是另一个问题：在本函数会返回一个供报告使用的路径时，它会返回 `None`。
 """Where the case-study registries are, for a script that has to read them before a run.
 
 One function, because two pre-run checkers need the same answer and both had it wrong in the
@@ -38,6 +52,8 @@ from pathlib import Path
 
 
 def registry_store_root(repo_root: Path) -> Path:
+    # 中文说明
+    # 通过当前检出的仓库解析出包含 `<case study>/run_log/registry.db` 的目录树。
     """The tree holding `<case study>/run_log/registry.db`, resolved through the checkout."""
     case_studies = repo_root / "case_studies"
     linked = next(iter(sorted(case_studies.glob("*/run_log"))), None)

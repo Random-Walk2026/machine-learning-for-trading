@@ -1,3 +1,5 @@
+# 中文说明
+# 加密货币案例研究使用的币安 USD-M 永续合约官方资金费率数据。
 """Official Binance USD-M perpetual funding-rate data for the crypto case study."""
 
 from __future__ import annotations
@@ -93,10 +95,13 @@ def download_funding_rates(
     output_path: Path = FUNDING_PATH,
     max_workers: int = 12,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 按月下载官方资金费结算记录，并以原子方式写入缓存。
     """Download monthly official funding settlements and atomically cache them."""
     tasks = [(symbol, month) for symbol in symbols for month in _month_keys(start_date, end_date)]
     frames: list[pl.DataFrame] = []
     missing = 0
+    # 显示文字：正在下载 `{len(tasks):,}` 个币安资金费率归档文件
     print(f"Downloading {len(tasks):,} Binance funding-rate archives", flush=True)
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futures = {
@@ -109,6 +114,7 @@ def download_funding_rates(
             elif not_listed:
                 missing += 1
             if index % 100 == 0 or index == len(tasks):
+                # 显示文字：已完成 `{index:,}`/`{len(tasks):,}`；文件数=`{len(frames):,}`；不可用文件数=`{missing:,}`
                 print(
                     f"  completed {index:,}/{len(tasks):,}; files={len(frames):,}; "
                     f"unavailable={missing:,}",
@@ -119,6 +125,7 @@ def download_funding_rates(
     temporary_path = output_path.with_suffix(".tmp.parquet")
     funding.write_parquet(temporary_path)
     temporary_path.replace(output_path)
+    # 显示文字：已将 `{len(funding):,}` 条结算记录（涉及 `{funding['symbol'].n_unique()}` 个交易对）保存至 `{output_path}`
     print(
         f"Saved {len(funding):,} settlements for {funding['symbol'].n_unique()} symbols "
         f"to {output_path}",
@@ -134,6 +141,8 @@ def load_funding_rates(
     end_date: str | None = None,
     path: Path = FUNDING_PATH,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 加载官方资金费结算记录，可按交易对和日期筛选。
     """Load official funding settlements with optional symbol and date filters."""
     if not path.exists():
         raise DataNotFoundError(
@@ -153,6 +162,14 @@ def load_funding_rates(
 
 
 def funding_rates_for_prices(prices: pl.DataFrame) -> pl.DataFrame:
+    # 中文说明
+    # 仅保留交易对和时间戳与 ``prices`` 中的键完全匹配的官方资金费结算记录。
+    #
+    # 回测按每次结算时持有的头寸计入资金费，因此，
+    # 用于标识一次回测的结算记录必须是该次回测自身的价格面板所覆盖的记录。
+    # 留出集回测继承了验证集回测的配置，但两次回测使用的时间窗口不同，
+    # 因此需要根据本次回测的价格数据框确定相应的结算记录，
+    # 不能随其余配置一并沿用。
     """Official funding settlements restricted to the exact keys ``prices`` covers.
 
     The backtest charges funding against the position held at each settlement, so the
@@ -194,6 +211,7 @@ def main() -> None:
         "2020-01-01",
         "2025-12-31",
     )
+    # 显示文字：完成时间为 `{datetime.now(UTC).isoformat()}`
     print(f"Completed at {datetime.now(UTC).isoformat()}", flush=True)
 
 

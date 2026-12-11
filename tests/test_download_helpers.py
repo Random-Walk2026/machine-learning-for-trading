@@ -1,3 +1,15 @@
+# 中文说明
+# ``utils/downloading.py`` 中共享下载基础功能的单元测试。
+#
+# 这些测试运行快、结果确定且无需联网。它们验证每个 ``data/**/download.py`` 脚本
+# 在解析路径和确定输出位置时所依赖的*约定*。
+# #361 这类缺陷就出在这一层：
+#
+# - 下载器必须将文件写入*所选的*数据根目录（``--data-path`` /
+#   ``ML4T_DATA_PATH``），绝不能盲目写入 ``<repo>/data``（目标目录只读 /
+#   写错目录的问题）；
+# - ``--config`` / ``--data-path`` 中的 ``~`` 必须展开（Copilot 审查时发现的问题）；
+# - ``atomic_write_parquet`` 必须写出完整文件，且不得留下 ``.tmp`` 文件。
 """Unit tests for the shared download plumbing in ``utils/downloading.py``.
 
 These are fast, deterministic, and network-free. They pin the *contracts* that
@@ -28,11 +40,16 @@ from utils.downloading import (
 )
 
 # ---------------------------------------------------------------------------
-# resolve_data_dir — precedence + expansion
+# resolve_data_dir——优先级 + 路径展开
 # ---------------------------------------------------------------------------
 
 
 def test_resolve_data_dir_cli_arg_wins_over_env(tmp_path, monkeypatch):
+    # 中文说明
+    # 显式指定的 ``--data-path`` 必须优先于 ``ML4T_DATA_PATH``。
+    #
+    # 这项约定确保下载器将文件写到读者指定的位置，
+    # #361 中的只读挂载问题正是通过这一机制修复的。
     """An explicit ``--data-path`` must win over ``ML4T_DATA_PATH``.
 
     This is the contract that keeps a downloader writing where the reader
@@ -45,6 +62,8 @@ def test_resolve_data_dir_cli_arg_wins_over_env(tmp_path, monkeypatch):
 
 
 def test_resolve_data_dir_expands_user(monkeypatch, tmp_path):
+    # 中文说明
+    # 命令行路径开头的 ``~`` 会展开，而不会按字面处理。
     """A ``~``-prefixed CLI path is expanded, not taken literally."""
     monkeypatch.setenv("HOME", str(tmp_path))
     resolved = resolve_data_dir(Path("~/some_data"))
@@ -53,11 +72,13 @@ def test_resolve_data_dir_expands_user(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# resolve_storage_path — the exact mechanism behind the ETF wrong-dir bug
+# resolve_storage_path——导致 ETF 数据写错目录的具体机制
 # ---------------------------------------------------------------------------
 
 
 def test_resolve_storage_path_relative_joins_data_root(tmp_path):
+    # 中文说明
+    # 如果配置的是相对路径，就将其拼接到所选数据根目录之下。
     """A relative configured path is joined under the selected data root."""
     root = tmp_path / "data_root"
     resolved = resolve_storage_path(root, "etfs/market", "etfs")
@@ -65,6 +86,8 @@ def test_resolve_storage_path_relative_joins_data_root(tmp_path):
 
 
 def test_resolve_storage_path_absolute_is_preserved(tmp_path):
+    # 中文说明
+    # 如果配置的是绝对路径，就原样保留（不更换根目录）。
     """An absolute configured path is preserved (not re-rooted)."""
     absolute = tmp_path / "elsewhere" / "etfs"
     resolved = resolve_storage_path(tmp_path / "data_root", str(absolute), "etfs")
@@ -72,6 +95,8 @@ def test_resolve_storage_path_absolute_is_preserved(tmp_path):
 
 
 def test_resolve_storage_path_falls_back_when_unconfigured(tmp_path):
+    # 中文说明
+    # 未配置路径时，在数据根目录下使用后备路径。
     """With no configured path, the fallback is used under the data root."""
     root = tmp_path / "data_root"
     assert resolve_storage_path(root, None, "etfs") == root / "etfs"
@@ -84,7 +109,7 @@ def test_resolve_storage_path_expands_user(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# load_section — YAML section reader used by the ETF/crypto/fx downloaders
+# load_section——ETF、加密货币和外汇下载器使用的 YAML 配置节读取函数
 # ---------------------------------------------------------------------------
 
 
@@ -102,6 +127,8 @@ def test_load_section_missing_section_returns_empty(tmp_path):
 
 
 def test_load_section_expands_user(tmp_path, monkeypatch):
+    # 中文说明
+    # ``load_section`` 必须能展开 ``~``，以便 ``--config ~/foo.yaml`` 正常工作。
     """``load_section`` must honour ``~`` so ``--config ~/foo.yaml`` works."""
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / "config.yaml").write_text("etfs:\n  storage_path: etfs/market\n")
@@ -110,7 +137,7 @@ def test_load_section_expands_user(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# flatten_group_values — grouped symbols/pairs flattening
+# flatten_group_values——将分组的证券代码或货币对合并为一维列表
 # ---------------------------------------------------------------------------
 
 
@@ -128,7 +155,7 @@ def test_flatten_group_values_empty():
 
 
 # ---------------------------------------------------------------------------
-# atomic_write_parquet — complete write, no temp residue
+# atomic_write_parquet——写出完整文件，不留临时文件
 # ---------------------------------------------------------------------------
 
 
@@ -137,15 +164,15 @@ def test_atomic_write_parquet_writes_and_roundtrips(tmp_path):
     out = tmp_path / "nested" / "dir" / "data.parquet"
     atomic_write_parquet(df, out)
 
-    assert out.exists()  # parent dirs created
+    assert out.exists()  # 已创建各级父目录
     assert pl.read_parquet(out).equals(df)
-    # no leftover temp file
+    # 没有残留的临时文件
     assert not (out.parent / f".{out.name}.tmp").exists()
     assert list(out.parent.glob(".*.tmp")) == []
 
 
 # ---------------------------------------------------------------------------
-# create_base_parser — the standard download CLI flags
+# create_base_parser——下载脚本的标准命令行选项
 # ---------------------------------------------------------------------------
 
 

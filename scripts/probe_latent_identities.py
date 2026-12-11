@@ -1,3 +1,10 @@
+# 中文说明
+# 解析潜在因子模型的训练标识，不执行任何训练任务。
+#
+# 在修改配置前后各运行一次此脚本，再比较两次的输出，
+# 即可确定哪些标识发生了变化。脚本仅解析标识，不进行训练，也不写入任何产物。
+#
+#     uv run python -m scripts.probe_latent_identities cme_futures fwd_ret_5d pca sdf
 """Resolve latent-factor training identities without executing anything.
 
 Used to measure which identities a config edit moves, by running it before and after

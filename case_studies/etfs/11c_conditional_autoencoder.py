@@ -15,62 +15,37 @@
 # ---
 
 # %% [markdown]
-# # ETFs: the same factor structure with a network in place of the linear map
+# <a id="etfs-the-same-factor-structure-with-a-network-in-place-of-the-linear-map"></a>
 #
-# [`11b_ipca`](11b_ipca.ipynb) made a fund's exposure a **linear** function of its feature row.
-# That is a strong claim: doubling a fund's momentum doubles its exposure to the momentum-like
-# factor, and two features can only combine by adding. The conditional autoencoder keeps everything
-# else about that structure - features to exposures, exposures times factor returns, both fitted on
-# the training window alone - and replaces the linear map with a small neural network.
+# # ETF：在相同因子结构中用网络替换线性映射
 #
-# **So the difference between these two notebooks is the shape of one function and nothing else.**
-# That is what makes them worth reading against each other. If the network ranks the cross-section
-# better, the relationship between a feature and the exposure it implies is not linear; if it does
-# not, the extra capacity bought nothing and the linear constraint was not what was holding IPCA
-# back. Neither outcome is decided here - [`13_model_analysis`](13_model_analysis.ipynb) compares
-# the populations with every family in front of it.
+# [`11b_ipca`](11b_ipca.ipynb) 让基金的因子暴露成为特征行的**线性**函数。这是很强的假设：按照这一解释，基金动量若翻倍，它对动量类因子的暴露也成比例变化，两个特征只能以加法组合。条件自编码器保留其他结构——由特征推导暴露，再用暴露乘因子收益，两者都只在训练窗口拟合——仅将线性映射替换为小型神经网络。
 #
-# **The network is trained rather than solved, which changes what this notebook publishes.** IPCA
-# runs alternating least squares to convergence and has one fitted state per fold. A network is
-# trained for a declared number of passes over the training rows - **epochs** - and has a
-# meaningful state at every one of them. `case_studies/config/cae/cae.yaml` declares 50 epochs
-# saved every 5, so each label produces ten scoreable models rather than one, each registered
-# separately.
+# **因此，这两本笔记本所要比较的差别是一个函数的形式。** 若网络更擅长给截面排序，意味着特征与其所对应暴露的关系并非线性；若不更好，则额外容量未带来收益，限制 IPCA 的也并非线性约束。这里不预设结果，[`13_model_analysis`](13_model_analysis.ipynb) 会在全部模型族到齐后比较各总体。
 #
-# **All ten are published, and that is deliberate.** Fixing one reporting checkpoint in advance
-# would be the right instinct about the trap - picking the epoch with the best validation IC is
-# choosing after seeing the answer - and the wrong remedy, because it throws away nine models the
-# case study paid to train and leaves the choice to be made again, undocumented, downstream.
-# Publishing the whole schedule lets
-# [`14_backtest`](14_backtest.ipynb) select on validation backtest Sharpe with every candidate
-# visible and the rule stated. **Selection happens there, not here.**
+# **网络通过迭代训练，因而要发布的结果也与直接求解的模型不同。** IPCA 使用交替最小二乘直到收敛，每折得到一个拟合状态。神经网络则按预设次数遍历训练行，每次完整遍历称为一个**训练轮（epoch）**，每轮都有可评估的状态。`case_studies/config/cae/cae.yaml` 声明训练 50 轮，每 5 轮保存一次，因此每个标签得到十个可评分的模型，各自登记。
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **十个检查点会全部发布，这是有意为之。** 事先固定一个报告点，本意是防止看过验证 IC 后再挑选最高的轮次；但这么做会丢弃已经付出成本训练的另外九个模型，并让下游不得不再作一次没有记录的选择。发布完整日程后，[`14_backtest`](14_backtest.ipynb) 可按验证期回测夏普比率筛选，所有候选和规则都清楚可见。**选择在那一步进行。**
 #
-# - Say what a conditional autoencoder relaxes relative to instrumented PCA, and what it keeps.
-# - Read an epoch schedule out of a declared configuration and say how many prediction sets a
-#   label will owe.
-# - Read a curve of out-of-sample ranking accuracy against training epoch, and tell a model still
-#   learning from one that has begun fitting its training window.
-# - Say why the training device is part of a model's identity rather than a note about how it ran.
+# **学习目标。** 完成本篇后，你将能：
 #
-# **Book reference**: Chapter 14, Section 14.6 (The conditional autoencoder). Chapter 6,
-# Section 6.7 (Search accounting and run logging) introduces the run log this notebook writes to.
+# - 说明相较于工具变量 PCA，条件自编码器放宽哪些约束，又保留哪些结构。
+# - 从配置读出训练轮次安排，推算每个标签应产出几套预测。
+# - 解读样本外排序准确度与训练轮次的关系，区分模型仍在学习和开始过拟合训练窗口两种情况。
+# - 解释训练设备为何属于模型标识的一部分。
 #
-# **Prerequisites**: [`03_financial_features`](03_financial_features.ipynb) and
-# [`04_model_based_features`](04_model_based_features.ipynb) for the feature matrix,
-# [`05_evaluation`](05_evaluation.ipynb) for the walk-forward folds, and
-# [`11b_ipca`](11b_ipca.ipynb), which is this estimator with the network replaced by a linear map.
+# **书中对应内容**：第 14 章第 14.6 节（条件自编码器）。本笔记本写入的运行日志见第 6 章第 6.7 节（搜索统计与运行记录）。
 #
-# **What it writes**: one training run per label and one complete validation prediction set per
-# label and epoch checkpoint, in `run_log/registry.db` and under `run_log/training/` and
-# `run_log/predictions/`, grouped under a population named for this model. The family splits across
-# five notebooks, so each publishes its own population rather than one shared one.
+# **准备工作**：[`03_financial_features`](03_financial_features.ipynb) 和 [`04_model_based_features`](04_model_based_features.ipynb) 提供特征矩阵，[`05_evaluation`](05_evaluation.ipynb) 定义前滚折，[`11b_ipca`](11b_ipca.ipynb) 展示将本估计器的网络替换为线性映射后的模型。
+#
+# **写入内容**：每个标签一项训练运行，每个标签与训练轮检查点生成一组完整验证预测，在 `run_log/registry.db` 中登记、存放于 `run_log/training/` 和 `run_log/predictions/` 下，归入以本模型命名的总体。该模型族分布于五本笔记本，各自发布独立总体。
 
 # %%
+# 中文说明
+# 在前滚验证折上拟合已声明的 ETF 条件自编码器总体。
 """Fit the declared ETF conditional-autoencoder population on the walk-forward folds."""
 
-# Load PyTorch's bundled CUDA runtime before other ML4T libraries.
+# 先加载 PyTorch 随附的 CUDA 运行时，再加载其他 ML4T 库。
 import torch  # noqa: F401
 
 # isort: split
@@ -104,22 +79,17 @@ MODEL_NAME = "cae"
 study = open_study("etfs", execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
 
 # %% [markdown]
-# ## 1. Which labels, and what the configuration says
+# <a id="1-which-labels-and-what-the-configuration-says"></a>
 #
-# Every label whose training menu declares `latent_factors:` is fitted, and both do: `fwd_ret_21d`,
-# the total return over the 21 trading days after the decision date, and `fwd_ret_5d`, the same
-# thing over five. The network's exposures are fitted against the label, so these are two separate
-# fits rather than one fit scored twice. `LABELS` restricts the run to a subset when you want one.
+# ## 1. 哪些标签需要拟合，配置如何规定
+#
+# 对训练菜单中声明 `latent_factors:` 的每个标签进行拟合，本例两个标签均有声明：`fwd_ret_21d` 是决策日期之后 21 个交易日的总收益，`fwd_ret_5d` 为随后五个交易日的总收益。网络会根据标签拟合暴露，所以两个标签要分别拟合。若希望只运行其中一部分，可用 `LABELS` 限定。
 
 # %%
 declared_labels(study, "latent_factors")
 
 # %% [markdown]
-# `case_studies/config/cae/cae.yaml` declares the estimator and its schedule. `n_factors` is the
-# width of the bottleneck - how many exposures the network maps a feature row onto. `n_epochs` and
-# `checkpoint_interval` decide how many prediction sets each label owes: 50 epochs saved every 5 is
-# ten. They are declared beside the architecture rather than passed in here, because a run that
-# quietly trained for fewer would publish a different population under the same name.
+# `case_studies/config/cae/cae.yaml` 声明估计器及训练日程。`n_factors` 是瓶颈的宽度，表示特征行被映射为多少个暴露；`n_epochs` 和 `checkpoint_interval` 决定每个标签应产出几组预测。训练 50 轮、每 5 轮保存一次，共十组。这些参数与模型结构一同声明，因为如果训练轮数悄然减少，就会在同名总体下发布不同成员。
 
 # %%
 configs = load_model_configs(
@@ -131,31 +101,18 @@ configs = load_model_configs(
 configs.select("label", "config_name", "params")
 
 # %% [markdown]
-# `LABELS` narrows what is fitted, and a narrowed run declares a different set of members than the
-# canonical population does. A population is immutable once written, so such a run must publish
-# under its own name: on a fresh workspace it would otherwise register an incomplete snapshot under
-# the canonical one, and where the full population already exists the registry refuses it.
+# `LABELS` 可缩小拟合范围，精简运行所声明的成员集与正式总体不同。总体一经写入便不可更改，因此精简运行须使用自己的名称发布。否则，它可能在空工作区中占用正式名称、登记不完整的快照；若完整总体已存在，登记系统则会拒绝这次写入。
 #
-# The comparison is against this model's own declared rows rather than the whole `latent_factors`
-# catalog. The family is split across five notebooks and each publishes one model, so the complete
-# catalog is five times what this one publishes, and comparing against it would report every
-# canonical run as narrowed.
+# 比较依据是本模型自身声明的行。整个 `latent_factors` 目录分属五本笔记本，每本只发布一个模型，因此目录规模是本篇发布量的五倍；若用完整目录作参照，每次正式运行都会被误判为精简运行。
 #
-# The device is checked in the same cell. A network trained on a GPU and the same network trained
-# on a CPU accumulate their sums in different orders and reach different weights, so the device is
-# part of what the fitted model is and is recorded inside the computation's identity rather than
-# beside it. `PUBLISHED_DEVICE` is the device this population was fitted on; the runner refuses to
-# substitute a CPU for a requested GPU rather than publishing a different model under the published
-# name, so on a machine with no NVIDIA card this notebook stops at the next cell. Set
-# `DEVICE="cpu"` and pass a `POPULATION_NAME` to fit the same schedule there.
+# 同一单元也检查设备。同一网络分别在 GPU 和 CPU 上训练时，浮点加法累加次序不同，所得权重也不同。因此设备参与定义拟合结果，须记录在计算标识中。正式总体的训练设备为 `PUBLISHED_DEVICE`。若要求 GPU，执行器拒绝自动改用 CPU，以免以原名称发布不同的模型。因此缺少 NVIDIA 显卡的机器会在下一单元停止。若要在该机上拟合同一日程，请设置 `DEVICE="cpu"` 并传入 `POPULATION_NAME`。
 #
-# This is where the family stops being uniform. [`11a_pca`](11a_pca.ipynb) and
-# [`11b_ipca`](11b_ipca.ipynb) declare CPU because they have no GPU implementation at all; the
-# three neural members declare CUDA. One family, two runtimes, and both inside the identity.
+# 本族成员从此处开始使用不同的运行环境。[`11a_pca`](11a_pca.ipynb) 和 [`11b_ipca`](11b_ipca.ipynb) 没有 GPU 实现，均显式声明 CPU；三个神经网络成员则声明 CUDA。同一模型族有两种运行环境，设备都写入标识。
 
 # %%
 PUBLISHED_DEVICE = "cuda"
 device = DEVICE or PUBLISHED_DEVICE
+# 显示文字：训练设备：`{device}`
 print(f"training device: {device}")
 
 declared = load_model_configs(study, "latent_factors", config_names=[MODEL_NAME])
@@ -168,30 +125,20 @@ if (narrowed or device != PUBLISHED_DEVICE) and not POPULATION_NAME:
     )
 
 # %% [markdown]
-# ## 2. Binding the declarations to the data
+# <a id="2-binding-the-declarations-to-the-data"></a>
 #
-# A menu entry says which estimator to fit. It does not say which fund-date pairs have both a
-# feature row and a label, or where the walk-forward folds fall. **Resolving** a request goes and
-# finds that: it reads the label and feature files, computes the fold boundaries from the
-# walk-forward parameters in `config/setup.yaml`, and works out the exact set of rows each fit is
-# expected to predict. It fits nothing, so the plan can be read before any training starts.
+# ## 2. 将声明与数据对应
 #
-# Four things to check in it:
+# 菜单项说明用哪个估计器，但没有给出哪些基金与日期同时具备特征行和标签，也没有给出前滚折的边界。**解析**请求会查明这些细节：读取标签及特征文件，按 `config/setup.yaml` 的前滚参数推导折边界，确定每次拟合应预测的确切记录。此时尚未训练模型，可以先阅读计划。
 #
-# - **`feature_count`, `eligible_entities` and `eligible_rows` agree across the rows.** They are
-#   the width of the network's input, the number of funds in the cross-section, and the fund-date
-#   pairs to be predicted. A row that differs is a label measured on a different sample.
-# - **`folds` is the same on both rows**, and equals the number of walk-forward splits
-#   [`05_evaluation`](05_evaluation.ipynb) established.
-# - **`validation_start` and `validation_end` bracket the development sample.** The held-out tail
-#   is scored once, at the end of the case study; any of it visible here would mean it had been
-#   used to choose something.
-# - **`checkpoints` is 10**, the epoch schedule declared above. Multiply it by the number of rows
-#   to get the number of candidate models this notebook is about to create.
+# 应核对四项：
 #
-# Each row also carries a `training_hash`: the identity of that computation, derived from
-# everything that can change its result. [`RUN_LOG.md`](../RUN_LOG.md#identity) sets out what goes
-# into one and what follows from it.
+# - **各行的 `feature_count`、`eligible_entities` 和 `eligible_rows` 一致。** 它们分别代表网络输入宽度、截面基金数以及待预测的基金—日期对。若某行不同，说明该标签使用了不同样本。
+# - **两行的 `folds` 相同**，且等于 [`05_evaluation`](05_evaluation.ipynb) 建立的前滚划分数。
+# - **`validation_start` 和 `validation_end` 应界定开发样本。** 末尾留出期只在案例结束时评分一次；若此处已能看到其中的数据，说明它参与了某项选择。
+# - **`checkpoints` 为 10**，即上文声明的日程长度。用这个数乘以行数，就能算出本篇即将生成的候选模型数。
+#
+# 每行还包含 `training_hash`，表示该次计算的标识，由所有能够改变结果的输入推导。[`RUN_LOG.md`](../RUN_LOG.md#identity) 说明标识包括什么及其作用。
 
 # %%
 requests = model_requests(
@@ -218,9 +165,7 @@ plan.select(
 )
 
 # %% [markdown]
-# The plan is also where a short population is visible. A run that fitted fewer labels than the
-# menu declares would still print an IC table and still register its rows; what it would not do is
-# announce the gap.
+# 计划还能揭示总体是否缺了成员。即使比菜单少拟合几个标签，程序仍会打印 IC 表、登记已有行，单看这些操作不会发现缺口。
 
 # %%
 planned_pairs = set(zip(plan["label"], plan["config_name"], strict=True))
@@ -231,44 +176,25 @@ if planned_pairs != requested_pairs:
         f"missing {sorted(requested_pairs - planned_pairs)}, "
         f"unexpected {sorted(planned_pairs - requested_pairs)}"
     )
+# 显示文字：`{len(requested_pairs)}` 个标签与配置组合
 print(f"{len(requested_pairs)} label-configuration pairs")
 
 # %% [markdown]
-# ## 3. Fitting the population
+# <a id="3-fitting-the-population"></a>
 #
-# `run_model_population` runs every resolved request. For one request it walks the folds, and on
-# each one:
+# ## 3. 拟合候选总体
 #
-# 1. takes the fund-dates inside that fold's training window,
-# 2. trains the two networks together - one mapping a fund's feature row to its exposures, one
-#    producing each date's factor returns from that date's cross-section - by gradient descent on
-#    the error between the reconstructed and realised returns, writing the weights to disk every
-#    five epochs,
-# 3. applies each saved set of weights to the validation dates' feature rows to get exposures
-#    there, and multiplies them by the training-window average factor returns to get a predicted
-#    return.
+# `run_model_population` 运行所有解析完成的请求。对于每个请求，它依次遍历各折，在每一折中：
 #
-# Step 3 is what makes one training run produce ten results. The fold predictions are concatenated
-# into one series per checkpoint covering the whole validation period, and each becomes its own
-# registered prediction set with its own identity.
+# 1. 取该折训练窗口内的基金—日期行。
+# 2. 联合训练两个网络，一个从基金特征行生成暴露，另一个从该日截面生成因子收益。在重构收益与实现收益的误差上做梯度下降，每五轮将权重写入磁盘。
+# 3. 在验证日的特征行上应用每一套已保存权重，求出各基金的暴露，再乘以训练窗口内的平均因子收益，得到预测收益。
 #
-# **What the call publishes is a population**: a named, immutable list of the prediction sets it
-# will produce, computed from the resolved specifications and written down before the first fit.
-# Afterwards every member must exist and be complete, which is what makes the downstream comparison
-# well defined - [`14_backtest`](14_backtest.ipynb) backtests this population, not whatever
-# predictions happen to be in the registry - and it is why a configuration that raises fails the
-# whole call rather than publishing a population one member short.
+# 步骤 3 让一次训练运行产生十个结果。对每个检查点，拼接各折的预测得到覆盖整个验证期的序列，各条序列以独立标识登记为预测集。
 #
-# `SUPERSEDES_POPULATION` names the population hash this run replaces. A population is the set of
-# prediction identities, so anything that moves a training identity - a changed epoch schedule as
-# much as a changed label menu - produces a different set under the same name, and the registry
-# refuses to write it without being told which snapshot it supersedes. It is empty here because
-# this notebook, run as it stands, reproduces the members already published under that name rather
-# than changing them, and reproducing a published list is not a replacement. Fill it in when you
-# have changed something that moves an identity and want the new set to take the name; the error
-# raised on the attempt tells you which hash to name. A reduced-scale run passes it empty whatever
-# the default is: a population produced under a reduction is thrown away with the workspace it was
-# written to, so it has no lineage to extend.
+# **这个调用发布的是一个候选总体**，即有名称、不可更改的预测集清单，由解析后的规格推导，在首次拟合前就已记录。拟合后每个成员都必须存在且完整，保证下游比较的范围有明确定义。[`14_backtest`](14_backtest.ipynb) 回测这个总体，而非登记库中偶然已有的预测。这也是某个配置抛出异常会使整个调用失败的原因，避免发布缺少一个成员的总体。
+#
+# `SUPERSEDES_POPULATION` 指明本次运行替代的总体哈希。总体是预测标识的集合，改变训练日程或标签菜单等任何影响训练标识的事项，都可能在同一名称下产生新的成员集。未指明新集合替代哪份快照时，登记库会拒绝写入。这里留空，因为直接运行本笔记本会重现该名称已发布的成员清单，无需替代。若已做出改变标识的调整、希望新成员集沿用旧名称，再填写这一项，写入尝试报错时会提示所需哈希。精简运行始终传空，因为精简总体会随其工作区一并清理，没有需要延续的版本沿革。
 
 # %%
 population_name = POPULATION_NAME or f"etfs-{MODEL_NAME}-validation-v1"
@@ -280,21 +206,19 @@ execution, population = run_model_population(
 )
 
 published_sets = sum(len(run.predictions) for run in execution.runs)
+# 显示文字：`{len(execution.runs)}` 个配置，`{published_sets}` 个预测集
 print(f"{len(execution.runs)} configurations, {published_sets} prediction sets")
+# 显示文字：总体 `{population.name}`：`{len(population.members)}` 个成员
 print(f"population {population.name}: {len(population.members)} members")
 
 # %% [markdown]
-# A second run of this notebook trains nothing. Every identity is re-derived from the inputs, the
-# registry already holds the matching rows and the saved weights, and the runner returns the stored
-# result rather than training again - so re-running it unchanged costs the time it takes to read
-# the data. The latent-factor runner reports no per-fold fitted-or-reused breakdown, unlike the
-# linear and boosted families, so the counts above are of what the population holds rather than of
-# what this particular run computed.
+# 再次运行本笔记本无需重新训练。由输入重新推导各个标识后，登记系统已包含匹配的记录与权重，执行器直接返回原结果，原样重跑的开销只是读取数据。与线性模型和提升模型族不同，潜在因子执行器不细分各折是新拟合还是复用。因此上方计数表示总体已有的内容。
 #
-# ### Running configurations of your own
+# <a id="running-configurations-of-your-own"></a>
 #
-# The published run log is read-only. To add runs, open the study against a workspace, which holds
-# its own registry and artifacts and reads the same labels and features:
+# ### 运行自己的配置
+#
+# 已发布的运行日志为只读。如需加入自己的运行，可在工作区中打开该研究。工作区拥有独立的登记库及产物，仍使用相同的标签和特征：
 #
 # ```python
 # study = open_study("etfs", workspace="~/ml4t-experiments")
@@ -304,33 +228,18 @@ print(f"population {population.name}: {len(population.members)} members")
 # execution, population = run_model_population(study, resolved, population_name="my-cae-v1")
 # ```
 #
-# To change the architecture or the schedule, edit `case_studies/config/cae/cae.yaml`. That changes
-# this configuration's identity, so its result registers as a new row beside the old one rather
-# than replacing it - and that includes `n_epochs` and `checkpoint_interval`, which decide how many
-# members the population has. Give the run its own `population_name`: a name refers to one set of
-# members permanently, and reusing it for a different set raises.
-# [`RUN_LOG.md`](../RUN_LOG.md#running-your-own-configurations) covers the rest.
+# 要修改结构或训练日程，请编辑 `case_studies/config/cae/cae.yaml`。改变这些设置会改变配置标识，使新结果与旧结果并列登记；其中也包括决定成员数的 `n_epochs` 和 `checkpoint_interval`。为运行分配独立的 `population_name`，一个名称永久指向一组成员，复用于其他集合就会报错。[`RUN_LOG.md`](../RUN_LOG.md#running-your-own-configurations) 介绍其余事项。
 
 # %% [markdown]
-# ## 4. What came out
+# <a id="4-what-came-out"></a>
 #
-# One row per label and epoch checkpoint, read back from the registry. `ic_mean` is the
-# **information coefficient**: on each validation date, rank the funds by the model's prediction,
-# rank them by the return they went on to earn, correlate the two rankings, and average that daily
-# correlation over the validation period.
+# ## 4. 拟合结果
 #
-# `ic_n_days` is how many validation dates produced a defined correlation, and it decides which
-# rows are comparable with each other. A network that has settled into predicting nearly the same
-# value for every fund on a date gives that date no spread to rank, and the date drops out of the
-# average - so that checkpoint's `ic_mean` is an average over a different sample from its
-# neighbours'. `full_coverage` marks the rows measured on every date their own label offers, and
-# the curves below are restricted to those. **Coverage is judged within a label**, because a
-# 21-day forward return runs out of window earlier than a five-day one and one global maximum would
-# mark the whole 21-day grid incomplete for a reason that has nothing to do with the models.
+# 从登记系统读回数据，每个标签与训练轮检查点对应一行。`ic_mean` 是**信息系数**：在每个验证日期按模型预测和实际随后获得的收益分别给基金排名，计算两组排名的相关性，再对整个验证期内各日的相关取平均。
 #
-# The published catalog is checked against the population planned before fitting rather than
-# against its own row count, because a run that lost a member would otherwise report a shorter
-# table and nothing else.
+# `ic_n_days` 是相关系数有定义的验证日期数，决定哪些行可以直接比较。若网络在某日给所有基金几乎相同的预测值，就没有足够的截面差异可供排序，当日会从平均值中剔除，使该检查点的 `ic_mean` 与相邻检查点取自不同样本。`full_coverage` 表示覆盖该标签全部可用日期的行，下方曲线只使用这些行。**覆盖率须在每个标签内判断**：21 日远期收益比五日远期收益更早触及窗口末端，使用一个全局最大值会把整个 21 日网格因与模型无关的原因判为不完整。
+#
+# 检查时，将已发布目录与拟合前规划的总体相比。如果只依据目录自身行数，缺了成员只会多出一张短些的表，无法发现遗漏。
 
 # %% tags=["results"]
 catalog = execution.catalog_rows.select(
@@ -358,32 +267,28 @@ catalog = catalog.with_columns(
 
 primary = primary_label(study)
 present = sorted(set(catalog.get_column("label")))
-# The primary label leads when it was fitted. A subset run that leaves it out orders the panels by
-# whichever label it did fit rather than by one that is not there.
+# 若拟合了主标签，就将其放在首位。若子集运行不含主标签，就按实际拟合的标签排列面板。
 panel_labels = [label for label in [primary] if label in present] + [
     label for label in present if label != primary
 ]
+# 显示文字：`{len(panel_labels)}` 个标签共有 `{catalog.height}` 个候选模型
 print(f"{catalog.height} candidate models across {len(panel_labels)} labels")
+# 显示文字：每个标签有 `{catalog.n_unique('checkpoint_value')}` 个检查点
 print(f"at {catalog.n_unique('checkpoint_value')} checkpoints each")
 catalog.select("label", "checkpoint_value", "ic_mean", "ic_std", "ic_n_days", "full_coverage").head(
     12
 )
 
 # %% [markdown]
-# ### What more training does
+# <a id="what-more-training-does"></a>
 #
-# Each line traces one label's out-of-sample IC as epochs are added. This is the figure the
-# checkpoint dimension exists to produce, and it separates two things a single end-of-training
-# number cannot.
+# ### 延长训练会怎样
 #
-# A line that rises and then falls has an interior optimum: the network was still learning, then
-# began fitting the training window at the expense of the validation folds. A line that wanders
-# around zero without trend never had anything to learn, and its highest point is wherever the
-# noise happened to peak. Both produce a respectable-looking maximum, which is why the maximum is
-# not what a checkpoint is judged on and why all ten are published rather than the best one.
+# 每条线追踪一个标签的样本外 IC 随训练轮次的变化。保留检查点这个维度，就是为了得到这张图，区分训练结束时的单一分数无法区分的两种情况。
 #
-# One panel per label, each with its own vertical scale, because a horizon with something to learn
-# and one without would be averaged into a single indistinct band if they shared axes.
+# 曲线先升后降，代表最优点在日程内部：网络先学到信息，继而以验证折表现为代价进一步拟合训练窗口。若曲线没有趋势，只在零附近波动，就可能没有值得学习的信号，峰值只是噪声偶然达到高点。这两种情形都可能产生看似体面的最高分，所以不能只按最大值判断检查点，需要把十个检查点全部发布。
+#
+# 每个标签单独成图并使用自己的纵轴范围。不同期限可能只有其中一个有信号可学；共用刻度会把两者挤成一带，难以分辨。
 
 # %%
 curves = catalog.filter("full_coverage").sort("label", "checkpoint_value")
@@ -412,20 +317,24 @@ for row, label in enumerate(panel_labels, start=1):
         col=1,
     )
     fig.add_hline(y=0, line_width=1, line_dash="dash", line_color=COLORS["neutral"], row=row, col=1)
+    # 显示文字：平均 IC（验证期）
     fig.update_yaxes(title_text="Mean IC (validation)", row=row, col=1)
+# 显示文字：训练轮次
 fig.update_xaxes(title_text="Training epoch", row=len(panel_labels), col=1)
+# 显示文字：样本外排序准确度随训练轮次的变化
 fig.update_layout(
     title="Out-of-sample ranking accuracy against training epoch",
     height=320 * len(panel_labels),
     width=800,
     margin=dict(t=90),
 )
-# Read off the frame rather than asserted, so the alt text stays true of the next run.
+# 从数据表读取，以确保下次运行时图表替代文字仍与数据相符。
 _spans = "; ".join(
     f"{label} from {curves.filter(pl.col('label') == label).get_column('ic_mean').min():.3f} "
     f"to {curves.filter(pl.col('label') == label).get_column('ic_mean').max():.3f}"
     for label in panel_labels
 )
+# 显示文字：折线图展示验证期平均信息系数与训练轮次，每个标签一个面板，使用自己的纵轴刻度并以虚线标出零点。按数据表计数：`{_spans}`。
 show_plotly_with_alt(
     fig,
     "Line chart of mean validation information coefficient against training epoch, one panel per "
@@ -434,18 +343,13 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ### What one checkpoint's number averages
+# <a id="what-one-checkpoints-number-averages"></a>
 #
-# Each row of the catalog is one number over the whole validation period, and the eight folds
-# behind it are trained on different windows and scored on different years. The table below
-# recomputes each fold's mean IC from the published predictions of one checkpoint, so the
-# disagreement between folds measuring the same model can be compared against the differences
-# between checkpoints in the curve above.
+# ### 一个检查点的数值对什么取了平均
 #
-# The checkpoint shown is the last of the schedule. That is where training stopped, not a
-# selection: reading these eight numbers at the checkpoint with the highest `ic_mean` and
-# reporting them as the model's would be the choice this notebook publishes all ten checkpoints
-# to avoid.
+# 目录中每一行是整个验证期的一个数字，背后的八个折使用不同训练窗口，在不同年份评分。下表从同一检查点发布的预测，重新计算各折的平均 IC，借此把同一模型的折间差异，与上图检查点之间的差距对比。
+#
+# 这里展示日程最后一个检查点，即训练结束时的状态。如果从 `ic_mean` 最高的检查点读出八个数字并当作模型的表现来报告，就会引入本篇发布全部十个检查点原本要避免的事后选择。
 
 # %%
 published = {result.hash: result for run in execution.runs for result in run.predictions}
@@ -453,6 +357,8 @@ last_checkpoint = catalog.get_column("checkpoint_value").max()
 
 
 def _fold_ic(prediction_hash: str) -> pl.DataFrame:
+    # 中文说明
+    # 在各折内，计算预测与实现收益之间每日秩相关的平均值。
     """Mean daily rank correlation of prediction against realised return, within each fold."""
     return (
         published[prediction_hash]
@@ -474,9 +380,9 @@ by_fold = {
 }
 for label in panel_labels:
     ic = by_fold[label].get_column("fold_ic")
-    # See 11b: polars returns None for the mean of an empty column and for the standard
-    # deviation of a single row, and a narrowed population produces both.
+    # 见 11b：在 polars 中，空列的均值和单行的标准差均返回 None；缩小候选范围可能产生这两种情况。
     if ic.len() == 0:
+        # 显示文字：`{label}` 在第 `{last_checkpoint}` 轮：没有折得到评分，因此没有 IC
         print(f"{label} at epoch {last_checkpoint}: no fold scored, so there is no IC")
         continue
     spread = (
@@ -484,6 +390,7 @@ for label in panel_labels:
         if ic.len() > 1
         else "one fold only, so no spread across folds"
     )
+    # 显示文字：`{label}` 在第 `{last_checkpoint}` 轮：均值 `{ic.mean():+.4f}`，`{spread}`；`{ic.len()}` 折中有 `{(ic < 0).sum()}` 折为负
     print(
         f"{label} at epoch {last_checkpoint}: mean {ic.mean():+.4f}, {spread}, "
         f"{(ic < 0).sum()} of {ic.len()} folds negative"
@@ -492,62 +399,19 @@ for label in panel_labels:
 by_fold[panel_labels[0]]
 
 # %% [markdown]
-# ## 5. What to notice
+# <a id="5-what-to-notice"></a>
 #
-# **The network orders the cross-section better than the linear map does, on both labels and at
-# every checkpoint it published.** At the end of the declared schedule, 50 epochs, the mean
-# validation IC is **+0.072**
-# on the primary label and **+0.046** on the five-day variant, against **+0.041** and **+0.035**
-# for [`11b_ipca`](11b_ipca.ipynb) and **-0.033** and **+0.010** for
-# [`11a_pca`](11a_pca.ipynb). The comparison holds across the whole checkpoint dimension rather
-# than at one point: the primary label's ten checkpoints run from +0.058 to +0.080, all of them
-# above IPCA's +0.041. On the five-day label the margin is not uniform - the earliest checkpoint,
-# +0.035 at five epochs, is indistinguishable from IPCA's +0.035, and the nine later ones sit
-# between +0.040 and +0.052.
+# ## 5. 阅读结果时要注意什么
 #
-# **The checkpoint curve is not evidence for an epoch.** On the primary label the ten checkpoints
-# span 0.022 of IC end to end. The eight fold ICs behind the last of them - +0.018, -0.023,
-# +0.073, +0.169, +0.160, -0.079, +0.149, +0.110 - have a standard deviation across folds of 0.092,
-# four times that span. The highest checkpoint, +0.080 at 45 epochs, differs from the one before it
-# by 0.019, which is a fifth of the disagreement between folds measuring the same checkpoint.
-# Nothing in this table distinguishes an epoch worth stopping at from an epoch that happened to
-# score well on eight folds, which is the reason all ten checkpoints are published rather than one
-# and the reason nothing downstream may select among them on validation IC.
+# **总体而言，两个标签上网络对截面的排序均优于线性映射，优势也不只出现在一个检查点。** 预设日程在 50 轮结束，此时主标签的平均验证 IC 为 **+0.072**，五日标签为 **+0.046**，相比之下 [`11b_ipca`](11b_ipca.ipynb) 为 **+0.041** 和 **+0.035**，[`11a_pca`](11a_pca.ipynb) 为 **-0.033** 和 **+0.010**。主标签的十个检查点从 +0.058 到 +0.080，全部高于 IPCA 的 +0.041。五日标签的优势并不均匀：最早的第五轮检查点为 +0.035，与 IPCA 的 +0.035 无法区分，后续九个检查点则在 +0.040 与 +0.052 之间。
 #
-# **No checkpoint collapsed, and that had to be checked rather than assumed.** `ic_n_days` is 1,995
-# on every primary-label row and 2,011 on every five-day row - the full count each label offers -
-# so `full_coverage` is true for all twenty published models. A network that had settled into
-# predicting nearly the same value for every fund would have dropped dates out of its average and
-# left one row comparing against a different sample from its neighbours'. The training schedule
-# here never went there, on either label, at any of the ten checkpoints.
+# **检查点曲线不足以证明模型该在哪一轮停止。** 主标签十个检查点的 IC 跨度为 0.022，而最后一轮对应的八个分折 IC 是 +0.018、-0.023、+0.073、+0.169、+0.160、-0.079、+0.149、+0.110。折间标准差 0.092，是该跨度的四倍。得分最高的第 45 轮（+0.080）仅比上一检查点高 0.019，相当于同一检查点折间差异的五分之一。表中无法区分某轮确实值得停下，还是恰好在八折中得分较好。因此十个检查点全部发布，下游也不能按验证 IC 从中择优。
 #
-# **What this establishes for the rest of the family.** Three members now differ in one thing each,
-# fitted on the same panel over the same folds. PCA reads no features. IPCA reads the 71 feature
-# columns through a linear map. This notebook reads them through a network. Conditioning at all is
-# worth about +0.074 of IC on the primary label; replacing the linear map with the network is worth
-# about a further +0.031. The second gap is real and smaller than the first, and it is bought with
-# an architecture, a training schedule, ten checkpoints and a GPU, against a solver that takes an
-# iteration cap and a tolerance. [`13_model_analysis`](13_model_analysis.ipynb) is where that
-# trade is priced against every other family in front of it.
+# **检查结果显示，各个检查点的截面预测均未退化。** 每个主标签行的 `ic_n_days` 都为 1,995，每个五日标签行都为 2,011，均达到各自标签提供的完整日期数，因此二十个已发布模型的 `full_coverage` 均为真。如果网络给各基金几乎相同的预测，某些日期就会退出平均值计算，导致某行与其他行样本不同。两个标签的十个检查点都没有遇到这种情况。
 #
-# **Known limitations.** The architecture, the bottleneck width and the schedule are declared in
-# `case_studies/config/cae/cae.yaml` rather than searched, so nothing here says this network is the
-# right one - only what this one did. Fifty epochs is where training stops, not where anything
-# established it should stop. Two of the eight folds are negative on the primary label and one on
-# the five-day, and the fold-to-fold dispersion is essentially unchanged from IPCA's
-# (0.092 against 0.099), so the improvement is in the average rather than in how much any
-# single fold can be relied on. The panel narrows from 96 funds in the
-# first fold to 90 in the last. The published result is a CUDA result, and a reader who refits on
-# CPU gets a different identity registered beside it rather than the same numbers. And every number
-# here is measured on validation folds that have been read many times over by the time a case study
-# reaches this notebook.
+# **这为本族其他模型建立了什么参照？** 目前三个成员都在相同面板、相同折上拟合，相邻两个模型各改变一项：PCA 不读取特征，IPCA 经线性映射读取 71 列特征，本模型则经神经网络读取。对主标签而言，从无条件改用条件信息使 IC 约提高 +0.074，再以网络取代线性映射额外提高约 +0.031。第二次提升确有发生，但比第一次小；换取它需要设计网络结构、训练日程、十个检查点并使用 GPU，而原求解器只需迭代上限和容差。[`13_model_analysis`](13_model_analysis.ipynb) 将对照所有其他模型族衡量这一取舍。
+#
+# **已知局限。** 网络结构、瓶颈宽度和训练日程都由 `case_studies/config/cae/cae.yaml` 声明，未经过搜索，所以本篇只说明这一网络的表现。第五十轮是实际停止点，尚未证明它就是合适的停止点。主标签八折中有两折为负，五日标签有一折为负。折间离散程度与 IPCA 基本相同（0.092 对 0.099），改善主要体现在平均值，单一折的可靠性并未明显提高。面板从第一折的 96 只基金减至最后一折的 90 只。发布结果来自 CUDA，用 CPU 重新拟合会产生另一个标识，作为新结果并列登记。本篇各数字都来自验证折，案例进行到此处时，这些折已被多次查看。
 
 # %% [markdown]
-# **Next**: [`11d_stochastic_discount_factor`](11d_stochastic_discount_factor.ipynb) leaves the
-# two-stage shape behind entirely - it prices the cross-section rather than splitting the problem
-# into exposures and factor returns - and
-# [`11e_supervised_autoencoder`](11e_supervised_autoencoder.ipynb) drops the factor
-# interpretation altogether and predicts the return from its bottleneck directly, which makes it
-# the one member fitted without the family's central assumption. Its network is not this one's -
-# it is deeper and wider, at a tenth of this learning rate - so the pair is not a controlled
-# comparison and that notebook does not read it as one.
+# **下一步**：[`11d_stochastic_discount_factor`](11d_stochastic_discount_factor.ipynb) 完全放弃两步结构，直接对截面定价；[`11e_supervised_autoencoder`](11e_supervised_autoencoder.ipynb) 则去除因子解释，直接从瓶颈预测收益，是本族唯一不依赖核心因子假设拟合的成员。它与这里的网络也有区别：更深、更宽，学习率是本模型的十分之一。因此两者不构成严格的受控比较，后一本笔记本也不会如此解读。

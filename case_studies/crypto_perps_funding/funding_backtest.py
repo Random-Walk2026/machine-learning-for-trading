@@ -1,3 +1,5 @@
+# 中文说明
+# 永续期货回测引擎中的资金费结算核算。
 """Funding-settlement accounting for perpetual-futures engine backtests."""
 
 from __future__ import annotations
@@ -15,6 +17,8 @@ def _as_utc(value: datetime) -> datetime:
 
 
 class FundingSettlementLedger:
+    # 中文说明
+    # 在引擎按 K 线更新时，根据头寸方向计入资金费收支。
     """Apply position-signed funding during the engine's bar-time update."""
 
     def __init__(self, funding_rates: pl.DataFrame) -> None:
@@ -42,6 +46,8 @@ class FundingSettlementLedger:
         self._installed = False
 
     def settle(self, timestamp: datetime, broker: Any) -> float:
+        # 中文说明
+        # 按当前 K 线的标记价格对头寸进行结算，每个结算时间戳恰好结算一次。
         """Settle one timestamp exactly once against positions marked on that bar."""
         normalized = _as_utc(timestamp)
         if normalized in self._settled_timestamps:
@@ -73,6 +79,8 @@ class FundingSettlementLedger:
         return event_cash
 
     def install(self, broker: Any) -> None:
+        # 中文说明
+        # 将结算逻辑接入引擎，使其在每次标记价格更新后立即执行。
         """Install settlement immediately after each engine mark update."""
         if self._installed:
             raise RuntimeError("funding settlement ledger is already installed")
@@ -88,6 +96,8 @@ class FundingSettlementLedger:
         self._installed = True
 
     def metrics(self) -> dict[str, float]:
+        # 中文说明
+        # 返回引擎时间线上实际计入的现金流。
         """Return cashflows actually presented to the engine timeline."""
         if self._funding_settlements != self._rate_count:
             raise RuntimeError(

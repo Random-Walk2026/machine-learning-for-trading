@@ -14,76 +14,40 @@
 # ---
 
 # %% [markdown]
-# # US equities panel: a neural network on the same flat table, and what an ensemble of them costs
+# <a id="us-equities-panel-a-neural-network-on-the-same-flat-table-and-what-an-ensemble-of-them-costs"></a>
 #
-# [`06_linear`](06_linear.ipynb) and [`07_gbm`](07_gbm.ipynb) read the same design matrix: one row
-# per stock per session, one column per feature, nothing in the representation saying the rows are
-# ordered in time. They differ in what they can express. A penalized linear model gives each
-# feature one coefficient, and where several columns carry nearly the same information it can
-# spread weight across all of them. A tree ensemble can express an interaction - a condition on one
-# feature evaluated inside a region another feature defines - but it gets there by picking one
-# column at each split, and among near-duplicate columns which one gets picked is close to
-# arbitrary.
+# # 美国股票面板：在相同平面表上训练神经网络，集成这些网络要付出多少代价？
 #
-# A neural network on that same table is a third answer. Its first layer is a weighted sum of every
-# feature, so like the linear model it never has to choose between correlated columns; the
-# nonlinearity after it lets those sums combine into interactions the linear model cannot write
-# down. That is the reason to fit one here, rather than a general preference for neural networks:
-# the two properties that pulled against each other in the previous two notebooks are not obviously
-# in conflict in this architecture.
+# [`06_linear`](06_linear.ipynb) 与 [`07_gbm`](07_gbm.ipynb) 都读取相同的设计矩阵：每只股票每个交易日一行、每个特征一列，这种表示本身不会指出各行按时间排列。它们能表达的关系却不同。带惩罚项的线性模型给每项特征一个系数，如果几列的信息很接近，可以将权重分散到各列。树集成能表达交互，即在一项特征定义的区域内再判断另一项特征的条件，但每次分裂都要选定一列，对于近乎重复的特征，最后选哪一列接近任意。
 #
-# **TabM is an ensemble, and the ensemble is the point.** Averaging several independently
-# initialized networks is a standard way to make a neural fit less erratic, and the ordinary cost
-# is training that many networks. TabM trains most of one. A two-layer network - the **backbone** -
-# is shared by every member. Each member owns two small things of its own: a vector carrying one
-# number per hidden unit, which scales the backbone's output element by element, and its own final
-# linear layer turning that scaled output into a prediction. The members' predictions are averaged.
-# What differs between members is therefore one vector and one output layer each, set against a
-# backbone as wide as the hidden size - which is why adding members grows the model far more slowly
-# than training that many separate networks would.
+# 在同一张表上训练神经网络提供了第三种答案。它的第一层对所有特征加权求和，因而像线性模型一样无需在相关列之间二选一；随后的非线性使这些加权和能够组合成线性模型无法表达的交互。在这里拟合神经网络的理由，是前两本笔记本中相互牵制的两种性质在这种结构中未必冲突，而非一般性地偏好神经网络。
 #
-# **The three declared configurations move both dials at once.** `tabm_s`, `tabm_m` and `tabm_l`
-# pair a hidden width of 64, 128 and 256 with 4, 8 and 16 members. So this grid is a capacity
-# ladder rather than an experiment separating width from ensemble size: a difference between two
-# rungs cannot be attributed to either dial on its own.
+# **TabM 是集成模型，而集成正是重点。** 对多个独立初始化的神经网络取平均，是减少拟合不稳定性的常用方法，通常要付出训练多个网络的代价。TabM 的大部分计算只用于一个网络。所有成员共享一个两层的**主干网络**。每个成员各自拥有两个小部件：一个向量，为每个隐藏单元提供一个系数，对主干输出逐元素缩放；以及一个独立的最终线性层，将缩放后的输出变为预测。再对各成员的预测取平均。因此成员各自特有的只有一个向量与一个输出层，而宽度等于隐藏维数的主干是共享的。由此增加成员所带来的模型规模增长，远慢于训练同样数量的独立网络。
 #
-# **A neural fit has a meaningful state at every epoch**, the way a boosted model has one at every
-# iteration and a linear fit does not. An **epoch** is one pass over the training rows. Each
-# configuration here trains for 200 of them and saves its weights every 25, so it produces eight
-# scoreable models rather than one, and each is registered with its own identity. The count that
-# matters downstream is configurations times checkpoints - three times eight - not three.
+# **三个已声明配置同时改变了两个因素。** `tabm_s`、`tabm_m` 和 `tabm_l` 分别将隐藏宽度 64、128、256 与成员数 4、8、16 配对。因此这个网格是一组递增的容量等级，无法分离宽度和集成规模的作用；两个等级之间的差异不能单独归因于任一参数。
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **神经网络每个训练轮次都对应有意义的状态**，类似提升模型的每次迭代，与一次求解的线性模型不同。一个**训练轮次（epoch）**是遍历全部训练行一次。每个配置训练 200 轮，每 25 轮保存权重，因此生成八个可评分的模型，各自独立登记。下游关心的候选数是配置数乘以检查点数，即三乘八，而不只是三个。
 #
-# - Describe what a weight-sharing ensemble holds in common between its members and what it keeps
-#   separate, and say why *k* members cost far less than *k* networks.
-# - Read the epoch schedule out of a declared configuration and say how many scoreable models the
-#   run publishes for it.
-# - Say why a grid that moves width and member count together cannot attribute a difference to
-#   either one, and what a grid that separated them would have to hold fixed.
-# - Recognise that a model can predict nearly the same value for every stock on a date, why that
-#   date then contributes nothing to a ranking measure, and why a run can be registered complete
-#   and still have scored no dates at all.
-# - Locate where a configuration and a stopping point are actually chosen in this case study, and
-#   say why that is not here.
+# **学习目标。** 完成本笔记本后，你将能够：
 #
-# **Book reference**: Chapter 12, Section 12.3 (Deep Learning Alternatives). Chapter 6, Section 6.7
-# (Search accounting and run logging) introduces the run log this notebook writes to.
+# - 说明共享权重的集成模型中哪些部分共用、哪些由成员各自持有，并解释为什么 *k* 个成员的成本远低于 *k* 个独立网络。
+# - 从声明的配置中读出训练轮数和检查点安排，并说出一次运行会为该配置发布多少个可评分模型。
+# - 说明为什么同时改变网络宽度和成员数的网格无法把差异归因于其中之一，以及要区分它们时需要固定什么。
+# - 认识到模型可能在同一天给所有股票几乎相同的预测；说明当天为何不能贡献信息系数，以及为什么一次运行可以登记为完整而没有任何可评分日期。
+# - 找出本案例实际选择配置与停止轮次的地方，并解释为什么不在这里选择。
 #
-# **Prerequisites**: [`03_financial_features`](03_financial_features.ipynb) and
-# [`04_model_based_features`](04_model_based_features.ipynb) have written the feature matrices,
-# [`05_evaluation`](05_evaluation.ipynb) has established the walk-forward folds, and
-# [`06_linear`](06_linear.ipynb) and [`07_gbm`](07_gbm.ipynb) fitted the two populations this one
-# sits beside.
+# **书中对应内容**：第 12 章第 12.3 节（深度学习的替代方案）。第 6 章第 6.7 节
+# （搜索次数核算与运行日志）介绍本笔记本要写入的运行日志。
 #
-# **What it writes**: one training run per configuration and one complete validation prediction set
-# per configuration and epoch checkpoint, in `run_log/registry.db` and under `run_log/training/`
-# and `run_log/predictions/`, grouped under a named population.
-# [`15_model_analysis`](15_model_analysis.ipynb) compares that population against the other
-# families and [`16_backtest`](16_backtest.ipynb) backtests every member and selects on validation
-# backtest Sharpe. **Selection happens there, not here.**
+# **前置条件**：[`03_financial_features`](03_financial_features.ipynb) 和
+# [`04_model_based_features`](04_model_based_features.ipynb) 已写入特征矩阵，[`05_evaluation`](05_evaluation.ipynb) 已确定向前滚动验证折，[`06_linear`](06_linear.ipynb) 和 [`07_gbm`](07_gbm.ipynb) 已拟合将与此模型并列比较的两个模型总体。
+#
+# **写入内容**：每种配置对应一次训练运行；对每种配置与每个轮次检查点的组合，各生成一套完整的验证预测，
+# 写入 `run_log/registry.db` 以及 `run_log/training/` 和 `run_log/predictions/` 下，归入一个具名总体。[`15_model_analysis`](15_model_analysis.ipynb) 将其与其他模型族比较，[`16_backtest`](16_backtest.ipynb) 对每个成员回测，并按验证回测夏普比率筛选。**选择留到这一阶段。**
 
 # %%
+# 中文说明
+# 通过共用研究接口生成 TabM 验证预测。
 """Generate TabM validation predictions through the shared research interface."""
 
 import matplotlib.pyplot as plt
@@ -121,30 +85,18 @@ PREVIEW_N_EPOCHS = 0
 PREVIEW_CHECKPOINT_INTERVAL = 0
 
 # %% [markdown]
-# ## 1. Which configurations, and on which label
+# <a id="1-which-configurations-and-on-which-label"></a>
 #
-# The menu at `config/training/{label}.yaml` lists the TabM configurations declared for a label,
-# and each name resolves to a preset in `case_studies/config/tabm/` holding the full parameter set.
-# The table below shows the whole menu with a column marking which entries this run selected.
+# ## 1. 哪些配置，以及采用哪个标签
 #
-# What each setting a run may pass decides:
+# `config/training/{label}.yaml` 的菜单列出为某个标签声明的 TabM 配置，每个名称对应 `case_studies/config/tabm/` 中含完整参数的预设。下表显示整个菜单，另用一列标明本次运行选择了哪些条目。
 #
-# - **`CONFIG_NAMES`** empty fits the whole declared menu. A list such as `['tabm_s']` fits that
-#   subset, which is what to do first: at panel scale the full menu is hours, and the point of a
-#   first pass is to find out whether the plumbing works.
-# - **`COMMON_OVERRIDES`** changes a model or runner parameter for every selected configuration and
-#   **`CONFIG_OVERRIDES`** changes one named configuration, taking precedence. An override moves a
-#   training identity, so an overridden run registers beside the published one rather than
-#   replacing it.
-# - **`DIAGNOSTIC_CONFIG_NAMES`** names the configuration [`15_model_analysis`](15_model_analysis.ipynb)
-#   reads raw predictions for. It is bounded hard: that comparison loads every diagnostic member's
-#   prediction frame and holds them all while it joins them pairwise, and one frame on this panel
-#   is over seven million rows and about 225 MB in memory. The frozen set below is the named
-#   configuration at its last epoch checkpoint - one member for this label and family.
-# - **`EXECUTION_TIER`** is `canonical` or `preview`. A canonical run fits the whole panel on every
-#   fold at the published epoch schedule. A preview run has to declare at least one reduction, and
-#   its results carry that reduction in their identity so they can never be compared against
-#   canonical ones or reach a holdout decision.
+# 运行时可传入的各项设置作用如下：
+#
+# - **`CONFIG_NAMES`** 为空则拟合整个菜单。若传入 `['tabm_s']` 这样的清单，就只拟合对应子集。首次建议从子集开始，因为在面板规模上完整菜单需要数小时，而第一轮只需确认流程能否正常运转。
+# - **`COMMON_OVERRIDES`** 为所有已选配置修改模型或运行器参数；**`CONFIG_OVERRIDES`** 只修改其中一个具名配置，且优先级更高。覆盖参数会改变训练标识，因此改动后的运行会与已发布运行并列登记。
+# - **`DIAGNOSTIC_CONFIG_NAMES`** 指定 [`15_model_analysis`](15_model_analysis.ipynb) 读取哪个配置的原始预测。其规模有严格上限：这项比较加载所有诊断成员的预测表并同时留在内存中，以便两两连接；该面板的一张表就有七百多万行，内存约 225 MB。下方冻结的集合只取具名配置的最后一个轮次检查点，所以该标签与模型族的组合只有一个诊断成员。
+# - **`EXECUTION_TIER`** 可取 `canonical` 或 `preview`。正式运行每一折都用完整面板，按已发布的轮次安排拟合。预览至少须声明一项规模缩减，结果标识也会包含该缩减，因此不能与正式结果比较，也不能进入留出期决策。
 
 # %%
 case_dir = get_case_study_dir(CASE_STUDY_ID)
@@ -179,11 +131,7 @@ menu = pl.DataFrame(
 menu
 
 # %% [markdown]
-# A run that narrows the selection, overrides a parameter or fits on another device produces a
-# different set of predictions from the one the canonical name stands for. Publishing it under
-# that name would leave the name meaning two different member sets at two different times, so the
-# guard below requires such a run to say what to call its own population, and the frozen set names
-# in Section 6 are withheld from it for the same reason.
+# 如果运行缩小范围、覆盖参数或换设备拟合，所得预测集合就与正式名称所指代的集合不同。仍使用该名称发布，会使它在不同时点代表不同成员。因此下方的检查要求这类运行另行给自己的总体命名，同样的原因也使它无法获得第 6 节的冻结集合名称。
 
 # %%
 is_published_population = (
@@ -200,10 +148,7 @@ if EXECUTION_TIER == "canonical" and not is_published_population and not POPULAT
     )
 
 # %% [markdown]
-# Both tiers resolve the study through `open_study`. It reads the labels and features in place
-# and redirects only writes, so a preview run scores the same inputs a canonical one does and
-# cannot publish over it. A preview must be given a workspace to write into; a canonical run
-# leaves `WORKSPACE` empty and regenerates the case study's own artifacts in place.
+# 两个层级都通过 `open_study` 定位案例，就地读取标签与特征，只将写入重定向。因此预览与正式运行在相同输入上评分，且预览不会覆盖正式结果。预览必须得到一个可写的工作区；正式运行则将 `WORKSPACE` 留空，在原位置重新生成案例自身的产物。
 
 # %%
 preview_reductions = {}
@@ -219,11 +164,11 @@ if PREVIEW_CHECKPOINT_INTERVAL:
 study = open_study(CASE_STUDY_ID, execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
 
 # %% [markdown]
-# ## 2. Binding the declarations to the data
+# <a id="2-binding-the-declarations-to-the-data"></a>
 #
-# A **request** is one configuration bound to one label and one execution tier, with its overrides
-# resolved. It is what the planner reads, and it holds no data - so the table below can be
-# inspected before anything is loaded.
+# ## 2. 将声明与数据绑定
+#
+# 一个**请求**把一个配置与一个标签和一个执行层级绑定，覆盖参数已经解析。规划器读取的是请求，它本身不含数据，因此任何数据载入前就可以查看下表。
 
 # %%
 requests = []
@@ -259,21 +204,13 @@ request_table = pl.DataFrame(
 request_table
 
 # %% [markdown]
-# ## 3. Planning, then fitting
+# <a id="3-planning-then-fitting"></a>
 #
-# **Planning works out every identity before any fitting starts.** Each configuration-and-epoch
-# pair gets its training and prediction hash from the declarations and the fold boundaries alone,
-# and the list of them is written down as a **population**: a named, immutable membership that the
-# run then has to fill completely. Declaring the membership first is what makes the downstream
-# comparison well defined, because a population that came out short would otherwise look like a
-# smaller experiment rather than a failed one.
+# ## 3. 先规划，再拟合
 #
-# The plan walks folds on the outside and configurations on the inside, so one prepared fold is
-# resident at a time however many configurations were declared - which on a three-thousand-name
-# panel across sixteen ten-year training windows is the difference between fitting and running out
-# of memory. Every declared epoch saves its preprocessing, its weights and its predictions before
-# the fold is released, so an interrupted run resumes from the last completed fold instead of
-# starting over.
+# **拟合开始前，规划阶段先算出所有标识。** 对每个配置与轮次的组合，仅凭声明和验证折边界即可计算训练哈希和预测哈希。把所有标识列为一个**总体**，即具名且不可变的成员清单，本次运行必须把它填满。只有预先声明成员，下游的比较才有明确含义，否则缺项的失败运行看起来会像一个规模较小的实验。
+#
+# 计划在外层遍历折，内层遍历配置，所以无论声明多少个配置，内存中同时只保留一个已准备的验证折。在三千只股票、十六个十年训练窗口的面板上，这可能决定能否完成拟合。每个已声明的轮次都会在释放该折之前保存预处理、权重和预测。因此若运行中断，可以从最近完成的验证折继续，无需重头开始。
 
 # %%
 plan = plan_models(study, requests=requests)
@@ -291,20 +228,9 @@ planned_population = pl.DataFrame(
 planned_population
 
 # %% [markdown]
-# `run_model_population` takes the plan, writes the population down, fits every member and then
-# checks that what came out is what was declared. The same call serves both tiers: a canonical run
-# registers an immutable population that the later notebooks bind to, and a preview run gets a
-# declaration that is verified and then discarded with its workspace, so no notebook here has to
-# branch on the tier to decide what to publish.
+# `run_model_population` 接受计划，写下总体，拟合每个成员，最后检查实际产出与声明是否相符。同一调用适用于两个运行层级：正式运行登记不可变的总体，供后续笔记本绑定；预览运行得到一份经过验证的声明，随后会随其工作区一同丢弃，因此笔记本无须按层级分别决定发布内容。
 #
-# `SUPERSEDES_POPULATION` declares that this run intends to extend the lineage published under
-# this name. A population is a set of prediction identities, so anything that moves a training
-# identity - a changed preset as much as a changed menu - produces a different population under
-# the same name, and the registry refuses to write it without being told which snapshot it
-# supersedes. `SUPERSEDES_LIVE` declares the intent without quoting a hash, which would have to
-# equal a value the registry moves on every publish, and `supersedes_for_run` withholds the
-# declaration wherever offering it would be refused - a first run, a reader's clean clone, a
-# preview.
+# `SUPERSEDES_POPULATION` 声明本次运行打算扩展在这个名称下发布的结果版本。总体由预测标识构成，任何影响训练标识的修改，包括更改预设或菜单，都会在同一名称下生成一个不同的总体；若未指明替代哪个快照，登记系统就会拒绝写入。`SUPERSEDES_LIVE` 表达替代意图，不必写死一个每次发布都会变化且必须与登记库精确匹配的哈希。若声明会被拒绝，例如首次运行、全新克隆或预览，`supersedes_for_run` 就不提供该声明。
 
 # %%
 population_name = POPULATION_NAME or "us-equities-tabular-dl-checkpoints-v1"
@@ -320,15 +246,15 @@ execution, official_population = run_model_population(
     ),
 )
 
+# 显示文字：总体 `{official_population.name}`：`{len(official_population.members)}` 个预测集合
 print(f"population {official_population.name}: {len(official_population.members)} prediction sets")
 
 # %% [markdown]
-# ## 4. What was actually fitted
+# <a id="4-what-was-actually-fitted"></a>
 #
-# A configuration names a preset, and a preset leaves most settings to a default. The table below
-# is the fully resolved specification the runner used - every feature count, fold count, device,
-# epoch schedule and batch size, including the defaults nothing above restated. This is the record
-# a reader checks a result against, and it is what the training hash is computed from.
+# ## 4. 实际拟合了什么
+#
+# 一个配置指向一个预设，预设的大部分设置采用默认值。下表列出运行器实际使用的完整规格，包括特征数、折数、设备、轮次安排和批次大小，前面未重申的默认值也在其中。读者可据此核对结果，训练哈希也由这份记录计算。
 
 # %%
 resolved_rows = []
@@ -354,16 +280,13 @@ resolved_table = pl.DataFrame(resolved_rows).sort("config_name")
 resolved_table
 
 # %% [markdown]
-# ## 5. What came out
+# <a id="5-what-came-out"></a>
 #
-# One row per configuration and epoch checkpoint. Each is one complete set of validation
-# predictions, with the hash of the training run that produced it and the hash of the predictions
-# themselves, so any row can be traced back to the exact fitted state behind it.
+# ## 5. 运行结果
 #
-# `ic_mean` is the **information coefficient**: on each validation date, rank the stocks by the
-# model's prediction, rank them by the return they went on to earn, correlate the two rankings, and
-# average that daily correlation over the validation period. It measures whether predictions order
-# the cross-section correctly, and nothing about what a strategy trading them would earn.
+# 每个配置与每个轮次检查点的组合占一行，对应一套完整的验证预测。记录中带有产生它的训练运行哈希和预测本身的哈希，因此每行都可以追溯到背后的精确拟合状态。
+#
+# `ic_mean` 是**信息系数**：在每个验证日期分别按模型预测和实际后续收益给股票排序，求两份排名的相关系数，再在验证期内取每日相关系数的平均值。它衡量预测能否给横截面正确排序，无法说明按这些预测交易的策略能赚多少钱。
 
 # %% tags=["results"]
 catalog_columns = [
@@ -385,11 +308,7 @@ catalog_rows = execution.catalog_rows.select(
 catalog_rows
 
 # %% [markdown]
-# A prediction set can be registered complete and still have scored no dates. Cross-sectional
-# information coefficient needs a minimum number of names quoted on a date before the ranking on
-# that date means anything, so a universe whose stocks do not overlap in time yields no scorable
-# dates and a null IC at every checkpoint while every coverage check passes. That is a run which
-# reports nothing and looks successful, so it is asserted on rather than left to be noticed.
+# 预测集合可以登记为完整，却没有任何一个日期能够评分。计算横截面信息系数需要同一日期至少有一定数量的股票报价，否则排序没有意义。如果股票的交易日期彼此不重叠，每个检查点都可能得不到可评分日期，IC 也都为空，但全部覆盖检查仍能通过。这种运行什么结果都没给，却看似成功，所以必须用断言主动检查。
 
 # %% tags=["results"]
 scored = execution.catalog_rows.select("config_name", "checkpoint_value", "ic_mean", "ic_n_days")
@@ -399,28 +318,20 @@ if not unscored.is_empty():
 scored
 
 # %% [markdown]
-# ### Where more training stopped helping
+# <a id="where-more-training-stopped-helping"></a>
 #
-# Each line traces one configuration's validation information coefficient as epochs are added to
-# it. This is the figure the checkpoint dimension exists to produce, and it separates two things a
-# single end-of-training number cannot.
+# ### 从何时起增加训练轮次不再有益
 #
-# A line that rises and then falls has an interior optimum: the model was still learning, then
-# began fitting the training windows at the expense of the validation folds. That is the evidence about whether the capacity
-# ladder outruns what this panel supports, and it is the only place the three rungs can be
-# compared at equal training length.
-# A line that wanders around zero without trend never had anything to learn, and its highest point
-# is wherever the noise happened to peak. Both produce a respectable-looking maximum, which is why
-# the curve rather than the maximum is what to read.
+# 每条线追踪一个配置随训练轮次增加时的验证集信息系数。保存多个检查点正是为了能画出这张图，区分只看训练终点的单一数字无法分辨的两种情形。
 #
-# Nothing here selects a checkpoint. Every one of them is registered as its own candidate, and
-# which one a strategy would use is decided by validation backtest Sharpe in
-# [`16_backtest`](16_backtest.ipynb).
+# 先升后降的曲线有内部最优点：模型最初还在学习，随后开始过度贴合训练窗口，损害了验证折表现。由此可以判断这组逐级增加的容量是否超出面板的支撑范围；这里也是唯一能在相同训练轮次下比较三个容量等级的地方。如果曲线在零附近无趋势地游走，可能从未有可学的信息，最高点只是噪声碰巧达到峰值的位置。两者都可能给出体面的最大值，因此应读完整曲线。
+#
+# 此处不选检查点。每个检查点都会作为独立候选登记，策略最终使用哪个，将由 [`16_backtest`](16_backtest.ipynb) 中的验证回测夏普比率决定。
 
 # %%
 curves = scored.sort("config_name", "checkpoint_value")
 config_names = curves.get_column("config_name").unique(maintain_order=True).to_list()
-# `ml4t_palette` returns a list of that many colours, so it is called once and indexed.
+# `ml4t_palette` 返回一个含指定数量颜色的列表，因此只调用一次，再按索引选取颜色。
 palette = ml4t_palette(len(config_names), categorical=True)
 
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
@@ -436,16 +347,19 @@ for index, config_name in enumerate(config_names):
         label=config_name,
     )
 zero_line(ax)
+# 显示文字：训练轮次
 ax.set_xlabel("Training epochs")
+# 显示文字：验证集平均 IC
 ax.set_ylabel("Mean validation IC")
 ax.legend(fontsize=8, frameon=False)
+# 显示文字：不同训练轮次的验证集平均 IC
+# 显示文字：每条线代表一个配置，覆盖训练计划中设有检查点的各轮次
 add_message_title(
     ax,
     "Mean validation IC against training epoch",
     subtitle="One line per configuration, over the epochs the schedule checkpoints at",
 )
-# The alt text counts rather than asserts: whether a curve turns over is the question the figure
-# exists to answer, and a line described as peaking when it does not is a claim the data refutes.
+# 替代文本使用实际计数。曲线是否在中途转折正是图要回答的问题；若没有中途峰值却被描述为见顶，便与数据不符。
 _peaks = (
     curves.group_by("config_name")
     .agg(
@@ -458,6 +372,7 @@ _peaks = (
     )
 )
 _n_interior = int(_peaks.get_column("interior").sum())
+# 显示文字：折线图以训练轮次为横轴，验证集平均信息系数为纵轴，每个配置各有一条线，零值以虚线表示。由底层数据计数，`{_peaks.height}` 个配置中有 `{_n_interior}` 个在既非第一轮也非最后一轮时取得最高信息系数；这就是图中的内部最优点。
 show_with_alt(
     fig,
     "A line chart of mean validation information coefficient against training epoch, one line per "
@@ -499,17 +414,13 @@ execution_diagnostics = pl.DataFrame(execution.diagnostics)
 execution_diagnostics
 
 # %% [markdown]
-# ## 6. Naming the sets the later notebooks open
+# <a id="6-naming-the-sets-the-later-notebooks-open"></a>
 #
-# `16_backtest` never opens the population. It opens **named prediction sets**, one per label and
-# family, because a comparison is only meaningful within one label's protocol.
-# `15_model_analysis` opens both - the population, to confirm the run filled every member it
-# promised, and the named sets, to make the comparison. Freezing is what creates those names.
+# ## 6. 为后续笔记本要打开的集合命名
 #
-# Only an unnarrowed canonical run publishes them, and for the same reason a narrowed run may not
-# publish the canonical population: a name must not mean two different member sets at two different
-# times. A run that overrides a parameter, selects a subset, or runs on a device other than the
-# declared one keeps its rows and publishes no name.
+# `16_backtest` 从不打开整个总体，而是按标签和模型族打开**具名预测集合**，因为比较只有在同一个标签的评估协议内才有意义。`15_model_analysis` 则两种都打开：通过总体核对所有承诺的成员是否齐备，再通过具名集合进行比较。冻结操作会创建这些名称。
+#
+# 只有未缩小范围的正式运行会发布这些名称，原因与缩小范围后不得发布正式总体相同：同一名称不应在不同时点指向两个不同的成员集合。覆盖参数、只选择部分配置，或使用与声明不同的设备运行时，结果行保留，但不发布这些名称。
 
 # %% tags=["results"]
 set_rows = []
@@ -525,8 +436,7 @@ if is_published_population:
     )
     diagnostic_rows = execution.catalog_rows.filter(
         pl.col("config_name").is_in(DIAGNOSTIC_CONFIG_NAMES)
-        # `.fill_null(True)` covers a family that publishes no checkpoint value at all, where the
-        # comparison is null rather than false and would otherwise empty the frame.
+        # `.fill_null(True)` 处理完全不发布检查点值的模型族，此时比较结果为空值而非假。若不作处理，会把表中全部行都滤掉。
         & (
             pl.col("checkpoint_value") == pl.col("checkpoint_value").max().over("config_name")
         ).fill_null(True)
@@ -558,35 +468,20 @@ compatible_sets = pl.DataFrame(
 compatible_sets
 
 # %% [markdown]
-# `15_model_analysis.py` reopens the named compatible and diagnostic sets. `16_backtest.py` passes
-# every full-set catalog row directly to the shared backtest runner. Model metrics do not choose a
-# configuration or checkpoint.
+# `15_model_analysis.py` 重新打开具名的可比集合与诊断集合。`16_backtest.py` 将完整集合的每行目录记录直接交给共用回测运行器。配置或检查点都不依据模型预测指标挑选。
 
 # %% [markdown]
-# ## What to notice
+# <a id="what-to-notice"></a>
 #
-# **A checkpoint is part of a configuration, not a detail of how it was fitted.** Saving weights
-# every 25 epochs turns three configurations into twenty-four scoreable models. Treating that as
-# three candidates while quietly keeping each one's best epoch would report the maximum of eight
-# numbers as though it were one, which is why every checkpoint is registered separately and
-# compared as its own candidate.
+# ## 解读要点
 #
-# **A complete run is not the same as a scored one.** Cross-sectional information coefficient needs
-# a minimum number of names on a date before that date can be ranked at all. A universe whose
-# stocks do not overlap in time can satisfy every coverage check and still score zero dates,
-# leaving a null IC under a status that reads complete. The assertion above refuses that rather
-# than reporting it.
+# **检查点也是配置的一部分。** 每 25 轮保存权重，会把三种配置变成二十四个可评分模型。若只当成三个候选，却暗中为每个配置选最佳轮次，就等于把八个数字的最大值当成一次测量报告。因此每个检查点都要独立登记，作为各自的候选参加比较。
 #
-# **This grid measures capacity and nothing finer.** Width and member count move together across
-# the three rungs, so a difference between them is a difference in capacity as a whole. Separating
-# the two would need a grid holding one fixed while the other varies, which this case study does
-# not declare.
+# **运行完整不等于已有可用评分。** 要让某个日期的横截面排名有意义，当天必须至少有一定数量的股票。若股票的交易日期互不重叠，所有覆盖检查都能通过，却可能没有一个可评分日期。这样，状态显示完整，IC 却为空。上面的断言会拒绝这种情况，避免把它作为结果报告。
 #
-# **Known limitations.** The features are the same point-in-time columns the previous two
-# notebooks read, so anything absent from them is absent here too; the architecture finds
-# interactions among the columns it is given and does not create information. Validation results
-# say how the fits ranked on folds that have been read many times over by the time a case study
-# reaches this notebook, and say nothing about behaviour under a changed feature distribution.
+# **该网格只能衡量整体容量。** 在三个等级中，网络宽度与成员数一起增加，所以只能把差异归因于整体容量。若要分别辨认两者的影响，就须每次固定其一并改变另一项，而本案例没有声明这样的网格。
 #
-# **Next**: [`09_dl_nlinear`](09_dl_nlinear.ipynb) drops the flat-table representation and gives a
-# model the ordered window instead.
+# **已知局限。** 特征还是前两本笔记本使用的那些按时点可得的数据列，它们缺少的信息在这里同样缺少；模型架构可以发现给定特征之间的交互，却不能创造新信息。验证结果衡量的是模型在反复查看过的验证折上的排序能力，无法说明特征分布改变时会如何。
+#
+# **下一步**：[`09_dl_nlinear`](09_dl_nlinear.ipynb) 舍弃平面表表示，让模型直接读取
+# 按时间排列的窗口。

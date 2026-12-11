@@ -1,3 +1,5 @@
+# 中文说明
+# 使用真实数据开展小规模验证，检验美股模型以交叉验证折为外层循环的执行方式。
 """Run the reduced real-data proof for US-equities fold-major execution."""
 
 from __future__ import annotations

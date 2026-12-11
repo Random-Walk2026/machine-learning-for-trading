@@ -1,4 +1,19 @@
 #!/usr/bin/env python3
+# 中文说明
+# 按时间顺序对注册表中已存储的折编号重新编号，无需重新拟合模型。
+#
+# 迁移分两步，第一步不写入任何内容::
+#
+#     scripts/migrate_fold_renumbering.py --case-study us_firm_characteristics
+#     scripts/migrate_fold_renumbering.py --case-study us_firm_characteristics --apply
+#
+# 在提出改写方案前，脚本会先根据已存储的数据复现每个派生标识符。
+# 因此，如果无法据此解释注册表的现有内容，脚本会列出拒绝原因，不生成计划。
+# 只要仍有任何拒绝原因，``--apply`` 就会拒绝执行：部分迁移会使注册表处于新旧编号混用的状态，
+# 比完整迁移或完全不迁移都糟糕。
+#
+# 被替换的目录树会保存在 ``run_log.pre-fold-renumber``，不会被删除，
+# 因此只需将两个目录换回原位，即可撤销迁移。
 """Relabel a registry's stored fold ids onto the chronological numbering, without refitting.
 
 Two steps, and the first writes nothing::

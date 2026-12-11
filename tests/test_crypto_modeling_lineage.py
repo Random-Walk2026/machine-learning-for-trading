@@ -1,3 +1,5 @@
+# 中文说明
+# 加密货币模型输入缓存标识的回归测试。
 """Regression tests for Crypto model-input cache identity."""
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ from case_studies.utils.registry import (
 
 
 def test_crypto_training_hash_changes_with_modeling_artifact(tmp_path) -> None:
+    # 中文说明
+    # 重建时序特征文件后，不得复用历史预测的哈希值。
     """A rebuilt temporal artifact must not reuse a historical prediction hash."""
     case_dir = tmp_path / "crypto_perps_funding"
     inputs = {
@@ -60,6 +64,8 @@ def test_crypto_training_hash_changes_with_modeling_artifact(tmp_path) -> None:
 
 
 def test_crypto_hybrid_registry_uses_output_presets(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 采用混合执行模式时，必须在独立的案例输出目录中查找预设配置。
     """Hybrid execution must resolve presets beside the isolated case output."""
     preset = tmp_path / "config" / "ols" / "ols.yaml"
     preset.parent.mkdir(parents=True)
@@ -74,6 +80,8 @@ def test_crypto_hybrid_registry_uses_output_presets(tmp_path, monkeypatch) -> No
 
 
 def test_crypto_dl_cuda_request_fails_closed(monkeypatch) -> None:
+    # 中文说明
+    # 序列模型一旦指定使用 CUDA，就绝不能转到 CPU 上继续运行。
     """A CUDA-requested sequence model must never continue on CPU."""
     monkeypatch.setattr(deep_learning.torch.cuda, "is_available", lambda: False)
 
@@ -91,6 +99,8 @@ def test_crypto_dl_cuda_request_fails_closed(monkeypatch) -> None:
 
 
 def test_crypto_dl_registration_keeps_current_lineage(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 序列模型的检查点必须保留当前输入标识。
     """A sequence-model checkpoint must retain the current input identity."""
     captured = {}
     preset = tmp_path / "config/lstm/lstm_h64.yaml"
@@ -132,6 +142,8 @@ def test_crypto_dl_registration_keeps_current_lineage(tmp_path, monkeypatch) -> 
 
 
 def test_crypto_dl_checkpoint_metric_equal_weights_decision_times() -> None:
+    # 中文说明
+    # 计算序列模型的检查点指标时，必须为每个决策时间戳赋予相同的权重。
     """Sequence checkpoints must weight each decision timestamp equally."""
     first = datetime(2023, 1, 1, tzinfo=UTC)
     second = datetime(2023, 1, 2, tzinfo=UTC)
@@ -155,6 +167,8 @@ def test_crypto_dl_checkpoint_metric_equal_weights_decision_times() -> None:
 
 
 def test_crypto_lightgbm_cuda_request_fails_closed(monkeypatch) -> None:
+    # 中文说明
+    # 加密货币模型的网格搜索一旦指定使用 CUDA，就绝不能转到 CPU 上继续运行。
     """A CUDA-requested Crypto grid must never continue on CPU."""
     monkeypatch.setattr(gbm, "_best_gpu_device", lambda _library: None)
     config = {
@@ -169,6 +183,8 @@ def test_crypto_lightgbm_cuda_request_fails_closed(monkeypatch) -> None:
 
 
 def test_crypto_gbm_registration_keeps_current_lineage(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 每项配置的检查点都必须保留笔记本当前的输入标识。
     """The per-config checkpoint must retain the notebook's current input identity."""
     captured = {}
     preset = tmp_path / "config/lgb/default_mse.yaml"
@@ -211,6 +227,8 @@ def test_crypto_gbm_registration_keeps_current_lineage(tmp_path, monkeypatch) ->
 
 
 def test_crypto_tabm_cuda_request_fails_closed(monkeypatch) -> None:
+    # 中文说明
+    # TabM 网格搜索一旦指定使用 CUDA，就绝不能转到 CPU 上继续运行。
     """A CUDA-requested TabM grid must never continue on CPU."""
     monkeypatch.setattr(tabular_dl.torch.cuda, "is_available", lambda: False)
 
@@ -228,6 +246,8 @@ def test_crypto_tabm_cuda_request_fails_closed(monkeypatch) -> None:
 
 
 def test_crypto_tabm_checkpoint_metric_equal_weights_decision_times() -> None:
+    # 中文说明
+    # 各截面的样本数不同，也不能让检查点 IC 变成按行加权的指标。
     """Unequal cross-section sizes must not turn checkpoint IC into row weighting."""
     first = datetime(2023, 1, 1, tzinfo=UTC)
     second = datetime(2023, 1, 2, tzinfo=UTC)
@@ -251,6 +271,13 @@ def test_crypto_tabm_checkpoint_metric_equal_weights_decision_times() -> None:
 
 
 def test_crypto_tabm_rejects_two_sources_of_training_identity() -> None:
+    # 中文说明
+    # 一次 TabM 运行不得同时接收两种写法的标识参数。
+    #
+    # `input_data_spec` 和旧版 `identity_params` 都会写入训练规格，
+    # 无论哪一个优先，都会在没有任何提示的情况下决定训练哈希值。
+    # 拒绝同时接收这两个参数，才能避免加密货币案例重新运行时
+    # 以偏离笔记本原意的标识登记。
     """A TabM run must not be handed both identity spellings at once.
 
     `input_data_spec` and the legacy `identity_params` both feed the training

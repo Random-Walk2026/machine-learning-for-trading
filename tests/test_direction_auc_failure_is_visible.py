@@ -1,3 +1,17 @@
+# 中文说明
+# direction_label 为 NULL 时，要能分辨它属于哪一种 NULL。
+#
+# 过去，这一列用相同的值表达了两种截然不同的含义。`fwd_ret_24h` 没有声明配套的方向
+# 标签，因此它的 NULL 表示“没有可供评分的标签”，这对每个模型族都成立。
+# `crypto_perps_funding` 中的每次 `deep_learning` 运行也都写入了 NULL，但在这里，NULL 表示“已声明
+# 配套标签，按该标签评分时却抛出了异常”。几个月来，120 个预测集中的 120 个都是如此，
+# 唯一的痕迹是 `logger.warning` 写入 papermill 日志的一条警告，而运行成功后，测试框架就会删除该日志。
+#
+# 这种歧义影响了对结果的解读：修复连接后才发现，21 个结果显著的预测集中，有 20 个的 AUC
+# *低于* 0.5，且置信区间不包含 0.5。空白让读者以为没有结果，
+# 实际结果却是“这个模型把下跌排在了更高的位置”。
+#
+# 共有三种状态，下面的测试逐一验证：计算成功、因无法计算而跳过、抛出异常。
 """A NULL direction_label says which kind of NULL it is.
 
 The column carried two opposite claims behind one face. `fwd_ret_24h` declares no direction
@@ -78,6 +92,8 @@ def test_a_computed_direction_auc_records_no_error():
 
 
 def test_a_raising_join_records_why():
+    # 中文说明
+    # 正是这种情况掩盖了 120 次运行中的问题：已声明配套方向标签，按该标签评分时却抛出了异常。
     """The shape that hid 120 runs: a sibling declared, and scoring against it raised."""
     unjoinable = _direction().with_columns(pl.col("timestamp").dt.strftime("%Y-%m-%dT%H:%M:%S"))
 
@@ -89,6 +105,8 @@ def test_a_raising_join_records_why():
 
 
 def test_a_declined_computation_is_distinguishable_from_a_raise():
+    # 中文说明
+    # 第三种状态：已声明标签，可以连接，但无法计算。以前这种情况也不会给出提示。
     """The third state: declared, joinable, and not computable. Also formerly silent."""
     headline = _headline(_predictions(n=4), _direction(n=4), "fwd_dir_8h")
 
@@ -97,6 +115,8 @@ def test_a_declined_computation_is_distinguishable_from_a_raise():
 
 
 def test_no_declared_sibling_writes_no_error_at_all():
+    # 中文说明
+    # `fwd_ret_24h` 对应的 NULL。没有请求计算方向指标，自然也就没有计算失败。
     """`fwd_ret_24h`'s NULL. Nothing was asked for, so nothing failed."""
     headline = _headline(_predictions(), None, None)
 
@@ -105,6 +125,8 @@ def test_no_declared_sibling_writes_no_error_at_all():
 
 
 def test_the_error_is_bounded():
+    # 中文说明
+    # 指标表中的一行并非日志，而一条 polars 表结构错误消息就可长达数百个字符。
     """A metrics row is not a log; a polars schema error runs to hundreds of characters."""
     unjoinable = _direction().with_columns(pl.col("timestamp").dt.strftime("%Y-%m-%dT%H:%M:%S"))
 
@@ -115,6 +137,12 @@ def test_the_error_is_bounded():
 
 
 def test_the_column_is_declared_text_not_inferred():
+    # 中文说明
+    # 新建注册库时，必须由 DDL 指定该列的类型，不能根据最先写入的值推断。
+    #
+    # `_upsert_wide_metrics` 会自动添加未知的指标列，并根据 None 推断出 REAL 类型，
+    # 而正常运行时写入的恰好就是 None。因此，如果不显式声明该列，
+    # 之后的每条消息都会被写入一个数值列。
     """A fresh registry must type it from the DDL, not from whichever value lands first.
 
     `_upsert_wide_metrics` auto-adds an unknown metric column and infers REAL from a None -
@@ -136,6 +164,8 @@ def test_the_column_is_declared_text_not_inferred():
 
 
 def test_an_existing_registry_gains_the_column():
+    # 中文说明
+    # 这是针对已有注册库的迁移测试。
     """The migration half, for the registries that already exist."""
     import sqlite3
 
@@ -143,9 +173,9 @@ def test_an_existing_registry_gains_the_column():
 
     db = sqlite3.connect(":memory:")
     db.executescript(REGISTRY_SCHEMA_SQL)
-    # A registry created before the column existed, built the way it was then rather than
-    # by dropping it now: SQLite re-parses the stored CREATE text on DROP COLUMN, so a
-    # drop is not a faithful stand-in for never having had it.
+    # 按当时的方式构建一个早于该列的注册库，而不是现在再把列删掉：
+    # 执行 DROP COLUMN 时，SQLite 会重新解析已存储的 CREATE 语句，因此
+    # 删除列无法准确模拟从未有过该列的情况。
     db.execute("DROP TABLE prediction_metrics")
     db.execute(
         "CREATE TABLE prediction_metrics ("
@@ -167,6 +197,8 @@ def test_an_existing_registry_gains_the_column():
 
 @pytest.mark.parametrize("unit", ["ms", "us"])
 def test_both_clocks_reach_a_computed_value(unit: str):
+    # 中文说明
+    # 分别用两种时间单位验证修复后的连接，确保同一错误不会悄然重现。
     """The repaired join, from both sides, so this cannot silently regress into the error."""
     headline = _headline(_predictions(unit=unit), _direction(), "fwd_dir_8h")
 

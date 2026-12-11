@@ -93,7 +93,7 @@ from data import load_etfs
 etfs = load_etfs()
 
 # %% [markdown]
-# 参数扫描和稳健性诊断属于开发阶段的决策，必须隔离留出集。具体规则见 `06_strategy_definition/02_cv_foundations`。边界取自案例自身 `evaluation.holdout_start` 下的 `setup.yaml`，分析窗口限制在该边界以内，即使覆盖 `END_DATE` 也不能越界。下文所有 IC 的计算，包括参数扫描、搜索偏差修正、按状态分组以及不同实现方式的比较，都只读取留出期开始之前的数据。
+# 参数扫描和稳健性诊断属于开发阶段的决策，留出集不得参与这些决策。具体规则见 `06_strategy_definition/02_cv_foundations`。留出期的起始边界由案例自身的 `setup.yaml` 文件中的 `evaluation.holdout_start` 指定。分析窗口受该边界约束，即使覆盖 `END_DATE` 也无法将窗口延伸到留出期。下文所有 IC 计算均只使用留出期开始前的数据，包括参数扫描、参数搜索偏差修正、按市场状态进行的条件分析，以及对不同实现方式的比较。
 
 # %%
 setup = yaml.safe_load((get_case_study_dir("etfs") / "config" / "setup.yaml").read_text())

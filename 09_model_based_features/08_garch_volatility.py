@@ -562,7 +562,7 @@ ax.set_title(f"{PERCENTILE_WINDOW}-session volatility ranked over {PERCENTILE_LO
 
 # 显示文字：一个目标、三种估计量，以及两种据此描述市场状态的指标
 fig.suptitle("One quantity, three estimators, and two ways of conditioning on it")
-# 显示文字：三幅图共用时间轴。上图叠画 GARCH、已实现及指数加权波动率。三者同步升降，GARCH 每日更新、最为锯齿状；已实现波动率在自身窗口上平滑；指数加权最平滑，从尖峰回落最慢。中图为波动率的波动率，常有尖峰，峰值日期不一定与上图相同。下图为填充的百分位排名，首年因排名窗口未满而空缺，此后在零到一百之间循环，多次触及两端。
+# 显示文字：三幅图上下排列，共用时间轴。上图叠加了 GARCH、已实现波动率和指数加权波动率三条估计曲线。三者同步起落。GARCH 估计每日更新，曲线的锯齿最明显。已实现波动率在其计算窗口内得到平滑，指数加权波动率的曲线最平滑，从尖峰回落也最慢。中图显示波动率的波动率，尖峰频繁，其达到最高点的日期与上图不同。下图用填充图展示百分位排名。第一年因排名窗口尚未填满而留白，此后排名在 0 到 100 之间起伏，多次触及两端。
 show_with_alt(
     fig,
     "Three stacked panels sharing a time axis. The top overlays a GARCH, a realized and an "
@@ -638,7 +638,7 @@ print(f"Symbols whose returns `arch` considered badly scaled: {fitted_panel['res
 fig, ax = plt.subplots(figsize=FIGSIZE["single"])
 ax.hist(fitted_panel["persistence"], bins=30, color=COLORS["blue"])
 ax.axvline(1.0, color=COLORS["negative"], linestyle="--", linewidth=0.8)
-# 显示文字：一：冲击永不衰减
+# 显示文字：持续性等于 1 时，冲击永不衰减
 ax.annotate(
     "One: a shock that never decays",
     xy=(1.0, 0.98),
@@ -655,7 +655,7 @@ ax.set_xlabel("Persistence, alpha plus beta")
 ax.set_ylabel("Symbols")
 # 显示文字：波动率持续性集中于略低于一的窄区间，一个拟合恰好触及一
 ax.set_title("Volatility persistence clusters just below one, and one fit reaches it")
-# 显示文字：直方图展示面板中各已拟合证券的持续性参数，在一处绘虚线。大部分位于线下的窄带，左侧有一段短尾，紧贴界线的箱中仅有一只证券，线外没有观测。
+# 显示文字：直方图展示面板中所有已拟合证券的持续性参数，在持续性等于 1 的位置画有一条虚线。大部分观测集中在略低于 1 的狭窄区间，向较小值延伸出一条短尾。上边界触及虚线的组内只有一只证券，没有观测值超过 1。
 show_with_alt(
     fig,
     "A histogram of the persistence parameter across every fitted symbol in the panel, with "

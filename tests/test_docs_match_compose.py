@@ -1,3 +1,11 @@
+# 中文说明
+# 文档要求读者输入的每个服务名、配置档名、端口和笔记本路径都必须实际存在。
+#
+# `docs/`、`README.md` 和 `docker-compose.yml` 之间没有同步工具，安装文档以前也曾在无人察觉的情况下与实际配置脱节。镜像复制脚本不适合解决这个问题：它可以让同一段文字的两个副本保持一致，即使两份都写错了。读者实际遇到的问题，是命令指向的对象已经找不到了：服务改了名，配置档移到了别处，Compose 文件不再发布某个端口，或是笔记本路径经过了调整。这些都能对照仓库核实，因此测试就检查这些内容。
+#
+# 检查范围刻意限定为入门读者会阅读的文件中要求读者执行的命令。测试从围栏代码块中解析出 `docker compose` 调用，然后对照 Compose 文件和工作树逐一核实命令引用的名称。整个过程不运行 Docker，不打开套接字，只需几毫秒。
+#
+# 测试不检查说明文字。比如，文档声称镜像大小为 12 GB，这里无法验证。假装能验证，只会让检查产生噪声。
 """Every service, profile, port and notebook path the docs tell a reader to type must exist.
 
 There is no sync tooling between `docs/`, `README.md` and `docker-compose.yml`,
@@ -28,7 +36,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 
-# The files an onboarding reader is sent to, in the order they meet them.
+# 按入门读者接触的先后顺序，列出引导他们阅读的文件。
 DOC_FILES = (
     "README.md",
     "docs/installation.md",
@@ -36,10 +44,10 @@ DOC_FILES = (
     "envs/README.md",
 )
 
-# `docker compose` subcommands whose first non-flag argument is a service name.
+# 以下 `docker compose` 子命令的第一个非选项参数是服务名。
 _SERVICE_SUBCOMMANDS = {"pull", "up", "run", "build", "exec", "restart", "stop", "start", "logs"}
 
-# Flags that swallow the token after them, so it is never a service name.
+# 以下选项会把紧随其后的词元作为选项值，因此该词元绝不会是服务名。
 _FLAGS_WITH_VALUE = {
     "-e",
     "--env",
@@ -57,9 +65,7 @@ _FLAGS_WITH_VALUE = {
     "--entrypoint",
 }
 
-# Every fence, tagged or not. Matching only the shell tags would mis-pair: an
-# untagged or ```powershell fence would not register as an opener, and its
-# closing ``` would then open a "block" of ordinary prose.
+# 匹配所有代码围栏，无论是否带有语言标签。只匹配 shell 标签会导致围栏配对错误：无标签的围栏或 ```powershell 围栏不会被识别为起始围栏，其结束标记 ``` 随后就会被当作起始标记，把普通正文划入一个“代码块”。
 _FENCE = re.compile(r"^```([^\n]*)\n(.*?)^```", re.DOTALL | re.MULTILINE)
 _SHELL_TAGS = {"", "bash", "sh", "shell", "console"}
 
@@ -77,6 +83,8 @@ def _compose_profiles() -> set[str]:
 
 
 def _published_host_ports() -> set[str]:
+    # 中文说明
+    # Compose 文件发布的宿主机端口，以字符串表示。
     """Host-side ports the compose file publishes, as strings."""
     ports: set[str] = set()
     for svc in _compose_services().values():
@@ -85,10 +93,10 @@ def _published_host_ports() -> set[str]:
                 ports.add(str(entry["published"]))
                 continue
             text = str(entry).split("/")[0]
-            if text.startswith("["):  # bracketed IPv6 host IP
+            if text.startswith("["):  # 用方括号括起的宿主机 IPv6 地址
                 text = text[text.index("]") + 1 :].lstrip(":")
             parts = text.split(":")
-            # HOST_IP:HOST_PORT:CONTAINER  |  HOST_PORT:CONTAINER  |  CONTAINER
+            # HOST_IP:HOST_PORT:容器端口  |  HOST_PORT:容器端口  |  容器端口
             if len(parts) == 3:
                 ports.add(parts[1])
             elif len(parts) == 2:
@@ -97,6 +105,8 @@ def _published_host_ports() -> set[str]:
 
 
 def _shell_lines(doc: Path) -> list[str]:
+    # 中文说明
+    # 围栏式 shell 代码块中的每一行逻辑命令，续行已合并。
     """Every logical command line inside a fenced shell block, continuations joined."""
     lines: list[str] = []
     for tag, block in _FENCE.findall(doc.read_text()):
@@ -111,6 +121,8 @@ def _shell_lines(doc: Path) -> list[str]:
 
 
 def _compose_invocations() -> list[tuple[str, str]]:
+    # 中文说明
+    # 文档中每次 `docker compose ...` 调用对应的 ``(doc path, command line)``。
     """``(doc path, command line)`` for every documented `docker compose ...` call."""
     found = []
     for name in DOC_FILES:
@@ -122,8 +134,10 @@ def _compose_invocations() -> list[tuple[str, str]]:
 
 
 def _parse(command: str) -> tuple[list[str], str | None, str | None]:
+    # 中文说明
+    # 一行 `docker compose` 命令对应的 ``(profiles, subcommand, service)``。
     """``(profiles, subcommand, service)`` for one `docker compose` line."""
-    tokens = command.split()[2:]  # drop "docker compose"
+    tokens = command.split()[2:]  # 去掉 "docker compose"
     profiles: list[str] = []
     subcommand: str | None = None
     service: str | None = None
@@ -181,6 +195,10 @@ def test_documented_profiles_exist():
 
 
 def test_documented_profile_matches_the_service_it_targets():
+    # 中文说明
+    # 如果 `--profile` 未涵盖指定的服务，就说明文档已经过时。
+    #
+    # Compose 仍会运行该命令，因为显式指定服务就会激活该服务所属的配置档。因此，无论是照着说明操作的读者，还是测试这条命令的人，都无法察觉文档与配置的偏差。等到他们按需修改命令时，问题才会显现。
     """A `--profile` that does not cover the named service is a stale doc.
 
     Compose still runs it - naming a service explicitly activates its profiles -
@@ -203,6 +221,10 @@ def test_documented_profile_matches_the_service_it_targets():
 
 
 def test_no_bare_docker_compose_up():
+    # 中文说明
+    # 执行 `docker compose up` 时，如果没有指定服务，就会启动所有不属于任何配置档的服务。
+    #
+    # 显式指定属于某个配置档的服务就会激活其配置档，因此，命令只要指定了这样的服务，即使不带 `--profile` 也能正常工作。只有单独使用 `up` 时，实际行为才与上下文中的说明不同。
     """`docker compose up` with no service named starts every profile-less service.
 
     Naming a profiled service explicitly activates its profile, so a command that
@@ -238,6 +260,8 @@ def test_documented_localhost_ports_are_published():
 
 @pytest.mark.parametrize("doc", DOC_FILES)
 def test_documented_notebook_paths_exist(doc: str):
+    # 中文说明
+    # 文档要求读者运行的每条 `python <chapter>/<stem>.py` 命令，都必须指向实际存在的文件。
     """Every `python <chapter>/<stem>.py` a doc tells a reader to run must be a real file."""
     pattern = re.compile(r"\bpython3?\s+((?:case_studies/)?[\w.]+/[\w/]+\.py)\b")
     missing = []

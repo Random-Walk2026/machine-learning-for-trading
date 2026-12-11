@@ -1,3 +1,5 @@
+# 中文说明
+# ETF 动量定义的回归测试。
 """Regression tests for the ETF momentum definitions."""
 
 import ast
@@ -28,6 +30,10 @@ def _price_frame(close: np.ndarray) -> pl.DataFrame:
 
 
 def _load_momentum_features():
+    # 中文说明
+    # 在不执行笔记本的情况下，从中提取 ``momentum_features``。
+    #
+    # 该函数从笔记本的模块作用域读取 ``WINDOWS``、``EPS`` 和共用的回溯窗口计算模块，因此需要将它们注入函数的命名空间。这里直接写明 ``skip_recent`` 的值，不从 ``config/setup.yaml`` 读取：断言要验证的是跳过的时段为一个月，如果从被测文件读取这个值，无论配置写什么，测试都会与之相符。
     """Lift ``momentum_features`` out of the notebook without executing the notebook.
 
     The function reads ``WINDOWS``, ``EPS`` and the shared trailing block from the
@@ -66,6 +72,10 @@ def test_skip_recent_momentum_uses_price_ratio_ending_one_month_ago() -> None:
 
 
 def test_trailing_sharpe_is_on_the_scale_a_sharpe_ratio_is_read_on() -> None:
+    # 中文说明
+    # 一年窗口必须给出年化比率，不能让窗口长度人为放大结果。
+    #
+    # 此前，每个案例研究都将对数收益率的滚动*总和*除以单期收益率的标准差，再乘以 ``sqrt(252 / window)``。这样算出的值相当于在均值与标准差之比的年化值上又乘了 ``sqrt(window)``。对于一年窗口，这个额外的倍数约为 16，导致发布的 ``sharpe_252d`` 数值超过 50。
     """A one-year window must report an annualized ratio, not one inflated by its length.
 
     Every case study previously divided the rolling *sum* of log returns by the

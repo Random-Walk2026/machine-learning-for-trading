@@ -485,7 +485,7 @@ peak_table
 # %%
 early_peaks = peak_table.filter(pl.col("argmax_iter") <= 150)["short_name"].to_list()
 budget_peaks = peak_table.filter(pl.col("argmax_iter") == max_peak)["short_name"].to_list()
-# 显示文字：**检查点结果。** `{peak_table.height}` 个子图中，有 `{len(early_peaks)}` 个在不超过 150 棵树时达到峰值（`{', '.join(early_peaks) or 'none'}`）。其中有 `{len(budget_peaks)}` 个在所观察到的 `{max_peak}` 棵树边界达到峰值（`{', '.join(budget_peaks) or 'none'}`）。
+# 显示文字：**检查点结果。** 在全部 `{peak_table.height}` 个子图中，有 `{len(early_peaks)}` 个在树数不超过 150 棵时达到峰值（`{', '.join(early_peaks) or 'none'}`）。在观测到的树数上限 `{max_peak}` 棵处达到峰值的子图有 `{len(budget_peaks)}` 个（`{', '.join(budget_peaks) or 'none'}`）。
 display(
     Markdown(
         f"**Computed checkpoint reading.** {len(early_peaks)} of {peak_table.height} panels "
@@ -1008,7 +1008,7 @@ if not facet_df.is_empty():
 
 # %%
 if facet_df.is_empty():
-    # 显示文字：**无法比较预测期限。** 每个（案例、标签）组合的两种入选配置评分天数都不同，因此没有覆盖匹配的极差可报告。
+    # 显示文字：**无法比较预测期限。** 每个（案例、标签）组合中，两种入选配置的评分天数都不同，因此没有覆盖匹配的 IC 差值范围可报告。
     display(
         Markdown(
             "**No horizon comparison.** Every (case study, label) cell paired selections "
@@ -1726,7 +1726,7 @@ else:
 #
 # ### 7c. TabM、GBM 与线性模型的三方比较
 #
-# TabM（Gorishniy 等，ICLR 2025）是由秩一适配器组成的多层感知机集成，与 GBM 使用相同的二维表格特征矩阵。针对每个案例，在三个系列内分别选出主标签上日均 IC 最高的配置，并列展示其结果。
+# TabM（Gorishniy 等，ICLR 2025）是一种采用秩一适配器的多层感知机集成模型，与 GBM 使用相同的二维特征矩阵。对每个案例，在主标签上分别取三个模型系列各自所有配置中的最高日均 IC，并列展示这三个值。
 
 # %%
 tabm_rank1 = collect_rank1_per_cs(
@@ -1883,10 +1883,10 @@ else:
         "registered daily paired-difference estimator.\n"
     )
 # 显示文字：**要点回顾**
-# 显示文字：- 排除了 `{len(HORIZON_EXCLUSIONS)}` 个存在歧义的可选“系列、预测期限”组合，避免任意挑选。
-# - 在 `{len(tabm_above_gbm)}` 条可比记录中，TabM 超过 GBM；TabM 覆盖缺失时保留空值，不用其他结果替代。
+# 显示文字：- 排除了 `{len(HORIZON_EXCLUSIONS)}` 个存在歧义的可选“模型系列、预测期限”组合，以免任意挑选配置。
+# - 可比记录中，TabM 超过 GBM 的有 `{len(tabm_above_gbm)}` 条。TabM 缺少覆盖时保留空值，不用其他结果替代。
 #
-# **下一步**：第 13 章加入时序深度学习架构，扩展这项比较；第 14 章在符合要求的面板上加入潜在因子模型。
+# **下一步**：第 13 章将时序深度学习架构纳入比较，第 14 章在符合条件的面板上加入潜在因子模型。
 display(
     Markdown(
         "**Key takeaways**\n\n"

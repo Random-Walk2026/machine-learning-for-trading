@@ -1,3 +1,7 @@
+# 中文说明
+# ETF 成交价附属文件记录的是每份 ETF 的实际成交价格。
+#
+# `etf_universe.parquet` 中的价格已针对拆分和收益分配作过调整。计算收益率需要这些调整，计算美元金额则不能使用这种调整后的价格。Yahoo 在 `auto_adjust=False` 时给出的收盘价去除了收益分配调整，但仍保留拆分调整，因此用 `undo_splits` 撤销剩余的拆分调整。
 """The ETF traded-price sidecar carries a price a share actually changed hands at.
 
 `etf_universe.parquet` is adjusted for splits and distributions, which a return needs and
@@ -25,7 +29,7 @@ def _panel(rows: list[tuple[str, str, float, float, float]]) -> pl.DataFrame:
 
 
 def test_forward_split_restores_the_pre_split_price():
-    # IVW's shape: 4:1 on the third session, so the two before it traded at 4x.
+    # IVW 在第三个交易日按 4:1 拆分，因此前两个交易日的实际成交价为拆分调整后价格的 4x。
     out = undo_splits(
         _panel(
             [
@@ -40,7 +44,7 @@ def test_forward_split_restores_the_pre_split_price():
 
 
 def test_reverse_split_restores_the_pre_split_price():
-    # OIH's shape: 1:20, so the earlier history traded at a twentieth.
+    # OIH 按 1:20 反向拆分，因此此前的实际成交价为拆分调整后价格的二十分之一。
     out = undo_splits(
         _panel(
             [
@@ -63,7 +67,7 @@ def test_splits_compound_backwards():
             ]
         )
     )
-    # The first session sits behind both splits, the second behind one, the third behind none.
+    # 第一个交易日在两次拆分之前，第二个交易日之后还有一次拆分，第三个交易日之后没有拆分。
     assert out["close"].to_list() == [60.0, 30.0, 10.0]
 
 

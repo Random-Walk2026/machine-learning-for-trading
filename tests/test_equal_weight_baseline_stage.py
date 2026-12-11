@@ -1,3 +1,7 @@
+# 中文说明
+# 等权基准位于信号阶段，不在配置器的选项中。
+#
+# `20_strategy_synthesis/05_portfolio_allocation` 原先从配置阶段的记录中按 `allocator == "equal_weight"` 筛选基准。由于已确定等权本身就是基准，各案例研究都从配置器选项中移除了 `equal_weight`。因此筛选条件没有匹配到任何记录，“等权基准与最佳配置器的比较”一节也就没有给出任何案例研究的数值。
 """The equal-weight baseline lives at the signal stage, not in the allocator menu.
 
 `20_strategy_synthesis/05_portfolio_allocation` read its baseline as
@@ -16,7 +20,7 @@ import pytest
 
 from case_studies.utils.analytics import extract_allocator, is_unallocated
 
-# The three spec shapes the nine registries actually hold, read 2026-09-18.
+# 2026-09-18 读取九个注册表时，实际看到的三种策略规格格式。
 SIGNAL_STAGE = {
     "rebalance": {"cadence": "monthly_month_end", "mode": "engine", "step": 1},
     "signal": {"long_short": False, "method": "equal_weight_top_k", "top_k": 5},
@@ -34,6 +38,8 @@ ALLOCATION_STAGE = {
 
 
 def _spec(strategy: dict) -> str:
+    # 中文说明
+    # `strategy_view` 可识别的标准外层结构：版本为 2，包含 backtest_config。
     """The canonical envelope `strategy_view` recognizes - version 2 with a backtest_config."""
     return json.dumps(
         {
@@ -51,6 +57,8 @@ def test_a_signal_stage_row_with_no_allocation_block_is_the_baseline():
 
 
 def test_the_older_spelling_is_the_same_baseline():
+    # 中文说明
+    # nasdaq100_microstructure 的 30 条记录采用另一种写法：`allocation.method = equal_weight`。
     """30 nasdaq100_microstructure rows write `allocation.method = equal_weight` instead."""
     assert is_unallocated(_spec(SIGNAL_STAGE_SPELLED_OUT))
 
@@ -76,17 +84,16 @@ def test_no_allocator_on_the_menu_counts_as_the_baseline(method):
 
 
 def test_the_allocator_name_cannot_find_the_baseline():
+    # 中文说明
+    # 筛选条件必须修改，因为 `extract_allocator` 无法从缺失的配置块中读出配置器名称。
     """Why the filter had to change: `extract_allocator` cannot see an absent block."""
     assert extract_allocator(_spec(SIGNAL_STAGE)) == "unknown"
     assert extract_allocator(_spec(SIGNAL_STAGE)) != "equal_weight"
 
 
-# --- The scatter interpretation must not outrun the points it describes -------------------
+# --- 对散点图的解读不能超出图中各点所能说明的范围 -------------------
 #
-# An earlier version asserted that every point sat in one region and that no weak-signal case
-# study had reached the comparison. That was true of the single point the broken equal-weight
-# filter left behind, and the cell kept printing it once there were eight. `MAX_CASE_STUDIES`
-# makes a one-row and a single-sign frame reachable, so both are tested here.
+# 早期版本断言所有点都落在同一区域，而且没有信号较弱的案例研究被纳入比较。有问题的等权筛选条件只留下了一个点，这种说法对那个点确实成立，但当点的数量增至八个时，代码单元仍在输出同样的结论。设置 `MAX_CASE_STUDIES` 后，数据框可能只有一行，也可能所有提升值都同号，因此这里对两种情况都进行测试。
 
 NOTEBOOK_ALLOC = Path(__file__).parents[1] / "20_strategy_synthesis" / "05_portfolio_allocation.py"
 
@@ -141,6 +148,8 @@ def test_a_single_sign_result_withholds_the_conclusion_about_baseline_strength()
 
 
 def test_overlapping_baselines_support_the_conclusion():
+    # 中文说明
+    # 配置后表现改善和变差的两组案例覆盖相同的基准范围，因此无法按基准强弱区分这两组。
     """Helped and hurt span the same baseline range, so strength does not separate them."""
     text = _load_interpretation()(
         _frame([("ETFs", 0.65, 0.23), ("SP500", 1.60, 0.26), ("Crypto", 1.56, -0.73)])
@@ -150,6 +159,10 @@ def test_overlapping_baselines_support_the_conclusion():
 
 
 def test_a_separation_in_the_predicted_direction_says_so():
+    # 中文说明
+    # 该机制预测，排名信号较弱时，配置会使表现变差。
+    #
+    # 因此，它预测的分组结果是：受损组的基准全部低于受益组的基准，因为信号弱时，配置器重新分配的是噪声。本例中，表现下降的案例基准为 0.20，表现改善的案例基准分别为 2.80 和 3.00。
     """The mechanism predicts allocation is harmful where the ranking is weak.
 
     So the separation it predicts has the hurt group's baselines BELOW the helped group's -
@@ -165,6 +178,8 @@ def test_a_separation_in_the_predicted_direction_says_so():
 
 
 def test_a_separation_in_the_reverse_direction_is_not_called_support():
+    # 中文说明
+    # 如果基准强的案例表现下降，基准弱的案例表现改善，就与该机制的预测相矛盾。
     """Losses at the strong end and gains at the weak end contradict the mechanism."""
     text = _load_interpretation()(
         _frame([("ETFs", 0.20, 0.23), ("SP500", 0.30, 0.26), ("Crypto", 3.00, -0.73)])

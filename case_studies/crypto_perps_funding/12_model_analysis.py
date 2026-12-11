@@ -14,62 +14,36 @@
 # ---
 
 # %% [markdown]
-# # What the fitted models can and cannot tell you about funding
+# <a id="what-the-fitted-models-can-and-cannot-tell-you-about-funding"></a>
 #
-# Notebooks 06 through 11 each fitted a family and published its validation predictions. This one
-# reads all of them together and asks what they say - and, as importantly, what they are not
-# entitled to say.
+# # 关于资金费，拟合后的模型能说明什么，又不能说明什么
 #
-# **Three metrics appear here and none of them selects anything.**
+# 笔记本 06 至 11 各自拟合了一个模型族，并发布了相应的验证集预测。本笔记本把这些预测放在一起考察，看看它们支持哪些结论，以及同样重要的一个问题：哪些结论超出了它们能支持的范围。
 #
-# The **information coefficient** is the rank correlation, on each settlement, between the
-# predictions and the returns that followed, averaged over settlements. It asks whether the model
-# ordered the perpetuals correctly. It is silent on how far apart they were: a model that ranks
-# perfectly and separates the top from the bottom by a basis point scores the same as one that
-# separates them by a percent.
+# **这里用到三个指标，但没有一个用于筛选。**
 #
-# **AUC** applies to the two direction labels rather than to returns. It is the probability that a
-# randomly chosen settlement the model scored higher went on to rise, against one it scored lower.
-# Half is a coin. It measures ordering too, so it is silent about calibration - a model whose
-# probabilities are all near one half in the right order scores well.
+# **信息系数**的计算方法是，在每个结算时点求预测值与后续收益率之间的秩相关系数，再对所有结算时点取平均。它衡量模型是否正确排列了各永续合约的收益率高低，却不反映收益率的差距。两个模型如果排序都完全正确，即使一个模型中首尾合约的收益率只差一个基点，另一个相差一个百分点，得分也相同。
 #
-# **Log loss** is the one that reads the probabilities as probabilities. It punishes confidence in
-# the wrong direction far more than hesitation, so a model can improve its AUC and worsen its log
-# loss at the same time by ordering better while becoming overconfident.
+# **AUC** 适用于两个方向标签，不用于收益率。随机抽取一个随后上涨的结算样本和一个随后未上涨的结算样本，AUC 就是模型给前者打分更高的概率。二分之一相当于抛硬币。AUC 衡量的也是排序，无法反映概率校准得如何。即使模型给出的概率都接近二分之一，只要顺序正确，AUC 就会很高。
 #
-# **Why none of them chooses the strategy.** Every one measures the signal in isolation, on the
-# settlements where it happened to be scored, before any position is sized, any perpetual is
-# funded, or any cost is paid. A model with the highest IC can lose to a lower-ranked one after
-# funding and turnover, and on this case study it can lose for a reason specific to perpetuals:
-# funding is paid by whoever holds the position at settlement, so a signal that flips often pays
-# it repeatedly. Selection therefore happens in [`13_backtest`](13_backtest.ipynb) and after, on
-# validation backtest Sharpe. The numbers here are for understanding what was fitted.
+# **对数损失**是这三个指标中按概率值本身评价预测的指标。方向判断错误时，它对信心十足的预测施加的惩罚远大于对把握不大的预测。因此，如果模型排序更准，却也变得过于自信，AUC 可以提高，对数损失却会恶化。
 #
-# **Every checkpoint stays a row.** The deep-learning families save weights every 25 epochs, so a
-# configuration arrives here as eight scoreable models rather than one. They are not collapsed to
-# a per-configuration best: taking the best epoch of each family and comparing those is choosing
-# after seeing the answer, and the epoch that wins on validation is not the one a reader could
-# have picked in advance.
+# **为什么这三个指标都不能用来选择策略。** 每个指标都只在信号实际获得评分的结算时点单独衡量信号，此时还没有确定头寸规模、结算永续合约的资金费或支付任何成本。计入资金费和换手成本后，IC 最高的模型可能输给排名较低的模型。在本案例中，落败还可能有一个永续合约特有的原因：资金费由结算时持有相应头寸的一方支付，因此频繁反转的信号会反复产生资金费支出。选择因此从 [`13_backtest`](13_backtest.ipynb) 开始，在该笔记本及后续阶段以验证集回测的夏普比率为依据。这里的数字用于了解已拟合模型的表现。
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **每个检查点都单独保留一行。** 深度学习模型族每隔 25 个训练轮次保存一次权重，因此每种配置在这里对应八个可评分的模型，而非一个。我们保留所有检查点，不为每种配置只取最优值。如果选出各模型族表现最好的训练轮次再做比较，就等于看过答案才做选择，而读者无法事先选定在验证集上胜出的轮次。
 #
-# - Say what IC, AUC and log loss each measure, and name a model that would score well on one
-#   while scoring badly on another.
-# - Explain why a ranking metric cannot decide a trading configuration, and what specifically
-#   about perpetual funding widens that gap.
-# - Read a distribution that keeps every checkpoint, and say why collapsing it to a per-family
-#   best would flatter whichever family saves the most.
-# - Say why the causal estimate is reported beside these tables rather than among them.
+# **学习目标。** 完成本笔记本后，你将能够：
 #
-# **Book reference:** Chapters 11 to 19, model comparison and diagnostics.
+# - 说出 IC、AUC 和对数损失各自衡量什么，并举出一个在某项指标上表现好、在另一项上表现差的模型。
+# - 解释为什么排序指标无法决定交易配置，以及永续合约资金费的哪一项特性会进一步拉大排序表现与交易表现之间的差距。
+# - 解读保留了所有检查点的分布，并说明为什么每个模型族只取最优值会高估保存检查点次数最多的模型族。
+# - 说明为什么要在这些表格之外单独报告因果效应估计值。
 #
-# **Prerequisites:** complete canonical outputs from [`06_linear`](06_linear.ipynb) through
-# [`10_dl_tcn`](10_dl_tcn.ipynb), and the causal result from
-# [`11_causal_dml`](11_causal_dml.ipynb).
+# **本书参考章节：** 第 11 至 19 章，模型比较与诊断。
 #
-# **What it writes:** nothing to the registry. This notebook is read-only over what the model
-# notebooks published; every table below is a description of rows that already exist, and no
-# decision taken here propagates anywhere.
+# **前置条件：** [`06_linear`](06_linear.ipynb) 至 [`10_dl_tcn`](10_dl_tcn.ipynb) 的完整标准输出，以及 [`11_causal_dml`](11_causal_dml.ipynb) 的因果分析结果。
+#
+# **写入内容：** 不向注册表写入任何内容。本笔记本只读取各模型笔记本已发布的结果。下文每张表都描述已有记录，这里做出的任何决定都不会传递到其他环节。
 
 # %%
 import os
@@ -91,13 +65,11 @@ EXECUTION_TIER = "canonical"
 WORKSPACE = os.environ.get("ML4T_OUTPUT_DIR", "")
 
 # %% [markdown]
-# ## 1. Assemble the complete predictive catalog
+# <a id="1-assemble-the-complete-predictive-catalog"></a>
 #
-# Diagnostics on a partial catalog are worse than no diagnostics, because they look the same. If
-# one family's checkpoints are missing, every cross-family comparison below silently becomes a
-# comparison over a different set of models, and nothing in the resulting tables says so. So the
-# catalog is assembled and checked for completeness first, and the analysis refuses to begin
-# otherwise.
+# ## 1. 汇总完整的预测模型目录
+#
+# 用不完整的目录做诊断比不做诊断更糟，因为从结果的外观看不出目录是否完整。如果缺少某个模型族的检查点，下文所有跨模型族比较所涵盖的模型集合都会悄然改变，结果表中却没有任何提示。因此，首先要汇总目录并检查其完整性，只有通过检查，分析才会开始。
 
 # %% tags=["results"]
 study = open_study(execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
@@ -107,12 +79,7 @@ catalog = study.predictions.table(include_preview=EXECUTION_TIER == "preview").f
     & (pl.col("split") == "validation")
     & pl.col("complete")
 )
-# `identity_status` names the schema version a row was written under, not the generation its
-# producer still publishes. A model notebook that refits leaves the generation it replaced in
-# the registry - complete, and current under a column that has not moved - so the filter above
-# carries retired prediction sets into the analysis. The population lineage is what answers it,
-# and `superseded_members` reads that, so the analysed catalog and the frozen population
-# describe one set of models rather than two.
+# `identity_status` 标明写入该行时使用的数据模式版本，不能据此判断生成这条记录的笔记本目前发布的是哪一代结果。模型笔记本重新拟合后，被替换的那一代结果仍留在注册表中：记录依然完整，而这一列所指的模式版本没有变化，记录因此仍标为当前版本。所以上面的筛选也会把已退役的预测集带入分析。要识别这些预测集，需要追溯模型总体的更替记录。`superseded_members` 读取这份记录，使分析所用的目录与冻结的模型总体涵盖同一组模型。
 retired = superseded_members(study, member_kind="prediction")
 if retired:
     catalog = catalog.filter(~pl.col("prediction_hash").is_in(list(retired)))
@@ -121,8 +88,7 @@ if catalog.is_empty() or catalog["prediction_hash"].n_unique() != catalog.height
     raise RuntimeError("the canonical model catalog is empty or has duplicate identities")
 
 # %% [markdown]
-# Canonical analysis also reconstructs the complete request population. Exact hash equality makes a
-# missing, extra, or differently resolved checkpoint a blocking error before diagnostics begin.
+# 标准分析还会重建全部请求所对应的模型总体。两组哈希值必须完全相同，因此只要缺少检查点、多出检查点，或某个检查点的解析结果不同，就会在诊断开始前触发错误并中止分析。
 
 # %% tags=["results"]
 if EXECUTION_TIER == "canonical":
@@ -150,22 +116,15 @@ catalog.select(
 ).sort("label", "family", "config_name", "checkpoint_value")
 
 # %% [markdown]
-# ## 2. Diagnostic summaries
+# <a id="2-diagnostic-summaries"></a>
 #
-# These tables describe the registered validation predictions without collapsing checkpoint
-# identity or intersecting away missing keys. Any incomplete row was rejected before this analysis.
+# ## 2. 诊断汇总
 #
-# Both of those conditions are doing work. **Not collapsing checkpoints** means a deep-learning
-# configuration appears as its eight scored models rather than as one number chosen after the fact;
-# what you are reading is a distribution per family, not a leaderboard. **Not intersecting keys**
-# means each row is scored on the settlements its own fold declares, rather than on the settlements
-# every family happens to share. Intersecting would make the numbers look more comparable while
-# quietly changing the sample each was measured on - and on an unbalanced perpetual panel, where
-# symbols list and delist mid-history, that intersection can be a good deal smaller than any
-# individual family's coverage.
+# 这些表描述已登记的验证集预测。每个检查点都单独保留，也不会因对键取交集而剔除只在部分模型中出现的键。所有不完整的记录都已在分析前排除。
 #
-# Read these as descriptions of what was fitted. A family that scores poorly here may still win the
-# backtest, and a family that scores well here may lose it to funding paid on a signal that flips.
+# 这两个条件各有作用。**不合并检查点**意味着每种深度学习配置都展示八个模型各自的得分，而不是事后选出的一个数字。你看到的是各模型族的得分分布，而非排行榜。**不对键取交集**意味着每行都在其所属验证折指定的结算时点上评分，不要求这些时点恰好为所有模型族共有。取交集会让数值看起来更具可比性，却悄然改变每个数值所依据的样本。永续合约会在历史样本期内上市或退市，因此在这样的非平衡面板中，交集可能比任何单个模型族的覆盖范围都小得多。
+#
+# 应将这些结果理解为对已拟合模型的描述。这里得分低的模型族仍可能在回测中胜出，而得分高的模型族也可能因为信号反转时支付的资金费而落败。
 
 # %% tags=["results"]
 diagnostics = catalog.select(
@@ -185,8 +144,7 @@ diagnostics = catalog.select(
 diagnostics
 
 # %% [markdown]
-# The distribution below retains every checkpoint. A family with more configured checkpoints is
-# therefore shown with more points rather than receiving extra weight in a collapsed ranking.
+# 下图的分布保留了所有检查点。因此，一个模型族配置的检查点越多，图上显示的点就越多，而不会在合并后的排名中获得额外权重。
 
 # %% tags=["results"]
 ic_points = catalog.filter(pl.col("ic_mean").is_not_null()).sort(
@@ -203,7 +161,9 @@ fig = px.strip(
     color_discrete_sequence=ml4t_palette(5, categorical=True),
 )
 fig.add_vline(x=0, line_width=1, line_color=COLORS["neutral"])
+# 显示文字：模型族
 fig.update_layout(legend_title_text="Model family")
+# 显示文字：水平条带图中，每个点代表一个完整的模型检查点，按预测目标分组，以颜色区分模型族。零点处的竖线将验证集上为正和为负的秩相关系数分开。
 show_plotly_with_alt(
     fig,
     "Horizontal strip plot with one point per complete model checkpoint, grouped by prediction "
@@ -212,22 +172,15 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## The causal estimate, reported beside the diagnostics and not among them
+# <a id="the-causal-estimate-reported-beside-the-diagnostics-and-not-among-them"></a>
 #
-# The double machine learning estimate from [`11_causal_dml`](11_causal_dml.ipynb) answers a
-# different question from every metric above. Those ask how well a model orders perpetuals it did
-# not train on. This asks what would happen to the return if the treatment were changed, holding
-# the confounders fixed - a claim about an intervention, not about a ranking.
+# ## 因果效应估计值在诊断表之外单独报告
 #
-# The two do not convert into one another in either direction. A model with a high IC has found
-# something that predicts, which may be an effect, a proxy for one, or a regularity with no causal
-# content at all. An effect estimate that is large and well identified need not predict well,
-# because most of the variation in funding is not the treatment. Putting them in one table would
-# invite exactly that arithmetic, so the estimate is reported on its own with its own uncertainty.
+# [`11_causal_dml`](11_causal_dml.ipynb) 给出的双重机器学习估计值，回答的问题与上述各项指标都不同。那些指标问的是：对于未用于训练的永续合约，模型排序有多准？因果估计问的是：如果保持混杂因素不变，改变处理变量，收益率会怎样变化？这讨论的是干预的影响，而非排序的好坏。
 #
-# `refutation_p` is the placebo check rather than a significance test: it asks how often an
-# estimate this large appears once the treatment is disrupted. It is nullable by contract, and a
-# run that did not reach a verdict is reported as not having one.
+# 两者在任何一个方向上都不能相互换算。IC 高的模型发现了具有预测力的信号，它可能反映某种因果效应，也可能只是该效应的代理，甚至可能只是完全没有因果含义的规律。即使估计出的效应很大，因果效应也得到了充分识别，其预测能力仍未必强，因为资金费的大部分变动并非来自处理变量。把两者列在同一张表中，恰恰容易诱使人做这种换算，因此这里单独报告因果效应估计值及其不确定性。
+#
+# `refutation_p` 用于安慰剂检验，而非常规显著性检验。它考察打乱处理变量后，多大比例的情况下会出现这么大的估计值。按接口约定，该值可以为空；如果某次运行没有得出判定，就如实报告为无判定。
 
 # %% tags=["results"]
 causal = CausalResult.one(study, label="fwd_ret_8h", execution_tier=EXECUTION_TIER)
@@ -245,15 +198,9 @@ causal_summary = pl.DataFrame(
 causal_summary
 
 # %% tags=["results"]
-# refutation_p is nullable by contract (`case_studies/utils/causal.py`), so it is reported as absent
-# rather than formatted. A run whose refutation did not produce an empirical p-value is a
-# weaker result, and saying so is more useful than omitting the sentence or failing to render.
+# 按接口约定（`case_studies/utils/causal.py`），refutation_p 可以为空，因此遇到空值时直接报告为缺失，不对其做数值格式化。一次运行的证伪检验如果未能给出经验 p 值，结果的说服力就较弱。明确说明这一点，比省略这句话或导致渲染失败更有用。
 #
-# `refutation_n_successful` is the denominator the p-value was actually computed over, and it
-# is not the requested count: `empirical_permutation_p` drops placebos whose second stage
-# returned NaN. It arrived with a migration, so a row written before the column existed
-# carries None, and `CausalResult.open` then publishes no `refutation_class` at all rather
-# than classifying on the p-value alone. This run is one of those rows.
+# `refutation_n_successful` 是计算 p 值时实际用作分母的次数，不是请求的次数，因为 `empirical_permutation_p` 会丢弃第二阶段返回 NaN 的安慰剂试验。该列是在一次数据迁移中添加的，因此在此之前写入的行在该列取值为 None。遇到这种情况，`CausalResult.open` 不会发布 `refutation_class`，以免仅凭 p 值分类。本次运行就是这样一条记录。
 _refutation = causal.metrics["refutation_p"]
 _n_successful = causal.metrics["refutation_n_successful"]
 _refutation_class = causal.metrics["refutation_class"]
@@ -262,15 +209,9 @@ _floor = 1.0 / (_n_placebo + 1)
 if _refutation is None:
     _refutation_text = "No temporal refutation p-value was registered for this estimate."
 elif _refutation <= _floor:
-    # The floor pins the denominator even when the column is absent. The p-value is
-    # (1 + exceedances) / (1 + successful) with at least one in the numerator, and
-    # successful <= requested, so p <= 1/(requested + 1) is only reachable when every
-    # requested placebo succeeded and none was as extreme as the observed effect. So this
-    # branch may state the count and the exceedances without reading either back.
+    # 即使缺少该列，p 值达到下限也足以确定分母。p 值为 (1 + exceedances) / (1 + successful)，其中分子至少为一，且 successful <= requested。因此，只有当请求的所有安慰剂试验都成功，且没有一次的结果达到或超过观测效应的极端程度时，才可能有 p <= 1/(requested + 1)。所以，这个分支无需读回成功次数和超越次数，就能报告两者。
     #
-    # What the floor does NOT establish is that the underlying permutation tail probability
-    # is at most 1/(n+1). That is a property of all permutations; this is a sample of n of
-    # them, and zero exceedances in a sample bounds the sample, not the population.
+    # 达到下限并不能证明真实的置换尾概率至多为 1/(n+1)。该概率由所有置换决定，而这里只从中抽取了 n 次。样本中没有出现超越，只能说明这个样本的情况，不能据此给出总体的界限。
     _refutation_text = (
         f"The temporal refutation p-value is **{_refutation:.3f}**, the smallest value "
         f"{_n_placebo} permutations can produce: every placebo fit succeeded and none was "
@@ -279,10 +220,7 @@ elif _refutation <= _floor:
         f"probability itself - resolving that finer needs more permutations, not a smaller "
         f"reported number."
     )
-    # Being at the floor is not the same as being able to reject from there. Below 20
-    # draws the floor itself sits above 5 %, so the run is simultaneously as extreme as
-    # its permutation count allows and unable to reject at all - the verdict has to be
-    # said out loud rather than left to the reassuring half of the sentence.
+    # 即使 p 值达到下限，也未必足以拒绝原假设。抽样次数少于 20 时，下限本身就高于 5 %。因此，即使本次运行的结果已达到置换次数所允许的最极端程度，检验仍然不可能拒绝原假设。必须明确给出这一判定，不能只说让人宽心的前半句。
     if _refutation_class == "Underpowered":
         _refutation_text += (
             f" Even so, the registered verdict is **Underpowered**: with {_n_placebo} "
@@ -290,9 +228,7 @@ elif _refutation <= _floor:
             "rejected."
         )
 elif _n_successful is None:
-    # Off the floor the denominator matters and is not recoverable, so the count is not
-    # asserted and no pass/fail verdict is published - the registry withholds one for
-    # exactly this reason.
+    # 当 p 值高于下限时，分母会影响判定，却无法反推。因此这里不指定成功次数，也不发布通过或未通过的判定。注册表正是出于这个原因没有给出判定。
     _refutation_text = (
         f"The temporal refutation p-value is **{_refutation:.3f}**, a Monte Carlo estimate "
         f"over at most the {_n_placebo} requested permutations. How many of them actually "
@@ -316,21 +252,9 @@ else:
 _effect = causal.metrics["dml_effect"]
 _se = causal.metrics["dml_se_hac"]
 _t = _effect / _se if _se else float("nan")
-# The block and the bandwidth are sized by different rules and the reader is being asked to
-# weigh a ratio built from the second. The bandwidth is not statsmodels': it requires an
-# explicit `maxlags` for both `HAC` and `hac-groupsum` and supplies no default. The
-# cube-root-of-decision-times rule is this repository's own fallback, applied in
-# `manual_dml_timeseries` in `case_studies/utils/causal.py` because no `hac_maxlags` is
-# passed, and then raised to `horizon - 1` (`run_dml_analysis` only warns and forwards).
-# The realized bandwidth is not registered - `causal_runs` stores neither `hac_maxlags` nor
-# `n_periods` - so the notebook states the rule rather than a number it cannot read back.
+# 区块长度和带宽按不同的规则确定，而读者需要解读的比值依赖于后者。带宽并非由 statsmodels 指定：对于 `HAC` 和 `hac-groupsum`，它都要求显式指定 `maxlags`，不提供默认值。取决策时点数的立方根是本仓库自己的后备规则。由于没有传入 `hac_maxlags`，`case_studies/utils/causal.py` 中的 `manual_dml_timeseries` 会采用这条规则，再将带宽提高到至少 `horizon - 1`（`run_dml_analysis` 只发出警告并转发参数）。实际采用的带宽没有登记：`causal_runs` 既不存储 `hac_maxlags`，也不存储 `n_periods`。因此，笔记本说明的是计算规则，而不给出无法读回的数值。
 #
-# The two window quantities decide the wording, not `block_size_basis`. The basis string
-# cannot carry it: `block_size = max(horizon_steps, treatment_window_steps or 1)` and the
-# basis is resolved by equality, so `label_horizon` covers both an undeclared window and a
-# declared one shorter than the horizon, while `treatment_window` includes the case where the
-# two are equal and the bandwidth already covers the block to within a lag. Only
-# `treatment_window_steps > label_horizon_steps` is the situation the caveat describes.
+# 具体措辞由两个窗口长度决定，不能仅凭 `block_size_basis` 判断。表示依据的字符串不足以区分各种情形：`block_size = max(horizon_steps, treatment_window_steps or 1)`，而依据是按相等关系确定的。因此，`label_horizon` 既可能表示未声明窗口，也可能表示声明的窗口短于标签期限；`treatment_window` 则包括两者相等的情形，此时带宽已经覆盖整个区块，至多相差一个滞后期。只有 `treatment_window_steps > label_horizon_steps` 才属于注意事项所说的情形。
 _refutation_spec = causal.spec["computation"]["refutation"]
 _block = _refutation_spec["block_size"]
 _window_steps = _refutation_spec["treatment_window_steps"]
@@ -365,6 +289,7 @@ else:
         + "So the block does not exceed the label horizon, and the standard error's "
         "bandwidth covers it to within a lag rather than falling short of it. "
     )
+# 显示文字：已登记的 DML 估计值为 **`{_effect:+.4g}`**，HAC 标准误为 **`{_se:.4g}`**，两者之比为 **`{_t:.2f}`**。`{_refutation_text}` 这两项结果应结合起来解读：安慰剂检验考察估计程序是否会从置换后的处理变量中造出这样的效应，标准误则用于判断该效应能否与零区分开来。通过前一项却未通过后一项，不能作为存在因果效应的证据。`{_bandwidth_text}`这一结果描述的是预先声明的因果估计目标，不用于对预测模型或交易策略排序。
 Markdown(
     f"The registered DML estimate is **{_effect:+.4g}** with "
     f"a HAC standard error of **{_se:.4g}**, a ratio of **{_t:.2f}**. {_refutation_text} "
@@ -378,26 +303,13 @@ Markdown(
 )
 
 # %% [markdown]
-# ## Key takeaways and limitations
+# <a id="key-takeaways-and-limitations"></a>
 #
-# - **Completeness is checked before anything is interpreted.** A diagnostic computed over a
-#   catalog missing a family's checkpoints reads exactly like one computed over a complete catalog.
-#   That is why the check is a blocking error rather than a warning.
-# - **These three metrics describe predictions; none of them selects.** IC and AUC measure ordering
-#   and are silent about magnitude and calibration respectively; log loss reads probabilities as
-#   probabilities and can move opposite to AUC. Selection is validation backtest Sharpe, in
-#   [`13_backtest`](13_backtest.ipynb).
-# - **On perpetuals the gap between ranking and Sharpe has a specific cause.** Funding is paid by
-#   whoever holds the position at settlement, so a signal that reverses often pays it repeatedly. A
-#   ranking metric cannot see that, because it never holds anything.
-# - **Every checkpoint stays a row, so more checkpoints means more points and not more weight.**
-#   Collapsing to a per-configuration best would flatter whichever family saves most often, and
-#   would report a maximum over draws as if it were one model's score.
-# - **The causal estimate sits beside these tables and does not convert into them.** A high IC may
-#   be an effect, a proxy for one, or a regularity with no causal content; a well-identified effect
-#   need not predict, because most of the variation in funding is not the treatment. Putting both
-#   in one table would invite arithmetic that neither supports.
-# - **Everything here is conditional on the finalized features, labels, universe and validation
-#   period**, and the causal estimate is additionally conditional on its declared
-#   observed-confounder assumptions. Two validation folds is what this case study's history
-#   supports, and every comparison below rests on them.
+# ## 要点与局限
+#
+# - **先检查完整性，再解读结果。** 如果目录缺少某个模型族的检查点，据此算出的诊断结果在形式上与基于完整目录的结果毫无区别。因此，检查一旦失败就会报错并中止分析，而不仅是发出警告。
+# - **这三个指标描述预测表现，都不用于筛选。** IC 和 AUC 都衡量排序，前者不反映收益率差距，后者不反映概率校准。对数损失按概率值本身评价预测，其变化方向可能与 AUC 相反。[`13_backtest`](13_backtest.ipynb) 依据验证集回测的夏普比率做选择。
+# - **对于永续合约，排序表现与夏普比率之间的差距有一个具体原因。** 资金费由结算时持有相应头寸的一方支付，因此频繁反转的信号会反复产生资金费支出。排序指标本身从不持仓，自然反映不出这一点。
+# - **每个检查点都单独保留一行，因此检查点越多，图上的点就越多，权重并不会更大。** 如果每种配置只保留最优值，就会高估保存检查点最频繁的模型族，相当于把多次取样的最高分当作单个模型的得分来报告。
+# - **因果效应估计值在这些表格之外单独报告，不能换算成表中的指标。** 高 IC 可能来自某种因果效应、该效应的代理，或毫无因果含义的规律。得到充分识别的效应也未必具有预测力，因为资金费的大部分变动并非来自处理变量。把两者列在同一张表中，容易诱使人做双方都不支持的换算。
+# - **这里的所有结果都取决于最终确定的特征、标签、合约范围和验证期**，因果效应估计值还取决于已声明的有关可观测混杂因素的假设。本案例的历史数据只支持两个验证折，下文的每项比较都以这两个折为基础。

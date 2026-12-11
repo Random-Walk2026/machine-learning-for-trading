@@ -1,3 +1,14 @@
+# 中文说明
+# 每周问题单的生命周期：哪些应该开，哪些应该关，哪些绝不能误关。
+#
+# 本文件防范四个缺陷。其中一个已经进入发布版本。工作流中内嵌的 ``name="([^"]*)"`` 匹配到了 ``classname="`` 中的 ``name="``，导致每一项每周失败都被登记为 ``weekly-flake: tests.test_chapter_notebooks``，没有一个问题单指明究竟是哪份笔记本出错。另一个缺陷是根本没有关闭问题单的路径，因此即使相关基础实现已经改变，一张问题单仍会连续敞开好几周。
+#
+# 另外两个缺陷来自关闭流程本身，也解释了为什么要写这些测试，而不能只做一次冒烟检查：
+#
+# - 把未经实际执行验证的情况当作通过并关单。笔记本被跳过、JUnit 报告未写出，或列举已有问题单时失败，都会看起来像是“未报告失败”。据此关单便会掩盖尚未解决的故障。
+# - 对已经有问题单的同一次失败再开一张单。
+#
+# 测试先把 ``reconcile`` 得出的状态变更当作数据读取，再通过 ``apply`` 在一个记录调用的客户端上重放。因此，制定变更计划和写入变更两步走的都是生产代码。
 """The weekly issue lifecycle: what opens, what closes, and what must never close.
 
 Four defects guard this file. One shipped: the workflow's inline
@@ -66,6 +77,8 @@ DRIFT_REPORT = """<?xml version="1.0" encoding="utf-8"?>
 
 
 class FakeIssues:
+    # 中文说明
+    # 记录所有写操作，让测试能针对生产代码实际执行的动作作断言。
     """Records the writes, so a test asserts on what the production code did."""
 
     def __init__(self, issues: list[dict] | None = None, *, list_raises: bool = False) -> None:
@@ -97,6 +110,8 @@ def issue(number: int, case_id: str, state: str, **extra: object) -> dict:
 
 
 def run(outcomes: dict, issues: list[dict]) -> list[tuple]:
+    # 中文说明
+    # reconcile + apply：在模拟客户端上调用工作流实际使用的两个环节。
     """reconcile + apply: the two halves the workflow calls, over a fake client."""
     client = FakeIssues(issues)
     weekly_issues.apply(
@@ -105,7 +120,7 @@ def run(outcomes: dict, issues: list[dict]) -> list[tuple]:
     return client.calls
 
 
-# --------------------------------------------------------------------------- parser
+# --------------------------------------------------------------------------- 解析器
 
 
 def test_the_failing_id_is_the_notebook_not_the_test_class() -> None:
@@ -127,6 +142,8 @@ def test_a_skipped_notebook_is_in_neither_bucket() -> None:
 
 
 def test_a_reran_notebook_that_failed_once_stays_failed() -> None:
+    # 中文说明
+    # pytest-rerunfailures 会同时写入失败的那次尝试和随后通过的重试。
     """pytest-rerunfailures writes the failed attempt and the passing retry."""
     rerun = CHAPTER_REPORT.replace(
         "</testsuite>",
@@ -149,7 +166,7 @@ def test_a_missing_report_raises_rather_than_reading_as_a_clean_week(tmp_path: P
         weekly_issues.read_outcomes(tmp_path / "nope.xml", "notebook")
 
 
-# ----------------------------------------------------------------------- transitions
+# ----------------------------------------------------------------------- 状态变更
 
 
 def test_a_failure_with_no_issue_opens_exactly_one() -> None:
@@ -177,6 +194,8 @@ def test_an_executed_pass_closes_the_issue_as_completed() -> None:
 
 
 def test_a_skip_closes_nothing() -> None:
+    # 中文说明
+    # 一份没有执行过的笔记本，不能据此判定为已修复。
     """A notebook that did not run has not been fixed."""
     calls = run({"failed": [], "passed": [], "skipped": [NB]}, [issue(1046, NB, "open")])
     assert calls == []
@@ -212,7 +231,7 @@ def test_one_run_can_open_one_issue_and_close_another() -> None:
     assert calls[2][1] == 1046
 
 
-# ------------------------------------------------------------------- failure is not a pass
+# ------------------------------------------------------------------- 发生失败不能记作通过
 
 
 def test_a_missing_report_exits_non_zero_and_touches_nothing(
@@ -238,6 +257,8 @@ def test_a_missing_report_exits_non_zero_and_touches_nothing(
 def test_an_unreadable_issue_list_exits_non_zero_and_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 如果误以为“尚无问题单”并据此行动，就会为每一张仍然存在的问题单再建一张重复单。
     """Acting on "no issue exists" would open a duplicate of every standing one."""
     report = tmp_path / "junit.xml"
     report.write_text(CHAPTER_REPORT)
@@ -261,7 +282,7 @@ def test_a_missing_token_exits_non_zero(tmp_path: Path, monkeypatch: pytest.Monk
     assert code == 2
 
 
-# ------------------------------------------------- a re-run does not comment twice
+# ------------------------------------------------- 重新运行时不重复发表评论
 
 
 def run_with_comments(outcomes: dict, issues: list[dict], comments: dict) -> list[tuple]:
@@ -276,6 +297,8 @@ def run_with_comments(outcomes: dict, issues: list[dict], comments: dict) -> lis
 
 
 def test_a_rerun_of_the_same_run_does_not_comment_twice() -> None:
+    # 中文说明
+    # 重新运行失败的任务会保留运行 ID，所以评论正文也会完全相同。
     """Re-running a failed job keeps the run id, so the body would be identical."""
     calls = run_with_comments(
         {"failed": [NB], "passed": [], "skipped": []},
@@ -295,6 +318,8 @@ def test_a_later_run_does_comment() -> None:
 
 
 def test_dedup_never_suppresses_the_reopen() -> None:
+    # 中文说明
+    # 问题单的状态决定结果；评论负责通知。
     """The issue state is the thing that matters; the comment is the notification."""
     calls = run_with_comments(
         {"failed": [NB], "passed": [], "skipped": []},
@@ -304,12 +329,14 @@ def test_dedup_never_suppresses_the_reopen() -> None:
     assert [(c[0], c[1], c[2]) for c in calls] == [("set_state", 1046, "open")]
 
 
-# ------------------------------------------------------- retiring the class-name issue
+# ------------------------------------------------------- 关闭误用类名的问题单
 
 LEGACY = weekly_issues.LEGACY_IDS[PREFIX]
 
 
 def test_the_class_name_issue_is_retired_as_not_planned_not_completed() -> None:
+    # 中文说明
+    # 标题错误不代表某次实际运行已经通过，因此也不能作这样的记录。
     """A wrong title is not an executed passing run, and must not be recorded as one."""
     calls = run({"failed": [NB], "passed": [], "skipped": []}, [issue(1046, LEGACY, "open")])
     assert ("set_state", 1046, "closed", "not_planned") in calls
@@ -329,6 +356,8 @@ def test_retiring_it_names_where_the_failures_went_and_opens_the_accurate_issue(
 
 
 def test_a_quiet_week_still_retires_it_and_says_so() -> None:
+    # 中文说明
+    # 此标题永远匹配不到任何 ID。如果不将它关闭，它就会一直留着。
     """Its title can never match an id, so leaving it open is leaving it forever."""
     plan = weekly_issues.reconcile(
         {"failed": [], "passed": [], "skipped": []}, [issue(1046, LEGACY, "open")], PREFIX, RUN
@@ -343,6 +372,8 @@ def test_an_already_closed_class_name_issue_is_left_alone() -> None:
 
 
 def test_retirement_does_not_fire_twice_on_a_rerun() -> None:
+    # 中文说明
+    # 第一次运行已经关单，第二次运行便找不到需要关闭的未结问题单。
     """Closed on the first run, so the second finds nothing open to retire."""
     first = FakeIssues([issue(1046, LEGACY, "open")])
     weekly_issues.apply(
@@ -366,10 +397,12 @@ def test_the_drift_job_has_its_own_class_name_issue_to_retire() -> None:
     assert weekly_issues.LEGACY_IDS["external-drift"] == "tests.test_external_drift"
 
 
-# ------------------------------------------- the comment lookup reaches the recent ones
+# ------------------------------------------- 查找评论时也要读到最近的评论
 
 
 class FakeTransport:
+    # 中文说明
+    # 代替实际 HTTP 请求，同时让测试真正走过 RestIssues 的分页逻辑。
     """Stands in for the HTTP call, so RestIssues' real pagination is exercised."""
 
     def __init__(self, pages: list[list[dict]]) -> None:
@@ -390,6 +423,10 @@ def rest_with(pages: list[list[dict]]) -> tuple[object, FakeTransport]:
 
 
 def test_the_comment_lookup_reads_past_the_first_page() -> None:
+    # 中文说明
+    # 第 1 页是最早的一百条，因为这个端点从最早记录起返回，而且不支持排序。
+    #
+    # 长讨论串中，若只读取第 1 页，就会漏掉所有最近的运行 URL。任务重跑时便会再次发表评论，而这正是此次查找要避免的重复。
     """Page 1 is the OLDEST hundred: the endpoint returns oldest first and has no sort.
 
     Reading only page 1 would miss every recent run URL on a long thread, so a job
@@ -410,6 +447,8 @@ def test_the_comment_lookup_stops_on_a_short_page() -> None:
 
 
 def test_the_comment_lookup_is_capped(capsys: pytest.CaptureFixture[str]) -> None:
+    # 中文说明
+    # 即使讨论串出现异常，也不能让一次去重检查无休止地发出请求。
     """A pathological thread must not turn one dedup check into endless requests."""
     full = [{"body": "x"} for _ in range(100)]
     client, transport = rest_with([full] * 50)
@@ -419,6 +458,8 @@ def test_the_comment_lookup_is_capped(capsys: pytest.CaptureFixture[str]) -> Non
 
 
 def test_a_longer_run_id_does_not_suppress_a_shorter_one() -> None:
+    # 中文说明
+    # `runs/1` 是 `runs/10` 的子串。若据此误判为重复并抑制通知，就会丢掉一次报告。
     """`runs/1` is a substring of `runs/10`, and suppressing wrongly loses a report."""
     assert not weekly_issues.already_reported(["Failed again: .../runs/10"], ".../runs/1")
     assert weekly_issues.already_reported(["Failed again: .../runs/1"], ".../runs/1")

@@ -107,6 +107,10 @@ def _resolve_nlinear_request(
 def test_preview_sequence_resolution_stays_inside_the_preview_output_root(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 解析预览请求时，不得将当前输出根目录切回正式运行的根目录。
+    #
+    # 其他所有模型族的适配器都会将请求的执行层级传给 ``study.labels.get``。序列模型适配器原先在默认的正式层级解析标签，这会在基础工作区重新激活研究实例，使 ``.preview`` 不再是当前根目录，而 ``activate`` 刚刚才把标签产物链接到该目录。因此，序列模型的预览运行找不到自己的标签，任何序列模型笔记本都无法进行缩小规模的验证。
     """Resolving a preview request must not switch the active output root back to canonical.
 
     Every other family adapter passes the request tier into ``study.labels.get``. The sequence
@@ -514,6 +518,8 @@ def test_sequence_resolver_rejects_an_unsupported_entity_key(tmp_path, monkeypat
 
 
 def test_darts_presets_refuse_a_non_symbol_entity_key(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # Darts 的键构造器用实体列的名称为键命名，与另外三个键构造器不同。
     """The Darts key builder names its keys after the entity column, unlike the other three."""
     with pytest.raises(ValueError, match="Darts presets require the symbol entity key"):
         _resolve_nlinear_request(tmp_path, monkeypatch, entity="product", library="darts")
@@ -521,6 +527,8 @@ def test_darts_presets_refuse_a_non_symbol_entity_key(tmp_path, monkeypatch) -> 
 
 @pytest.mark.parametrize("entity", ["symbol", "product"])
 def test_sequence_publishes_predictions_under_the_expected_key_names(entity) -> None:
+    # 中文说明
+    # 运行器输出的是读者看到的实体键，而注册库契约要求键名为 `symbol`。
     """The runner emits the reader-facing entity key; the registry contract expects `symbol`."""
     from case_studies.utils import deep_learning
 
@@ -577,6 +585,10 @@ def test_sequence_publishes_predictions_under_the_expected_key_names(entity) -> 
 def test_sequence_resolver_keeps_a_preview_request_inside_the_preview_root(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 在预览层级解析请求时，不得将输出根目录重新指向工作区。
+    #
+    # `LabelCatalog.get` 在传入的层级激活研究实例，默认使用正式层级。如果解析器省略这个参数，`ML4T_OUTPUT_DIR` 就会在没有提示的情况下从 `<workspace>/.preview` 重新指向 `<workspace>`，使预览运行将数据写入正式运行的输出位置。在整个调用链都传递执行层级之前，所有序列模型的预览运行都会因此失败。
     """Resolving under the preview tier must not repoint the output root at the workspace.
 
     `LabelCatalog.get` activates the study on the tier it is handed, defaulting to canonical.
@@ -598,6 +610,10 @@ def test_sequence_resolver_keeps_a_preview_request_inside_the_preview_root(
 
 
 class TestDeclaredMaxTrainSequences:
+    # 中文说明
+    # `modeling.dl.max_train_sequences` 是模型属性，不是预览专用的调节参数。
+    #
+    # 在引入这个属性之前，上限只能来自 `preview_reductions`，因此正式运行必然没有上限。对于分钟级面板数据，两种做法的差别在于，是抽取几十万个训练窗口，还是抽取数百万个几乎相同、彼此重叠的窗口。这会改变训练出来的模型，而不只是延长运行时间。
     """`modeling.dl.max_train_sequences` is a model property, not a preview knob.
 
     Before it existed the only source was `preview_reductions`, so a canonical run was
@@ -614,6 +630,10 @@ class TestDeclaredMaxTrainSequences:
         assert resolve_dl_max_train_sequences({"max_train_sequences": 373_000}) == (373_000, 0)
 
     def test_the_reduction_is_reported_separately_so_sampling_records_only_a_preview(self):
+        # 中文说明
+        # 锁定留出集的运行器读取 `sampling`，以判断运行规模是否缩小过。
+        #
+        # 仅声明上限时，该字段必须保持为零，否则设有上限的配置就永远无法在留出集上运行。
         """`sampling` is what the locked holdout runner reads as 'was this reduced'.
 
         A declared cap must leave it at zero or a holdout could never be run against a
@@ -641,6 +661,10 @@ class TestDeclaredMaxTrainSequences:
 
 
 class TestDeclaredTrainSequenceStride:
+    # 中文说明
+    # `modeling.dl.train_sequence_stride_horizons` 指定窗口间距，并据此推算窗口数量。
+    #
+    # 按数量配置时，窗口总数固定，因此长度不同的两个折会得到不同的间距，具体间距完全由计算结果决定。Nasdaq 使用 750,000 个窗口，对于期限为 15 分钟的标签，相当于每隔 5.4 分钟抽取一个窗口，因此相邻训练窗口的标签覆盖期彼此重叠。这个窗口数量从最初版本起便沿用至今，没有推导依据。改为声明间距后，一行配置就能适用于所有标签，因为每种标签都按自身的期限确定步长。
     """`modeling.dl.train_sequence_stride_horizons` spaces the windows and derives the count.
 
     The count form fixes the number of windows, so two folds of different length get
@@ -670,6 +694,8 @@ class TestDeclaredTrainSequenceStride:
         )
 
     def test_the_same_declaration_covers_every_label_because_each_strides_its_own(self):
+        # 中文说明
+        # 一行配置适用于四种标签。固定的窗口数量只能适合其中一种。
         """One line, four labels. A single count could only be right for one of them."""
         grid = self._minute_grid()
         config = {"train_sequence_stride_horizons": 1}
@@ -689,6 +715,10 @@ class TestDeclaredTrainSequenceStride:
         )
 
     def test_the_grid_is_measured_not_assumed(self):
+        # 中文说明
+        # nasdaq 声明的决策间隔为 15 分钟，训练使用的却是分钟级时间网格。
+        #
+        # 如果用标签期限除以声明的决策间隔，得到的会是 1，而正确答案是 15。
         """nasdaq declares a 15-minute decision cadence and trains on the minute grid.
 
         Dividing the horizon by the declared cadence would give 1 where the answer is 15.
@@ -721,6 +751,8 @@ class TestDeclaredTrainSequenceStride:
             )
 
     def test_a_horizon_with_no_fixed_length_in_seconds_is_refused_not_guessed(self):
+        # 中文说明
+        # 在交易日历上，一天、一周和一个月都没有固定的时长。
         """A day, a week and a month have no fixed length on a trading calendar."""
         with pytest.raises(ValueError, match="sub-daily label horizon"):
             resolve_dl_train_sequence_stride(
@@ -730,6 +762,8 @@ class TestDeclaredTrainSequenceStride:
             )
 
     def test_nasdaq_declares_the_stride_and_no_count(self):
+        # 中文说明
+        # 从实际运行读取的文件中，读取这项功能所针对的案例研究配置。
         """The case study this exists for, read from the file the run reads."""
         import yaml
 
@@ -745,6 +779,10 @@ class TestDeclaredTrainSequenceStride:
 
 
 def test_run_dl_cv_assembles_predictions_in_config_then_epoch_order(tmp_path) -> None:
+    # 中文说明
+    # 运行器返回的预测与其自身增量文件中保存的预测内容相同，顺序也相同。
+    #
+    # 后处理过去会在内存中保存三份完整预测集：从增量 Parquet 文件读回的数据框、按配置筛选出的各个副本，以及逐一追加到列表中并最终拼接起来的所有符合条件的训练轮次切片。每次只读回一个切片，就能省去这些副本，但顺序可能出错：一次遍历整个预测集，得到的是文件顺序，而不是先按配置、再按训练轮次排列的顺序。注册库中的标识与顺序无关，因为 `published_prediction_digest` 会对各行的哈希值排序，但运行器写出的每一项产物都取决于这个顺序。
     """What the runner returns is what its own incremental files hold, in the same order.
 
     Post-processing used to hold the whole prediction set three times over: the frame read back
@@ -844,6 +882,10 @@ def test_run_dl_cv_assembles_predictions_in_config_then_epoch_order(tmp_path) ->
 
 
 def test_flush_writes_one_shard_per_checkpoint_and_never_rewrites_one(tmp_path) -> None:
+    # 中文说明
+    # 每个检查点的预测只写入一次，单独保存为一个文件。
+    #
+    # 序列模型运行器每到一个检查点，都会将此前已完成拟合的所有检查点的预测交给写入器。因此，如果每个折只保留一个文件，写入器就要在每个检查点重建并重写整个折的数据，工作量随计划中的检查点数呈平方增长。以 nasdaq 的一个折为例，二十个检查点合计有四百万行验证数据，要再写一次已经写过十九次的文件，约需占用十吉字节内存。
     """A checkpoint's predictions are written once, to a file of their own.
 
     The sequence runner reaches a checkpoint and hands the writer every checkpoint fitted
@@ -890,6 +932,10 @@ def test_flush_writes_one_shard_per_checkpoint_and_never_rewrites_one(tmp_path) 
 
 
 def test_run_dl_cv_holds_one_checkpoint_slice_at_a_time(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 后处理每次读回一个检查点的预测数据，评分后即将其释放。
+    #
+    # 过去，后处理会将所有增量保存的数据重新合并为一个数据框，再从中提取切片，因此内存中除了完整预测集，还同时保留着按配置和按训练轮次提取的副本。
     """Post-processing reads a checkpoint back, scores it, and drops it.
 
     It used to reassemble every incremental save into one frame and cut slices out of
@@ -991,6 +1037,10 @@ def test_run_dl_cv_holds_one_checkpoint_slice_at_a_time(tmp_path, monkeypatch) -
 
 
 def test_checkpoint_sorted_reconstruction_matches_a_whole_frame_sort() -> None:
+    # 中文说明
+    # 分别对每个检查点排序后，各个已发布切片所含的数据行及其顺序都与对整个数据框排序时相同。
+    #
+    # 只有一处代码会读取重建的数据框，每次从中提取一个检查点的数据。同一检查点内的 `epoch` 键值恒定，因此两种排序方式的差异只可能涉及已发布切片以外的行。对整个数据框排序所需的内存约为输入数据大小的三倍。在 nasdaq 的一次重建中，生成一个 7 GB 的数据框约需 21 GB 内存。
     """Sorting each checkpoint gives every published slice the rows a whole-frame sort gave.
 
     The reconstruction's only reader cuts one checkpoint out of the frame, and inside one

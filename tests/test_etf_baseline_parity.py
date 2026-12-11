@@ -1,3 +1,9 @@
+# 中文说明
+# 第 16 章的 ETF 基准辅助模块必须复现推导该基准的笔记本所得的结果。
+#
+# 有了 `16_strategy_simulation/_etf_baseline.py`，经济诊断笔记本就能评估 `01_backtest_first_principles` 构建的同一策略，无须重新定义策略。只有模拟出的账户结果相同，这个模块才有用。2026-08-20 之前并非如此：模块按收盘价成交，而非按下一交易日的开盘价成交，允许现金余额为负，而且只有在目标权重变动超过百分之一时才调仓。结果，它算出的夏普比率与笔记本相差 0.09，尽管其文档字符串声称两者的数值一致。
+#
+# 本测试根据输入重新推导笔记本的模拟结果，并断言辅助模块的结果与之相符，以免这项说明再次失实。
 """The chapter-16 ETF baseline helper must reproduce the notebook that derives it.
 
 `16_strategy_simulation/_etf_baseline.py` exists so the economic-diagnostic notebooks can
@@ -29,6 +35,8 @@ pytestmark = pytest.mark.skipif(
 
 
 def _reference_equity(panel, weights, fees: float) -> np.ndarray:
+    # 中文说明
+    # 按 `01_backtest_first_principles` 的写法，用 NumPy 实现模拟器。
     """The simulator as `01_backtest_first_principles` writes it, in NumPy."""
     opens = panel.opens.to_numpy()
     closes = panel.prices.to_numpy()
@@ -97,6 +105,10 @@ def test_the_account_never_borrows(baseline):
 
 
 def test_metrics_use_the_library_convention_not_a_growth_rate(baseline):
+    # 中文说明
+    # 夏普比率的分子必须是各期收益率的算术平均值，不能用增长率。
+    #
+    # 辅助模块过去计算的是 `cagr / vol`，而 `01_backtest_first_principles` 明确提醒不要作这种替换：算术平均值高于几何平均值，差值约为方差的一半。因此，对任何有波动的序列，这两种算法的结果都有明显差异，只有以算术平均值为分子算出的才是夏普比率。
     """Sharpe must put the mean periodic return in the numerator, not the growth rate.
 
     The helper used to compute `cagr / vol`, which is the substitution
@@ -118,6 +130,8 @@ def test_metrics_use_the_library_convention_not_a_growth_rate(baseline):
 
 
 def test_the_return_series_covers_every_session(baseline):
+    # 中文说明
+    # 每个交易日都要有一个收益率，包括首个交易日，而仅靠 `pct_change` 无法算出首日收益率。
     """One return per session, including the first, which `pct_change` alone cannot produce."""
     from _etf_baseline import simulate
 
@@ -128,6 +142,12 @@ def test_the_return_series_covers_every_session(baseline):
 
 
 def test_the_helper_still_reproduces_the_numbers_notebook_01_published(baseline) -> None:
+    # 中文说明
+    # 用 `01_backtest_first_principles` 实际展示的数值校验辅助模块。
+    #
+    # 上面的测试使用辅助模块自身的 `panel`、`momentum_weights` 和 `fill_dates` 重新推导模拟过程，因此只能证明模拟循环转写正确：如果修改 `momentum_weights` 或 `load_panel`，比较双方的结果会一同改变，断言仍会通过。`14_cost_sensitivity` 告诉读者，其基准行“复现了 01_backtest_first_principles 的结果，精确到美分，这正是 tests/test_etf_baseline_parity.py 所断言的内容”。然而直到现在，这句话所指的测试都没有验证这一点。
+    #
+    # 这里的数值来自笔记本 01 自身输出的绩效摘要。如果输入变化使辅助模块的结果偏离已公布的账户结果，测试就会失败，笔记本中的说法一旦失实就会被发现。
     """Pin the helper to the figures `01_backtest_first_principles` actually shows.
 
     The test above re-derives the simulator from the helper's own `panel`,

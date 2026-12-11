@@ -1,3 +1,7 @@
+# 中文说明
+# 展示折减夏普比率时，必须使用与折减前的夏普比率相同的时间尺度。
+#
+# `cohort_metrics` 按 `ml4t-diagnostic` 返回的单期尺度存储折减夏普比率和预期最大夏普比率，而与它们并列的其他夏普比率均按年化值存储。四个案例研究笔记本中的表格直接显示了这两种尺度下的存储值：年化夏普比率为 2.42，并列的预期最大夏普比率为 0.49，折减夏普比率为 -0.81。这些数值无法按同一尺度解读。这些测试检验的恒等式是：夏普比率减去预期最大夏普比率等于折减夏普比率。只有三者的时间尺度一致时，这一等式才成立。
 """The deflated Sharpe has to be shown on the scale of the Sharpe it deflates.
 
 `cohort_metrics` stores the deflated Sharpe and the expected maximum Sharpe per period, as
@@ -28,6 +32,8 @@ VARIANTS = ("raw", "mp", "er")
 
 @pytest.fixture(scope="module")
 def cohort() -> dict:
+    # 中文说明
+    # 由二十个日频策略计算得出的一行组别指标，格式与流水线实际写入的一致。
     """A cohort row as the pipeline writes it, over twenty daily strategies."""
     rng = np.random.default_rng(0)
     timestamps = [dt.datetime(2020, 1, 1) + dt.timedelta(days=i) for i in range(500)]
@@ -42,6 +48,8 @@ def cohort() -> dict:
 
 @pytest.mark.parametrize("variant", VARIANTS)
 def test_annualized_deflation_is_on_the_leader_sharpe_scale(cohort, variant):
+    # 中文说明
+    # 如果年化时遗漏任何一个单期字段，测试就会失败。加密货币策略分析中直接复制的那段代码就曾漏掉 MP 和 ER 的预期最大值。
     """Fails if a per-period field is left out of the annualization, as an inline copy in the
     crypto strategy analysis left out the MP and ER expected maxima."""
     shown = annualize_per_period_sharpe_fields(cohort, PERIODS_PER_YEAR)
@@ -101,6 +109,8 @@ def _seed_leader(db_path, cohort: dict) -> None:
 def test_selection_adjusted_leader_table_returns_deflation_on_the_sharpe_scale(
     tmp_path, monkeypatch, cohort
 ):
+    # 中文说明
+    # 如果读取器将存储的单期值与年化夏普比率并列返回，测试就会失败。
     """Fails on the reader returning the stored per-period values beside an annualized Sharpe."""
     _open_registry(tmp_path).close()
     db_path = tmp_path / "run_log" / "registry.db"

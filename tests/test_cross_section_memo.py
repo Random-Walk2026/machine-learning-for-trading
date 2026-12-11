@@ -1,3 +1,18 @@
+# 中文说明
+# 横截面缓存必须返回与重新计算相同的结果，并且不得跨标签复用结果。
+#
+# `undercovered_prediction_members` 每检查一个成员，都会请求一次同样的已声明横截面，
+# 再根据同一个特征面板收窄其范围。这两步的结果都与成员无关。
+# 在 `nasdaq100_microstructure` 上，需要对照一份含 9.6M 行的声明检查 784 个成员：
+# 每个成员都要花 5.9 s 重建横截面，再花 2.3 s 收窄范围，而读取该成员自身的预测只需 0.14 s。
+# 缓存两步的结果后，遍历每个成员的时间从 11.0 s 降至不足
+# 4 s，省去了该函数在扫描开始前所耗 8,608 s 中的大部分时间。
+#
+# 只有命中与未命中返回的结果完全一致，缓存才有价值。缓存可能引入的一种错误是：
+# 命中了某个键，但该键不足以唯一确定结果。因此，这些测试将缓存结果与
+# 重新计算的结果进行比较，并检查共用同一面板对象的两个标签不会误用对方的结果。
+# `test_cross_section_coverage.py` 为每个测试创建一个新的 `tmp_path`，
+# 因此其中的每个键都没有缓存，这些行为也就都没有得到检验。
 """The cross-section memos must return what recomputing returns, and must not cross labels.
 
 `undercovered_prediction_members` asks for the same declared cross-section once per member
@@ -75,9 +90,9 @@ def case_dir(tmp_path: Path) -> Path:
 
 
 def _sorted(frame: pl.DataFrame) -> pl.DataFrame:
-    # The declaration is built by a `unique()` over a lazy scan, whose row order is not
-    # stable between calls. Two answers are the same answer when they hold the same rows,
-    # so comparing frames directly would fail on an ordering that never meant anything.
+    # 声明通过对惰性扫描的结果调用 `unique()` 构建，不同调用之间的行顺序不稳定。
+    # 只要包含相同的行，两个结果就是相同的。因此，直接比较数据框可能仅仅因为
+    # 毫无实际意义的行序差异而失败。
     return frame.sort(KEYS)
 
 
@@ -93,9 +108,9 @@ def test_a_cached_cross_section_holds_what_recomputing_holds(case_dir):
 
 
 def test_two_labels_on_one_case_dir_do_not_answer_for_each_other(case_dir):
-    # BBB carries no `fwd_ret_5d`, so the two declarations differ in their entity set. A key
-    # that dropped the label would hand the first answer back for the second and report the
-    # missing symbol as covered.
+    # BBB 没有 `fwd_ret_5d` 标签，因此两份声明的实体集合不同。如果缓存键
+    # 不包含标签，查询第二个标签时就会返回第一个标签的结果，
+    # 把缺失的证券代码误报为已覆盖。
     _write_label(case_dir, OTHER, universe=("AAA", "CCC"))
     first = declared_cross_section("cs", LABEL, case_dir=case_dir)
     other = declared_cross_section("cs", OTHER, case_dir=case_dir)
@@ -127,9 +142,9 @@ def _panel(symbols=UNIVERSE) -> pl.DataFrame:
 
 
 def test_the_panel_memo_reports_what_an_uncached_call_reports(case_dir):
-    # The narrowed cross-section is keyed on the panel object, so a second member checked
-    # against the same panel must get the same `achievable` as the first - and the same as a
-    # cold call. Two members differing only in what they delivered is the shape the walk has.
+    # 收窄后的横截面以面板对象为缓存键，因此，对照同一面板检查第二个成员时，
+    # 所得 `achievable` 必须与第一个成员相同，也必须与无缓存时的调用结果相同。
+    # 实际遍历中就有这样的两个成员，唯一区别在于各自交付的预测。
     panel = _panel()
     whole = check_prediction_cross_section(
         _predictions(), "cs", LABEL, case_dir=case_dir, input_panel=panel
@@ -142,16 +157,16 @@ def test_the_panel_memo_reports_what_an_uncached_call_reports(case_dir):
         _predictions(symbols=("AAA", "BBB")), "cs", LABEL, case_dir=case_dir, input_panel=panel
     )
     assert partial.accountable_coverage == cold.accountable_coverage
-    # And the memo did not make the second member read as the first: two thirds of the
-    # universe delivered against a panel offering all three.
+    # 缓存也没有让第二个成员得到与第一个成员相同的覆盖率：面板提供了全部三个标的，
+    # 而第二个成员只对其中三分之二给出了预测。
     assert whole.accountable_coverage == pytest.approx(1.0)
     assert partial.accountable_coverage == pytest.approx(2 / 3)
 
 
 def test_a_different_panel_is_not_served_the_first_panels_answer(case_dir):
-    # Same case study, same label, same folds, different panel. A wider panel makes more of
-    # the declaration reachable, so `achievable` moves and an entry reused across the two
-    # would show up here.
+    # 案例研究、标签和折都相同，面板不同。较宽的面板能覆盖声明中的更多组合，
+    # 因此 `achievable` 会随之改变。如果两个面板错误地复用了同一缓存条目，
+    # 这里就会暴露问题。
     narrow = _panel(symbols=("AAA",))
     wide = _panel()
     on_narrow = check_prediction_cross_section(
@@ -165,6 +180,18 @@ def test_a_different_panel_is_not_served_the_first_panels_answer(case_dir):
 
 
 def test_an_entry_built_from_another_panel_is_not_used(case_dir):
+    # 中文说明
+    # 单独测试这道防护，不依赖通常已足以防止同类错误的缓存键。
+    #
+    # 有两道防护可避免把一个面板的键集交给另一个面板：以 `id(input_panel)` 为缓存键，
+    # 并用 `is` 检查缓存的数据框。任何一道防护单独生效就已足够，因此移除其中任何一道，
+    # 上面两个测试仍会通过，合起来也无法单独验证任何一道防护。必须能独立生效的是 `is`
+    # 检查，因为对象的 id 只在存活对象之间唯一。面板被回收后，
+    # 其 id 可在下次分配时复用，此时缓存键便可能匹配到一个从未用于构建该条目的面板。
+    #
+    # 这种冲突无法按需触发，因此测试会在本次调用算出的键下手动植入一个条目，
+    # 其中存放另一个面板和一组故意设错的键。如果返回该条目，
+    # 就会把实际可覆盖的三个证券代码误报为只有一个可覆盖。
     """The guard, tested apart from the key that usually makes it unnecessary.
 
     Two things stop one panel's keys being handed to another: `id(input_panel)` is the key,
@@ -198,8 +225,8 @@ def test_an_entry_built_from_another_panel_is_not_used(case_dir):
 
 
 def test_the_memo_is_not_load_bearing_for_correctness(case_dir, monkeypatch):
-    # The negative control: with both memos disabled the same call must give the same
-    # answer. If it does not, the cache is covering a difference rather than a repetition.
+    # 阴性对照：禁用两处缓存后，同样的调用必须给出同样的结果。
+    # 否则，缓存就掩盖了结果差异，而非仅仅省去重复计算。
     panel = _panel()
     cached = check_prediction_cross_section(
         _predictions(symbols=("AAA", "BBB")), "cs", LABEL, case_dir=case_dir, input_panel=panel
@@ -220,6 +247,14 @@ def test_the_memo_is_not_load_bearing_for_correctness(case_dir, monkeypatch):
 
 
 def test_one_panel_across_two_decision_axes_does_not_reuse_the_first(case_dir):
+    # 中文说明
+    # 收窄决策时间轴也会收窄 `want`，因此按一条时间轴收窄的结果不适用于另一条。
+    # 仅绕过声明缓存不足以防止这一问题：可覆盖组合的缓存在范围收窄之后生效，
+    # 仍可能返回使用完整时间轴的调用留下的条目。
+    #
+    # 第一次调用将时间轴限制为第 0 折的交易日，第二次调用则查询完整时间轴，
+    # 但预测只覆盖上述交易日。如果复用缓存条目，未评分的那一半就会被报告为
+    # 无法覆盖，结果看起来就像实现了完整覆盖。
     """A narrowed decision axis narrows `want`, so the narrowing built on one is wrong for
     the other. Bypassing only the declaration memo does not cover this: the reachable memo
     sits after the narrowing and would answer from the entry the full-axis call left.
@@ -253,6 +288,10 @@ def test_one_panel_across_two_decision_axes_does_not_reuse_the_first(case_dir):
 
 
 def test_two_registries_sharing_a_case_study_and_label_do_not_share_an_entry(tmp_path):
+    # 中文说明
+    # 单凭 `case_study` 无法确定注册表。预览版本写入自己的目录，读者的克隆副本又在另一个目录。
+    # 两者对应相同的案例研究和标签，保存的标签文件却不同。
+    # 因此，缓存键中包含标签文件的路径。
     """`case_study` does not identify a registry. A preview writes its own directory and a
     reader's clone is another, and both answer to the same case study and label while
     holding different label artifacts. The key carries the artifact path for that reason.

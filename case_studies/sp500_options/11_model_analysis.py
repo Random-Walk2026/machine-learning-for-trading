@@ -14,30 +14,21 @@
 # ---
 
 # %% [markdown]
-# # S&P 500 Options: Model Analysis
+# <a id="sp-500-options-model-analysis"></a>
 #
-# This notebook describes the complete official validation prediction populations produced by the
-# model execution notebooks. Model identity always includes family, configuration, and checkpoint.
-# Every comparison requires identical expected prediction keys and the same cross-validation
-# identity. Information coefficient and related diagnostics do not select a model or checkpoint.
+# # 标普 500 期权：模型分析
 #
-# Causal DML is reported separately because it estimates a treatment effect rather than a
-# cross-sectional prediction configuration.
+# 本笔记本描述模型执行笔记本产生的完整正式验证预测集合。模型身份始终由模型族、配置和检查点共同确定。每次比较都必须使用完全相同的预期预测键和同一交叉验证标识。信息系数及相关诊断不用于挑选模型或检查点。
 #
-# **Why completeness is established before any number is read.** Every table here is a comparison,
-# and a comparison across populations that do not cover the same rows is not a comparison at all:
-# a model scored on an easier subset of the panel looks better for a reason that has nothing to do
-# with the model. So the notebook refuses before it reports. It requires each prediction to be
-# complete against its own registered eligibility contract, and requires the four populations to
-# share one cross-validation identity, because two models cut on different folds have seen
-# different training data and their diagnostics are not on one scale.
+# 因果双重机器学习（DML）单独报告，因为它估计的是处理效应，与截面预测配置回答不同的问题。
 #
-# **What a reader gets from this page.** A description of what was fitted and how the resulting
-# predictions behave, at the grain the pipeline actually decides on, which is the configuration
-# and its checkpoint together. What a reader does not get is a winner. Nothing here is ranked and
-# nothing here is chosen; that happens downstream, on backtests, and the separation is deliberate.
+# **为什么要先确认完整性，再读取任何数字。** 这里的每张表都用于比较。若两个集合没有覆盖相同记录，拿数值比较就站不住脚：只在面板中容易预测的子集上评分的模型会显得更好，原因却与模型本身无关。所以本笔记本会先检查，不合格就拒绝报告。每个预测集都必须完整覆盖其登记的资格规范，四个正式集合也须共用同一交叉验证标识；使用不同折的模型看过不同训练数据，相应诊断不能放在同一尺度上比较。
+#
+# **读者能从这里得到什么。** 可以了解拟合过哪些模型、它们的预测如何表现，且分析粒度与流水线实际作决策的粒度一致，即配置连同它的检查点。本页不会给出胜者；这里刻意不排序、不选择，决策留到下游根据回测作出。
 
 # %%
+# 中文说明
+# 分析标普 500 期权案例中完整的模型集合。
 """Analyze complete S&P 500 options model populations."""
 
 import plotly.graph_objects as go
@@ -65,16 +56,13 @@ EXECUTION_TIER = "canonical"
 WORKSPACE: str = ""
 
 # %% [markdown]
-# ## Complete population and its eligibility groups
+# <a id="complete-population-and-its-eligibility-groups"></a>
 #
-# Named immutable populations replace hash lists and registry-presence filters. The coverage table
-# comes from each prediction result's registered eligibility contract.
+# ## 完整预测集合及其资格分组
 #
-# The four populations share one CV identity but not one eligibility set. A sequence model scores a
-# symbol only after its lookback window is available, so it is eligible on fewer symbols and fewer
-# rows than the cross-sectional families reading the same panel. The audit below reports one row per
-# eligibility group rather than asserting a single one, and the diagnostics that follow are read
-# within a group.
+# 用具名、不可变的集合取代哈希列表及“登记库中存在就纳入”的筛选。覆盖表来自各个预测结果正式登记的资格规范。
+#
+# 四个集合共用一个交叉验证标识，却不是共用一组可评分记录。序列模型必须等到某标的具有完整回看窗口后才能评分，因此相较于读取同一面板的截面模型族，它覆盖的标的和记录都更少。下方审计按资格组逐行报告，不假设只有一组；后续诊断按组内口径解读。
 
 # %% tags=["results"]
 study = open_study(execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
@@ -104,36 +92,19 @@ if cv_identities.is_empty() or cv_identities.n_unique() != 1:
     raise RuntimeError("official model populations do not share one CV identity")
 
 # %% [markdown]
-# Eligibility is grouped, not assumed identical. A sequence model needs a lookback window before it
-# can score a symbol, so it is eligible on strictly fewer rows than a cross-sectional model reading
-# the same panel - which is a property of the model class, not a defect. Requiring one eligibility
-# digest across all four populations would fail here for a correct run. What must hold is that every
-# prediction sharing an eligibility contract agrees on its dimensions exactly.
+# 资格应分组检查。序列模型需要足够长的回看窗口才能给标的评分，所以其可用记录严格少于读取同一面板的截面模型，这是模型类别的属性。若要求四个集合使用相同资格摘要，即使运行正确也会失败。真正必须满足的是：凡共用同一资格规范的预测，其覆盖维度必须完全一致。
 #
-# **The grouping is what makes the diagnostics readable rather than misleading.** Two checkpoints
-# in the same group were scored on identical rows, so the difference between their numbers is the
-# models. Two checkpoints in different groups were not, and the difference between those numbers
-# is the models and the rows together, with no way to separate them from this table. The audit
-# below prints one row per group so that a reader can see which comparisons are available before
-# making one, rather than discovering afterwards that a sequence model was scored on the subset
-# of the panel where a lookback window existed.
+# **只有按资格正确分组，诊断才不致误导。** 同组两个检查点在完全相同的记录上评分，数字差异可以归于模型。不同组的两个检查点评分记录不同，其数值差异混合模型与记录差异，从本表无法拆分。下方审计每组打印一行，使读者比较前就知道哪些对象可直接相互比较，避免比较之后才发现序列模型只在具有完整回看窗口的子集上评过分。
 
 # %%
 coverage = coverage.join(
     catalog.select("prediction_hash", "family"), on="prediction_hash", how="left"
 )
-# The grouping below is only meaningful within one key rendering. Two digests taken under
-# different renderings are unequal whatever their key sets, so a mixed population reports more
-# distinct eligibility contracts than exist and tells a reader that two checkpoints scored on
-# identical rows are not comparable - which the dimension check on each group cannot catch,
-# because the split halves agree on every dimension.
+# 下方分组仅在键使用同一序列化表示时有意义。即便对应的键集合相同，不同表示得出的两个摘要仍不同。混用表示会虚增独立资格规范数，让读者以为在完全相同行上评分的两个检查点不可比。而按组查维度也无法发现此错，因为错误拆开的两组在各维度上一致。
 require_comparable_key_digests(
     coverage.get_column("expected_key_digest"), what="this notebook's model populations"
 )
-# Grouped on the digest value rather than the stored string. A row written before the rendering
-# was stamped and a row written after it carry the same key set as `<value>` and `k2:<value>`,
-# and grouping the strings would split one contract in two for no reason a reader could see -
-# the same mis-grouping the check above refuses, arriving through the prefix instead.
+# 按摘要值分组，而非按已保存的字符串分组。标注表示版本之前和之后写入的记录，可以分别以 `<value>` 和 `k2:<value>` 表示同一键集；若按整个字符串分组，会因一个读者看不出意义的前缀将同一规范拆成两份，重现上方检查要阻止的分组错误。
 coverage = coverage.with_columns(
     pl.col("expected_key_digest")
     .map_elements(key_digest_value, return_dtype=pl.String)
@@ -163,41 +134,21 @@ if population_audit.get_column("predictions").sum() != catalog.height:
 population_audit
 
 # %% [markdown]
-# ## Predictive diagnostics
+# <a id="predictive-diagnostics"></a>
 #
-# The table retains each checkpoint as a separate row. It supports descriptive comparison only;
-# strategy selection occurs after every row has an equal-weight validation backtest.
+# ## 预测诊断
 #
-# **What the four columns are, and the grain they are aggregated at.** The information coefficient
-# is the rank correlation between a model's predictions and the realised label across the symbols
-# priced at one decision time. Those are averaged within a fold to give the fold's IC, and the
-# columns here aggregate over *folds*, not over decision times: `ic_mean` is the mean of the fold
-# ICs, `ic_std` their dispersion across folds, and `pct_positive` the share of folds whose IC came
-# out above zero.
+# 表中每个检查点单列一行，只支持描述性比较。要等所有记录各自完成等权验证回测后，才会选择策略。
 #
-# **`ic_t` is a fold-level diagnostic and is not the significance test.** It divides `ic_mean` by
-# the standard error implied by that fold-level dispersion, so with a handful of folds it rests on
-# a handful of numbers and is easily moved by one of them. The inferential statistic is `ic_t_hac`,
-# computed on the daily IC series with a HAC correction at the label's overlap, because overlapping
-# labels make neighbouring days dependent and an uncorrected error is too small. Read `ic_t` as a
-# description of how consistent the folds were, never as evidence that the mean is real.
+# **四列指标及其汇总粒度。** 信息系数衡量同一决策时刻、所有有报价标的的模型预测与实际标签之间的秩相关。先在折内平均每个时点的 IC，得到折 IC，再跨*验证折*汇总。`ic_mean` 是各折 IC 的均值，`ic_std` 是折间离散程度，`pct_positive` 是 IC 高于零的折占比。
 #
-# **Rank correlation is the point of the choice.** It is invariant to any increasing transform of
-# the predictions, so a model whose values are badly scaled but correctly ordered scores the same
-# as one that is calibrated, and a squared-error fit is not rewarded for matching the magnitude of
-# a heavy tail it was never going to match. What that invariance costs is any information about
-# the size of the move, which is the reason the number below cannot stand in for a return.
+# **`ic_t` 只描述各折，不是这里用于推断显著性的检验。** 它用 `ic_mean` 除以按折间离散程度得到的标准误。若只有少数折，统计量就仅基于少数数字，一折便足以使它大幅变动。推断使用 `ic_t_hac`，按每日 IC 序列计算，并针对标签重叠期做 HAC 修正。标签重叠使相邻交易日依赖，未经修正的标准误偏小。`ic_t` 只说明各折有多一致，不能作为均值真实有别于零的证据。
 #
-# **Why none of it selects.** A rank correlation says nothing about whether the ordering survives
-# position sizing, turnover and cost, and those are what decide whether a strategy makes money.
-# Selection is therefore by best validation backtest Sharpe, taken over configurations that each
-# already have an equal-weight backtest, with the checkpoint part of the configuration's identity
-# rather than a detail of how it was fitted. A high IC here is a reason to look, never a result.
+# **为什么选秩相关。** 预测值经任意严格递增变换后，其秩相关不变。即使数值尺度很差，只要排序正确，得分便可和校准良好的模型相同；使用平方误差拟合的模型也不会因追逐本来就很难匹配的厚尾幅度而得到额外奖励。这种不变性同时丢掉了价格变动大小的信息，所以下方 IC 不能代替收益。
 #
-# Each IC is computed on its own prediction's eligible rows, so two rows are directly comparable
-# only when the same eligibility group above covers both. A sequence checkpoint and a linear
-# checkpoint are scored on different populations, and the difference between their IC values
-# therefore mixes model behaviour with the population each was scored on.
+# **为何这些指标都不参与选择。** 秩相关不能说明排序在经过仓位配置、换手及成本后是否仍有价值，而这些才决定策略能否赚钱。因此在均已完成等权回测的配置中按验证回测夏普比率选取，且检查点是配置标识的一部分，而非可忽略的拟合细节。高 IC 值得进一步研究，本身并不是策略结论。
+#
+# 每项 IC 都只用相应预测集的合格行计算。因此两行只有同属上方同一资格组时才可直接比较。序列模型检查点与线性模型检查点是在不同总体上评分，IC 差异同时混入模型表现及评分样本的差异。
 
 # %% tags=["results"]
 analysis = (
@@ -267,6 +218,9 @@ for family in analysis.get_column("family").unique(maintain_order=True):
         )
     )
 fig.add_hline(y=0, line_width=1, line_dash="dot", line_color="#666666")
+# 显示文字：不同预设配置和检查点的验证集 IC
+# 显示文字：模型族
+# 显示文字：日度秩 IC 均值
 fig.update_layout(
     title="Validation IC across declared configurations and checkpoints",
     xaxis_title="Model family",
@@ -276,35 +230,17 @@ fig.update_layout(
 fig.show()
 
 # %% [markdown]
-# ## Causal DML artifact
+# <a id="causal-dml-artifact"></a>
 #
-# The causal result is not mixed into the predictive population or its checkpoint summaries.
+# ## 因果 DML 产物
 #
-# **It answers a different question from everything above.** The models above rank symbols against
-# each other at a decision time; the estimate below asks what happens to the outcome when the
-# treatment moves, holding the controls fixed. Double machine learning gets there by fitting two
-# nuisance models - one predicting the outcome from the controls, one predicting the treatment
-# from them - and regressing the parts neither explains against each other, so that the effect is
-# estimated on what is left after the controls are accounted for rather than on the raw series.
+# 因果结果不混入预测集合或检查点摘要。
 #
-# **Two standard errors are reported and they are not interchangeable.** The HAC standard error
-# corrects for the serial correlation that overlapping labels induce, which is what makes the
-# conventional error too small on this data. The placebo p-value is a permutation test: the
-# treatment is shuffled in blocks long enough to preserve that serial dependence, the estimate is
-# recomputed, and the reported value is the share of shuffles whose HAC t-statistic reaches the
-# observed one. The comparison is on the t-statistic rather than the effect because a permuted
-# treatment is no longer predictable from the controls, so its residual keeps nearly all its
-# variance - and that variance is the denominator of the second-stage effect. On the effect scale
-# every placebo draw is divided by a larger number than the observed one, which narrows the null in
-# the one direction that makes a refutation read as passed. The t-statistic carries the same
-# denominator and cancels it. The first asks whether the estimate is distinguishable from zero given
-# the dependence; the second asks whether the procedure would have produced it from a treatment that
-# carries no signal.
+# **它回答的是另一类问题。** 上面的模型在同一决策时点对标的进行相对排序；下方估计则问，在控制变量不变时，改变处理变量会使结果怎样变化。双重机器学习拟合两个辅助模型，一个用控制变量预测结果，一个用控制变量预测处理变量，再将双方各自未被解释的部分相互回归。因此效应基于扣除控制变量影响后的残差估计。
 #
-# It is resolved as canonical whatever tier this notebook runs at, because the populations above
-# are canonical whatever tier this notebook runs at. Asking a preview run for a preview causal
-# artifact would make the notebook fail unless `10_causal_dml` happened to have run in the same
-# workspace first, and would pair a preview estimate with canonical predictions if it had.
+# **这里报告两种统计推断信息，不能互换。** HAC 标准误修正标签重叠引起的序列相关；正是这种相关使本数据上的常规标准误偏小。安慰剂 p 值则来自置换检验：用足够长的区块打乱处理变量，以保留序列依赖，然后重新估计，统计置换后的 HAC t 统计量达到观测值的比例。比较 t 统计量而不直接比较效应大小，是因为置换后的处理变量不能再由控制变量有效预测，其残差几乎保留全部方差，而这个方差正是第二阶段效应的分母。如果比较原始效应，每次安慰剂抽样都会除以比观测情形更大的数，将零假设分布向容易误判“已通过反驳检验”的方向压窄。t 统计量包含相同的分母，可以抵消其影响。前一项问在考虑依赖后能否区分估计值与零，后一项问无信号的处理变量是否也可能经同一程序产生相似统计量。
+#
+# 不论本笔记本以哪个层级运行，均解析正式因果产物，因为上方预测集合始终是正式集合。若预览运行改为要求预览因果产物，除非碰巧先在同一工作区运行过 `10_causal_dml`，否则笔记本就会失败；即使已有预览产物，也会造成预览估计和正式预测混在一起。
 
 # %% tags=["results"]
 causal = CausalResult.one(study, label="ret_to_expiry", execution_tier="canonical")
@@ -325,18 +261,8 @@ causal_summary = pl.DataFrame(
 causal_summary
 
 # %% [markdown]
-# Predictive diagnostics and the causal estimate are now available for reader inspection. Neither
-# table changes the complete prediction population or selects a strategy.
+# 读者现在可以检查预测诊断和因果估计。两张表都不会更改完整预测集合，也不选择策略。
 #
-# **Reading the two tables together, and the trap in doing so.** They describe the same data from
-# two directions, and neither confirms the other. A family can rank symbols well and carry no
-# causal effect on the treatment studied here, because ranking exploits any stable association
-# while the estimate is restricted to what survives the controls. The reverse also happens: a
-# treatment effect that is real and small can be invisible to a rank correlation computed across
-# a cross-section it barely moves. Agreement between the two is worth noticing and is not
-# evidence, and disagreement is not a defect in either.
+# **怎样把两张表放在一起读，以及容易误入的陷阱。** 两者从不同方向描述同一批数据，互不构成验证。某模型族可能擅长给标的排序，却对这里研究的处理变量没有任何因果效应，因为排序可以利用稳定的相关关系，因果估计只考虑在扣除控制变量后仍然存在的部分。反过来也可能成立：一个真实但微小的处理效应，若几乎不移动截面排序，秩相关中就可能看不到。两者一致值得关注，却不能当作证据；两者不一致也不代表其中一项有缺陷。
 #
-# **What carries forward.** Only the population itself. The diagnostics are read and left here;
-# the next stage takes every configuration in the population, gives each an equal-weight backtest,
-# and selects on that. Anything a reader concludes from the numbers above should be held until
-# those backtests exist, because the ordering above and the ordering there routinely differ.
+# **哪些内容进入下一阶段。** 只有预测集合本身。诊断在此读取，到此为止。下一阶段将为集合中的每套配置运行等权回测，再根据结果选择。在看到这些回测以前，对上方数字的任何判断都应保留，因为这里的排序与回测排名经常不同。

@@ -1,3 +1,11 @@
+# 中文说明
+# 执行台账按研究项目中的路径定位产物，而非按文件系统解析后的路径定位。
+#
+# 如果研究项目的 ``run_log`` 是指向共享产物存储区的符号链接，产物路径就会
+# 解析到项目根目录之外；如果 ``run_log`` 是实际目录，则不会。
+# 因此，对同一份代码，在同一执行层级上，先解析符号链接再检查路径是否位于根目录内，
+# 会在一种布局下通过，在另一种布局下失败。这些测试构造了使用符号链接的布局，
+# 因为只用实际目录验证修复时，测试无法因这个问题而失败。
 """The execution ledger addresses artifacts as the study does, not as the filesystem does.
 
 A study whose ``run_log`` is a symlink into a shared artifact store resolves its
@@ -20,6 +28,8 @@ from case_studies.research.recovery import ExecutionLedger, _relative
 
 
 def _case_study_layout(tmp_path: Path) -> tuple[Path, Path]:
+    # 中文说明
+    # 一个研究项目根目录，其中的 run_log 指向根目录之外的共享存储区。
     """A study root whose run_log points at a shared store outside it."""
     root = tmp_path / "worktree" / "case_studies" / "fx_pairs"
     store = tmp_path / "code" / "case_studies" / "fx_pairs" / "run_log"
@@ -34,7 +44,7 @@ def _case_study_layout(tmp_path: Path) -> tuple[Path, Path]:
 def test_symlinked_run_log_artifact_is_inside_the_study(tmp_path: Path) -> None:
     root, artifact = _case_study_layout(tmp_path)
 
-    # The precondition that made this fail: the artifact resolves out of the study root.
+    # 此前触发失败的前提条件：产物路径解析到了研究项目根目录之外。
     assert artifact.is_file()
     assert not str(artifact.resolve()).startswith(str(root.resolve()))
 
@@ -42,6 +52,12 @@ def test_symlinked_run_log_artifact_is_inside_the_study(tmp_path: Path) -> None:
 
 
 def test_label_is_stable_when_the_shared_store_moves(tmp_path: Path) -> None:
+    # 中文说明
+    # 更改存储区的路径标签后，已完成的交叉验证折必须仍然有效。
+    #
+    # 解析符号链接会使记录的标签取决于写入标签时链接所指的位置。因此，将链接改指
+    # 存储区的新位置后，已完成的折就无法再匹配，导致已经完成的工作
+    # 被重新执行。
     """A relabelled store must not invalidate a completed fold.
 
     Resolving made the recorded label depend on where the symlink pointed when it was
@@ -69,6 +85,10 @@ def test_artifact_outside_the_study_is_still_rejected(tmp_path: Path) -> None:
 
 
 def test_parent_traversal_is_rejected_rather_than_recorded(tmp_path: Path) -> None:
+    # 中文说明
+    # 移除 resolve() 时，必须保留对路径是否位于根目录内的检查。
+    #
+    # 单独使用 ``relative_to`` 时，它只按路径字面形式判断，会接受这条路径并返回包含 ``..`` 的标签。
     """Dropping resolve() must not drop the containment guard with it.
 
     ``relative_to`` alone accepts this lexically and returns a label containing ``..``.
@@ -81,6 +101,12 @@ def test_parent_traversal_is_rejected_rather_than_recorded(tmp_path: Path) -> No
 
 
 def test_complete_and_reuse_a_fold_under_a_symlinked_run_log(tmp_path: Path) -> None:
+    # 中文说明
+    # 实际出错的端到端流程：先记录一个已完成的交叉验证折，再复用它。
+    #
+    # 上面的单元测试明确了标签规则。这项测试按标准 06/07/08 运行流程的方式调用
+    # ExecutionLedger，从而能在最初报告问题的接口上捕获回归，
+    # 而不只是在引发问题的辅助函数中捕获它。
     """The end-to-end path that actually failed: record a fold, then reuse it.
 
     The unit tests above pin the labelling rule; this one drives ExecutionLedger the
@@ -91,7 +117,7 @@ def test_complete_and_reuse_a_fold_under_a_symlinked_run_log(tmp_path: Path) -> 
     shard = fitted_state.parent / "shard_0.parquet"
     shard.write_bytes(b"prediction-shard")
 
-    # candidate_fold_completions references training_runs, so seed the parent row.
+    # candidate_fold_completions 引用 training_runs，因此先插入父表记录。
     from case_studies.utils.registry.store import _open_registry, _utc_now
 
     training_hash = "t" * 8
@@ -128,7 +154,7 @@ def test_complete_and_reuse_a_fold_under_a_symlinked_run_log(tmp_path: Path) -> 
         resolved_settings=settings,
     )
 
-    # The recorded label addresses the artifact from the study root, so it opens.
+    # 记录的标签以研究项目根目录为起点定位产物，因此可以用它打开产物文件。
     with sqlite3.connect(root / "run_log" / "registry.db") as db:
         stored = db.execute(
             "SELECT fitted_state_path, prediction_shard_path FROM candidate_fold_completions"

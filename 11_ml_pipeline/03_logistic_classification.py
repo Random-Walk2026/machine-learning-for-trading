@@ -179,7 +179,7 @@ print(f"Date range: {df['timestamp'].min()} to {df['timestamp'].max()}")
 #
 # ### 类别平衡情况
 #
-# 如果类别严重不平衡，可能需要分层抽样或重新加权。对于分散投资的 ETF，在长期牛市中观察 21 日收益，预期正收益样本占比会略高。
+# 如果类别明显失衡，就需要采用分层抽样或重新加权。对于分散投资的 ETF，我们预计，在长期牛市中，21 日收益为正的样本会占多数，但类别失衡的程度适中。
 
 # %% tags=[]
 up_count = df.filter(pl.col(TARGET_COL) == 1).height
@@ -795,7 +795,7 @@ show_with_alt(
 
 # %% tags=["results"]
 l2_row, l1_row, naive_row = comparison.iter_rows(named=True)
-# 显示文字：L2 与 L1 在验证集上的 AUC 分别为 **`{l2_row['AUC-ROC']:.3f}`** 和 **`{l1_row['AUC-ROC']:.3f}`**，常数得分的参照为 **0.500**。两者的准确率 **`{l2_row['Accuracy']:.3f}`** 与 **`{l1_row['Accuracy']:.3f}`** 仍低于多数类基准的 **`{naive_row['Accuracy']:.3f}`**。这些特征提供的方向排序能力有限，更换惩罚并未产生实质不同的分类表现。
+# 显示文字：L2 与 L1 在验证集上的 AUC 分别为 **`{l2_row['AUC-ROC']:.3f}`** 和 **`{l1_row['AUC-ROC']:.3f}`**，常数得分的参照为 **0.500**。两者的准确率 **`{l2_row['Accuracy']:.3f}`** 与 **`{l1_row['Accuracy']:.3f}`** 仍低于多数类基准的 **`{naive_row['Accuracy']:.3f}`**。这些特征提供的方向排序能力有限，更换惩罚项并未使分类器在给定判定阈值下的工作点发生实质变化。
 display(
     Markdown(
         f"L2 and L1 reach validation AUCs of **{l2_row['AUC-ROC']:.3f}** and "
@@ -1138,7 +1138,7 @@ show_with_alt(
 orig_log_loss = log_loss(y_te_platt, y_prob_orig)
 platt_log_loss = log_loss(y_te_platt, y_prob_platt)
 calibration_direction = "improves" if platt_log_loss < orig_log_loss else "worsens"
-# 显示文字：在最近的外层折上，sigmoid 校准使对数损失从 **`{orig_log_loss:.4f}`** 变为 **`{platt_log_loss:.4f}`**，变化方向为 **`{calibration_direction}`**。调整后的概率是否能为按置信度建仓提供依据，仍要看校准曲线。
+# 显示文字：在最近的外层折上，sigmoid 校准使对数损失从 **`{orig_log_loss:.4f}`** 变为 **`{platt_log_loss:.4f}`**，变化方向为 **`{calibration_direction}`**。调整后的概率是否能为按置信度确定仓位大小提供依据，仍要看校准曲线。
 display(
     Markdown(
         f"On the latest outer fold, sigmoid calibration **{calibration_direction}** "

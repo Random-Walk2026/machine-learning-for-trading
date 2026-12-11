@@ -1,3 +1,30 @@
+# 中文说明
+# 为案例研究流水线生成交叉验证划分。
+#
+# 从 ``setup.yaml`` 读取 ``evaluation`` 配置节，
+# 调用 ml4t-diagnostic 的 ``WalkForwardCV`` 生成滚动向前验证的日期边界。
+# 所有案例研究（第 11 章起）使用的交叉验证划分
+# 均以此为准。
+#
+# 用法：
+#     from utils.cv_splits import generate_cv_splits, load_evaluation_config, make_walk_forward_config
+#
+#     # 按日期边界划分
+#     splits = generate_cv_splits(dataset, case_study_id="etfs", label_buffer="21D")
+#     for split in splits:
+#         train_mask = (df[date_col] >= split["train_start"]) & (df[date_col] <= split["train_end"])
+#         val_mask   = (df[date_col] >= split["val_start"])   & (df[date_col] <= split["val_end"])
+#
+#     # 用于库集成的 WalkForwardConfig
+#     config = make_walk_forward_config("etfs", label_horizon="21D")
+#
+# 设计决策：
+#     - 由 ml4t-diagnostic 的 WalkForwardCV 生成各折
+#     - 按交易日历（NYSE、CME 等）划分，取代有误的 ppd 算法
+#     - 按去重后的日期操作（可正确处理面板数据）
+#     - 使用滚动训练窗口（遵循配置中的 train_size）
+#     - 从留出集边界逐步向前回推
+#     - 调用时传入 label_buffer（取决于标签，而非配置）
 """Cross-validation split generation for case study pipelines.
 
 Reads the ``evaluation`` section from ``setup.yaml`` and generates
@@ -50,17 +77,22 @@ if TYPE_CHECKING:
 
 
 # ---------------------------------------------------------------------------
-# Calendar name mapping: setup.yaml → pandas_market_calendars exchange names
+# 日历名称映射：setup.yaml → pandas_market_calendars 的交易所名称
 # ---------------------------------------------------------------------------
 _CALENDAR_MAP: dict[str, str | None] = {
     "NYSE": "NYSE",
     "CME": "CME_Equity",
     "FX": "CME_FX",
-    "crypto": None,  # 24/7 trading, no calendar
+    "crypto": None,  # 24/7 全天候交易，无交易日历
 }
 
 
 def _map_calendar_id(calendar: str | None) -> str | None:
+    # 中文说明
+    # 将 setup.yaml 中的日历名称映射为 pandas_market_calendars 的交易所名称。
+    #
+    # 对于 24/7 全天候交易的市场（加密货币），返回 None 以禁用按交易日历划分的功能。
+    # 未识别的名称原样传递（若名称无效，库会报错）。
     """Map setup.yaml calendar name to pandas_market_calendars exchange name.
 
     Returns None for 24/7 markets (crypto) to disable calendar-aware splitting.
@@ -72,6 +104,10 @@ def _map_calendar_id(calendar: str | None) -> str | None:
 
 
 def _normalize_duration(s: str) -> str:
+    # 中文说明
+    # 去除 ISO 8601 前缀（P、PT），并将单位别名规范化。
+    #
+    # 示例：P5Y → 5YE，P1Y → 1YE，PT8H → 8h，21D → 21D（不变）。
     """Strip ISO 8601 prefix (P, PT) and normalize unit aliases.
 
     Examples: P5Y → 5YE, P1Y → 1YE, PT8H → 8h, 21D → 21D (unchanged).
@@ -84,6 +120,11 @@ def _normalize_duration(s: str) -> str:
 
 
 def normalize_label_buffer(s: str) -> str:
+    # 中文说明
+    # 将标签缓冲期规范化，使其与 pd.Timedelta 兼容。
+    #
+    # 去除 ISO 前缀，统一单位，并将以月为单位的时长
+    # 换算为天数，因为 pd.Timedelta 不接受有歧义的 'M'。
     """Normalize label buffer for pd.Timedelta compatibility.
 
     Strips ISO prefix, normalizes units, and converts month-based
@@ -102,6 +143,18 @@ def _horizon_for_config(
     calendar_id: str | None,
     buffer_unit: str,
 ) -> int | str:
+    # 中文说明
+    # 将规范化后的缓冲期转换为划分器应采用的计量形式。
+    #
+    # 将以 ``D`` 为单位的缓冲期按 ``int`` 传入，库就会按**交易日**计数。
+    # 这适用于按交易日排列的面板数据：若将 "21D" 解释为 ``pd.Timedelta("21 days")``，则仅约合 15
+    # 个交易日，而留出集边界处的缓冲期不足会造成数据泄漏。对于按自然日确定的期限，
+    # 例如 ``sp500_options`` 中距期权到期的 35 天，这种计数方式并不适用：
+    # 按 35 个交易日计数会多剔除约两周的数据。
+    #
+    # 仅凭时长无法区分这两种含义，因此由标签声明计量方式，见
+    # ``utils.artifact_specs.resolve_label_buffer_unit``。没有交易日历就无从计算交易日数，
+    # 只能按时长本身解读。
     """Turn a normalized buffer into what the splitter should count.
 
     A ``D`` buffer is passed as an ``int`` so the library counts **sessions**, which is
@@ -131,6 +184,13 @@ def _purge_holdout_touching_validation(
     calendar_id: str | None,
     buffer_unit: str = DEFAULT_LABEL_BUFFER_UNIT,
 ) -> np.ndarray:
+    # 中文说明
+    # 排除标签终点到达或越过留出集起点的验证信号。
+    #
+    # ``buffer_unit`` 决定如何解读 ``outcome_horizon``，与确定各折边界时的规则相同：
+    # 从边界所在位置向前回数交易日，或直接从边界日期
+    # 减去一段日历时长。若将按自然日确定的期限解读为交易日数，
+    # 剔除的范围就会超出标签实际覆盖的范围。
     """Exclude validation signals whose label endpoint reaches the holdout.
 
     ``buffer_unit`` decides how ``outcome_horizon`` is read, the same way it decides it
@@ -162,6 +222,19 @@ def _purge_holdout_touching_validation(
 
 
 def load_evaluation_config(case_study_id: str) -> dict[str, Any]:
+    # 中文说明
+    # 从 setup.yaml 读取 evaluation 配置节。
+    #
+    # 参数
+    # ----------
+    # case_study_id : str
+    #     案例研究标识符（例如 "etfs"、"crypto_perps_funding"）。
+    #
+    # 返回值
+    # -------
+    # dict
+    #     评估配置，包含以下键：n_splits、train_size、val_size、
+    #     holdout_start、holdout_end、calendar。
     """Read the evaluation section from setup.yaml.
 
     Parameters
@@ -183,8 +256,8 @@ def load_evaluation_config(case_study_id: str) -> dict[str, Any]:
         with open(setup_path) as f:
             setup = yaml.safe_load(f) or {}
     if "evaluation" not in setup:
-        # Under ML4T_OUTPUT_DIR isolation, the redirected setup.yaml may
-        # be absent or lack hand-curated sections. Fall back to source.
+        # 使用 ML4T_OUTPUT_DIR 隔离输出时，重定向后的 setup.yaml 可能
+        # 不存在，或缺少人工维护的配置节。此时改用源文件。
         test_output = os.environ.get("ML4T_OUTPUT_DIR")
         if test_output:
             from utils import CASE_STUDIES_DIR
@@ -212,6 +285,26 @@ def make_walk_forward_config(
     *,
     buffer_unit: str = DEFAULT_LABEL_BUFFER_UNIT,
 ) -> WalkForwardConfig:
+    # 中文说明
+    # 根据案例研究的 setup.yaml 创建 WalkForwardConfig。
+    #
+    # 利用 ml4t-diagnostic 库内置的别名，将 setup.yaml 的 evaluation 配置节
+    # 映射到该库的 WalkForwardConfig
+    # （val_size→test_size、holdout_start→test_start 等）。
+    #
+    # 参数
+    # ----------
+    # case_study_id : str
+    #     案例研究标识符（例如 "etfs"）。
+    # label_horizon : str，默认值为 "0D"
+    #     以时长字符串表示的标签缓冲期（例如 fwd_ret_21d 对应 "21D"）。
+    # date_col : str，默认值为 "timestamp"
+    #     数据集的时间戳列名。
+    #
+    # 返回值
+    # -------
+    # WalkForwardConfig
+    #     已按该案例研究的滚动向前验证方案配置。
     """Create a WalkForwardConfig from a case study's setup.yaml.
 
     Bridges the setup.yaml evaluation section to the ml4t-diagnostic
@@ -260,6 +353,8 @@ def make_wf_config(
     *,
     buffer_unit: str = DEFAULT_LABEL_BUFFER_UNIT,
 ) -> WalkForwardConfig:
+    # 中文说明
+    # make_walk_forward_config 的向后兼容别名。
     """Backward-compatible alias for make_walk_forward_config."""
     return make_walk_forward_config(
         case_study_id=case_study_id,
@@ -280,6 +375,48 @@ def generate_cv_splits(
     buffer_unit: str = DEFAULT_LABEL_BUFFER_UNIT,
     cv_config: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
+    # 中文说明
+    # 根据评估配置生成滚动向前验证的日期划分。
+    #
+    # 调用 ml4t-diagnostic 的 ``WalkForwardCV`` 按交易日历生成各折。
+    # 从 ``setup.yaml`` 读取 ``evaluation`` 配置节
+    # （通过 ``case_study_id`` 或 ``setup_path`` 定位文件）。
+    #
+    # 参数
+    # ----------
+    # dataset : pl.DataFrame 或 pd.DataFrame
+    #     包含日期或时间戳列的数据集。仅用于提取不重复的
+    #     时间戳，无需使用完整的面板数据行。
+    # case_study_id : str，可选
+    #     案例研究标识符，用于定位 setup.yaml。
+    # setup_path : Path，可选
+    #     setup.yaml 的显式路径，优先于 case_study_id。
+    # label_buffer : str，默认值为 "0D"
+    #     train_end 与 val_start 之间的间隔，长度与标签期限一致。
+    #     具体取值由训练所用的标签决定（例如 fwd_ret_21d 对应 "21D"）。
+    # outcome_horizon : str，可选
+    #     未来结果的观察期限，用于确保验证标签的终点在留出集开始之前。该期限可能
+    #     短于训练集与验证集之间出于审慎考虑而设置的缓冲期。
+    # date_col : str，默认值为 "timestamp"
+    #     日期或时间戳列的名称。
+    # cv_config : dict，可选
+    #     直接传入 cv_config 字典（例如来自 cv_config.json）。
+    #     若提供此参数，则忽略 case_study_id 和 setup_path。
+    #
+    # 返回值
+    # -------
+    # list[dict]
+    #     各折的划分字典，键为 ``fold``、``train_start``、``train_end``、
+    #     ``val_start``、``val_end``，**按时间从早到晚排列**。第 0 折
+    #     在最早的窗口上验证，其 ``train_start`` 也最早。
+    #     列表的最后一项是最近的一折。返回列表前会通过断言检查顺序，
+    #     因此顺序不会悄然改变。
+    #
+    #     仅在确实需要按上述顺序取某个位置时才使用索引。要找出“最近的一折”
+    #     和“留出集之前的全部可用历史数据”，请分别调用
+    #     :func:`most_recent_split` 和 :func:`earliest_train_start`。它们读取的是
+    #     日期边界，而非列表位置，因此无论列表如何排序，都能得到正确结果。
+    #     此前排序方式改变时，这两个函数的行为也没有改变。
     """Generate walk-forward date splits from evaluation config.
 
     Delegates to ml4t-diagnostic's ``WalkForwardCV`` for calendar-aware
@@ -325,21 +462,21 @@ def generate_cv_splits(
     from ml4t.diagnostic.splitters import WalkForwardCV
     from ml4t.diagnostic.splitters.config import WalkForwardConfig as LibWalkForwardConfig
 
-    # Legacy path: pre-computed explicit splits. Held to the same contract as the
-    # generated ones, because the caller cannot tell which path produced its list
-    # and reads fold 0 the same way either way.
+    # 旧版处理路径使用预先计算并显式列出的划分。这些划分遵循与动态生成的划分相同的约定，
+    # 因为调用方无法判断列表来自哪条路径，
+    # 而且在两种情况下都会以相同方式解读第 0 折。
     if cv_config is not None and "splits" in cv_config:
         precomputed = cv_config["splits"]
         _assert_chronological(precomputed, source="the precomputed splits in cv_config")
         return precomputed
 
-    # Normalize label buffer (strip ISO prefix, convert M → days)
+    # 规范化标签缓冲期（去除 ISO 前缀，换算 M → 天数）
     label_buffer = normalize_label_buffer(label_buffer)
     outcome_horizon = normalize_label_buffer(outcome_horizon or label_buffer)
 
-    # Load evaluation config
+    # 加载评估配置
     if cv_config is not None:
-        # Legacy cv_config dict
+        # 旧版 cv_config 字典
         test_size_key = "val_size" if "val_size" in cv_config else "test_size"
         holdout_start_key = "holdout_start" if "holdout_start" in cv_config else "test_start"
         holdout_end_key = "holdout_end" if "holdout_end" in cv_config else "test_end"
@@ -362,18 +499,18 @@ def generate_cv_splits(
     else:
         raise ValueError("Provide either case_study_id, setup_path, or cv_config")
 
-    # Map calendar name to library exchange name
+    # 将日历名称映射为库使用的交易所名称
     calendar_id = _map_calendar_id(eval_config.get("calendar"))
 
-    # For D-unit buffers with a calendar, pass label_horizon as int so the
-    # library interprets it as trading days (not calendar days). This fixes
-    # the under-buffering where "21D" → pd.Timedelta("21 days") → ~15 trading
-    # days instead of the intended 21 trading days.
+    # 有交易日历且缓冲期以 D 为单位时，以 int 类型传入 label_horizon，
+    # 使库按交易日而非自然日解读该值。这样可纠正缓冲期不足的问题：
+    # "21D" → pd.Timedelta("21 days") → ~15 个交易日，
+    # 少于原本需要的 21 个交易日。
     label_horizon = _horizon_for_config(
         label_buffer, calendar_id=calendar_id, buffer_unit=buffer_unit
     )
 
-    # Build WalkForwardConfig (library Pydantic model)
+    # 构建 WalkForwardConfig（库中的 Pydantic 模型）
     config = LibWalkForwardConfig(
         n_splits=eval_config["n_splits"],
         train_size=_normalize_duration(str(eval_config["train_size"])),
@@ -386,7 +523,7 @@ def generate_cv_splits(
         step_size=eval_config.get("step_size"),
     )
 
-    # Extract sorted unique timestamps from the dataset
+    # 从数据集中提取不重复的时间戳并排序
     if isinstance(dataset, pl.DataFrame):
         unique_ts = dataset.select(date_col).unique().sort(date_col).to_series().to_pandas()
     else:
@@ -395,7 +532,7 @@ def generate_cv_splits(
     if len(unique_ts) == 0:
         raise ValueError("No timestamps found in dataset")
 
-    # Build a single-column DataFrame with DatetimeIndex for the splitter
+    # 为划分器构建以 DatetimeIndex 为索引的单列 DataFrame
     ts_index = pd.DatetimeIndex(unique_ts)
     input_tz_naive = ts_index.tz is None
     if input_tz_naive:
@@ -405,12 +542,12 @@ def generate_cv_splits(
         index=ts_index,
     )
 
-    # Create WalkForwardCV with the resolved rolling or expanding behavior.
+    # 根据已确定的滚动窗口或扩展窗口模式创建 WalkForwardCV。
     cv = WalkForwardCV(config=config)
     cv.expanding = bool(eval_config.get("expanding", False))
 
-    # Generate splits and extract date boundaries.
-    # Match tz-awareness to the input data so comparisons work.
+    # 生成划分并提取日期边界。
+    # 使边界时间戳与输入数据同样带有或不带时区信息，以便比较。
     def _ts(idx):
         t = ts_index[idx]
         return t.tz_localize(None) if input_tz_naive else t
@@ -448,6 +585,39 @@ def _assert_chronological(
     splits: list[dict[str, Any]],
     source: str = "generate_cv_splits",
 ) -> None:
+    # 中文说明
+    # 若各折未按时间从早到晚排列，则报错。
+    #
+    # ``ml4t-diagnostic`` 0.1.4 从留出测试集的边界向前回推，
+    # 构建验证窗口，再按时间顺序输出构建好的各折。因此，
+    # 第 0 折在最早的窗口上验证，折编号随时间递增。
+    # 此前所有版本都按相反顺序输出相同的窗口。大约有
+    # 四十处调用依赖这一顺序：有些按索引取折，有些把折编号
+    # 写入产物，供后续阶段按编号读回。若库再次颠倒顺序，
+    # 这些调用仍会正常运行，但所指的时间顺序会在不知不觉中反转。
+    # 这项检查会让程序在出现这种情况时立即报错。
+    #
+    # 这项检查也适用于显式列出划分的 ``cv_config``。调用方无法
+    # 判断列表来自哪条路径。如果已保存的折集合仍按从晚到早排列，
+    # 编号 0 就对应最新窗口，而现在动态生成的划分都将编号 0
+    # 分配给最早的窗口。按编号连接时，这两种含义就会混在一起。
+    # 仓库中有两份已提交的配置包含预先计算的划分，直到 2026-09-07，
+    # 这里对两者编号顺序的描述都是反的。现在两者均按从早到晚排列，
+    # 也都与各自案例研究中已登记的记录一致：
+    # ``us_firm_characteristics/config/cv_config.json`` 的折在 #791 中重新编号，
+    # 做法是重新运行案例研究，而非迁移已有数据行。
+    # ``fx_pairs/config/cv_config.json`` 原先按从晚到早排列，从验证起点为
+    # 2023-01-03 的第 0 折回溯至验证起点为 2016-01-05 的第 7 折。直到 #1073
+    # 为其重新编号，这里的检查才予以通过。这次不必重新运行案例研究：已登记的 148 份训练规格
+    # 本就是由 0.1.4 的生成器写入的，编号按时间递增。因此，已提交的文件只是一份过时的记录，
+    # 并未用作输入。没有笔记本读取它，因为 ``generate_cv_splits``
+    # 只在调用方显式传入 ``cv_config=`` 时才使用预先计算的划分。
+    # ``us_equities_panel`` 的配置完全没有 ``splits`` 列表，而是动态生成划分，
+    # 因此不涉及这个问题。
+    #
+    # ``tests/test_cv_splits.py`` 直接对已提交的文件执行断言，检查上述状态。
+    # 这样就有了可执行的检查，无需依赖可能过时的注释，
+    # 这段注释就曾经过时。
     """Fail if the folds are not ordered oldest first.
 
     ``ml4t-diagnostic`` 0.1.4 constructs the backward validation windows from the
@@ -490,8 +660,8 @@ def _assert_chronological(
             "descending set joins each fold against the wrong end of the sample. "
             "Renumber the source rather than reversing it at the call site."
         )
-    # The ids, not just the order. Reversing a descending list leaves fold 0 on the
-    # newest window while the list reads oldest first, and every join is by id.
+    # 除了顺序，还要检查编号。将降序列表反转后，列表虽然从早到晚排列，
+    # 第 0 折却仍对应最新窗口，而所有连接都以编号为依据。
     ids = [s["fold"] for s in splits]
     if ids != list(range(len(splits))):
         raise RuntimeError(
@@ -503,6 +673,8 @@ def _assert_chronological(
 
 
 def _split_value(split: dict[str, Any], *names: str) -> Any:
+    # 中文说明
+    # 按给定顺序读取划分中第一个有值的键，以便兼容已保存配置中的键名写法。
     """Read the first key a split carries, so a stored config's spelling still resolves."""
     for name in names:
         if split.get(name) is not None:
@@ -511,6 +683,12 @@ def _split_value(split: dict[str, Any], *names: str) -> Any:
 
 
 def most_recent_split(splits: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    # 中文说明
+    # 验证窗口结束时间最晚的一折。
+    #
+    # 根据窗口边界而非列表位置取折，因此无论该折位于列表哪一端，
+    # 结果都正确。调用方需要“最近的一折”时，应使用此函数。
+    # 以 ``last_fold`` 命名的 ``splits[-1]`` 取到的是*最早*的一折。
     """The fold whose validation window ends last.
 
     Reads the boundaries rather than a list position, so it is correct whichever
@@ -523,6 +701,13 @@ def most_recent_split(splits: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
 
 def earliest_train_start(splits: Sequence[dict[str, Any]]) -> pd.Timestamp:
+    # 中文说明
+    # 所有折中最早的训练起点，即“全部可用历史数据”的起点。
+    #
+    # 为留出集评估重新训练模型时，要使用留出集边界之前的全部历史数据，
+    # 起点应取所有折的 ``min(train_start)``，不能只看某一折的
+    # 起点。如果只读取某一折的 ``train_start``，重新训练的窗口就会短于应有长度，
+    # 无论这一折位于列表的哪一端。
     """The earliest training start across the folds - "everything available".
 
     A holdout retrain trains on the whole history before the holdout boundary,
@@ -539,6 +724,34 @@ def select_folds(
     splits: Sequence[dict[str, Any]],
     fold_ids: Iterable[int],
 ) -> list[dict[str, Any]]:
+    # 中文说明
+    # 选取编号在 *fold_ids* 中的折，并保持它们在 *splits* 中的顺序。
+    #
+    # 缩减折集合时，必须指明保留**哪些**折。只从有序列表的一端取指定数量的折，
+    # 无法说明这一点：在 ml4t-diagnostic 0.1.4 之前，``splits[:2]`` 保留最近的两折，
+    # 从该版本起则保留最早的两折。这两种含义都没有明确记录，
+    # 于是相同的代码悄然变成了另一个实验。
+    # 有三个案例研究曾以这种方式缩减折集合（#1076）。
+    #
+    # 明确指定编号，也便于对照窗口核查缩减结果：
+    # 读者可以拿 ``[0, 1]`` 与各折的窗口表核对，但如果不知道列表由哪个版本生成，
+    # 就无从核对 ``[:2]`` 选了哪些折。
+    #
+    # 各模型系列已对预览运行中用于缩减折集合的 ``folds`` 键采用同一约定
+    # （``case_studies/utils/linear.py`` 和
+    # ``case_studies/utils/gbm.py`` 都按编号筛选，遇到折集合中不存在的编号
+    # 就会报错）。``MAX_FOLDS = n`` 是按数量表达这一约定的形式。
+    # 对于每个接受 ``PREVIEW_REDUCTIONS`` 的笔记本，测试框架都在
+    # ``tests/pm_helpers.py::PREVIEW_TRANSLATED_PARAMETERS`` 中将数量转换为编号：
+    # ``list(range(n))``，即最早的 n 折。直接读取 ``MAX_FOLDS`` 的笔记本
+    # 会在此处传入 ``range(MAX_FOLDS)``，含义相同。
+    #
+    # 异常
+    # ------
+    # ValueError
+    #     当 *fold_ids* 为空或指定了折集合中不存在的编号时抛出。
+    #     如果实际保留的折数少于要求却不报错，缩减后的实验就会与保留了全部指定折的实验
+    #     以同一名称报告结果。
     """The folds carrying *fold_ids*, in the order they appear in *splits*.
 
     A reduction has to say **which** folds it keeps. A count off one end of an

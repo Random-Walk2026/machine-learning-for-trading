@@ -1,3 +1,7 @@
+# 中文说明
+# 期权分析窗口按交易日计数，而单只证券可能在某个交易日没有成交。
+#
+# `sp500_equity_option_analytics/03_financial_features` 按每只证券实际发生交易的日期构建各个回溯窗口。如果一只证券有一个交易日没有成交，按行数计算的窗口就会比名称标明的长度多跨一个交易日。因此，每个窗口都按证券及其在面板交易日序号上的连续区段 `contiguous_run` 分组计算。这里使用随附的 S&P 500 日线数据验证：这样构建的窗口覆盖的交易日数始终恰好等于窗口长度，而仅按证券分组构建的窗口则并非总是如此。
 """Option-analytics windows count sessions, and a security can miss one.
 
 `sp500_equity_option_analytics/03_financial_features` puts every trailing window on the
@@ -42,6 +46,8 @@ def bars() -> pl.DataFrame:
 
 
 def _span(frame: pl.DataFrame, over: list[str]) -> pl.Series:
+    # 中文说明
+    # 每个满 WINDOW 行的窗口从首日至末日覆盖的交易日数，首尾两日均计入。
     """Sessions covered by each full WINDOW-row window, first to last inclusive."""
     first = pl.col("session").shift(WINDOW - 1).over(over)
     return frame.select((pl.col("session") - first + 1).alias("span"))["span"].drop_nulls()

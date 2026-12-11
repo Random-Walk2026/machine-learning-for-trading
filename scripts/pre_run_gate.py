@@ -1,3 +1,13 @@
+# 中文说明
+# 开始一次高成本模型运行前必须满足的所有条件。
+#
+# 一次正式模型运行需要数小时。如果事后才发现没有记录运行耗时，或者同一配置经由另一条代码路径会解析为不同的标识，就得再付出一次同样的代价。本脚本将这些条件写成可执行的检查，只要有一项失败，就以非零状态码退出。这样，“已验证前置条件”就有结果可查，无须依赖谁记得去做。
+#
+# 实质性检查会在临时工作区中实际跑完一个缩小规模的模型集合，再核查写入的记录。如果只读源码，看到代码看似正确就判定通过，那么真正会运行失败的情形恰恰也能通过检查。
+#
+#     uv run python scripts/pre_run_gate.py --case-study etfs --family linear --label fwd_ret_21d
+#
+# 加上 ``--json <path>``，即可将报告与获准运行的任务输出存放在一起。
 """Everything that must be true before an expensive model run starts.
 
 A canonical model run costs hours. Discovering afterwards that it recorded no runtime, or that
@@ -67,11 +77,15 @@ class Report:
 
 
 # ---------------------------------------------------------------------------
-# Checks
+# 检查项
 # ---------------------------------------------------------------------------
 
 
 def check_configurations(report: Report, study, requests) -> None:
+    # 中文说明
+    # 每个已声明的配置都必须能够解析，且两条解析路径的结果必须一致。
+    #
+    # 批量规划器和逐请求解析器都会生成训练标识。如果两者给出的标识不同，同一份配置声明就会因执行路径不同而登记为两个不同的结果，而注册表无法从任一结果本身发现问题。
     """Every declared configuration must resolve, and the two resolve paths must agree.
 
     The batch planner and the per-request resolver both produce a training identity. When they
@@ -116,6 +130,10 @@ def check_configurations(report: Report, study, requests) -> None:
 
 
 def check_fold_preparation(report: Report, study, requests) -> None:
+    # 中文说明
+    # 各配置拟合所用的交叉验证折必须能准备就绪，且只需准备一次。
+    #
+    # 整列特征值缺失、某一折为空，或某一折没有带标签的行，都会导致结果与记录的规格不符。这三种情况都会在此处抛出异常，无须等到正式运行的第四个小时。
     """The folds every configuration will be fitted on must be preparable, once.
 
     An all-missing feature column, an empty fold or a fold with no labelled rows each produce a
@@ -129,10 +147,7 @@ def check_fold_preparation(report: Report, study, requests) -> None:
     base = linear_runner._load_batch_base(study, request)
     declared_width = len(base["mds"].feature_names)
 
-    # One fold at a time, and released before the next, because that is how the run prepares them
-    # and because the whole set does not fit: `us_equities_panel` is 16 folds of 9.97 million rows
-    # by 71 features, 90 GB standing. Every fold is still checked - what changes is that two are
-    # never live at once.
+    # 一次准备一折，准备下一折前先释放上一折。实际运行时就是这样准备的，而且内存也容不下全部折：`us_equities_panel` 有 16 折，每折有 9.97 百万行、71 个特征，全部常驻内存需 90 GB。仍会检查每一折，唯一的变化是内存中不会同时保留两折。
     clear_memo()
     widths, rows, first, total = set(), [], None, 0.0
     for split in base["splits"]:
@@ -168,10 +183,7 @@ def check_fold_preparation(report: Report, study, requests) -> None:
         rows=rows,
         prepare_all_folds_s=total,
     )
-    # The memo only holds a fold set that fits the budget. When it declines, the second call
-    # legitimately re-prepares, and asserting a tenth of the time would report the arrangement as
-    # broken while it is working as designed. Report the timing either way; assert only where
-    # reuse is what should have happened.
+    # 缓存只保留内存占用不超出预算的折集合。如果缓存未收录该集合，第二次调用就应当重新准备。此时若断言第二次耗时必须低于首次的十分之一，就会把符合设计预期的行为误报为故障。两种情况下都报告耗时，但只在本应复用时才检验这一断言。
     memoized = holds_in_memory(base["mds"], base["splits"][:1])
     report.add(
         "prepared folds are reused, not rebuilt per configuration",
@@ -189,6 +201,10 @@ def check_fold_preparation(report: Report, study, requests) -> None:
 
 
 def check_preview_run(report: Report, case_study: str, family: str, label: str) -> dict[str, Any]:
+    # 中文说明
+    # 端到端运行一个缩小规模的模型集合，并核查它写入的记录。
+    #
+    # 其他检查都是为这项检查服务的。它在临时工作区中选取一小组标的，完成拟合、登记和验证，再读回记录。如果一次运行未能记录自身耗时，或未能通过模型集合验证，在这里花几秒钟就能发现，无须等到正式运行结束。
     """Run a reduced population end to end and interrogate what it recorded.
 
     This is the check the others exist to support. It fits, registers and verifies on a small
@@ -235,11 +251,7 @@ def check_preview_run(report: Report, case_study: str, family: str, label: str) 
             traceback.format_exc(limit=6).strip().splitlines()[-1],
         )
     finally:
-        # Activating the preview tier pointed ML4T_OUTPUT_DIR at this throwaway workspace. Restore
-        # the canonical activation before the workspace is removed: every check that runs after
-        # this one resolves its paths through that variable, and the cost extrapolation reads the
-        # modeling dataset, so leaving it pointed at a deleted directory fails the gate on exactly
-        # the branch that exists to serve a family with no recorded cost.
+        # 启用预览模式时，ML4T_OUTPUT_DIR 已指向这个临时工作区。删除工作区前要重新启用正式模式：此后的每项检查都通过该变量解析路径，耗时外推还要读取建模数据集。如果让它继续指向已删除的目录，恰好会使专为没有耗时记录的模型族设置的分支无法通过检查。
         try:
             open_study(case_study).activate()
         except Exception:
@@ -253,6 +265,10 @@ def check_preview_run(report: Report, case_study: str, family: str, label: str) 
 
 
 def _inspect_registry(report: Report, execution, *, expected: int) -> dict[str, Any]:
+    # 中文说明
+    # 读回本次运行对自身情况所做的记录。
+    #
+    # 按训练哈希值筛选，只检查本次运行生成的行。此前读取整个注册表时，迁移前就已存在的行也被纳入检查：`cme_futures` 的 202 条旧记录早于运行时信息列，不可能带有该信息，因而三项检查全部失败。外推耗时也达到了 723 分钟，因为求和时用的是这些旧记录的 `elapsed_s`，而非缩小规模运行的耗时。
     """Read back what this run recorded about itself.
 
     Scoped to the rows this run produced, by their training hashes. Reading every row in the
@@ -261,9 +277,7 @@ def _inspect_registry(report: Report, execution, *, expected: int) -> dict[str, 
     carry it, and the extrapolated cost came out at 723 minutes because it summed their
     `elapsed_s` in place of the reduced run's.
     """
-    # Only the rows this run actually fitted. A reused row is the runner declining to recompute
-    # what is already registered, which is the behaviour we want; it has no fit to measure, and
-    # grading it fails a gate for rows that were correct to skip.
+    # 只检查本次运行实际执行拟合所对应的行。复用某行表示运行器跳过了已登记结果的重复计算，这正是预期行为。既然没有新的拟合可供测量，把这些行也纳入考核，就会因正确跳过了它们而误判检查失败。
     reused = {
         item.get("training_hash")
         for item in execution.diagnostics
@@ -367,6 +381,10 @@ def check_the_run_is_costed(
     family: str,
     label: str,
 ) -> None:
+    # 中文说明
+    # 如果没人估算一次运行需要多久，就无法为它安排机时。
+    #
+    # 耗时有两种依据，按可信度从高到低选用。该模型族先前正式运行记录的 ``elapsed_s`` 是实测值；根据上述缩小规模的运行推算出的耗时是外推值，并会明确标注。此前这两种依据都没有：当前代码路径写入的每一行中，该列都是 NULL。
     """A run nobody has costed cannot be scheduled against the machine.
 
     Two sources, in order of authority. Recorded ``elapsed_s`` from earlier canonical runs of
@@ -400,8 +418,7 @@ def check_the_run_is_costed(
     base = linear_runner._load_batch_base(study, request)
     canonical_rows = base["mds"].dataset.height
     canonical_folds = len(base["splits"])
-    # The reduced run used five entities and two folds; cost scales with rows fitted, which is
-    # rows per fold times folds.
+    # 缩小规模的运行使用了五个实体和两折数据。耗时与参与拟合的行数成正比，而总行数等于每折行数乘以折数。
     entities = base["mds"].dataset.get_column(base["mds"].entity_cols[0]).n_unique()
     scale = (entities / 5) * (canonical_folds / 2)
     projected_s = preview["preview_elapsed_s"] * scale
@@ -420,6 +437,12 @@ def check_the_run_is_costed(
 
 
 def _recorded_family_cost(study, family: str, label: str) -> dict[str, Any] | None:
+    # 中文说明
+    # 此模型族在此标签下历次正式运行所记录耗时的中位数。
+    #
+    # 优先采用当前标识版本的记录：这些运行使用定稿的标签和特征进行拟合，能为待安排的运行提供实测耗时。重建前的记录单独报告，仅作为下限，因为计时所用的特征已在 01-05 阶段被替换。`REBUILD-PLAN.md` 第 4 节的测量显示，这次变更前后，L1 配置的耗时相差一个数量级。
+    #
+    # 九个注册表中仍有五个沿用重建前的表结构，其 `training_runs` 表既没有 `execution_tier` 列，也没有 `identity_version` 列。此前查询引用了注册表中不存在的列，导致脚本在 `sp500_equity_option_analytics` 和 `us_firm_characteristics` 上崩溃，因此现在根据实际存在的列构建查询。
     """Median recorded runtime of earlier canonical runs of this family and label.
 
     Rows from the current identity version first: those were fitted on the finalized labels and
@@ -464,6 +487,10 @@ def _recorded_family_cost(study, family: str, label: str) -> dict[str, Any] | No
 
 
 def check_registry_ready(report: Report, case_study: str) -> None:
+    # 中文说明
+    # 正式注册表必须存在、可写，并包含运行期间要写入的表。
+    #
+    # 九个注册表中有五个建于模型集合表和覆盖情况表引入之前。如果断言这些表必须已经存在，这五个注册表都会被拒绝。暂时缺少这些表并不影响运行：`_open_registry` 会在打开注册表时执行迁移并创建这些表，因此实际运行时本来也会添加它们。这项检查通过同一条代码路径打开注册表，并报告打开时发生的变化，从而将“这些表大概会出现”变为“这些表确实存在”。打开操作是幂等的，只会增补表结构，不会读取、写入或修改任何数据行。
     """The canonical registry must be present, writable and hold the tables a run will write.
 
     Five of the nine registries predate the population and coverage tables, and asserting those
@@ -518,6 +545,8 @@ def check_registry_ready(report: Report, case_study: str) -> None:
 
 
 def check_notebook_is_current(report: Report, case_study: str, notebook: str | None) -> None:
+    # 中文说明
+    # 即将运行的笔记本必须与它导入的模块保持同步。
     """The notebook that will run must be in sync with the module it imports."""
     if notebook is None:
         return
@@ -533,6 +562,16 @@ def check_notebook_is_current(report: Report, case_study: str, notebook: str | N
 
 
 def check_supersedes_declarations(report: Report, case_study: str, notebook: str | None) -> None:
+    # 中文说明
+    # 本次运行可能读取的每个 `SUPERSEDES_*` 字面量，都必须指向仍然存在的一个版本。
+    #
+    # 如果字面量指定的哈希值已不在注册表中，`population_supersedes` 就不会返回该值，随后 `create` 会拒绝写入。如果字面量指定的是已被最新版本取代的那个版本，写入也会被拒绝：解析器会返回该哈希值，但 `create` 只接受最新版本，因此会拒绝它。这两种拒绝都发生在冻结模型集合时，即付出拟合成本*之后*，这正是运行前检查要避免的。两种问题在此之前都不会显现：如果重新运行时集合成员未变，成员匹配后就不会读取声明。因此，无论此前成功运行了多少次，这个字面量都可能一直潜伏，到首次改变集合成员时才导致失败，而这次重新拟合恰恰是该笔记本的用途。
+    #
+    # 检查器给出的修复值是 `"live"`，而非当前最新版本的哈希值。两者的区别正是这项检查反复报错的原因。注册表每次发布都会更新最新版本的哈希值，因此即使粘贴了当前值，也只在下一次有任务冻结这条版本谱系之前有效。`case_studies.research.population.SUPERSEDES_LIVE` 指定的是谱系本身，在运行时才解析为具体版本。
+    #
+    # 自 #944 起，`scripts/check_supersedes_literals.py` 就能检查这一问题，但此前没有任何程序在运行前调用它。这项检查无法放在 CI 中执行：它需要 `run_log/`，而 Git 会忽略该目录，因此 CI 没有可查询的注册表。这里有。
+    #
+    # 如果无法导入检查器，就报告失败。原因如 `check_notebook_prose` 所述：没有执行却报告通过，比没有检查更糟。
     """Every `SUPERSEDES_*` literal this run may read must still name a generation that exists.
 
     A literal naming a hash the registry no longer holds is withheld by
@@ -558,8 +597,7 @@ def check_supersedes_declarations(report: Report, case_study: str, notebook: str
     `check_notebook_prose` gives: a gate that passes when it did not run is worse than none.
     """
     try:
-        # This module's own directory, not `REPO_ROOT`: the checker is a sibling file, and
-        # that stays true whatever tree is under check.
+        # 使用本模块所在的目录，而非 `REPO_ROOT`：检查器文件与本模块同目录，无论检查哪棵源码树都是如此。
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from check_supersedes_literals import _registry_for, check_case_study
 
@@ -572,17 +610,11 @@ def check_supersedes_declarations(report: Report, case_study: str, notebook: str
         )
         return
 
-    # The checker's own default is `~/ml4t/artifacts/case_studies`, which is where the
-    # `run_log/` symlink happens to point in a standard checkout and nowhere else. Resolve
-    # the registry the way `check_registry_ready` does instead, so a run under
-    # `ML4T_OUTPUT_DIR` or a relocated `CASE_STUDIES_DIR` is checked against the registry it
-    # will actually write, rather than against a stranger's.
+    # 检查器自身的默认路径是 `~/ml4t/artifacts/case_studies`，只有标准检出目录中的 `run_log/` 符号链接才恰好指向那里。这里按 `check_registry_ready` 的方式定位注册表，这样，在 `ML4T_OUTPUT_DIR` 下运行或更改了 `CASE_STUDIES_DIR` 的位置时，检查的都是本次运行实际要写入的注册表，不会误查别处的注册表。
     artifacts_root = get_case_study_dir(case_study, create=False).parent
     registry = _registry_for(case_study, artifacts_root)
     if not registry.exists():
-        # A missing registry is not "no dead declaration". `check_case_study` records it as a
-        # `no-registry` finding, which is not `stale`, so letting it through would report the
-        # green this check exists to withhold.
+        # 找不到注册表并不意味着“没有失效声明”。`check_case_study` 会将这种情况记为 `no-registry`，其状态并非 `stale`。如果因此放行，就会错误地报告通过，而这正是本项检查要防止的。
         report.add(
             "supersedes literals name live generations",
             False,
@@ -600,15 +632,9 @@ def check_supersedes_declarations(report: Report, case_study: str, notebook: str
         )
         return
 
-    # `refused_at_the_freeze`, not `is_stale`. Two statuses refuse, and reading only the dead
-    # one is how 19 of the corpus's declarations were reported green: `behind` names the
-    # generation the tip replaced, which `population_supersedes` offers and `create` then
-    # rejects because it accepts the tip and nothing else. That is the state
-    # `us_equities_panel/06_linear` was in when it lost 78 minutes of cold fit on 2026-09-11,
-    # and this gate would have passed it.
+    # 应检查 `refused_at_the_freeze`，而非 `is_stale`。有两种状态会导致写入被拒绝。此前只检查了版本已不存在的状态，导致全部声明中有 19 条被误判为通过：`behind` 指向被最新版本取代的那个版本，`population_supersedes` 会返回它的哈希值，但 `create` 只接受最新版本，因而会拒绝该值。2026-09-11，`us_equities_panel/06_linear` 就处于这种状态，白费了 78 分钟从头拟合的时间，而当时这项检查本会放行。
     stale = [f for f in findings if f.refused_at_the_freeze]
-    # Scoped to the notebook being run when one is named. A dead literal in a sibling
-    # notebook is somebody else's run to fix and must not block this one.
+    # 指定笔记本时，只检查本次要运行的笔记本。同目录其他笔记本中失效的字面量应由相应运行的负责人修复，不能阻塞本次运行。
     if notebook is not None:
         stale = [f for f in stale if f.notebook == f"{notebook}.py"]
 
@@ -637,6 +663,10 @@ def check_supersedes_declarations(report: Report, case_study: str, notebook: str
 
 
 def check_notebook_prose(report: Report, case_study: str, notebook: str | None) -> None:
+    # 中文说明
+    # 笔记本在执行前，其正文和图标题必须符合规范。
+    #
+    # 执行笔记本时会写入溯源标记，因此事后修改正文就得重新运行。2026-08-17，`etfs/06_linear` 执行并提交后，Stefan 阅读时其中仍有四个图标题违规：两个标题插入了计算结果，另两个超过了 75 个字符的上限。原因是从编写到执行之间没有任何环节检查这些标题。检查器位于 agents 仓库，因此找不到检查器时，本项检查会报告失败：没有执行却报告通过，比没有检查更糟。
     """The notebook's prose and figure titles must pass the standard before it is executed.
 
     Executing a notebook stamps its provenance, so a prose fix afterwards costs another run. On
@@ -671,14 +701,10 @@ def check_notebook_prose(report: Report, case_study: str, notebook: str | None) 
         [
             sys.executable,
             str(checkers["conformance"]),
-            # By what the notebook does, not the number it carries: model execution runs as
-            # 06_linear, 07_gbm and 08_tabular_dl, and resolving by number found no standard
-            # for any of them but the first.
+            # 根据笔记本的用途选择规范，而非根据编号：执行模型的笔记本有 06_linear、07_gbm 和 08_tabular_dl，按编号查找时，只有第一个能找到对应的规范。
             "--stem",
             notebook.split("_", 1)[-1],
-            # Whether the executed notebook holds its figures is only answerable after the run;
-            # scripts/validate_notebook_run.py asks it there. Asking it here would fail every
-            # rewritten notebook for not yet having been executed.
+            # 只有运行结束后才能判断已执行的笔记本是否保存了图，scripts/validate_notebook_run.py 会在那时检查。如果在这里检查，每个改写过的笔记本都会因尚未执行而被判定为失败。
             "--pre-run",
             "--case-study",
             case_study,
@@ -717,6 +743,7 @@ def main() -> int:
     from case_studies.research import load_model_configs, model_requests, open_study
 
     report = Report(case_study=args.case_study, family=args.family, label=args.label)
+    # 显示文字：运行前检查：`{args.case_study}` / `{args.family}` / `{args.label}`
     print(f"\npre-run gate: {args.case_study} / {args.family} / {args.label}\n", flush=True)
 
     check_registry_ready(report, args.case_study)
@@ -748,14 +775,17 @@ def main() -> int:
 
     print()
     if report.passed:
+        # 显示文字：运行前检查通过 - 共 `{len(report.checks)}` 项检查
         print(f"GATE PASSED - {len(report.checks)} checks\n")
     else:
         failed = [check.name for check in report.checks if not check.passed]
+        # 显示文字：运行前检查失败 - `{len(failed)}` 项失败，共 `{len(report.checks)}` 项检查：`{failed}`
         print(f"GATE FAILED - {len(failed)} of {len(report.checks)} checks: {failed}\n")
 
     if args.json is not None:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(asdict(report), indent=2, default=str) + "\n")
+        # 显示文字：报告已写入 `{args.json}`
         print(f"report written to {args.json}\n")
 
     return 0 if report.passed else 1

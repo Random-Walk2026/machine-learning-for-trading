@@ -1,3 +1,5 @@
+# 中文说明
+# 使用真实数据对 CME 期货研究接口进行小规模验证。
 """Run the reduced real-data proof for the CME futures research interface."""
 
 from __future__ import annotations

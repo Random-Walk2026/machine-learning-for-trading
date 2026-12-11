@@ -1,3 +1,7 @@
+# 中文说明
+# 用于时间序列回归的 LSTM。
+#
+# 架构：LSTM -> 最后一个时间步的隐藏状态 -> Linear -> 标量输出。
 """LSTM for time series regression.
 
 Architecture: LSTM -> last hidden state -> Linear -> scalar output.
@@ -10,6 +14,10 @@ import torch.nn as nn
 
 
 class LSTMRegressor(nn.Module):
+    # 中文说明
+    # 用于时间序列回归的 LSTM。
+    #
+    # 架构：LSTM -> 最后一个时间步的隐藏状态 -> Linear -> 标量输出。
     """LSTM for time series regression.
 
     Architecture: LSTM -> last hidden state -> Linear -> scalar output.

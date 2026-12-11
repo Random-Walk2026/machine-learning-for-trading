@@ -1,4 +1,4 @@
-# code from https://github.com/ts-kim/RevIN, with minor modifications
+# 代码来自 https://github.com/ts-kim/RevIN，略有修改
 
 import torch
 import torch.nn as nn
@@ -6,6 +6,10 @@ import torch.nn as nn
 
 class RevIN(nn.Module):
     def __init__(self, num_features: int, eps=1e-5, affine=True, subtract_last=False):
+        # 中文说明
+        # :param num_features: 特征数或通道数
+        # :param eps: 为提高数值稳定性而加上的值
+        # :param affine: 若为 True，RevIN 的仿射参数可学习
         """
         :param num_features: the number of features or channels
         :param eps: a value added for numerical stability
@@ -30,7 +34,7 @@ class RevIN(nn.Module):
         return x
 
     def _init_params(self):
-        # initialize RevIN params: (C,)
+        # 初始化形状为 (C,) 的 RevIN 参数
         self.affine_weight = nn.Parameter(torch.ones(self.num_features))
         self.affine_bias = nn.Parameter(torch.zeros(self.num_features))
 

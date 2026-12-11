@@ -14,56 +14,38 @@
 # ---
 
 # %% [markdown]
-# # US equities panel: finding the few things three thousand stocks have in common
+# <a id="us-equities-panel-finding-the-few-things-three-thousand-stocks-have-in-common"></a>
 #
-# Every model so far has predicted each stock from that stock's own features. But stocks do not
-# move independently - most of what a broad panel does on any day is one thing happening to all of
-# it, and a handful of further things happening to overlapping groups of it. A **latent factor**
-# is one of those common movements: not a column anybody computed, but a pattern extracted from
-# how the returns move together, with each stock carrying a **loading** saying how much of that
-# pattern it takes.
+# # 美国股票面板：寻找三千只股票共有的少数驱动因素
 #
-# Two ways of extracting them are fitted here, and the difference between them is the whole
-# lesson:
+# 此前的所有模型都用每只股票自身的特征预测它的收益。但股票并不独立波动：在广泛的股票面板上，任意一天的大部分变动都与影响所有股票的一个共同变化有关；还有少数其他变化，会分别影响成员彼此重叠的若干组股票。**潜在因子**就是这种共同变动，它是从收益如何一起变化中提取出的模式，而非某人提前算好的一列数据。每只股票都有自己的**载荷**，表示它受该模式影响的程度。
 #
-# - [`13a_pca`](13a_pca.ipynb) takes the factors from the return panel alone. Principal component
-#   analysis asks which combinations of stocks account for the most common variation, and answers
-#   without being told anything about the stocks. A loading is then a number attached to a stock,
-#   fitted over the training window and carried forward.
-# - [`13b_ipca`](13b_ipca.ipynb) conditions the loadings on what the stocks *are*. Instrumented
-#   principal components makes a stock's loading a function of its observable characteristics, so
-#   two stocks with the same characteristics load the same way and a stock whose characteristics
-#   change has its loading change with them.
+# 本案例拟合两种提取因子的方法，理解两者的区别正是本节的核心：
 #
-# **Why the second exists.** A loading attached to a stock says nothing about a stock that has not
-# been seen, and cannot move when the stock does. On a panel where names enter and leave and a
-# company's size and value change over a decade, that is a real limitation rather than a technical
-# one, and conditioning on characteristics is what removes it. What it costs is a stronger
-# assumption: that the relation between characteristics and loadings is stable, and is the same
-# for every stock.
+# - [`13a_pca`](13a_pca.ipynb) 只从收益面板提取因子。主成分分析要找到能解释最多共同波动的股票组合，整个过程无需事先知道股票的其他属性。每只股票的载荷是在训练窗口中拟合出来的一个数，随后沿用。
+# - [`13b_ipca`](13b_ipca.ipynb) 让载荷取决于股票*具有什么特征*。工具变量主成分分析把股票载荷写成其可观测特征的函数；两只具有相同特征的股票获得相同载荷，同一只股票的特征改变时，其载荷也随之改变。
 #
-# **This notebook runs nothing.** It is the index over the two that do: it names them, opens what
-# they published, and shows that both are complete. Which of the two is worth more is a predictive
-# question, and it is answered in [`15_model_analysis`](15_model_analysis.ipynb).
+# **为什么需要第二种方法？** 直接为个股估计的载荷无法用于未见过的股票，也无法随公司本身的变化而调整。对于股票不断进出、公司规模与价值在十年间不断变化的面板，这是一项实质性局限。把载荷与特征关联能够克服该限制，代价是作出更强的假设：特征与载荷之间的关系长期稳定，而且对所有股票都相同。
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **本笔记本不运行模型。** 它是两本执行笔记本的索引：列明名称，打开其发布的结果，并确认两者均已完成。哪一种更有预测价值属于另一个问题，由 [`15_model_analysis`](15_model_analysis.ipynb) 回答。
 #
-# - Say what a latent factor and a loading are, in terms of a panel of returns rather than of an
-#   algorithm.
-# - State the difference between a loading attached to a stock and a loading conditioned on the
-#   stock's characteristics, and name a situation in which only the second can answer.
-# - Say what the conditioned version assumes in exchange, and when that assumption would be
-#   uncomfortable.
-# - Read a table of published latent-factor results and tell a complete one from an incomplete one.
+# **学习目标。** 完成本笔记本后，你将能够：
 #
-# **Book reference**: Chapter 13.
+# - 从收益面板本身出发，而非用某个算法的定义，解释潜在因子与载荷。
+# - 说明直接附于个股的载荷与取决于股票特征的载荷有何不同，并举出只有后者能处理的情形。
+# - 说明条件化载荷额外依赖什么假设，以及何时应对该假设有所怀疑。
+# - 解读已发布的潜在因子结果表，并识别完整与不完整的结果。
 #
-# **Prerequisites**: [`13a_pca`](13a_pca.ipynb) and [`13b_ipca`](13b_ipca.ipynb) have published the
-# results this index reads.
+# **书中对应内容**：第 13 章。
 #
-# **What it writes**: nothing. It reads.
+# **前置条件**：[`13a_pca`](13a_pca.ipynb) 和 [`13b_ipca`](13b_ipca.ipynb) 已发布
+# 本索引要读取的结果。
+#
+# **写入内容**：无，仅进行读取。
 
 # %%
+# 中文说明
+# 潜在因子模型执行笔记本的参考索引。
 """Reference index for the latent-factor execution notebooks."""
 
 import os
@@ -79,25 +61,21 @@ EXECUTION_TIER = "canonical"
 WORKSPACE = "experiments"
 
 # %% [markdown]
-# ## What the two notebooks published
+# <a id="what-the-two-notebooks-published"></a>
 #
-# One row per label per factor model. Read it for two things.
+# ## 两本笔记本发布了什么
 #
-# **Both models present at every label.** A label carrying a PCA row and no IPCA row means the
-# second notebook did not finish there, and the comparison in
-# [`15_model_analysis`](15_model_analysis.ipynb) would then be measuring a difference between
-# labels rather than between factor models.
+# 每个标签与每种因子模型的组合各占一行。重点看两件事。
 #
-# **`cv_identity` the same across the rows being compared.** It records which walk-forward design
-# a result was fitted and scored under. Two rows with different values measured themselves over
-# different windows, and ranking them is not a comparison.
+# **每个标签下两种模型都应出现。** 如果某个标签下有 PCA 记录却没有 IPCA 记录，说明第二本笔记本未在这个标签上运行完毕。此时 [`15_model_analysis`](15_model_analysis.ipynb) 的比较可能是在衡量标签的差异，而非因子模型的差异。
 #
-# Canonical execution reads the released study; preview execution reads an isolated workspace.
+# **参与比较的各行应具有相同的 `cv_identity`。** 它记录拟合和评分采用的向前滚动设计。该值不同意味着不同的评估窗口，给这样的两行排出先后并不能形成有效比较。
+#
+# 正式运行读取已发布的案例，预览则读取独立工作区。
 
 # %%
 if EXECUTION_TIER == "canonical":
-    # `Study.open` with no workspace, not `open_study`: this notebook writes nothing, and that is
-    # the call that opens the released study read-only. `open_study` opens it for regeneration.
+    # 不传工作区参数地调用 `Study.open` 即可只读打开已发布案例，适合本笔记本无需写入的用途。这里不用 `open_study`；`open_study` 会以重新生成结果的方式打开案例。
     study = Study.open(CASE_STUDY_ID)
 elif EXECUTION_TIER == "preview":
     study = open_study(
@@ -127,13 +105,7 @@ latent_results = (
     )
     .sort("label", "config_name", "checkpoint_kind", "checkpoint_value")
 )
-# This notebook indexes what `13a_pca` and `13b_ipca` register and computes nothing of its
-# own, so it has to run after them. Nothing else enforces that: the filter returns an empty
-# frame rather than raising, the frame is the notebook's only result, and a render whose
-# single result cell is blank is indistinguishable from a clean run. Empty is a different
-# condition from the partial one the prose below anticipates - "if a row is missing above,
-# run the notebook that produces it" expects some rows and got none, which means no
-# latent-factor model has been fitted at all.
+# 本笔记本只为 `13a_pca` 和 `13b_ipca` 登记的结果建立索引，自身不计算任何新值，所以必须在它们之后运行。流程没有其他机制强制这一顺序：筛选不到记录时只会返回空数据框，不会报错，而该数据框又是笔记本的唯一结果。于是唯一结果为空白的渲染，看上去与顺利运行无异。完全为空和下文预期的部分缺失须分别处理：“上方缺少某行时，运行生成它的笔记本”以仍有一些记录为前提；如果一行都没有，就意味着还没有拟合过任何潜在因子模型。
 if latent_results.is_empty():
     raise ValueError(
         "no latent_factors predictions are registered for this execution tier: run "
@@ -142,32 +114,21 @@ if latent_results.is_empty():
 latent_results
 
 # %% [markdown]
-# ## What happens next
+# <a id="what-happens-next"></a>
 #
-# If a row is missing above, run the notebook that produces it - the execution notebooks reuse an
-# identity that already exists rather than refitting it, so re-running is cheap and safe.
+# ## 后续步骤
 #
-# [`15_model_analysis`](15_model_analysis.ipynb) reads these results alongside the other model
-# families and asks which ranks the cross-section better.
-# [`16_backtest`](16_backtest.ipynb) backtests every one of them. This index chooses nothing, and
-# the number of factors is not tuned anywhere in this case study: each model's preset declares one
-# and a sweep over that count would be a different experiment.
+# 如果上方缺少某一行，请运行负责生成该行的笔记本。执行笔记本会复用已存在的结果标识，不会从头重拟合，因此重新运行开销小且安全。
+#
+# [`15_model_analysis`](15_model_analysis.ipynb) 把这些结果与其他模型族一起读取，比较谁能更好地给横截面排序。[`16_backtest`](16_backtest.ipynb) 会对每个结果进行回测。本索引不作筛选，本案例也没有调优因子数量：各模型预设分别声明一个数量，如果要扫描不同因子数，就属于另一个实验。
 
 # %% [markdown]
-# ## What to notice
+# <a id="what-to-notice"></a>
 #
-# **The two models answer the same question with different information.** PCA sees only how the
-# returns moved together; IPCA is additionally told what each stock is. Any difference between
-# them is what the characteristics were worth, on this panel, under the assumption that the
-# relation between characteristics and loadings holds across stocks and over time.
+# ## 解读要点
 #
-# **A factor model is a compression, and a compression discards.** A handful of factors summarise
-# a three-thousand-name panel, so whatever is specific to one stock is by construction not in the
-# prediction. That is the trade being made rather than a defect: the models before this one are
-# where stock-specific information lives.
+# **两个模型用不同的信息回答同一个问题。** PCA 只观察收益如何共同变动，IPCA 还获得各股票的特征。假设特征与载荷之间的关系能够跨股票、跨时期成立，两者之间的表现差异就反映了特征在这个面板中带来的价值。
 #
-# **Known limitations.** The factor count is declared, not searched, so nothing here says the
-# declared one is right - only what it gives. Both models are fitted on training windows only and
-# scored on validation folds that have been read many times over by the time a case study reaches
-# this notebook. And a latent factor has no name: it is a direction in the returns, and reading an
-# economic story into it is an interpretation this notebook does not support.
+# **因子模型压缩信息，压缩必有取舍。** 用少数因子概括三千只股票的面板，意味着单只股票独有的内容按构造就不会进入预测。这是有意作出的取舍。要使用个股特有信息，可以回看本案例此前的模型。
+#
+# **已知局限。** 因子数来自声明，并未经过搜索，因此这里只能看到给定数量产生的结果，无法确认它是否合适。两个模型都只在训练窗口中拟合，但当案例推进到此处时，用于评分的验证折已经被反复查看。潜在因子本身也没有名字，它只是收益空间中的一个方向；给这个方向赋予经济叙事，超出了本笔记本能支持的解释。

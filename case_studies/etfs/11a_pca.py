@@ -14,63 +14,34 @@
 # ---
 
 # %% [markdown]
-# # ETFs: factors taken from the return panel alone
+# <a id="etfs-factors-taken-from-the-return-panel-alone"></a>
 #
-# Every model so far has read the feature matrix. [`06_linear`](06_linear.ipynb) gave each column
-# a coefficient, [`07_gbm`](07_gbm.ipynb) split on them, [`08_tabular_dl`](08_tabular_dl.ipynb)
-# mixed them in a hidden layer. All three answer the same question - what does this fund's feature
-# row say about its next return - and they differ only in the shape of the function they are
-# allowed to write down.
+# # ETF：只从收益面板提取因子
 #
-# The latent-factor family asks a different question first. Suppose the returns of these hundred
-# funds are driven by a handful of common movements, and what distinguishes one fund from another
-# is **how much of each movement it carries**. Then the thing to estimate is the set of movements
-# and each fund's exposure to them, and a forecast follows from the exposures rather than from a
-# feature row.
+# 此前的模型都读取特征矩阵。[`06_linear`](06_linear.ipynb) 给每列估计一个系数，[`07_gbm`](07_gbm.ipynb) 根据特征分裂节点，[`08_tabular_dl`](08_tabular_dl.ipynb) 在隐藏层中混合这些特征。三者都是根据基金的一行特征判断下一期收益，区别仅在于允许使用的函数形式。
 #
-# **PCA is the member of that family that uses no features at all.** It takes the matrix of the
-# forward returns it is asked to forecast over the training window, one column per fund, and finds
-# the directions along which that matrix varies most. `run_pca_fold` in
-# [`case_studies/utils/latent_factors/pca.py`](../utils/latent_factors/pca.py) deletes the
-# characteristic arrays on its first line: whatever `03_financial_features` and
-# `04_model_based_features` built, this estimator never sees it. That is the point of having it
-# here. It is the bar the four conditioned members of the family have to clear, and if the return
-# panel's own covariance structure ranks these funds as well as the feature matrix does, that is a
-# fact worth knowing before reading the more elaborate models.
+# 潜在因子模型先问另一个问题。假设这上百只基金的收益由少数共同变动驱动，基金彼此的不同在于**对每种变动各有多大暴露**。这时要估计的是这些共同变动及各基金的相应暴露，再借助暴露作预测，无需直接从一行特征预测。
 #
-# **It is available here because an ETF is the same fund throughout.** PCA assigns one loading
-# vector per column of the return matrix and needs that column to mean the same thing from the
-# first day of the training window to the last. `config/setup.yaml` declares
-# `modeling.latent_factors.persistent_entities: true` for this case study, and the runner refuses
-# PCA outright where that is false. A panel of firms entering and leaving an index cannot promise
-# it; a fixed list of tickers can.
+# **PCA 是本族完全不使用特征的成员。** 它取训练窗口内待预测的远期收益矩阵，每列一只基金，寻找矩阵变动最大的方向。[`case_studies/utils/latent_factors/pca.py`](../utils/latent_factors/pca.py) 中的 `run_pca_fold` 在第一行便删除特征数组，因此 `03_financial_features` 与 `04_model_based_features` 构建的内容，这个估计器完全看不到。这正是保留它的用意：本族其余四个有条件模型都要与它相比。如果收益面板自身的协方差结构就能提供与特征矩阵相当的排序，阅读复杂模型前就值得知道。
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **这里可以使用 PCA，是因为每列始终对应同一只 ETF。** PCA 给收益矩阵的每一列分配一组载荷，因此从训练窗口首日至末日，各列的含义都要一致。`config/setup.yaml` 为本案声明 `modeling.latent_factors.persistent_entities: true`；若这一条件不成立，执行器便拒绝使用 PCA。一组不断加入或退出指数的公司无法作此保证，固定的证券代码列表则可以。
 #
-# - Say what a return-panel factor model estimates and what it does not read.
-# - Work out, from how the forecast is assembled, whether a prediction can change from day to day
-#   within a fold - and check that against the published predictions rather than assuming it.
-# - Read a model with no epochs and say why it still publishes a checkpoint.
-# - Read a population published for every declared label rather than only the traded one.
+# **学习目标。** 完成本篇后，你将能：
 #
-# **Book reference**: Chapter 14, Section 14.2 (Extracting latent factors with PCA) and
-# Section 14.5 (Bridging economics and statistics with advanced models). Chapter 6, Section 6.7
-# (Search accounting and run logging) introduces the run log this notebook writes to.
+# - 说明收益面板因子模型估计哪些量，又不读取哪些输入。
+# - 根据预测的构造判断同一折内的预测能否逐日变化，并对照已发布的预测检验这一推断。
+# - 解读不按轮迭代的模型，说明为何它仍然会发布一个检查点。
+# - 阅读覆盖所有预设标签的候选总体，包括不用于交易的标签。
 #
-# **Prerequisites**: [`02_labels`](02_labels.ipynb) for the two forward returns,
-# [`05_evaluation`](05_evaluation.ipynb) for the walk-forward folds, and
-# [`11_latent_factors`](11_latent_factors.ipynb), which introduces the family and says which of its
-# five members each notebook publishes.
+# **书中对应内容**：第 14 章第 14.2 节（用 PCA 提取潜在因子）和第 14.5 节（以高级模型连接经济学与统计学）。本笔记本写入的运行日志见第 6 章第 6.7 节（搜索统计与运行记录）。
 #
-# **What it writes**: one training run per label and one complete validation prediction set per
-# label, in `run_log/registry.db` and under `run_log/training/` and `run_log/predictions/`, grouped
-# under a population named for this model. The family splits across five notebooks, so each
-# publishes its own population rather than one shared one.
-# [`13_model_analysis`](13_model_analysis.ipynb) compares them against the other families and
-# [`14_backtest`](14_backtest.ipynb) backtests every member and selects on validation backtest
-# Sharpe. **Selection happens there, not here.**
+# **准备工作**：[`02_labels`](02_labels.ipynb) 提供两个远期收益标签，[`05_evaluation`](05_evaluation.ipynb) 定义前滚折，[`11_latent_factors`](11_latent_factors.ipynb) 介绍本模型族，说明各笔记本分别发布五个成员中的哪一个。
+#
+# **写入内容**：每个标签一项训练运行、一组完整验证预测，在 `run_log/registry.db` 中登记，存放于 `run_log/training/` 和 `run_log/predictions/` 下，归入以本模型命名的总体。本模型族分散在五本笔记本中，各自发布独立总体。[`13_model_analysis`](13_model_analysis.ipynb) 将其与其他模型族比较，[`14_backtest`](14_backtest.ipynb) 对所有成员回测，按验证期回测夏普比率筛选。**选择在那一步进行。**
 
 # %%
+# 中文说明
+# 在前滚验证折上拟合已声明的 ETF 收益面板 PCA 总体。
 """Fit the declared ETF return-panel PCA population on the walk-forward folds."""
 
 import plotly.graph_objects as go
@@ -101,29 +72,17 @@ MODEL_NAME = "pca"
 study = open_study("etfs", execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
 
 # %% [markdown]
-# ## 1. Which labels, and what the configuration says
+# <a id="1-which-labels-and-what-the-configuration-says"></a>
 #
-# Every label whose training menu declares `latent_factors:` is fitted, and both do: `fwd_ret_21d`,
-# the total return over the 21 trading days after the decision date, and `fwd_ret_5d`, the same
-# thing over five. The estimator reads none of the 71 feature columns, but it is not blind to the
-# label: the `returns` matrix that `prepare_panel_data`
-# ([`panel.py`](../utils/latent_factors/panel.py)) fills from the request's own label column is the
-# one `run_pca_fold` receives as `returns_train`, so the two rows below are two separate fits, each
-# with its own loadings and premia, rather than one fit scored against two returns. What
-# changes between them is the panel as well as the scoring, and the number of validation dates.
-# `LABELS` restricts the run to a subset when you want one.
+# ## 1. 哪些标签需要拟合，配置如何规定
+#
+# 拟合训练菜单中声明了 `latent_factors:` 的所有标签，本例两个标签均有声明：`fwd_ret_21d` 为决策日期之后 21 个交易日的总收益，`fwd_ret_5d` 为随后五个交易日的总收益。估计器虽不读取 71 列特征中的任何一列，却仍要读取标签：`prepare_panel_data`（[`panel.py`](../utils/latent_factors/panel.py)）从请求自身的标签列填充 `returns` 矩阵，`run_pca_fold` 将它作为 `returns_train` 接收。因此下方两行是独立的拟合，各有自己的载荷与溢价。除了评分标准，两者使用的面板和验证日期数也会不同。可用 `LABELS` 只运行一个子集。
 
 # %%
 declared_labels(study, "latent_factors")
 
 # %% [markdown]
-# `case_studies/config/pca/pca.yaml` declares two things and nothing else. `n_factors` is how many
-# of the leading directions to keep, and it is the one number that decides how much structure the
-# model is allowed to find. `checkpoint_interval: 0` says there is no intermediate training state
-# to publish: PCA is a singular value decomposition of the training window, not a loop over epochs,
-# so a fold produces one fitted set of loadings and one set of predictions. That is why the plan
-# below shows a single checkpoint where [`08_tabular_dl`](08_tabular_dl.ipynb) shows eight, and it
-# is a property of the estimator rather than a reduced setting.
+# `case_studies/config/pca/pca.yaml` 只声明两项。`n_factors` 指明保留前几个方向，决定模型允许提取多少结构。`checkpoint_interval: 0` 表示没有要发布的中间训练状态：PCA 对训练窗口进行奇异值分解，无需逐轮训练，因此每折只产生一组拟合载荷和一组预测。这也解释了为何下方计划只有一个检查点，而 [`08_tabular_dl`](08_tabular_dl.ipynb) 有八个；这是估计器本身的性质。
 
 # %%
 configs = load_model_configs(
@@ -135,15 +94,9 @@ configs = load_model_configs(
 configs.select("label", "config_name", "params")
 
 # %% [markdown]
-# `LABELS` narrows what is fitted, and a narrowed run declares a different set of members than the
-# canonical population does. A population is immutable once written, so such a run must publish
-# under its own name: on a fresh workspace it would otherwise register an incomplete snapshot under
-# the canonical one, and where the full population already exists the registry refuses it.
+# `LABELS` 可缩小拟合范围，精简运行所声明的成员集与正式总体不同。总体一经写入便不可更改，因此精简运行须使用自己的名称发布。否则，它可能在空工作区中占用正式名称、登记不完整的快照；若完整总体已存在，登记系统则会拒绝这次写入。
 #
-# The comparison is against this model's own declared rows rather than the whole `latent_factors`
-# catalog. The family is split across five notebooks and each publishes one model, so the complete
-# catalog is five times what this one publishes, and comparing against it would report every
-# canonical run as narrowed.
+# 比较依据是本模型自身声明的行。整个 `latent_factors` 目录分属五本笔记本，每本只发布一个模型，因此目录规模是本篇发布量的五倍；若用完整目录作参照，每次正式运行都会被误判为精简运行。
 
 # %%
 declared = load_model_configs(study, "latent_factors", config_names=[MODEL_NAME])
@@ -154,44 +107,31 @@ if set(configs.get_column("label")) != set(declared.get_column("label")) and not
     )
 
 # %% [markdown]
-# ### Where this one runs
+# <a id="where-this-one-runs"></a>
 #
-# `config/setup.yaml` puts no device on the latent-factor family, which leaves it to whatever the
-# machine offers - and a fit that lands on a GPU on one machine and a CPU on another is not the
-# same computation, because the device is inside the hashed identity rather than recorded beside
-# it. PCA is a call to `numpy.linalg.svd` and has no GPU implementation at all, so this notebook
-# declares CPU explicitly. The declaration then travels into the training identity, and a run that
-# changed it would register beside this one rather than over it.
+# ### 使用哪种计算设备
+#
+# `config/setup.yaml` 未给潜在因子模型族指定设备，执行器因而会取本机可用设备。若一台机器使用 GPU、另一台使用 CPU，由于设备参与标识哈希，两次拟合便属于不同计算。PCA 调用 `numpy.linalg.svd`，根本没有 GPU 实现，因此本篇显式声明 CPU。设备声明进入训练标识，改变后将产生与本结果并列登记的新运行。
 
 # %%
 overrides = {"device": "cpu"}
 overrides
 
 # %% [markdown]
-# ## 2. Binding the declarations to the data
+# <a id="2-binding-the-declarations-to-the-data"></a>
 #
-# A menu entry says which estimator to fit. It does not say which fund-date pairs have both a
-# return and a label, or where the walk-forward folds fall. **Resolving** a request goes and finds
-# that: it reads the label and feature files, computes the fold boundaries from the walk-forward
-# parameters in `config/setup.yaml`, and works out the exact set of rows each fit is expected to
-# predict. It fits nothing, so the plan can be read before any training starts.
+# ## 2. 将声明与数据对应
 #
-# Four things to check in it:
+# 菜单项只说明拟合哪个估计器，未指明哪些基金—日期对同时具备收益和标签，也未给出前滚折的位置。**解析**请求会从标签和特征文件中，按 `config/setup.yaml` 的前滚参数推导各折边界，确定每次拟合应预测的确切记录。此时尚未拟合任何模型，可以先检查计划。
 #
-# - **`eligible_entities` and `eligible_rows` are the panel this estimator decomposes.** The
-#   entities are the columns of the return matrix and the rows are the fund-date pairs to be
-#   predicted. `feature_count` is carried for the family and is not read by this member: the
-#   features decide which rows are eligible, and then the fit sees only returns.
-# - **`folds` is the same on both rows**, and equals the number of walk-forward splits
-#   [`05_evaluation`](05_evaluation.ipynb) established.
-# - **`validation_start` and `validation_end` bracket the development sample.** The held-out tail
-#   is scored once, at the end of the case study; any of it visible here would mean it had been
-#   used to choose something.
-# - **`checkpoints` is 1**, for the reason the configuration gives above.
+# 应核对四项：
 #
-# Each row also carries a `training_hash`: the identity of that computation, derived from
-# everything that can change its result. [`RUN_LOG.md`](../RUN_LOG.md#identity) sets out what goes
-# into one and what follows from it.
+# - **`eligible_entities` 和 `eligible_rows` 对应估计器要分解的面板。** 实体是收益矩阵中的列，行对应待预测的基金—日期对。全族共用的 `feature_count` 不被 PCA 使用；先由特征决定哪些行有资格进入面板，实际拟合时只读收益。
+# - **两行的 `folds` 相同**，且等于 [`05_evaluation`](05_evaluation.ipynb) 设定的前滚划分数。
+# - **`validation_start` 和 `validation_end` 应界定开发样本。** 末尾留出期只在案例结束时评分一次，若此处已经可见，就说明它参与了某项选择。
+# - **`checkpoints` 为 1**，原因见上文配置。
+#
+# 每行还包含 `training_hash`，表示该次计算的标识，由所有能够改变结果的输入推导。[`RUN_LOG.md`](../RUN_LOG.md#identity) 说明标识包括什么及其作用。
 
 # %%
 requests = model_requests(
@@ -218,9 +158,7 @@ plan.select(
 )
 
 # %% [markdown]
-# The plan is also where a short population is visible. A run that fitted fewer labels than the
-# menu declares would still print an IC table and still register its rows; what it would not do is
-# announce the gap.
+# 计划还能揭示总体是否缺了成员。即使比菜单少拟合几个标签，程序仍会打印 IC 表、登记已有行，单看这些操作不会发现缺口。
 
 # %%
 planned_pairs = set(zip(plan["label"], plan["config_name"], strict=True))
@@ -231,44 +169,25 @@ if planned_pairs != requested_pairs:
         f"missing {sorted(requested_pairs - planned_pairs)}, "
         f"unexpected {sorted(planned_pairs - requested_pairs)}"
     )
+# 显示文字：`{len(requested_pairs)}` 个标签与配置组合
 print(f"{len(requested_pairs)} label-configuration pairs")
 
 # %% [markdown]
-# ## 3. Fitting the population
+# <a id="3-fitting-the-population"></a>
 #
-# `run_model_population` runs every resolved request. For one request it walks the folds, and on
-# each one:
+# ## 3. 拟合候选总体
 #
-# 1. takes that label's forward returns for the funds inside that fold's training window and
-#    arranges them as a matrix, one column per fund,
-# 2. subtracts each fund's own training-window mean and decomposes what is left, keeping the
-#    `n_factors` leading directions. Each fund gets a **loading** on each direction - a fixed
-#    number saying how much of that common movement it carries - and each training day gets a
-#    **factor return**, the size of that movement on the day,
-# 3. averages each factor return over the training window to get its premium, and predicts a fund's
-#    validation return as its loadings times those premia.
+# `run_model_population` 运行所有解析完成的请求。对于每个请求，它依次遍历各折，在每一折中：
 #
-# Step 3 is what makes this a forecast rather than a decomposition: the loadings and the premia
-# come from the training window only, and the validation days contribute nothing to either. It is
-# also worth reading carefully for what it does *not* contain - a term that varies with the
-# validation date. Section 4 checks the published predictions against that reading.
+# 1. 取该折训练窗口内基金对应标签的远期收益，将其排列为矩阵，每只基金一列。
+# 2. 各列减去该基金自身在训练窗口内的均值，再分解剩余矩阵，保留前 `n_factors` 个方向。每只基金在每个方向上有一个固定的**载荷**，表示对该共同变动的暴露；每个训练日有一个**因子收益**，表示该方向当日的变动幅度。
+# 3. 将各因子收益在训练窗口内取平均，得到因子溢价，用各基金的载荷与这些溢价的乘积之和预测其验证期收益。
 #
-# **What the call publishes is a population**: a named, immutable list of the prediction sets it
-# will produce, computed from the resolved specifications and written down before the first fit.
-# Afterwards every member must exist and be complete, which is what makes the downstream comparison
-# well defined - [`14_backtest`](14_backtest.ipynb) backtests this population, not whatever
-# predictions happen to be in the registry.
+# 步骤 3 将分解变成预测：载荷与溢价都只用训练窗口估计，验证日期不参与估计。还应留意预测式中*缺少*什么：它没有随验证日期变化的项。第 4 节将对照已发布的预测检查这一判断。
 #
-# `SUPERSEDES_POPULATION` names the population hash this run replaces. A population is the set of
-# prediction identities, so anything that moves a training identity - a changed factor count as
-# much as a changed label menu - produces a different set under the same name, and the registry
-# refuses to write it without being told which snapshot it supersedes. It is empty here because
-# this notebook, run as it stands, reproduces the members already published under that name rather
-# than changing them, and reproducing a published list is not a replacement. Fill it in when you
-# have changed something that moves an identity and want the new set to take the name; the error
-# raised on the attempt tells you which hash to name. A reduced-scale run passes it empty whatever
-# the default is: a population produced under a reduction is thrown away with the workspace it was
-# written to, so it has no lineage to extend.
+# **该调用发布的是候选总体**，也就是有名称、不可更改的预测集清单。清单由解析后的规格推导，在首次拟合前就已记录。拟合后每个成员都须存在且完整，从而明确定义后续比较的范围。[`14_backtest`](14_backtest.ipynb) 回测这个总体，而非登记库里偶然已有的任意预测。
+#
+# `SUPERSEDES_POPULATION` 指明本次运行所替代的总体哈希。总体由预测标识构成，因此任何使训练标识改变的调整，例如因子数量或标签菜单改变，都会使同一名称对应不同的成员集。若未指明所替代的快照，登记系统便拒绝写入。此处留空，因为原样执行会重现此前以这个名称发布的清单，复现无需替代。若已更改影响标识的输入且希望新集合沿用旧名，才应填写；尝试写入产生的异常会提示应填的哈希。精简运行始终传空值，因为这样的总体随工作区一同丢弃，没有需要延续的版本沿革。
 
 # %%
 population_name = POPULATION_NAME or f"etfs-{MODEL_NAME}-validation-v1"
@@ -280,21 +199,19 @@ execution, population = run_model_population(
 )
 
 published_sets = sum(len(run.predictions) for run in execution.runs)
+# 显示文字：`{len(execution.runs)}` 个配置，`{published_sets}` 个预测集
 print(f"{len(execution.runs)} configurations, {published_sets} prediction sets")
+# 显示文字：总体 `{population.name}`：`{len(population.members)}` 个成员
 print(f"population {population.name}: {len(population.members)} members")
 
 # %% [markdown]
-# A second run of this notebook fits nothing. Every identity is re-derived from the inputs, the
-# registry already holds the matching rows, and the runner returns the stored result rather than
-# fitting again - so re-running it unchanged costs the time it takes to read the data. The
-# latent-factor runner reports no per-fold fitted-or-reused breakdown, unlike the linear and
-# boosted families, so the counts above are of what the population holds rather than of what this
-# particular run computed.
+# 再次运行本篇无需重新拟合。由输入重新推导各标识后，登记库已有匹配记录，执行器直接返回原结果。因此原样重跑的时间开销只是读取数据。与线性模型和提升模型族不同，潜在因子执行器不逐折区分新拟合与复用，所以上述计数代表总体中已有的内容。
 #
-# ### Running configurations of your own
+# <a id="running-configurations-of-your-own"></a>
 #
-# The published run log is read-only. To add runs, open the study against a workspace, which holds
-# its own registry and artifacts and reads the same labels and features:
+# ### 运行自己的配置
+#
+# 已发布的运行日志为只读。如需加入自己的运行，可在工作区中打开该研究。工作区拥有独立的登记库及产物，仍使用相同的标签和特征：
 #
 # ```python
 # study = open_study("etfs", workspace="~/ml4t-experiments")
@@ -304,30 +221,18 @@ print(f"population {population.name}: {len(population.members)} members")
 # execution, population = run_model_population(study, resolved, population_name="my-pca-v1")
 # ```
 #
-# To change the number of factors, edit `case_studies/config/pca/pca.yaml`. That changes this
-# configuration's identity, so its result registers as a new row beside the old one rather than
-# replacing it. Give the run its own `population_name`: a name refers to one set of members
-# permanently, and reusing it for a different set raises.
-# [`RUN_LOG.md`](../RUN_LOG.md#running-your-own-configurations) covers the rest.
+# 如需修改因子数量，请编辑 `case_studies/config/pca/pca.yaml`。这会改变配置标识，结果作为新行与旧结果并列登记。请给运行独立的 `population_name`：一个名称永久指向一组成员，用它指代不同集合就会报错。其余说明见 [`RUN_LOG.md`](../RUN_LOG.md#running-your-own-configurations)。
 
 # %% [markdown]
-# ## 4. What came out
+# <a id="4-what-came-out"></a>
 #
-# One row per label, read back from the registry. `ic_mean` is the **information coefficient**: on
-# each validation date, rank the funds by the model's prediction, rank them by the return they went
-# on to earn, correlate the two rankings, and average that daily correlation over the validation
-# period. It measures whether the model orders the cross-section correctly, on a scale where zero
-# is no relationship.
+# ## 4. 拟合结果
 #
-# `ic_n_days` is how many validation dates produced a defined correlation, and a row measured on
-# fewer of them is not comparable with one measured on all of them - which is why it is shown
-# beside the mean rather than left implicit. The two labels have different numbers of scoreable
-# dates before any model is fitted, because a 21-day forward return runs out of window earlier than
-# a five-day one does.
+# 从登记库读回每个标签的一行结果。`ic_mean` 是**信息系数**：在每个验证日按模型预测与随后实现的收益分别给基金排名，计算两组排名的相关性，再对整个验证期的每日相关取平均。它衡量模型对截面排序的准确程度，零表示没有关联。
 #
-# The published catalog is checked against the population planned before fitting rather than
-# against its own row count, because a run that lost a member would otherwise report a shorter
-# table and nothing else.
+# `ic_n_days` 是能够计算出有效相关的验证日期数；只覆盖部分日期的一行无法直接与覆盖全部日期的行相比，因此在均值旁也列出计数。两个标签即使尚未拟合任何模型，可评分日期数也已不同，因为 21 日远期收益比五日远期收益更早触及样本末端。
+#
+# 应把发布目录与拟合前规划的总体进行比对。如果只看发布目录自身行数，少一个成员也只会打印一张短一点的表，无法发觉遗漏。
 
 # %% tags=["results"]
 catalog = execution.catalog_rows.select(
@@ -351,32 +256,26 @@ if catalog.filter(~pl.col("complete")).height:
 
 primary = primary_label(study)
 present = sorted(set(catalog.get_column("label")))
-# The primary label leads when it was fitted. A subset run that leaves it out orders by whichever
-# label it did fit rather than by one that is not there.
+# 若主标签参加拟合就将其放在首位，子集运行若未拟合主标签，就按实际拟合的标签排序。
 ordered_labels = [label for label in [primary] if label in present] + [
     label for label in present if label != primary
 ]
+# 显示文字：`{len(ordered_labels)}` 个标签共有 `{catalog.height}` 个候选模型
 print(f"{catalog.height} candidate models across {len(ordered_labels)} labels")
 catalog.select("label", "checkpoint_value", "ic_mean", "ic_std", "ic_n_days", "n_folds")
 
 # %% [markdown]
-# ### The prediction does not move within a fold
+# <a id="the-prediction-does-not-move-within-a-fold"></a>
 #
-# Read section 3 step 3 again: a fund's predicted return is its loadings times the training-window
-# factor premia. Both are fitted once per fold and neither depends on the validation date, so every
-# fund carries one number for the whole of a fold's validation window and the cross-sectional
-# ranking is fixed until the next fold refits it.
+# ### 同一折内的预测保持不变
 #
-# That is a reading of how the forecast is assembled, and it is worth checking against what was
-# actually published rather than left as an inference. The cell below counts the distinct predicted
-# values each fund holds within each fold, and raises if any of them is more than one. If a later
-# version of the estimator gains a time-varying term, this is what tells you, and everything the
-# rest of this section says about a static ranking stops holding at the same moment.
+# 回看第 3 节的步骤 3：一只基金的预测收益取决于其载荷与训练期因子溢价。两者都在每折中仅估计一次，均与验证日期无关。因此同一基金在整个验证窗口内只有一个预测数值，截面排名也会固定，直到下一折重新拟合。
+#
+# 这是根据预测构造得到的推断，值得与实际发布的结果对照。下方单元统计各折内每只基金获得多少个不同预测值，若有任何一只多于一个便报错。若以后的估计器加入随时间变化的项，这项检查会提示变更；本节后面对固定排名的解释也将同时失效。
 
 # %%
 published = {result.hash: result for run in execution.runs for result in run.predictions}
-# The label whose ranking the rest of this section reads, named rather than taken by position:
-# `execution.runs` is ordered by how the requests were submitted, not by which label leads.
+# 显式命名本节后续分析其排名的标签。`execution.runs` 按请求提交次序排列，不能根据位置判断哪个是主标签。
 charted_label = ordered_labels[0]
 charted_hash = catalog.filter(pl.col("label") == charted_label).get_column("prediction_hash")[0]
 charted = published[charted_hash]
@@ -392,24 +291,20 @@ if moving.height:
         f"{moving.height} fund-fold pairs carry more than one predicted value; the forecast is no "
         "longer constant within a fold and the reading below no longer describes it"
     )
+# 显示文字：`{per_fund_values.height}` 个基金与折的组合，`{predictions.n_unique('timestamp')}` 个验证日期，每个组合只有一个预测值
 print(
     f"{per_fund_values.height} fund-fold pairs, "
     f"{predictions.n_unique('timestamp')} validation dates, one predicted value each"
 )
 
 # %% [markdown]
-# ### How much the ranking changes between folds
+# <a id="how-much-the-ranking-changes-between-folds"></a>
 #
-# A static ranking within a fold leaves one thing to look at: how much it moves when the next fold
-# refits it on a training window extended by one more block of history. If consecutive folds
-# produce nearly the same ordering, the model is saying the same thing about these funds throughout
-# the validation period and its IC is close to one long bet on a fixed ordering. If the ordering
-# turns over, the additional history is changing which directions dominate the return panel.
+# ### 排名在不同折之间变动多大
 #
-# The measure is the rank correlation between the predicted cross-sections of consecutive folds,
-# over the funds both folds predicted. It is a property of the fitted model rather than of its
-# accuracy: a high value is not good news and a low one is not bad news, and neither is evidence
-# about the forecast being right.
+# 既然折内排名固定，值得考察的是训练窗口追加一段历史、进入下一折重新拟合时，排名移动多远。若相邻折的结果基本相同，模型在整个验证期始终作同一种判断，其 IC 就近似对一个固定顺序作长期押注。若名次大幅改变，说明新增历史改变了在收益面板中占主导地位的方向。
+#
+# 使用的指标是相邻两折的预测截面之间的秩相关，只纳入两折均有预测的基金。指标刻画拟合模型本身，而非预测准确度。高值或低值本身均不能证明预测是否正确。
 
 # %%
 fold_view = (
@@ -436,11 +331,7 @@ for earlier, later in zip(folds, folds[1:], strict=False):
             "rank_correlation": pair.select(pl.corr("earlier_rank", "later_rank")).item(),
         }
     )
-# The schema is declared rather than inferred. A run with fewer than two folds - which a
-# narrowed population produces - leaves this list empty, and `pl.DataFrame([])` has no columns
-# at all, so the chart below fails on a missing `fold_pair` rather than on having nothing to
-# draw. Turnover between consecutive folds needs two folds; that is a property of the measure,
-# not a failure.
+# 显式声明数据模式。精简运行可能不足两折，使这个列表为空；此时 `pl.DataFrame([])` 将彻底没有列，下图就会因为缺少 `fold_pair` 而失败。但真正的问题只是没有可画的相邻折对。这项指标本来就至少需要两折。
 turnover = pl.DataFrame(
     turnover,
     schema={"fold_pair": pl.String, "funds": pl.Int64, "rank_correlation": pl.Float64},
@@ -449,6 +340,7 @@ turnover
 
 # %%
 if turnover.height == 0:
+    # 显示文字：本总体有 `{len(folds)}` 折，没有连续的折对可供比较，无法绘制排名变动图。
     print(
         f"{len(folds)} fold(s) in this population, so there is no consecutive pair to compare "
         "and no turnover to chart."
@@ -462,21 +354,25 @@ fig = go.Figure(
     )
 )
 fig.add_hline(y=0, line_width=1, line_dash="dash", line_color=COLORS["neutral"])
+# 显示文字：相邻折预测截面的秩相关
 fig.update_yaxes(title_text="Rank correlation of consecutive folds' predicted cross-sections")
+# 显示文字：折对
 fig.update_xaxes(title_text="Fold pair")
+# 显示文字：重新拟合改变排名的程度（`{charted_label}`）
 fig.update_layout(
     title=f"How much refitting changes the ordering ({charted_label})",
     height=420,
     width=800,
     margin=dict(t=90),
 )
-# The range is read off the frame rather than asserted, so the alt text stays true of the next run.
+# 范围从数据表读取，使图表替代文字能反映下次运行的实际结果。
 _values = turnover.get_column("rank_correlation")
 _range = (
     f"values from {_values.min():.2f} to {_values.max():.2f}"
     if turnover.height
     else "no fold pairs, so the chart is empty"
 )
+# 显示文字：条形图展示相邻前滚折预测截面之间的秩相关，每对折一条，以虚线标出零点。按数据表计数：`{turnover.height}` 对折，`{_range}`。
 show_plotly_with_alt(
     fig,
     "Bar chart of the rank correlation between the predicted cross-sections of consecutive "
@@ -485,20 +381,17 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ### The eight folds behind each average
+# <a id="the-eight-folds-behind-each-average"></a>
 #
-# `ic_mean` above is the equal-weight mean of eight per-fold correlations, and section 5 argues
-# from how those eight are spread rather than from where they average. A run that reuses a
-# published fit prints nothing while fitting, so the fold rows are read back from the registry
-# here - the same rows the mean was taken over - and every per-fold number section 5 quotes comes
-# from this table.
+# ### 每个平均值背后的八折
 #
-# `n_entities` is how many funds the fold **scored**, which is not the number it fitted on: the
-# training window reaches further back than the validation block and carries funds that have since
-# left the panel.
+# 上方的 `ic_mean` 是八个分折相关系数的等权平均，第 5 节关注它们的分散程度。复用已发布拟合时，拟合步骤不会打印输出，因此这里从登记系统读回当初用于计算均值的折级记录。第 5 节引用的各折数字均来自此表。
+#
+# `n_entities` 是该折实际**评分**的基金数。拟合用的训练窗口比验证区间向前延伸更远，还包含一些后来已离开面板的基金，因此训练与评分的数量有别。
 
 # %% tags=["results"]
 folds_charted = charted.folds()
+# 显示文字：`{charted_label}`：`{folds_charted.height}` 折，`{folds_charted.filter(pl.col('ic') < 0).height}` 折为负，均值 `{folds_charted.get_column('ic').mean():+.4f}`
 print(
     f"{charted_label}: {folds_charted.height} folds, "
     f"{folds_charted.filter(pl.col('ic') < 0).height} negative, "
@@ -507,53 +400,19 @@ print(
 folds_charted
 
 # %% [markdown]
-# ## 5. What to notice
+# <a id="5-what-to-notice"></a>
 #
-# **The forward-return panel's own covariance structure does not rank these funds.** On the primary
-# label the mean validation IC is **-0.033**, and on the five-day variant **+0.010**. Neither is
-# evidence of skill, and the negative one is not an inverted signal either: the eight fold ICs
-# behind it run -0.076, -0.025, -0.003, +0.116, -0.104, +0.065, -0.182, -0.051, so the sign changes
-# four times and the spread across folds is several times the size of the average. That is the
-# shape of a quantity centred on nothing.
+# ## 5. 阅读结果时要注意什么
 #
-# **The ordering itself reverses when the model is refitted.** The rank correlation between
-# consecutive folds' predicted cross-sections is negative on two of the seven pairs (-0.45 and
-# -0.60) and above +0.5 on two others. A fund near the top of one fold's ranking is as likely to
-# be near the bottom of the next as to stay where it was. The sign ambiguity of a principal
-# component does not explain this - the premium is averaged from the same fitted factor returns
-# the loadings came from, so a flipped component flips both and cancels - which leaves the
-# ordering genuinely turning over as the training window rolls forward.
+# **远期收益面板自身的协方差结构无法有效给这些基金排序。** 主标签的平均验证 IC 为 **-0.033**，五日变体为 **+0.010**。二者都不能证明模型具备预测能力，负值也不能当作反向信号：主标签八折的 IC 为 -0.076、-0.025、-0.003、+0.116、-0.104、+0.065、-0.182、-0.051，符号变化四次，折间差距为平均值的数倍。这像是一个围绕零波动的量。
 #
-# **The daily IC has far fewer independent observations than `ic_n_days` suggests.** The check
-# above established that each fund holds one predicted value per fold, so across 1,995 validation
-# dates this model expresses **eight** rankings, not 1,995. Every date inside a fold is scoring the
-# same ordering against a different day of returns. `ic_std / sqrt(ic_n_days)` would therefore
-# understate the uncertainty on `ic_mean` by a wide margin, and that is why no such interval is
-# computed here. It is a property of any model whose forecast is constant within a fold, and it is
-# worth carrying into the notebooks that follow, where the forecast moves and the count means more.
+# **重新拟合后，排名本身可能逆转。** 在七对相邻折中，有两对的预测截面秩相关为负（-0.45 和 -0.60），另有两对超过 +0.5。某只基金在一折中靠前，下一折跌到靠后与维持原位都可能发生。主成分符号的不确定性不能解释这一点：溢价取自与载荷配套的同一组拟合因子收益，成分符号反转会令两者同时反转，乘积不变。因此随着训练窗口向前滚动，排名确实发生了变化。
 #
-# **What this establishes for the rest of the family.** PCA is the member that reads none of the
-# 71 feature columns, and it sets the bar the four conditioned members are measured against. That
-# bar is at zero. A conditioned member that ranks these funds materially better is being helped by
-# the conditioning rather than by the factor structure, which is the comparison
-# [`13_model_analysis`](13_model_analysis.ipynb) is arranged to make with every family in front of
-# it.
+# **每日 IC 的独立观测远少于 `ic_n_days` 所暗示的数量。** 上文已验证每只基金每折只有一个预测值，所以在 1,995 个验证日期中，模型只表达了**八组**排名，而非 1,995 组。同一折各日都是用不同日期的收益给同一排名评分。因此用 `ic_std / sqrt(ic_n_days)` 衡量 `ic_mean` 会严重低估不确定性，这里不计算这种区间。凡折内预测固定的模型都有这一特征。后续笔记本的预测会变化，相同的计数也因而更有信息量。
 #
-# **Known limitations.** The matrix decomposed is the label's forward returns, and those overlap:
-# consecutive rows of the 21-day column share twenty of their twenty-one days. Much of the
-# covariance structure PCA finds is therefore that overlap rather than same-day co-movement, and
-# this is not the object a daily-return covariance matrix would be. It is the same target every
-# conditioned member of the family decomposes, which is what keeps the comparison in
-# [`11c_conditional_autoencoder`](11c_conditional_autoencoder.ipynb) a comparison about
-# conditioning rather than about the target. `n_factors` is declared rather than chosen, and
-# nothing here tests whether a different count would order the cross-section better - that would be
-# a search, and a search over validation IC is what this notebook is arranged to avoid. The
-# cross-section narrows as the window rolls forward - the `n_entities` column above falls from 92
-# funds on the first fold to 77 on the last - so the eight fold ICs are not eight readings of the
-# same experiment. And every number here is measured on validation folds that have been read many
-# times over by the time a case study reaches this notebook.
+# **它为同族其他成员确立了什么基准？** PCA 完全不读取 71 列特征，构成本族其余四个有条件成员的比较基准。这里的基准约为零。若有条件成员的基金排序明显更好，增益来自所加入的条件信息，而不只是因子结构。[`13_model_analysis`](13_model_analysis.ipynb) 会将全部模型族放在一起作这种比较。
+#
+# **已知局限。** 被分解的矩阵是标签的远期收益，其时间窗口互有重叠：21 日收益列的相邻两行共享二十一天中的二十天。因此 PCA 找到的协方差结构有相当部分源于这种重叠，与对日收益协方差矩阵分析得到的同期联动不同。相同的目标也是本族各有条件成员分解的对象，使 [`11c_conditional_autoencoder`](11c_conditional_autoencoder.ipynb) 的比较聚焦于条件化。`n_factors` 预先声明，未检验其他因子数的排序能力；那样会成为本篇有意避免的基于验证 IC 的搜索。截面随着滚动而缩小：上表 `n_entities` 列从第一折的 92 只基金降至最后一折的 77 只，所以八个折的 IC 不是对同一实验的八次读数。此处的每个数字都来自验证折，案例读到本篇时，这些折已被多次查看。
 
 # %% [markdown]
-# **Next**: [`11b_ipca`](11b_ipca.ipynb) keeps the factor structure and drops the assumption that a
-# fund's exposure is a fixed number, letting the characteristics this notebook ignored set it
-# instead.
+# **下一步**：[`11b_ipca`](11b_ipca.ipynb) 保留因子结构，放宽基金暴露恒定的假设，改由本篇忽略的基金特征决定暴露。

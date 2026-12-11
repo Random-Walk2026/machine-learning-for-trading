@@ -1,3 +1,5 @@
+# 中文说明
+# 使用真实数据对加密货币研究接口进行小规模验证。
 """Run the reduced real-data proof for the crypto research interface."""
 
 from __future__ import annotations
@@ -35,9 +37,9 @@ from case_studies.utils.backtest_loaders import load_backtest_prices_for
 from utils.paths import REPO_ROOT
 
 CASE_STUDY = "crypto_perps_funding"
-# The ETF catalog snapshot brackets the proof, so pointing this at a second
-# checkout that only exists on one machine makes the whole proof unrunnable
-# anywhere else. Default to this checkout and let the environment override it.
+# 验证开始前和结束后都要对 ETF 目录取快照，因此如果把这里的路径指向
+# 仅在一台机器上存在的另一份工作副本，整个验证就无法在其他机器上运行。
+# 默认使用当前工作副本，允许通过环境变量覆盖该路径。
 ETF_RELEASE_ROOT = Path(os.environ.get("ML4T_ETF_RELEASE_ROOT", REPO_ROOT))
 ETF_IDENTITY_COLUMNS = (
     "family",
@@ -51,6 +53,14 @@ ETF_IDENTITY_COLUMNS = (
 
 
 def _etf_catalog_snapshot() -> tuple[int, str] | None:
+    # 中文说明
+    # 计算另一个案例研究的目录摘要，以验证运行加密货币案例不会改动该目录。
+    #
+    # 如果解析出的根目录下没有已发布的 ETF 预测，则返回 None。
+    # 只有目录中已有数据，这项检查才有意义。尚未运行 ETF 各阶段的工作副本
+    # 没有可供比较的数据。如果在这种情况下报错，整个加密货币接口验证
+    # 就只能在一台机器上运行。要执行这项检查，请将
+    # ML4T_ETF_RELEASE_ROOT 指向 ETF 目录中已有数据的工作副本。
     """Digest a second case study's catalog, to prove the crypto run leaves it alone.
 
     Returns None when the resolved root holds no published ETF predictions. The
@@ -62,6 +72,7 @@ def _etf_catalog_snapshot() -> tuple[int, str] | None:
     study = Study.open("etfs", release_root=ETF_RELEASE_ROOT)
     catalog = study.predictions.table(include_preview=False)
     if catalog.is_empty():
+        # 显示文字：[提示] `{ETF_RELEASE_ROOT}` 下没有已发布的 ETF 预测，跳过跨研究的目录隔离检查
         print(
             f"[note] no published ETF predictions under {ETF_RELEASE_ROOT}; "
             "skipping the cross-study catalog isolation check",
@@ -76,6 +87,8 @@ def _etf_catalog_snapshot() -> tuple[int, str] | None:
 
 
 def _stage(name: str) -> None:
+    # 中文说明
+    # 标记阶段分界，以便从日志中区分某个阶段耗时较长和程序卡住这两种情况。
     """Mark a phase boundary so a long phase is distinguishable from a hang in the log."""
     print(f"[{datetime.now(UTC).isoformat()}] {name}", flush=True)
 
@@ -129,8 +142,8 @@ def prove(
     ]
     assert [item["value"] for item in computation["checkpoint_schedule"]] == [1, 2]
 
-    # The notebooks plan the population before fitting; planning must resolve the same
-    # identities the direct request path resolves, or the frozen population is a fiction.
+    # 笔记本在拟合前先规划总体。规划时解析出的标识必须与直接发起请求时
+    # 解析出的标识一致，否则所谓的冻结总体就名不副实。
     plan = plan_model_catalog(
         study,
         request_catalog,

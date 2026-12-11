@@ -163,7 +163,7 @@ filings = filings.sort(["symbol", "filing_date", "period_end"]).unique(
     subset=["symbol", "filing_date"], keep="last", maintain_order=True
 )
 if len(filings) < n_before:
-    # 显示文字：合并同日补报的多季度文件：`{n_before - len(filings)}` 份 → `{len(filings):,}` 份
+    # 显示文字：合并同日提交的多个季度的申报文件后，减少了 `{n_before - len(filings)}` 份，剩余 `{len(filings):,}` 份。
     print(
         f"Collapsed {n_before - len(filings)} same-date multi-quarter filings -> {len(filings):,}"
     )

@@ -1,3 +1,5 @@
+# 中文说明
+# 根据已通过验收的 ml4t-backtest 验证结果，生成第 16 章的回测框架一致性审计资源。
 """Build the Chapter 16 parity resource from accepted ml4t-backtest evidence."""
 
 from __future__ import annotations
@@ -156,6 +158,8 @@ def _validate_sources(
 
 
 def build_snapshot(source_root: Path) -> dict[str, Any]:
+    # 中文说明
+    # 根据已通过验收的库产物，返回第 16 章的精简快照。
     """Return a compact Chapter 16 snapshot from accepted library artifacts."""
     paths = {relative: source_root / relative for relative in SOURCE_FILES}
     correctness, performance, scale = (_load(paths[relative]) for relative in SOURCE_FILES)
@@ -292,8 +296,10 @@ def main() -> int:
     rendered = json.dumps(payload, indent=2, sort_keys=True) + "\n"
     if args.check:
         if not OUTPUT.exists() or OUTPUT.read_text(encoding="utf-8") != rendered:
+            # 显示文字：第 16 章的回测框架一致性审计资源已过时：`{OUTPUT}`
             print(f"stale Chapter 16 parity resource: {OUTPUT}")
             return 1
+        # 显示文字：第 16 章的回测框架一致性审计资源已是最新版本：`{OUTPUT}`
         print(f"Chapter 16 parity resource is current: {OUTPUT}")
         return 0
     OUTPUT.write_text(rendered, encoding="utf-8")

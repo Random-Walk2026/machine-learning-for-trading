@@ -1,3 +1,9 @@
+# 中文说明
+# 包若未导出某个模型族的钩子，它就起不到钩子的作用，而 `getattr` 的查找也只会静默地表明这一点。
+#
+# `case_studies.research.models._family_module` 返回的是该模型族的包，因此，在子模块中定义却未从 `__init__.py` 导出的函数，查找结果为 `None`。随后，各调用方都在没有提示导出问题的情况下退回到各自的缺省行为：`_holdout_training_floor` 不返回训练下限，`_rekey_holdout_spec` 则抛出 `NotImplementedError`。这两种表现看起来都像是“这个模型族没有实现该功能”，实际却是导出缺陷。此前就有一次，遗漏 `holdout_training_floor` 导出的代码正是这样发布出去的。
+#
+# 只有按照生产环境的方式查找钩子，才能区分这两种情况，因此这里会导入实际的包，而不只是针对 `__all__` 编写断言。这也意味着测试需要建模环境：`case_studies.utils.latent_factors` 有意在模块作用域导入 torch，因此本文件在 `test-unit-image` 中运行，并与 `test-unit` 隔离。
 """A model-family hook the package does not export is not a hook, and `getattr` says so silently.
 
 `case_studies.research.models._family_module` returns the family's PACKAGE, so a function
@@ -17,7 +23,7 @@ from __future__ import annotations
 
 import pytest
 
-# Every family that `_family_module` can be asked for, and the hooks the dispatch calls on it.
+# 列出 `_family_module` 可查询的所有模型族，以及分派逻辑会调用的各族钩子。
 FAMILY_HOOKS = {
     "latent_factors": ("rekey_holdout_spec", "holdout_training_floor"),
     "linear": ("rekey_holdout_spec",),

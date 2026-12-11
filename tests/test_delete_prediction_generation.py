@@ -1,3 +1,23 @@
+# 中文说明
+# 替换留出集预测时，级联删除要么移除整棵子树，要么什么也不移除。
+#
+# 留出集预测笔记本中的 `REPLACE_HOLDOUT` 会删除被替换的那一代预测。最初的
+# 删除逻辑手工列举子表，漏掉了其中三张，导致实际使用的 sp500_options 注册库中留下四行记录，
+# 这些记录的键都指向一个已无法查到的预测集。
+#
+# 因此必须同时满足两个要求，而两者的着眼点恰好相反：
+#
+# - 启用外键约束后，遗漏子表就会明确报错：
+#   `cohort_metrics.leader_hash` 引用 `backtest_runs`，因此只要还有
+#   `cohort_metrics` 行指向父记录，删除父记录就会引发 `IntegrityError`，使替换操作
+#   中途终止。从 `PRAGMA foreign_key_list` 推导出子表就能解决这个问题。
+# - 仅靠推导还不够。`backtest_paired_metrics.benchmark_hash` 指向合成基准和
+#   指向已注册基准同样常见。等权投资范围在 `backtest_runs` 中没有对应的行，
+#   因此该列有意不设外键，pragma 也就发现不了这项引用。
+#
+# 这里的每个注册库都用生产环境采用的 DDL `REGISTRY_SCHEMA_SQL` 创建。如果测试夹具
+# 自行定义表结构，就可能给 `benchmark_hash` 加上生产环境中不存在的外键，
+# 结果测试通过了，实际注册库却仍保留着那一行。
 """The holdout replacement cascade removes the whole subtree, or removes nothing.
 
 `REPLACE_HOLDOUT` in a holdout-predictions notebook deletes a superseded generation. The first
@@ -39,6 +59,8 @@ TS = "2026-01-01T00:00:00+00:00"
 
 
 def _generation(db: sqlite3.Connection, pred: str, bt: str, label: str) -> None:
+    # 中文说明
+    # 一个预测集和一次回测，每张引用其中任意一方的表中都有一行对应记录。
     """One prediction set and one backtest, with a row in every table that references either."""
     db.execute(
         "INSERT INTO prediction_sets (prediction_hash, training_hash, split, created_at) "
@@ -73,13 +95,15 @@ def _generation(db: sqlite3.Connection, pred: str, bt: str, label: str) -> None:
     db.execute(
         "INSERT INTO cohort_metrics (cohort_type, label, leader_hash, k_variants, "
         "periods_per_year, computed_at) VALUES ('stagelabel', ?, ?, 60, 252.0, ?)",
-        # A distinct label per generation: idx_cohort_unique is unique on
-        # (cohort_type, stage, label, family), so two generations cannot share one.
+        # 每一代使用不同的标签：idx_cohort_unique 要求
+        # (cohort_type, stage, label, family) 组合唯一，因此这两代不能共用一个标签。
         (label, bt, TS),
     )
 
 
 def _registry(tmp_path: Path) -> Path:
+    # 中文说明
+    # 在生产环境的表结构上创建 `doomed` 和 `keeper` 两代预测。
     """Two generations, `doomed` and `keeper`, on the production schema."""
     run_log = tmp_path / "run_log"
     run_log.mkdir()
@@ -93,8 +117,8 @@ def _registry(tmp_path: Path) -> Path:
         )
         _generation(db, "doomed", "bt_doomed", "lab_doomed")
         _generation(db, "keeper", "bt_keeper", "lab_keeper")
-        # The deleted backtest as CHALLENGER against a synthetic benchmark, and - the case the
-        # pragma cannot reach - as the BENCHMARK a surviving backtest was compared against.
+        # 待删除的回测既作为挑战者与合成基准比较，也作为基准供保留下来的回测比较。
+        # 后一种情况无法通过 pragma 查到。
         db.execute(
             "INSERT INTO backtest_paired_metrics (challenger_hash, benchmark_hash, "
             "benchmark_kind, computed_at) VALUES ('bt_doomed', 'ew_universe', 'synthetic', ?)",
@@ -140,6 +164,12 @@ def test_no_row_referencing_the_removed_generation_survives(tmp_path: Path) -> N
 
 
 def test_the_paired_row_that_names_it_only_as_the_benchmark_goes_too(tmp_path: Path) -> None:
+    # 中文说明
+    # `benchmark_hash` 没有外键，因此表结构中没有任何信息能指明这一行的引用关系。
+    #
+    # 如果保留下来的回测曾以被删除的回测为基准，就会留下一行配对记录，
+    # 其中的基准已无法查到。`PRAGMA foreign_key_check` 不会报告这个问题，
+    # 这正是仅靠表结构推导级联删除关系还不够的原因。
     """`benchmark_hash` has no foreign key, so nothing about the schema announces this row.
 
     A surviving backtest compared AGAINST the deleted one leaves a paired row whose benchmark
@@ -160,6 +190,8 @@ def test_the_paired_row_that_names_it_only_as_the_benchmark_goes_too(tmp_path: P
 
 
 def test_benchmark_hash_really_has_no_foreign_key_in_the_production_schema() -> None:
+    # 中文说明
+    # 验证这一前提。如果以后添加了外键，显式声明的条目就会变得多余。
     """Pins the premise. If a key is added later, the declared entry becomes redundant."""
     with sqlite3.connect(":memory:") as db:
         db.executescript(REGISTRY_SCHEMA_SQL)
@@ -169,6 +201,8 @@ def test_benchmark_hash_really_has_no_foreign_key_in_the_production_schema() -> 
 
 
 def test_every_declared_unenforced_reference_is_really_unenforced() -> None:
+    # 中文说明
+    # 如果表结构实际上已为某项引用设置了外键，再显式声明该条目只会造成重复，起不到额外的保护作用。
     """A declared entry that the schema does in fact key is a duplicate, not a safety net."""
     with sqlite3.connect(":memory:") as db:
         db.executescript(REGISTRY_SCHEMA_SQL)
@@ -220,6 +254,8 @@ def test_the_other_generation_is_untouched(tmp_path: Path) -> None:
 
 
 def test_the_artifact_directories_go_with_the_rows(tmp_path: Path) -> None:
+    # 中文说明
+    # 未在注册库中登记的产物目录会阻碍对应任务重新运行，因此不能保留。
     """An unregistered artifact directory blocks its own re-run, so it cannot be left."""
     db_path = _registry(tmp_path)
 
@@ -238,7 +274,7 @@ def test_the_counts_report_what_was_removed(tmp_path: Path) -> None:
     assert deleted["backtest_runs"] == 1
     assert deleted["fold_metrics"] == 2
     assert deleted["cohort_metrics"] == 1
-    # Both paired rows: one where it is the challenger, one where it is the benchmark.
+    # 两行配对记录都要删除：该回测在一行中是挑战者，在另一行中是基准。
     assert deleted["backtest_paired_metrics"] == 2
     assert 0 not in deleted.values()
 
@@ -275,6 +311,8 @@ def test_an_unknown_generation_deletes_nothing(tmp_path: Path) -> None:
 def test_the_derived_tables_match_the_production_schema(
     parent: str, key: str, expected: set[str]
 ) -> None:
+    # 中文说明
+    # 子表通过推导获得，无需逐一写明，因此以后新增的表也会自动纳入，无需修改此处。
     """Derived, not written down, so a table added later is covered without an edit here."""
     with sqlite3.connect(":memory:") as db:
         db.executescript(REGISTRY_SCHEMA_SQL)
@@ -282,11 +320,11 @@ def test_the_derived_tables_match_the_production_schema(
     assert found == expected
 
 
-# The three tables a retired holdout-lock mechanism left behind. No production code writes them
-# and `REGISTRY_SCHEMA_SQL` no longer creates them, but they are still present with rows in
-# registries that predate the change - sp500_options' among them - which is why the cascade
-# declares them. Their DDL is copied from a live registry, so the declared table and column
-# names are checked against the shape they actually have rather than against a restatement.
+# 这三张表是已停用的留出集锁定机制留下的。生产代码不再向其中写入数据，
+# `REGISTRY_SCHEMA_SQL` 也不再创建它们，但在变更前创建的注册库中，
+# 这些表及其记录依然存在，sp500_options 的注册库就是一例，因此级联删除逻辑
+# 显式声明了这些表。它们的 DDL 复制自实际使用的注册库，因而可以对照真实表结构
+# 核验声明中的表名和列名，无需依赖另行编写的结构定义。
 LEGACY_HOLDOUT_SCHEMA = """
 CREATE TABLE research_locks (
     lock_hash  TEXT PRIMARY KEY,
@@ -334,6 +372,12 @@ def _legacy_registry(tmp_path: Path) -> Path:
 
 
 def test_a_legacy_registrys_holdout_tables_are_cleaned_too(tmp_path: Path) -> None:
+    # 中文说明
+    # 没有这项测试，就无法验证显式声明的两个旧版条目。
+    #
+    # `REGISTRY_SCHEMA_SQL` 已不再包含这两张表，因此这里的其他测试都会因表不存在而
+    # 跳过它们。这样一来，即使表名或列名拼错，测试也会通过，
+    # 而保留下来的旧注册库中仍会留有这些记录。
     """Without this the two declared legacy entries are unverifiable.
 
     Neither table is in `REGISTRY_SCHEMA_SQL` any more, so every other test here skips them by
@@ -354,6 +398,8 @@ def test_a_legacy_registrys_holdout_tables_are_cleaned_too(tmp_path: Path) -> No
 def test_the_legacy_tables_are_reached_by_the_declared_list_not_the_pragma(
     tmp_path: Path,
 ) -> None:
+    # 中文说明
+    # 这两张表都没有指向任一父表的外键，因此无法从外键关系推导出它们。
     """They carry no foreign key to either parent, so nothing derives them."""
     db_path = _legacy_registry(tmp_path)
 
@@ -367,6 +413,9 @@ def test_the_legacy_tables_are_reached_by_the_declared_list_not_the_pragma(
 
 
 def test_deleting_one_backtest_cleans_the_legacy_rows_naming_it(tmp_path: Path) -> None:
+    # 中文说明
+    # 单独删除一次回测时会保留预测集，因此删除操作不会通过预测哈希找到这些旧版记录，
+    # 它们就会继续指向一个已不存在的回测。
     """A standalone backtest delete keeps the prediction set, so the legacy rows are not reached
     through the prediction hash and would keep naming a backtest that no longer exists."""
     db_path = _legacy_registry(tmp_path)
@@ -387,6 +436,8 @@ def test_deleting_one_backtest_cleans_the_legacy_rows_naming_it(tmp_path: Path) 
 
 
 def test_a_registry_without_the_legacy_tables_is_unaffected(tmp_path: Path) -> None:
+    # 中文说明
+    # 处理显式声明的条目前会先检查对应的表是否存在，不会假定表一定存在。
     """The declared entries are guarded by table presence, not assumed to exist."""
     db_path = _registry(tmp_path)
 
@@ -396,9 +447,9 @@ def test_a_registry_without_the_legacy_tables_is_unaffected(tmp_path: Path) -> N
     assert "holdout_staging" not in deleted
 
 
-# `delete_backtest`: the replacement a holdout-backtest notebook makes when a different strategy
-# runs on the same holdout predictions. The version it replaces listed three tables by hand and
-# left `backtest_fold_metrics` and `cohort_metrics` rows keyed to a backtest that no longer exists.
+# `delete_backtest`：在同一批留出集预测上运行另一种策略时，
+# 留出集回测笔记本用它执行替换操作。旧版实现手工列举了三张表，
+# 导致 `backtest_fold_metrics` 和 `cohort_metrics` 中留下了指向已删除回测的记录。
 
 
 def test_deleting_one_backtest_leaves_no_row_referencing_it(tmp_path: Path) -> None:

@@ -1749,7 +1749,7 @@ axes[1, 0].set_xlabel("Time Step")
 axes[1, 0].set_title("Synthetic - Daily Returns")
 axes[1, 1].set_ylabel("Cumulative Return")
 axes[1, 1].set_xlabel("Time Step")
-# 显示文字：合成数据：累积收益率
+# 显示文字：合成数据：日收益率的累加值
 axes[1, 1].set_title("Synthetic - Cumulative")
 for ax in axes[1]:
     ax.axhline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.5, alpha=0.5)
@@ -2293,7 +2293,7 @@ for regime_id in range(n_active_regimes):
     ax_gen.axhline(0, color=COLORS["neutral"], linestyle="--", linewidth=0.5, alpha=0.5)
     sns.despine(ax=ax_gen)
 
-# 列标题中不再列出波动率数值。再往后一个单元格会画出各状态下的完整分布，原先那两个数只是分布的简化表示。
+# 列标题中不再列出波动率数值。后面的第二个代码单元格会绘出各市场状态下完整的波动率分布，原先的两个数值只是对这些分布的概括。
 axes[0, 0].set_title("Historical")
 axes[0, 1].set_title("Generated")
 # 显示文字：时间步

@@ -1,3 +1,10 @@
+# 中文说明
+# data/exceptions.py 的契约测试。
+#
+# data/ 下的每个加载器在抛出 DataNotFoundError 时都会使用特定的关键字参数组合
+# （download_script、instructions 或 download_url，
+# 另加 readme）。以下测试固定了消息格式，以免调整 _build_message 的格式时
+# 无意中遗漏面向读者的下载说明。
 """Contract tests for data/exceptions.py.
 
 Every loader in data/ raises DataNotFoundError with a specific combination
@@ -26,7 +33,7 @@ def test_data_not_found_with_download_script_shows_command() -> None:
     assert "DATA NOT FOUND: ETF Universe" in msg
     assert "/data/etfs/market/etf_universe.parquet" in msg
     assert "uv run python data/etfs/market/download.py" in msg
-    assert "data/README.md" in msg  # Default readme fallback
+    assert "data/README.md" in msg  # 回退到默认的 readme 文件
 
 
 def test_data_not_found_with_custom_readme_overrides_default() -> None:
@@ -39,7 +46,7 @@ def test_data_not_found_with_custom_readme_overrides_default() -> None:
     msg = str(err)
 
     assert "data/equities/fundamentals/README.md" in msg
-    # Default readme should not appear when custom is set
+    # 设置自定义 readme 后，不应再显示默认的 readme
     assert msg.count("README.md") == 1
 
 
@@ -48,13 +55,13 @@ def test_data_not_found_with_download_url_prefers_url_over_script() -> None:
         dataset_name="AlgoSeek Options",
         path=Path("/data/options/sp500_options.parquet"),
         download_url="https://example.com/algoseek.zip",
-        download_script="data/ignored/download.py",  # Should be ignored
+        download_script="data/ignored/download.py",  # 应忽略此参数
         requires_api_key="ALGOSEEK_KEY",
     )
     msg = str(err)
 
     assert "https://example.com/algoseek.zip" in msg
-    # download_script is shadowed by download_url in the elif chain
+    # 在 elif 分支链中，download_url 优先于 download_script
     assert "uv run python data/ignored/download.py" not in msg
     assert "Extract to:" in msg
     assert "ALGOSEEK_KEY" in msg
@@ -86,6 +93,8 @@ def test_data_not_found_with_derivation_notebook_adds_pointer() -> None:
 
 
 def test_data_not_found_is_filenotfounderror() -> None:
+    # 中文说明
+    # 调用方统一捕获 FileNotFoundError，因此需确保这一继承关系始终成立。
     """Callers catch FileNotFoundError generically; guard the inheritance."""
     err = DataNotFoundError(
         dataset_name="x",
@@ -99,6 +108,8 @@ def test_data_not_found_is_filenotfounderror() -> None:
 
 
 def test_data_not_found_accepts_str_path() -> None:
+    # 中文说明
+    # 有些调用方传入 str 类型的路径，该类必须将其统一转换为 Path。
     """Some callers pass str paths; the class must normalize to Path."""
     err = DataNotFoundError(
         dataset_name="x",
@@ -158,12 +169,18 @@ def test_missing_dependency_error_custom_install_and_purpose() -> None:
 
 
 def test_missing_dependency_is_import_error() -> None:
+    # 中文说明
+    # 调用方通过捕获 ImportError 来判断能否启用可选后端。
     """Callers catch ImportError to gate optional backends."""
     err = MissingDependencyError(package="x")
     assert isinstance(err, ImportError)
 
 
 class TestDataRootProvenance:
+    # 中文说明
+    # 消息必须说明程序在哪个数据根目录下查找，以及该目录由三个来源中的哪一个指定。
+    # 缺少这些信息时，如果读者的数据位于另一个驱动器上，就会收到提示，
+    # 要求重新下载已有的 36G 数据，却无从得知设置哪个变量可以解决问题。
     """The message must say which data root it looked under, and which of the three
     sources set it. Without that, a reader whose data sits on another drive is told to
     download 36G they already have, and nothing names the variable that would fix it.
@@ -194,6 +211,9 @@ class TestDataRootProvenance:
     def test_dotenv_is_distinguished_from_the_environment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # 中文说明
+        # utils.config 会将 .env 中的变量加载到环境中，因此仅凭变量已设置这一点，
+        # 无法判断最终生效的是哪个来源。
         """utils.config loads .env into the environment, so a set variable alone does
         not say which source won."""
         repo = tmp_path / "repo"
@@ -210,6 +230,8 @@ class TestDataRootProvenance:
     def test_unset_variable_says_the_root_is_the_repository_default(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # 中文说明
+        # 第 1 批工作树的状态：data/ 目录存在，但没有实际数据，也未设置任何变量。
         """The wave-1 worktree state: data/ exists, holds no payload, nothing set."""
         repo = tmp_path / "repo"
         repo.mkdir()
@@ -228,6 +250,8 @@ class TestDataRootProvenance:
     def test_a_path_outside_the_data_root_gets_no_root_note(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # 中文说明
+        # 如果缺失文件的路径不在某个根目录下，提及该根目录会误导读者。
         """Naming a root the missing file does not live under would mislead."""
         monkeypatch.setattr("utils.config.ML4T_DATA_PATH", tmp_path / "root")
         monkeypatch.setattr("utils.config.REPO_ROOT", tmp_path / "repo")

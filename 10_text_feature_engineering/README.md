@@ -110,7 +110,7 @@ docker compose --profile py312 run --rm py312 \
 
 ## 预备知识
 
-[ml4trading.io/primer](https://ml4trading.io/primer/) 从基础讲解本章用到的方法。每篇文章都可以独立阅读，注册账户即可免费阅读全文。
+[ml4trading.io/primer](https://ml4trading.io/primer/) 从基础讲解本章用到的方法。每篇教程都可独立阅读，注册账户即可免费阅读全文。
 
 **基础**
 
@@ -118,7 +118,7 @@ docker compose --profile py312 run --rm py312 \
 
 **进阶**
 
-- [文本信号的覆盖度评估与事件时间对齐（Coverage-Aware Evaluation and Event-Time Alignment for Text Signals）](https://ml4trading.io/primer/coverage-aware-evaluation-and-event-time-alignment-for-text-signals/)
+- [文本信号评估中对数据覆盖情况的考量与事件时间对齐（Coverage-Aware Evaluation and Event-Time Alignment for Text Signals）](https://ml4trading.io/primer/coverage-aware-evaluation-and-event-time-alignment-for-text-signals/)
 - [金融 NLP 中的领域适配与任务微调（Domain Adaptation vs. Task Fine-Tuning in Financial NLP）](https://ml4trading.io/primer/domain-adaptation-vs-task-fine-tuning-in-financial-nlp/)
 - [自注意力与上下文嵌入（Self-Attention and Contextual Embeddings）](https://ml4trading.io/primer/self-attention-and-contextual-embeddings/)
 - [长上下文编码器何时值得使用（When Long-Context Encoders Earn Their Keep）](https://ml4trading.io/primer/when-long-context-encoders-earn-their-keep/)

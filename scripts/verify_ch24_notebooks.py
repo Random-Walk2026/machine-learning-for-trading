@@ -1,3 +1,5 @@
+# 中文说明
+# 在禁用 API 凭据和网络访问的情况下运行第 24 章的 11 个笔记本。
 """Execute the eleven Chapter 24 notebooks with API credentials and networking disabled."""
 
 from __future__ import annotations
@@ -49,6 +51,7 @@ def verify(path: Path, write: bool = False) -> None:
     notebook.cells = notebook.cells[1:-1]
     if write:
         nbformat.write(notebook, path)
+    # 显示文字：通过 `{path.relative_to(ROOT)}` (离线)
     print(f"PASS {path.relative_to(ROOT)} (offline)", flush=True)
 
 

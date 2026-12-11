@@ -1,3 +1,5 @@
+# 中文说明
+# 用于读取案例研究产物配套说明文件的兼容加载器。
 """Compatibility loaders for case-study artifact sidecars."""
 
 from __future__ import annotations
@@ -51,6 +53,12 @@ def _load_setup_config_cached(case_study_id: str) -> dict[str, Any]:
 
 
 def load_setup_config(case_study_id: str) -> dict[str, Any]:
+    # 中文说明
+    # 返回案例研究的 `config/setup.yaml` 解析后的全部内容。
+    #
+    # `load_evaluation_config` 只返回 `evaluation` 部分。如果调用方
+    # 还需要 `labels` 部分（缓冲期、主标签和各变体的缓冲期），就通过本函数读取
+    # 该文件，无需自行重新解析 YAML。
     """Return the whole parsed `config/setup.yaml` for a case study.
 
     `load_evaluation_config` returns only the `evaluation` section. Callers that
@@ -131,6 +139,26 @@ def resolve_label_buffer_unit(
     label: str,
     setup: Mapping[str, Any] | None = None,
 ) -> str:
+    # 中文说明
+    # 指明标签的缓冲期是按交易时段还是按日历时间计算。
+    #
+    # 缓冲期写作一段时长，如 ``21D``、``35D``、``8H``，但仅凭时长
+    # 无法判断采用的是哪种计时方式。两种用法在实践中都有。在按交易日排列的
+    # 日频面板数据中，``21D`` 表示 21 个交易日。如果从留出集的起始边界
+    # 往前减去 21 个日历日，标签就会泄漏留出集中约六个交易日的信息。``sp500_options`` 将
+    # ``35D`` 声明为 ``ret_to_expiry`` 的期限，这里指的确实是距期权到期的日历时长。
+    # 如果按 35 个交易日理解，本应剔除五周的数据，却会剔除约七周。这会造成数据
+    # 损失，虽然没有泄漏，但数据框的截止时间仍早于必要的时间。
+    #
+    # 如果没有明确声明，各调用方就只能各自猜测，而且无论由哪个调用方来猜，
+    # 总会对某一类标签猜错。这里明确了单位的声明方式。默认值为
+    # ``sessions``，因为只要配置了交易日历，所有以 ``D`` 表示的缓冲期
+    # 就已经按交易日计算。
+    #
+    # 缓冲期单位的声明方式和查找顺序与缓冲期本身相同
+    # （:func:`resolve_label_buffer`）：先查看标签规格中的 ``definition.buffer_unit``，再查看
+    # ``setup.yaml``，其中主标签使用 ``labels.buffer_unit``，
+    # 变体标签使用 ``labels.variant_buffer_units[<label>]``。
     """Say whether a label's buffer counts sessions or calendar time.
 
     A buffer is written as a duration - ``21D``, ``35D``, ``8H`` - and the duration alone
@@ -179,6 +207,8 @@ def resolve_label_horizon(
     label: str,
     setup: Mapping[str, Any] | None = None,
 ) -> str | None:
+    # 中文说明
+    # 返回标签结果对应的时间跨度，该跨度可能短于交叉验证的缓冲期。
     """Return the outcome horizon, which may be shorter than the CV buffer."""
     label_spec = load_label_spec(case_study_id, label)
     if label_spec is not None:

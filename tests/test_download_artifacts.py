@@ -1,3 +1,5 @@
+# 中文说明
+# 案例研究产物原子安装的端到端测试。
 """End-to-end tests for atomic case-study artifact installation."""
 
 from __future__ import annotations
@@ -37,6 +39,8 @@ def _build_bundle(
     wal: bool = False,
     ship_wal: bool = False,
 ) -> Path:
+    # 中文说明
+    # 构建一个归档包。启用 `wal` 时，按案例研究所用的方式写入注册表。
     """Build one bundle. `wal` writes the registry the way the case studies do."""
     run_log = tmp_path / "payload/case_studies/etfs/run_log"
     prediction = run_log / "predictions/abc/predictions.parquet"
@@ -50,8 +54,8 @@ def _build_bundle(
     connection.execute("INSERT INTO release_probe VALUES ('accepted')")
     connection.commit()
     if not ship_wal:
-        # Closing checkpoints the log and removes the sidecars, which is what a bundle must
-        # ship: the installed tree is unwritable, so nothing can replay a log afterwards.
+        # 关闭连接会将日志中的更改写回数据库，并删除附属文件。归档包必须以这种状态发布，
+        # 因为安装后的目录树不可写，届时无法再重放日志。
         connection.close()
 
     release_dir = run_log / ".release"
@@ -132,6 +136,8 @@ def test_verified_bundle_replaces_baseline_atomically(tmp_path: Path) -> None:
 
 
 def test_a_wal_mode_bundle_is_readable_once_it_is_installed(tmp_path: Path) -> None:
+    # 中文说明
+    # 安装后的目录树不可写，而以 WAL 模式读取数据库需要 -shm 文件，却无法在此创建该文件。
     """The installed tree is unwritable, where a WAL read needs the -shm it cannot create."""
     archive = _build_bundle(tmp_path, wal=True)
 
@@ -150,6 +156,8 @@ def test_a_wal_mode_bundle_is_readable_once_it_is_installed(tmp_path: Path) -> N
 
 
 def test_a_bundle_shipping_an_uncheckpointed_log_is_refused(tmp_path: Path) -> None:
+    # 中文说明
+    # 如果安装这个归档包，读到的数据库将没有任何表，甚至可能根本无法打开。
     """Installed, it would read as a database with no tables - or not open at all."""
     archive = _build_bundle(tmp_path, wal=True, ship_wal=True)
     existing = tmp_path / "repo/case_studies/etfs/run_log"
@@ -169,6 +177,8 @@ def test_a_bundle_shipping_an_uncheckpointed_log_is_refused(tmp_path: Path) -> N
 
 
 def _split(path: Path, size: int) -> list[Path]:
+    # 中文说明
+    # 按上传发布文件时的方式，将文件拆分为 .part00, .part01, ...
     """Split a file the way the release upload does, into .part00, .part01, ..."""
     data = path.read_bytes()
     parts = []
@@ -182,6 +192,8 @@ def _split(path: Path, size: int) -> list[Path]:
 def test_a_split_bundle_reassembles_into_the_byte_identical_tarball(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 超过 GitHub 单个发布文件 2 GB 上限的归档包会分片发布，传输后必须能完整还原。
     """A bundle over GitHub's 2 GB asset limit ships in parts, and must survive the trip."""
     archive = _build_bundle(tmp_path)
     expected = archive.read_bytes()
@@ -203,7 +215,7 @@ def test_a_split_bundle_reassembles_into_the_byte_identical_tarball(
     assert download_artifacts._fetch_parts("etfs", len(parts), combined)
     assert combined.read_bytes() == expected
     assert _sha256(combined) == _sha256(archive)
-    # The parts are scratch and must not be left behind next to the tarball.
+    # 这些分片是临时文件，不得留在 tar 归档包所在的目录中。
     assert list(combined.parent.iterdir()) == [combined]
 
 
@@ -234,6 +246,8 @@ def test_a_missing_part_fails_the_download_and_leaves_no_partial_tarball(
 def test_a_held_back_case_study_is_fetched_from_the_release_that_still_has_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 并非每次发布都会重新构建所有归档包，URL 必须指向实际提供相应归档包的版本。
     """Not every bundle is rebuilt in every release, and the URL has to follow the bundle."""
     seen: list[str] = []
 
@@ -255,6 +269,8 @@ def test_a_held_back_case_study_is_fetched_from_the_release_that_still_has_it(
 
 
 def test_every_published_checksum_names_a_release_that_serves_it(tmp_path: Path) -> None:
+    # 中文说明
+    # 如果谁都无法获取某个案例研究，为它登记的分片数或校验和就是无效条目。
     """A part count or a checksum for a case study nobody can reach is a dead entry."""
     for cs_id in download_artifacts.ARTIFACT_PARTS:
         assert cs_id in download_artifacts.ARTIFACT_SHA256
@@ -262,15 +278,17 @@ def test_every_published_checksum_names_a_release_that_serves_it(tmp_path: Path)
         assert cs_id in download_artifacts.ARTIFACT_SHA256
     for cs_id in download_artifacts.ARTIFACT_SHA256:
         assert cs_id in download_artifacts.CASE_STUDIES
-    # v3.1 serves every case study the script offers. Iterating ARTIFACT_RELEASE above proves
-    # nothing while it is empty, so state the condition that makes it empty: a case study the
-    # script lists with no checksum is one --cs would accept and then refuse to download.
+    # v3.1 提供脚本列出的所有案例研究。当 ARTIFACT_RELEASE 为空时，上面的遍历
+    # 什么也验证不了，因此要明确检查它之所以能为空的条件：如果脚本列出了某个案例研究，
+    # 却没有对应的校验和，--cs 就会接受这个案例研究，随后又拒绝下载。
     assert set(download_artifacts.ARTIFACT_SHA256) == set(download_artifacts.CASE_STUDIES)
 
 
 def test_a_refused_fetch_falls_back_to_gh_against_the_release_that_holds_the_asset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 中文说明
+    # 匿名获取私有发布文件的请求会被拒绝，重试时不得切换发布版本。
     """An anonymous fetch of a private asset is refused, and the retry must not switch release."""
     cs_id = "crypto_perps_funding"
     held = "v3.0.0-artifacts"

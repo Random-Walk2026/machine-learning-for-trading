@@ -14,48 +14,32 @@
 # ---
 
 # %% [markdown]
-# # Crypto perpetuals: six ways to size a position the ranking already chose
+# <a id="crypto-perpetuals-six-ways-to-size-a-position-the-ranking-already-chose"></a>
 #
-# [`13_backtest`](13_backtest.ipynb) gave every position the same weight. That was the point
-# there - equal weight adds no information, so a difference between two baselines is a difference
-# between two rankings. This notebook keeps the rankings and the entry rules exactly where they
-# were and changes one thing: how much capital each admitted position gets.
+# # 加密资产永续合约：为排名已选出的头寸确定规模的六种方法
 #
-# Six alternatives are declared in `config/setup.yaml`, and they read three different kinds of
-# input. One reads the model's own score, so a contract the model is more confident about gets
-# more capital. Four read the history of returns - each contract's own volatility, or the
-# covariance between contracts - so that the positions contribute comparable amounts of risk
-# rather than comparable amounts of money. One reads how uncertain the model's prediction has
-# been on that contract in the past.
+# [`13_backtest`](13_backtest.ipynb) 为每个头寸分配了相同的权重。这正是当时采用等权的用意：等权不会引入额外信息，因此两条基线的差异反映的就是两种排名的差异。本笔记本沿用原有的排名和入场规则，只改变一件事：每个入选头寸分到多少资金。
 #
-# **This stage is narrow on purpose.** It runs on the survivors of the baseline rather than on
-# everything, because a sizing method applied to a ranking that lost money equally-weighted is
-# not a question anyone needs answered, and because every configuration added to a search makes
-# the highest result in it easier to reach by luck. The funnel that decides which baselines advance
-# is described below and is not a choice this notebook makes.
+# `config/setup.yaml` 声明了六种备选方案，它们使用三类输入。一种读取模型自身的评分，因此模型对哪个合约更有把握，哪个合约就分到更多资金。四种读取历史收益率，利用各合约自身的波动率或合约间的协方差，使各头寸贡献的风险相近，而不要求投入的资金相近。还有一种考察模型过去对该合约的预测有多不确定。
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **本阶段有意限定了范围。** 这里只考察通过基线筛选的配置，因为如果按某个排名等权持仓已经亏损，就没有必要再问某种头寸规模规则用在这个排名上表现如何。此外，搜索中每增加一种配置，最高成绩就更容易靠运气取得。下文会介绍决定哪些基线晋级的筛选流程；本笔记本沿用这一流程，不自行决定筛选规则。
 #
-# - Take the top model configurations from a completed baseline stage, counting distinct
-#   configurations rather than distinct prediction sets, and say why the two differ.
-# - Say what each declared allocator reads, and which of them need a history of returns before
-#   they can weight anything.
-# - Run a sizing variant so that it differs from its own baseline in one field, and read the
-#   paired difference rather than comparing two leaders.
-# - Recognise when an allocator has traded a different set of dates from the one it is being
-#   compared against, and why that makes the comparison an unpaired one.
+# **学习目标。** 学完本笔记本后，你将能够：
 #
-# **Book reference**: Chapter 17 (Portfolio Construction).
+# - 从已完成的基线阶段选出表现最好的模型配置，按不同配置而非不同预测集计数，并说明两种计数为何不同。
+# - 说明已声明的各分配器读取哪些数据，以及哪些分配器必须先取得历史收益率才能分配权重。
+# - 运行一种头寸规模方案，使它与自身基线仅有一个字段不同，并解读配对差值，而非比较两个阶段各自的第一名。
+# - 识别分配器与比较对象的实际交易日期不一致的情况，并说明为什么此时的比较不成对。
 #
-# **Prerequisites**: [`13_backtest`](13_backtest.ipynb) has registered a complete
-# `stage='signal'` baseline for every declared prediction set.
+# **书中对应章节**：第 17 章（投资组合构建）。
 #
-# **What it writes**: one `stage='allocation'` backtest per surviving prediction set, entry rule
-# and allocator, and one candidate set per label holding the baseline and the allocation results
-# together. [`15_risk_management`](15_risk_management.ipynb) and [`16_costs`](16_costs.ipynb)
-# read those.
+# **先决条件**：[`13_backtest`](13_backtest.ipynb) 已为每个声明的预测集登记了一条完整的 `stage='signal'` 基线。
+#
+# **写入内容**：为每个入选预测集、入场规则和分配器的组合写入一次 `stage='allocation'` 回测，并为每个标签写入一个候选集，其中同时收录基线结果和资金分配结果。[`15_risk_management`](15_risk_management.ipynb) 和 [`16_costs`](16_costs.ipynb) 会读取这些结果。
 
 # %%
+# 中文说明
+# 在通过筛选的加密资产永续合约基线上运行已声明的分配器网格。
 """Run the declared allocator grid on the surviving crypto perpetuals baselines."""
 
 import plotly.graph_objects as go
@@ -89,26 +73,14 @@ LABELS: list[str] = []
 EXECUTION_TIER = "canonical"
 WORKSPACE: str = ""
 POPULATION_SUFFIX = "v1"
-# None means the width `setup.yaml` declares; an int overrides it. Declared here because
-# papermill only binds a name the parameters cell already holds - a run that passes
-# TOP_N_PREDICTIONS to a notebook without it sweeps the declared width and exits 0.
+# None 表示采用 `setup.yaml` 声明的筛选名额，传入整数可覆盖该值。在这里声明此参数，是因为
+# papermill 只会绑定参数单元格中已有的名称。如果向未声明该参数的笔记本传入
+# TOP_N_PREDICTIONS，运行仍会按原先声明的名额遍历，并以状态码 0 退出。
 TOP_N_PREDICTIONS = None
-# Left empty, and it stays empty. The registry was reset for the stage-04 holdout rebuild, so
-# every name below is published at generation one and there is nothing to supersede. A
-# declaration is only needed when a re-run changes an existing name's membership: the refusal
-# prints the name and the hash, and it is resolved through the shared resolver rather than
-# offered straight, because a reader's clean clone has no generation for it to replace.
+# 此处留空，并保持为空。为重建阶段 04 的留出集，注册表已重置，因此下列每个名称都是首次发布，没有需要替代的旧版本。只有重新运行改变了已有名称对应的成员时，才需要声明替代关系。操作被拒绝时会打印名称和哈希值。实际使用的替代关系由共享解析器确定，不直接传入声明值，因为读者全新克隆的仓库中没有可供替代的旧版本。
 SUPERSEDES: dict[str, str] = {}
-# Per-allocation-population lineage, keyed by the population's own name. `SUPERSEDES` above is
-# keyed by label and covers the one per-label set frozen at the end; this stage declares one
-# population per (label, scheme, allocator), so a single label key cannot name them. An entry
-# for a name whose members did not change is ignored, so the whole current generation can be
-# passed at once rather than discovered one refusal at a time.
-# Left empty, and it stays empty. The registry was reset for the stage-04 holdout rebuild, so
-# every name below is published at generation one and there is nothing to supersede. A
-# declaration is only needed when a re-run changes an existing name's membership: the refusal
-# prints the name and the hash, and it is resolved through the shared resolver rather than
-# offered straight, because a reader's clean clone has no generation for it to replace.
+# 记录各资金分配候选池的版本沿革，以候选池自身的名称为键。上面的 `SUPERSEDES` 以标签为键，对应最后为每个标签冻结的那个集合。本阶段为每个 (label, scheme, allocator) 组合声明一个候选池，因此仅用标签作为键无法区分它们。如果某个名称对应的成员没有变化，其条目就会被忽略，所以可以一次传入当前这一代的全部条目，无需等到每次操作被拒绝后才逐一查明。
+# 此处留空，并保持为空。为重建阶段 04 的留出集，注册表已重置，因此下列每个名称都是首次发布，没有需要替代的旧版本。只有重新运行改变了已有名称对应的成员时，才需要声明替代关系。操作被拒绝时会打印名称和哈希值。实际使用的替代关系由共享解析器确定，不直接传入声明值，因为读者全新克隆的仓库中没有可供替代的旧版本。
 SUPERSEDES_ALLOCATION: dict[str, str] = {}
 
 # %%
@@ -117,58 +89,26 @@ study = open_study(
 )
 setup = load_setup_config("crypto_perps_funding")
 labels = list(LABELS) if LABELS else list(ALL_LABELS)
-# Where this run's own results are written and read back from: the released case directory on a
-# canonical run, the isolated preview directory otherwise. `study.root` is the released one in
-# both tiers, so a preview that reads it is reading somebody else's registry.
+# 本次运行在同一位置写入并读回自己的结果：正式运行使用已发布的案例目录，预览运行使用独立的预览目录。在两种运行级别下，`study.root` 都指向已发布的目录，因此预览运行若从中读取，读到的就是其他运行的注册表。
 STORAGE_ROOT = study.storage_root(study.execution_tier)
 n_assets = int(setup["universe"]["n_assets"])
-# A canonical run publishes the funnel's named pools; a preview run reads and writes only its
-# own results and names none of them. Both are the same sweep - the tier decides what is
-# declared, never what is computed.
+# 正式运行会发布筛选流程中已命名的候选池；预览运行只读写自己的结果，不为它们命名。两种运行遍历的网格相同，运行级别只决定声明哪些内容，不影响实际计算。
 #
-# The condition is the tier alone. It used to carry `and not WORKSPACE`, which read a canonical
-# run into an isolated registry as a preview and sent it down the branch below that rebuilds the
-# signal members from preview backtests this workspace has never held. A workspace is where the
-# results go, not what they are: a candidate set is canonical either way, `CandidateSet.create`
-# refuses a preview member, and a workspace seeded from the canonical registry carries exactly
-# the frozen pools the canonical branch opens.
+# 判断条件仅取决于运行级别。过去还加了 `and not WORKSPACE`，这会把写入独立注册表的正式运行误判为预览运行，使其进入下方的分支，试图从该工作区从未保存过的预览回测中重建信号阶段的成员。工作区只决定结果存放在哪里，不决定结果的性质：无论存在哪里，候选集都属于正式运行，`CandidateSet.create` 会拒绝预览成员，而用正式注册表初始化的工作区恰好包含正式分支要打开的那些冻结候选池。
 CANONICAL_RUN = EXECUTION_TIER == "canonical"
 
 # %% [markdown]
-# ## 1. Which baselines advance
+# <a id="1-which-baselines-advance"></a>
 #
-# The selection funnel is sequential: each stage runs on the survivors of the one before it, and
-# the survivors are chosen on **validation backtest Sharpe** - never on information coefficient,
-# which measures whether a model ranks contracts correctly and says nothing about what a strategy
-# trading that ranking earns after costs and funding.
+# ## 1. 哪些基线可以晋级
 #
-# `config/setup.yaml` sets the width of each stage under `backtest.sweep.top_n_predictions`. The
-# baseline ran on everything; allocation runs on the top ten. **Ten what** is the part worth being
-# precise about: ten distinct `(family, config_name)` pairs, not ten prediction sets. A boosted
-# model contributes one prediction set per checkpoint, so counting prediction sets would let a
-# single configuration occupy the whole shortlist with ten readings of itself and crowd out every
-# other model in the case study. `checkpoints_per_config` then says how many checkpoints each
-# advancing configuration brings with it, and it is one - the checkpoint that scored best at the
-# baseline, since the checkpoint is part of the configuration rather than a knob to be re-tuned
-# here.
+# 筛选流程逐级进行：每个阶段只处理上一阶段入选的配置，晋级依据是**验证期回测的夏普比率**，从不依据信息系数。信息系数衡量模型能否正确地对合约排序，却不能说明按该排名交易的策略在扣除成本并计入资金费收支后能获得多少收益。
 #
-# `resolve_best_predictions` is the implementation this case study uses, and it is not the only
-# one: five of the nine case studies call it, and the other four restate the same rule
-# separately - `cme_futures` in `research_workflow.shortlist_signal_configurations`, `fx_pairs`
-# in a function defined inside its own allocation notebook, `sp500_options` and
-# `us_equities_panel` inline over a ranked frame. They agree on what the rule is - rank on
-# validation Sharpe, keep the best row per `(family, config_name)`, take the declared width -
-# and differ in the pool they rank and in what they do when the pool is short of that width.
-# Nothing compares the four, so anything reasoning about which configurations advance without
-# running the notebook has to pick one and is wrong about the others.
+# `config/setup.yaml` 通过 `backtest.sweep.top_n_predictions` 设置各阶段的入选名额。基线阶段遍历了全部配置，资金分配阶段只考察前十名。这里需要说清楚**前十名按什么计数**：取十个不同的 `(family, config_name)` 组合，而非十个预测集。提升模型的每个检查点都会产生一个预测集，如果按预测集计数，同一配置就可能凭自身的十个检查点占满整个入围名单，把案例中的其他模型全部挤出去。`checkpoints_per_config` 随后规定每个晋级配置带入多少个检查点。这里取一个，即基线阶段得分最高的检查点，因为检查点属于配置的一部分，本阶段不会重新调选。
 #
-# **It is asked about one population, not about the registry.** `13_backtest` froze the baselines
-# each label hands on as `crypto-signal-{label}`, and that set is the whole of what may advance.
-# Ranking without it reads every signal backtest the registry holds, which includes the sweeps a
-# corrected re-run retired: those rows are immutable and their predictions are still current, so
-# no filter on the prediction side can exclude them, and `MAX(sharpe)` over a configuration then
-# ranks it on a number no live result carries. The set's members are backtest identities, and
-# `backtest_hashes` is where they go.
+# 本案例采用 `resolve_best_predictions` 实现这条规则，但实现方式不止一种。九个案例中有五个调用它，另外四个各自实现了同一规则：`cme_futures` 在 `research_workflow.shortlist_signal_configurations` 中实现，`fx_pairs` 在自己的资金分配笔记本中定义函数实现，`sp500_options` 和 `us_equities_panel` 则直接对排好序的数据框执行筛选。它们遵循相同的规则：按验证期夏普比率排名，每个 `(family, config_name)` 保留最佳的一行，再取足声明的名额。它们的区别在于参与排名的候选池，以及池中候选不足时如何处理。这四种实现之间没有相互核对，因此不运行笔记本就推断哪些配置会晋级，只能选定一种实现为依据，对其他实现的推断就会出错。
+#
+# **查询范围限定为一个候选池，而非整个注册表。** `13_backtest` 已将每个标签传给下一阶段的基线冻结为 `crypto-signal-{label}`，只有这个集合的成员才有资格晋级。如果排名时不指定这个集合，就会读入注册表中的每一次信号回测，包括修正后重新运行时已淘汰的整批回测。这些记录不可更改，其对应的预测仍然有效，因此预测端的任何筛选条件都无法排除它们。此时对某个配置取 `MAX(sharpe)`，就可能依据一个没有任何现行结果与之对应的数值为该配置排名。集合成员是回测标识，应传给 `backtest_hashes`。
 
 # %%
 if CANONICAL_RUN:
@@ -177,8 +117,7 @@ if CANONICAL_RUN:
         for label in labels
     }
 else:
-    # A preview run has no frozen set to open, because a candidate set is canonical. Its
-    # equivalent is the signal backtests its own 13_backtest wrote into this workspace.
+    # 预览运行没有可打开的冻结集合，因为候选集属于正式运行。预览运行使用自身的 13_backtest 写入本工作区的信号回测，作用与冻结集合相同。
     preview_signal = study.backtests.table(include_preview=True).filter(
         (pl.col("stage") == "signal")
         & (pl.col("split") == "validation")
@@ -200,10 +139,7 @@ else:
 if TOP_N_PREDICTIONS is None:
     TOP_N_PREDICTIONS = get_top_n_predictions("crypto_perps_funding", "allocation")
 top_n = TOP_N_PREDICTIONS
-# `vertical_relaxed`, because `checkpoint_value` is Null-typed for a label whose survivors
-# are all final-checkpoint models and Int64 for one that advanced a boosted model on a
-# numbered checkpoint. Both are the same column meaning the same thing; a strict concat
-# refuses the pair, and it refuses it only when more than one label is in play.
+# 使用 `vertical_relaxed`，因为如果某个标签下的入选模型都采用最终检查点，`checkpoint_value` 的类型就是 Null；如果某个标签下有提升模型凭带编号的检查点晋级，该列的类型就是 Int64。两者是含义完全相同的一列，但严格拼接会拒绝合并这两种类型，且只有同时处理多个标签时才会遇到这个问题。
 survivors = pl.concat(
     [
         resolve_best_predictions(
@@ -213,9 +149,8 @@ survivors = pl.concat(
             stage="signal",
             top_n=top_n,
             checkpoints_per_config=1,
-            # The registry this run is writing to, which is the preview one on a preview run.
-            # `study.root` is the released case directory in both tiers, so passing it made a
-            # preview ask the canonical registry about backtests it never wrote there.
+            # 使用本次运行写入的注册表，预览运行对应预览注册表。
+            # 在两种运行级别下，`study.root` 都指向已发布的案例目录，因此先前传入它时，预览运行会去正式注册表查询自己从未写入其中的回测。
             case_dir=study.storage_root(study.execution_tier),
             backtest_hashes=signal_members[label],
         )
@@ -227,8 +162,7 @@ if survivors.is_empty():
     raise RuntimeError("no baseline survivors: run 13_backtest before this notebook")
 
 # %% [markdown]
-# One row per advancing configuration. `sharpe` is the baseline it advanced on, and it is shown
-# so the shortlist can be read against the population it came from rather than in isolation.
+# 每个晋级配置占一行。`sharpe` 是该配置赖以晋级的基线夏普比率。列出这个值，便于对照原候选池解读入围名单，避免孤立地看待入选配置。
 
 # %% tags=["results"]
 catalog = study.predictions.table(include_preview=not CANONICAL_RUN).filter(
@@ -244,44 +178,26 @@ survivors.select("label", "family", "config_name", "checkpoint_value", "sharpe")
 )
 
 # %% [markdown]
-# ## 2. What each allocator reads
+# <a id="2-what-each-allocator-reads"></a>
 #
-# All six take the same set of admitted positions from the entry rule and decide only the size of
-# each. They differ in what they consult to do it.
+# ## 2. 各分配器读取哪些数据
 #
-# - **`score_weighted`** is the only one that reads the prediction. Weight is proportional to the
-#   model's score, so the ordering the ranking produced becomes a spread of position sizes rather
-#   than a set of equal ones.
-# - **`inverse_vol`** weights each contract by the reciprocal of its own recent return
-#   volatility. A contract that moves twice as much gets half the capital, so each position
-#   contributes a comparable amount of risk. It looks at each contract on its own and ignores how
-#   they move together.
-# - **`risk_parity`** equalizes each position's contribution to the volatility of the whole
-#   portfolio, which requires the covariance between contracts rather than just the diagonal. On
-#   a set of perpetual futures that mostly rise and fall together, the difference from
-#   `inverse_vol` is the part correlation accounts for.
-# - **`hrp`**, hierarchical risk parity, groups the contracts by how correlated they are, splits
-#   capital between the groups, and then splits it again inside each. It never inverts the
-#   covariance matrix, which is what makes it usable when the estimate is noisy.
-# - **`mvo_ledoit_wolf`** does invert one: mean-variance optimization, on a covariance pulled part
-#   of the way towards a simpler structured estimate. That pull is the **shrinkage**, and it is
-#   there because a nineteen-by-nineteen covariance estimated from a few hundred observations
-#   contains enough noise that optimizing against it directly concentrates the book on whichever
-#   pair happens to look least correlated in the sample.
-# - **`conformal_weighted`** reads how wrong the model has been. For each contract it takes a
-#   quantile of the model's own past absolute errors on that contract and gives less capital
-#   where that quantile is larger. It is inverse-uncertainty sizing with a conformal quantile
-#   standing in for a volatility estimate, and nothing here consumes it as an interval: the
-#   weights are `1/width` normalized within each side at each timestamp, so any factor common
-#   to every contract cancels and only the spread across contracts reaches the portfolio.
+# 六种分配器从入场规则接收同一组入选头寸，只决定每个头寸的规模。它们的区别在于确定规模时所依据的数据。
 #
-# The four that read return history share one window, so that a difference between them is the
-# method rather than the amount of history each was given.
+# - **`score_weighted`** 是唯一读取预测值的分配器。权重与模型评分成正比，因此排名顺序体现为头寸规模的差异，各头寸不再等大。
+# - **`inverse_vol`** 按每个合约自身近期收益率波动率的倒数分配权重。波动幅度为另一合约两倍的合约只分到后者一半的资金，从而使各头寸的风险贡献相近。它单独考察每个合约，不考虑合约间的联动。
+# - **`risk_parity`** 使各头寸对整个投资组合波动率的贡献相等，因此需要合约间的协方差，仅有协方差矩阵的对角线还不够。对于一组大多同涨同跌的永续合约，它与 `inverse_vol` 的差别就来自对相关性的考虑。
+# - **`hrp`** 即层次风险平价，先按相关程度对合约分组，在组间分配资金，再在各组内分配。它无需求协方差矩阵的逆，因此即使估计值含有噪声也能使用。
+# - **`mvo_ledoit_wolf`** 则需要求逆：它先将协方差矩阵向结构更简单的估计值拉近一部分，再用它进行均值–方差优化。这种拉近就是**收缩**。之所以需要收缩，是因为用几百个观测估计的十九行十九列协方差矩阵含有相当大的噪声，直接据此优化，会使持仓集中到样本中碰巧看起来相关性最低的那一对合约上。
+# - **`conformal_weighted`** 考察模型过去的预测误差有多大。它针对每个合约，取模型自身在该合约上的历史绝对误差的一个分位数；分位数越大，分配的资金就越少。这是按不确定性的倒数确定头寸规模，用共形分位数代替波动率估计。这里没有把它当作区间来使用：在每个时间戳，多头和空头各自对 `1/width` 做归一化，得到权重。因此，所有合约共有的因子都会抵消，只有合约间的差异会影响投资组合。
+#
+# 读取历史收益率的四种分配器使用相同的窗口，因此它们的差别来自方法本身，而非各自使用的历史数据量。
 
 # %%
 allocators = get_allocators("crypto_perps_funding")
 lookback = get_allocator_lookback("crypto_perps_funding")
 bar_hours = int(setup["features"]["bar_hours"])
+# 显示文字：基于统计矩的分配器使用的滚动窗口：`{lookback}` 根 `{bar_hours}` 小时价格 K 线，即各分配器首次能够给出权重的决策之前约 `{lookback * bar_hours / 24:.0f}` 天的历史数据。
 print(
     f"Rolling window for the moment-based allocators: {lookback} bars of "
     f"{bar_hours}-hourly prices, about {lookback * bar_hours / 24:.0f} days of history before "
@@ -303,40 +219,23 @@ pl.DataFrame(
 )
 
 # %% [markdown]
-# ### What an allocator that calibrates costs, and what it does not
+# <a id="what-an-allocator-that-calibrates-costs-and-what-it-does-not"></a>
 #
-# `conformal_weighted` needs residuals before it can size anything, and a residual is only usable
-# once the return it measures has been realized. So its width at a decision comes from every
-# error the model has already made on that contract up to the label horizon before that decision
-# - earlier folds and the current fold's own elapsed history alike. That costs a **warm-up**: the
-# first few decisions of the validation span have no width and the allocator holds nothing
-# through them. On this case study's 8-hourly grid the warm-up is three decisions.
+# ### 分配器为校准必须付出哪些代价，哪些可以避免
 #
-# Calibrating on whole earlier folds only would cost a great deal more: the earliest fold has no
-# earlier fold, so the allocator would sit out the entire first year. That is worth keeping in
-# view, because of how such a number reads. **A period a strategy sits out still counts as a
-# period it observed.** A day holding nothing books a return of exactly zero, so a book flat for
-# a year reports the same period count as one that traded every day of it, and every summary
-# built on that count treats the two as comparable. A strategy that sat out 2022 would post the
-# highest Sharpe in the stage by not trading a losing year.
+# `conformal_weighted` 需要先取得残差才能确定头寸规模，而只有对应的收益率已经实现，残差才可使用。因此，每次决策时的区间宽度取决于模型在该合约上已产生的全部误差，截止点是从决策时刻向前推一个标签预测期。这些误差既来自更早的折，也来自当前折中已经过去的时段。代价是需要一段**预热期**：验证期最初几次决策时还没有可用的宽度，分配器在此期间保持空仓。在本案例的 8 小时时间网格上，预热期为三个决策时点。
 #
-# Section 4 therefore measures which folds each result actually **traded**, from its registered
-# return series, and pairs only within a matching set. That test is not about one allocator: any
-# result that covered part of the span for any reason is measured on a different sample from one
-# that covered all of it, and differencing the two attributes the sample to the sizing.
+# 如果校准只用此前已经结束的完整折，代价就大得多：最早的一折之前没有其他折，分配器会在整个第一年都保持空仓。解读由此得到的数值时，需要记住这一点。**即使策略在某个期间没有入场，该期间仍计入观测期数。** 空仓一天，账面收益率恰好为零。因此，全年空仓的组合与全年每天都交易的组合报告的期数相同，所有基于这个期数的汇总都会将两者视为可比。一个在 2022 年始终空仓的策略，只因避开了一个亏损年份，就会录得本阶段最高的夏普比率。
 #
-# ## 3. Running the grid
+# 因此，第 4 节根据已登记的收益率序列，确定每条结果实际**交易过**哪些折，只在交易折集合相同时才配对。这项检验适用于所有分配器：无论出于什么原因，只覆盖部分时段的结果与覆盖整个时段的结果都基于不同样本，直接相减会把样本差异归因于头寸规模规则。
 #
-# The entry rules are the ones the baseline established as feasible on a nineteen-contract
-# universe, unchanged, because changing the sizing and the selection together would measure
-# neither. For every surviving prediction set, every feasible entry rule and every allocator,
-# `run_backtests` resolves a strategy that differs from its baseline in the `allocation` field
-# and in nothing else.
+# <a id="3-running-the-grid"></a>
 #
-# Prices are loaded once per label and warmup. The moment-based allocators need the rolling
-# window of prices in front of their first decision and the other two do not, so there are two
-# price frames per label rather than one - and they are the frames the boundary would have
-# loaded for itself, so passing them in changes nothing but the number of reads.
+# ## 3. 运行网格回测
+#
+# 入场规则沿用基线阶段已证实适用于十九个合约的规则，因为如果同时改变头寸规模和合约选择，就无法单独衡量其中任何一个的效果。对于每个入选预测集、每条可行入场规则和每种分配器的组合，`run_backtests` 解析出一个策略，它与自身基线仅在 `allocation` 字段上有别。
+#
+# 每个标签与预热长度的组合只加载一次价格数据。基于统计矩的分配器在首次决策前需要一个滚动窗口的价格数据，另两种则不需要，因此每个标签对应两个价格数据框，而非一个。这两个数据框正是回测接口原本会自行加载的数据框，因此将它们传入只改变读取次数。
 
 # %%
 warmups = sorted({strategy_warmup_periods({"allocation": item}) for item in allocators})
@@ -372,9 +271,7 @@ for label in labels:
                 prices=prices_by_key[(label, warmup)],
                 chapter="ch17",
                 population_name=allocation_population if CANONICAL_RUN else None,
-                # Resolved, not offered. The declaration below is committed source and is wrong
-                # on a reader's clean clone, where the registry holds no generation to supersede
-                # and `create` refuses a first version that claims to replace one.
+                # 替代关系须经解析，不能直接传入声明值。下面的声明已提交到源代码库，对读者全新克隆的仓库并不适用：其中的注册表没有可供替代的旧版本，而 `create` 会拒绝一个声称要替代旧版本的初始版本。
                 supersedes=population_supersedes(
                     study,
                     name=allocation_population,
@@ -384,6 +281,8 @@ for label in labels:
                 else None,
             )
             allocations.append((label, scheme["name"], allocator["method"], execution))
+            # 显示文字：`{label}` / `{scheme['name']}` / `{allocator['method']}`：已登记 `{len(execution.results)}` 次回测
+            #   本次运行：`{execution.disclosure()}`
             print(
                 f"{label} / {scheme['name']} / {allocator['method']}: "
                 f"{len(execution.results)} backtests registered\n"
@@ -391,18 +290,14 @@ for label in labels:
             )
 
 # %% [markdown]
-# ## 4. What came out
+# <a id="4-what-came-out"></a>
 #
-# Read back from the registry, one row per allocator. `traded_folds` lists the validation folds
-# each result actually held a position in, derived below from the registered return series rather
-# than assumed from the allocator's name. A fold's number identifies it and does not order it -
-# the walk-forward split numbers folds as it builds them - so the list is written oldest first.
+# ## 4. 回测结果
+#
+# 从注册表读回结果，每个分配器占一行。`traded_folds` 列出每条结果实际持有头寸的验证折。下文根据已登记的收益率序列确定这些折，不根据分配器名称推断。折的编号只用于标识，不代表时间顺序：前向滚动划分在创建每一折时为其编号，因此这里按日期从早到晚列出各折。
 
 # %%
-# The rows are named: the baselines the frozen signal set admits, plus the allocation
-# backtests this run just registered. Reading `stage IN (signal, allocation)` off the registry
-# instead would fold every retired generation of both stages back into the grid, and a
-# superseded result is not a candidate.
+# 要读取的行已明确指定：冻结的信号候选集收录的基线，加上本次运行刚登记的资金分配回测。若改为按 `stage IN (signal, allocation)` 从注册表读取，就会把这两个阶段已淘汰的历代结果全部重新纳入网格，而已被替代的结果不具备候选资格。
 allocation_hashes = {
     result.hash for _, _, _, execution in allocations for result in execution.results
 }
@@ -425,15 +320,15 @@ keyed = results.with_columns(
 )
 
 # %% [markdown]
-# Each decision carries its fold in the prediction set, and the dates a result held a
-# position on are in the return series it registered - a day the strategy was flat contributes a
-# return of exactly zero. Intersecting the two says which folds each result traded, which is the
-# property that has to match before two results can be differenced. The windows are put in date
-# order here because the fold numbers are not in date order.
+# 预测集标明了每次决策所属的折，而每条结果实际持仓的日期可以从其登记的收益率序列中确定：策略空仓当天的收益率恰好为零。将持仓日期与各折的日期窗口取交集，就能确定每条结果交易过哪些折。只有两条结果交易过的折相同，才能计算它们的差值。由于折的编号不按日期排列，这里按日期对窗口排序。
 
 
 # %%
 def fold_windows(label: str) -> pl.DataFrame:
+    # 中文说明
+    # 给定标签各验证折的首个和末个决策日期。
+    #
+    # 13_backtest 已确认，同一标签的所有配置都对相同的键进行预测，因此只需一个预测集即可取得所有配置共用的验证折日历。
     """First and last decision date of each validation fold, for one label.
 
     Every configuration for a label predicts the same keys, which 13_backtest established, so
@@ -454,6 +349,8 @@ def fold_windows(label: str) -> pl.DataFrame:
 
 # %%
 def traded_folds(backtest_hash: str, windows: pl.DataFrame) -> tuple[int, ...]:
+    # 中文说明
+    # 确定一条已登记的结果实际在哪些验证折中持有过头寸。
     """Which validation folds one registered result actually held a position in."""
     returns = pl.read_parquet(
         STORAGE_ROOT / "run_log" / "backtest" / backtest_hash / "daily_returns.parquet"
@@ -501,17 +398,13 @@ allocation_grid = (
 allocation_grid
 
 # %% [markdown]
-# ### The paired difference, one field at a time
+# <a id="the-paired-difference-one-field-at-a-time"></a>
 #
-# A leader-to-leader comparison across stages is not evidence that sizing helped: the allocation
-# leader and the baseline leader can be different models on different checkpoints, and the gap
-# between them then contains the search as well as the sizing. The join below pairs each
-# allocation result with the baseline built on the **same prediction set and the same entry
-# rule**, so the only field that differs is the allocator, and reports the difference.
+# ### 配对差值：每次只改变一个字段
 #
-# A pair is admitted only when both legs traded the same folds. That is what excludes the
-# conformal rows, and it would exclude anything else that sat out part of the span for any other
-# reason - the test is what the result did, not which allocator produced it.
+# 比较两个阶段各自的第一名，并不能证明调整头寸规模有所帮助：资金分配阶段和基线阶段的第一名可能采用不同的模型和不同的检查点，此时两者的差距既包含头寸规模的影响，也包含搜索的影响。下面的连接操作将每条资金分配结果与采用**相同预测集和相同入场规则**的基线配对，使两者唯一不同的字段就是分配器，再报告配对差值。
+#
+# 只有双方交易过的折相同，才纳入配对比较。共形分配器的记录正是因此被排除。其他结果无论出于什么原因，只要有部分时段未入场而使交易折不一致，也同样会被排除。检验依据是回测中实际发生的交易，而非产生结果的分配器。
 
 # %% tags=["results"]
 baseline = keyed.filter(pl.col("stage") == "signal").select(
@@ -533,6 +426,7 @@ unpaired = (
     .agg(left_unpaired=pl.len(), traded_folds=pl.col("traded_folds").unique().sort().str.join(", "))
     .sort("allocator")
 )
+# 显示文字：`{paired.height}` 次配对比较
 print(f"{paired.height} paired comparisons")
 print(unpaired)
 
@@ -545,9 +439,7 @@ paired.group_by("allocator").agg(
 ).sort("allocator")
 
 # %% [markdown]
-# One distribution per allocator, over every pair. The zero line is equal weight: a point above
-# it is a configuration that sizing improved, and the fraction of each distribution above the
-# line is the more informative reading than any single point in it.
+# 每个分配器对应一个分布，涵盖其全部配对。零线代表等权基线：线上的点若高于零，就表示该配置在调整头寸规模后有所改善。与分布中的任何单个点相比，各分布中高于零线的点所占的比例更有参考价值。
 
 # %%
 order = sorted(set(paired.get_column("allocator")))
@@ -567,6 +459,7 @@ for allocator in order:
         )
     )
 fig.add_hline(y=0, line_width=1, line_dash="dash", line_color=COLORS["neutral"])
+# 显示文字：夏普比率减去自身等权基线的夏普比率
 fig.update_layout(
     title={
         "text": "Change in validation Sharpe from the equal-weight baseline"
@@ -580,6 +473,7 @@ fig.update_layout(
     height=520,
     width=1000,
 )
+# 显示文字：箱线图展示验证期年化夏普比率相对于等权基线的变化，每个分配器对应一个箱体，每组配对以一个点叠加显示。配对的等权基线采用相同的预测集和入场规则。水平虚线标出零值，表示相对于等权没有变化。每个分配器的分布都跨过零线，各箱体也彼此重叠，因此没有哪个分配器的表现与等权或其他分配器明显区分开来。
 show_plotly_with_alt(
     fig,
     "Box plots with every pair overlaid as a point, one box per allocator, of the change in "
@@ -590,40 +484,23 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ## 5. The candidate set each label hands on
+# <a id="5-the-candidate-set-each-label-hands-on"></a>
 #
-# The next two stages choose from the baseline and the allocation results **together**, which is
-# what the funnel prescribes: the question at the risk stage is whether an overlay helps the
-# highest-Sharpe configuration found so far, and equal weight is still eligible to be that
-# configuration. One set per label holds both stages.
+# ## 5. 每个标签传给下一阶段的候选集
 #
-# **A candidate set admits only results that traded every validation fold**, and that exclusion
-# is doing real work rather than tidying. Selection downstream is on validation Sharpe, and a
-# Sharpe earned over one fold is not a larger or smaller version of one earned over two - it is a
-# measurement of a different period. A strategy that sits out a fold the others traded is
-# therefore not a stronger candidate when that fold went badly; it is an incomparable one, and
-# admitting it lets the choice of configuration turn on which period each candidate happened to
-# be exposed to.
+# 接下来的两个阶段将基线结果与资金分配结果**放在一起**筛选，这正是筛选流程的规定：风险管理阶段要考察的是，叠加风险控制能否改善迄今找到的夏普比率最高的配置，而等权配置仍有资格成为这一配置。每个标签对应一个集合，收录两个阶段的结果。
 #
-# For `conformal_weighted` this is structural rather than incidental: its intervals need an
-# earlier fold to calibrate on, so it can never trade the earliest one, and on a two-fold split
-# that is half the period. The results stay registered and visible in the grid above. What they
-# do not do is compete for a selection that would be reading exposure as skill.
+# **候选集只收录在每个验证折都交易过的结果**，这项排除规则有实质作用，并非只是整理数据。后续筛选依据验证期夏普比率，而在一折上得到的夏普比率与在两折上得到的夏普比率，不能简单比较大小，因为它们衡量的是不同的时期。因此，如果其他策略都在某一折交易且表现不佳，一个在该折始终空仓的策略并不会因此成为更强的候选者，而是与它们缺乏可比性。如果把它也纳入筛选，最终选中哪种配置就会取决于每个候选策略碰巧在哪些时期承担了风险敞口。
 #
-# A set is identified by its members, so a re-run that admits the same results returns the set
-# that already exists. A re-run that admits different ones - because something upstream was
-# corrected, or because the admission rule changed - is a second generation, and it has to name
-# the generation it replaces in `SUPERSEDES`. That is not ceremony: `15_risk_management` and
-# `19_strategy_analysis` both resolve this set by name, so two live
-# generations of one name would leave them unable to say which comparison a result came from.
-# The error raised on a changed set names the predecessor hash to pass.
+# 对 `conformal_weighted` 来说，这是由方法本身决定的，并非偶然：其区间需要用更早的一折来校准，因此它始终无法在最早的一折交易，而在两折划分中，这就占了整个时期的一半。这些结果仍登记在册，也仍可在上面的网格中看到。它们不参与后续评选，否则就会把风险敞口的差异误当作策略能力。
+#
+# 集合由其成员标识，因此重新运行时如果收录的结果相同，就会返回已有的集合。如果因为上游做了修正或收录规则发生变化，重新运行时收录了不同的结果，就会产生第二代集合，并且必须在 `SUPERSEDES` 中指明它替代的是哪一代。这一步有实际作用：`15_risk_management` 和 `19_strategy_analysis` 都按名称查找该集合，如果同一名称下有两代集合同時有效，它们就无法判断某条结果来自哪一次比较。集合发生变化时，报错信息会指明应传入的上一代集合的哈希值。
 
 # %%
 admitted_by_label: dict[str, list[str]] = {}
 for label in labels:
     label_rows = keyed.filter(pl.col("label") == label)
-    # Every fold the label declares, in date order - not the most common value observed, which
-    # would define full exposure as whatever the majority of results happened to reach.
+    # 按日期顺序取该标签声明的所有折。不能用观测中出现次数最多的值，否则，多数结果碰巧覆盖了哪些折，哪些折就会被当作完整的风险敞口。
     full = "+".join(str(fold) for fold in windows_by_label[label].get_column("fold").to_list())
     admitted = label_rows.filter(pl.col("traded_folds") == full)
     excluded = label_rows.height - admitted.height
@@ -634,70 +511,42 @@ for label in labels:
                 pl.col("backtest_hash").is_in(admitted.get_column("backtest_hash").implode())
             ),
             name=set_name,
-            # Keyed by label, and also by the full set name, which is what the refusal prints.
-            # Pasting back the name it names is the obvious thing to try, and it used to miss.
-            # Resolved for the same reason the allocation lineage above is.
+            # 既可以用标签作键，也可以用集合全名作键，操作被拒绝时打印的就是集合全名。
+            # 最自然的做法是把报错给出的名称原样粘贴回来，但过去这样做会匹配不到。
+            # 这里使用解析器的原因与上面处理资金分配候选池版本沿革时相同。
             supersedes=candidate_set_supersedes(
                 study, name=set_name, declared=SUPERSEDES.get(set_name) or SUPERSEDES.get(label)
             ),
         )
         admitted_by_label[label] = list(members.members)
+        # 显示文字：`{members.name}`：`{len(members.members)}` 个成员在验证折 `{full}` 中交易过；另有 `{excluded}` 个因交易过的折较少而被排除
         print(
             f"{members.name}: {len(members.members)} members traded folds {full}; "
             f"{excluded} excluded for trading fewer"
         )
     else:
         admitted_by_label[label] = admitted.get_column("backtest_hash").to_list()
+        # 显示文字：`{set_name}`（预览）：`{len(admitted_by_label[label])}` 个成员在验证折 `{full}` 中交易过；另有 `{excluded}` 个因交易过的折较少而被排除，集合未冻结
         print(
             f"{set_name} (preview): {len(admitted_by_label[label])} members traded folds "
             f"{full}; {excluded} excluded for trading fewer, not frozen"
         )
 
 # %% [markdown]
-# ## 6. What to notice
+# <a id="6-what-to-notice"></a>
 #
-# **A sizing rule can only redistribute what the ranking selected.** None of the six changes
-# which contracts are held; they change how much of each. So the ceiling on what this stage can
-# add is set by the entry rule, and a ranking that selects the wrong contracts cannot be sized
-# into a good strategy. That is the reason the funnel puts sizing after selection rather than
-# searching the two together.
+# ## 6. 要关注什么
 #
-# **The paired difference is the only honest reading of a stage increment.** Every allocation row
-# above has a baseline row built on the same prediction set, the same checkpoint, the same entry
-# rule, the same costs and the same funding, and the difference between those two numbers is the
-# allocator. The difference between this stage's highest Sharpe and the previous stage's highest
-# Sharpe is not: those are two different configurations, and most of the gap between them is the
-# search that produced them.
+# **仓位分配规则只能在排名选出的合约之间重新分配资金。** 六种方法都只改变各合约的持仓量，持有的合约完全相同。因此，入场规则决定了这一阶段所能带来的改进上限。如果排名选错了合约，再怎么调整仓位也无法让它成为好策略。正因如此，筛选流程先选合约，再分配仓位，而不把两者放在一起搜索。
 #
-# **Two allocators that look similar are doing different amounts of estimation.** `inverse_vol`
-# needs one number per contract; `risk_parity`, `hrp` and `mvo_ledoit_wolf` need a whole
-# covariance matrix, estimated from the same window. The more parameters an allocator estimates
-# from a fixed history, the more of its weights are noise, and on nineteen contracts with a few
-# hundred observations that is not a small consideration. It is also why the shrinkage in
-# `mvo_ledoit_wolf` and the clustering in `hrp` exist at all - both are ways of asking the same
-# data for fewer numbers.
+# **只有配对差值才能如实反映这一阶段带来的改进。** 上表中的每条配置结果都有一条对应的基线结果，两者采用相同的预测集、检查点、入场规则、成本和资金费，两者夏普比率的差值反映了配置方法的影响。本阶段与上一阶段最高夏普比率之差却不能这样解读：两个最高值来自不同的配置，两者的差距大多源于选出它们的搜索过程。
 #
-# **An unpaired row is reported, not quietly dropped.** A result that traded fewer folds than its
-# baseline is a real result and is registered like the others; what it is not is comparable to a
-# baseline that was holding positions while it was flat. Excluding such a row from the paired
-# frame while leaving it in the grid table is the distinction, and the frame printed beside the
-# count names which allocator it covers and which folds those rows actually traded. With every
-# allocator now calibrated on every fold, that frame is expected to be empty - which is what a
-# working guard looks like, not a reason to remove it.
+# **两种看似相近的配置方法，需要估计的参数数量可能不同。** `inverse_vol` 对每份合约只需要估计一个数值，而 `risk_parity`、`hrp` 和 `mvo_ledoit_wolf` 都需要用同一窗口的数据估计整个协方差矩阵。在给定的一段历史数据上，配置方法估计的参数越多，得到的权重中噪声所占的比重就越大。对于十九份合约和几百个观测值，这一点不可忽视。这也是 `mvo_ledoit_wolf` 采用收缩估计、`hrp` 采用聚类的原因：两者都让同样的数据只需支撑更少的参数估计。
 #
-# **The count of observations is not the count of exposure.** A flat day still registers a return
-# of zero, so period counts, and any check built on them, agree exactly between a result that
-# traded a fold and one that sat it out. This is the kind of difference that a comparison hides
-# rather than reports, and finding it needs the return series rather than the summary row.
+# **未能配对的结果也会报告，不会被悄悄删去。** 即使某项结果实际参与交易的验证折少于其基线，它仍然是真实的回测结果，也会照常登记。只是当策略空仓而基线持有头寸时，两者就不具可比性。因此，这类记录会保留在网格结果表中，但不纳入配对数据表。配对数量旁列出的未配对数据表会注明涉及哪些配置方法，以及这些记录实际在哪些验证折交易过。如今每种配置方法都在每个验证折上进行校准，因此预计未配对数据表为空。这正是检查正常运行时应有的结果，不能据此取消检查。
 #
-# **Known limitations.** The rolling window is one length for every moment-based allocator, so
-# nothing here says whether a different amount of history would suit one of them better - that
-# would be another search axis, and adding it would widen the very search the funnel narrows.
-# Costs are the flat declared schedule, which sizing interacts with directly, since an allocator
-# that spreads capital more evenly turns over more of the book at each rebalance;
-# [`16_costs`](16_costs.ipynb) varies that assumption at the end of the funnel. And every number
-# is measured on the validation folds.
+# **观测期数不等于实际持仓期数。** 空仓日仍会记入零收益，因此，无论策略在某个验证折中参与了交易还是全程空仓，记录的期数以及基于期数的任何检查结果都完全相同。这样的比较会掩盖实际持仓的差异。要发现它，必须查看收益率序列，单看汇总行是不够的。
 #
-# **Next**: [`15_risk_management`](15_risk_management.ipynb) holds the surviving configuration
-# fixed and asks whether a position-level control improves it. [`16_costs`](16_costs.ipynb) then
-# prices the winner, which is the one stage in the funnel that selects nothing.
+# **已知局限。** 所有基于统计矩的配置方法都使用相同长度的滚动窗口，因此这里无法判断某种方法是否更适合使用更长或更短的历史数据。窗口长度会成为另一个搜索维度，扩大筛选流程原本要缩小的搜索范围。交易成本采用预设的固定费率，仓位分配会直接影响成本，因为资金分配得越均匀，每次再平衡时组合中需要换手的资金占比就越大。[`16_costs`](16_costs.ipynb) 会在筛选流程的最后阶段改变这一成本假设。这里的所有数值都在验证折上测得。
+#
+# **下一步**：[`15_risk_management`](15_risk_management.ipynb) 固定入选的配置，检验对单个头寸实施风险控制能否改善其表现。随后，[`16_costs`](16_costs.ipynb) 测算胜出配置的交易成本，这是整个流程中唯一不做筛选的阶段。

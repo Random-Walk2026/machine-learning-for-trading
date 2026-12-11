@@ -1,3 +1,5 @@
+# 中文说明
+# 从缓存重建 TabM 和序列深度学习模型结果的回归测试。
 """Regression tests for cached TabM and sequence-DL result reconstruction."""
 
 from __future__ import annotations

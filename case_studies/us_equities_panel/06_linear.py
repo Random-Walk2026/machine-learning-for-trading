@@ -14,70 +14,43 @@
 # ---
 
 # %% [markdown]
-# # US equities panel: what a penalized linear map of the cross-section is worth
+# <a id="us-equities-panel-what-a-penalized-linear-map-of-the-cross-section-is-worth"></a>
 #
-# This is the first model fitted in the case study, and deliberately the simplest one that can use
-# the whole feature set: a linear map from the features observed at one close to the return over
-# the following days.
+# # 美国股票面板：带惩罚项的横截面线性模型能做到什么？
 #
-# Fitting it first is not a formality. A linear model cannot represent an interaction between two
-# features, so whatever it achieves is what the features provide on their own. Every later model
-# here is more expressive and much more expensive, and what each one adds is only readable against
-# this number.
+# 这是本案例拟合的第一个模型，有意选择能利用全部特征的最简单方法：把某次收盘时观察到的特征，线性映射为接下来几天的收益。
 #
-# Two properties of this panel decide how the grid has to be read, and both differ from the
-# smaller case studies in the book.
+# 先拟合它有实际意义。线性模型本身无法表示两个特征之间的交互，因此它所实现的表现显示特征本身能提供什么。后续模型的表达能力都更强，成本也高得多。只有与这个成绩比较，才能看出每种模型增添了多少价值。
 #
-# **The cross-section is wide and the history is long.** Roughly three thousand names, sixteen
-# walk-forward splits, ten years of training window behind each one. That combination is why a
-# single configuration here costs minutes rather than seconds, and it is also why the estimates
-# are comparatively stable: an IC averaged over sixteen validation years and thousands of names
-# per day has far less sampling noise in it than the same quantity from a hundred-name universe
-# over two folds.
+# 这个面板有两个特点决定了如何解读网格，且都与书中较小的案例不同。
 #
-# **The features are built from overlapping views of the same price and volume history** - several
-# momentum windows, several volatility windows, the same quantities at several lookbacks - so many
-# columns carry almost the same information. A design matrix like that is **collinear**, and many
-# different coefficient vectors fit the training window about equally well. Ordinary least squares
-# has no way to choose between them and will spend a large positive coefficient on one feature
-# against a large negative one on a near-copy. **Regularization** is the fix: penalize coefficient
-# size, so a solution that spreads weight across correlated features is preferred to one that
-# plays them off against each other. How much penalty is an empirical question, and the grid below
-# is the experiment that answers it.
+# **横截面很宽，历史也很长。** 约三千只股票，十六次向前滚动划分，每次有十年训练窗口。因此单个配置需要几分钟，而非几秒钟。同时，估计也相对稳定：每日数千只股票、跨十六个验证年份的平均 IC，其采样噪声远小于仅一百只股票、两折数据算得的同一指标。
 #
-# **Learning objectives.** By the end of this notebook you will be able to:
+# **特征来自对同一价格和成交量历史的多种重叠观察。** 例如，多个动量窗口、多个波动率窗口，以及用几种回看长度计算的同一个量。因此许多列包含几乎相同的信息。这样的设计矩阵具有**共线性**，不同的系数向量能在训练窗口中得到大致相同的拟合效果。普通最小二乘无法在它们之间选择，往往给一个特征很大的正系数，同时给近乎相同的另一个特征很大的负系数。**正则化**通过惩罚过大的系数，偏好在相关特征之间分散权重的解，抑制相互抵消。惩罚多强合适是经验问题，下面的网格就是用来回答它的实验。
 #
-# - Read the set of models this case study declares for each label, and say which estimator and
-#   which hyperparameters each declared name resolves to.
-# - Bind those declarations to the data on disk and check, before anything is fitted, that every
-#   configuration will be measured on the same names, the same dates and the same folds.
-# - Explain why a panel this size is *planned* rather than resolved, and what that costs and saves.
-# - Fit a population of models on walk-forward folds and publish one complete set of validation
-#   predictions per configuration and label.
-# - Tell apart the two things a penalty can do to a collinear feature set - shrink correlated
-#   coefficients towards each other, or select a few and zero the rest - and read from the results
-#   which one this data rewards.
-# - Recognise when an information coefficient is an artifact of a model that scored fewer dates
-#   than its neighbours, and use coverage to rule it out.
+# **学习目标。** 完成本笔记本后，你将能够：
 #
-# **Docker image**: `ml4t`
+# - 阅读案例为每个标签声明的模型集合，并指出每个名称对应的估计器与超参数。
+# - 将声明绑定到磁盘数据，在拟合前核实每个配置都将用相同的股票、日期与验证折评估。
+# - 解释为什么如此规模的面板需要先*规划*而不能一次解析，以及这样做节省什么、代价是什么。
+# - 在向前滚动验证折上拟合一组模型，并为每个配置与标签组合发布一套完整的验证预测。
+# - 区分惩罚对共线特征的两种作用：使相关系数相互靠拢，或只选少数特征并将其余系数置零；再从结果判断这组数据更支持哪一种方式。
+# - 识别信息系数是否来自某模型实际上只在较少日期上评分，并利用覆盖情况排除这种假象。
 #
-# **Book reference**: Chapter 11, Section 11.2 (Regularized Linear Models). Chapter 6, Section 6.7
-# (Search accounting and run logging) introduces the run log this notebook writes to.
+# **Docker 镜像**：`ml4t`
 #
-# **Prerequisites**: [`03_financial_features`](03_financial_features.ipynb) and
-# [`04_model_based_features`](04_model_based_features.ipynb) have written the feature matrices, and
-# [`05_evaluation`](05_evaluation.ipynb) has established the walk-forward folds.
+# **书中对应内容**：第 11 章第 11.2 节（正则化线性模型）。第 6 章第 6.7 节
+# （搜索次数核算与运行日志）介绍本笔记本要写入的运行日志。
 #
-# **What it writes**: one training run and one complete validation prediction set per
-# configuration and label, in `run_log/registry.db` and under `run_log/training/` and
-# `run_log/predictions/`, grouped under a named population.
-# [`16_backtest`](16_backtest.ipynb) reads that population, runs every member against the
-# equal-weight baseline, and selects on validation backtest Sharpe. **Selection happens there, not
-# here.** This notebook ranks configurations by information coefficient to show what
-# regularization does to a collinear feature set; that ranking decides nothing.
+# **前置条件**：[`03_financial_features`](03_financial_features.ipynb) 和
+# [`04_model_based_features`](04_model_based_features.ipynb) 已写入特征矩阵，[`05_evaluation`](05_evaluation.ipynb) 已确定向前滚动验证折。
+#
+# **写入内容**：每个配置与标签组合对应一次训练运行和一套完整验证预测，
+# 保存到 `run_log/registry.db` 以及 `run_log/training/` 和 `run_log/predictions/` 下，并归入具名总体。[`16_backtest`](16_backtest.ipynb) 读取该总体，在等权基准下运行每个成员，并依据验证回测夏普比率筛选。**选择留到这一阶段。** 本笔记本按信息系数排列配置，是为了展示正则化对共线特征的作用，这里的名次不决定入选者。
 
 # %%
+# 中文说明
+# 在向前滚动验证折上拟合美国股票面板声明的线性模型总体。
 """Fit the declared US equities panel linear population on the walk-forward folds."""
 
 import re
@@ -112,34 +85,11 @@ DIAGNOSTIC_CONFIG_NAMES = ["ols"]
 POPULATION_NAME = ""
 SUPERSEDES_POPULATION: str = ""
 
-# A candidate set is sealed once written, so a run whose members differ from the recorded
-# generation has to name the set it replaces, keyed by the full set name because that is what
-# the refusal prints. These two moved when 04_model_based_features was rebuilt at production
-# scale on 2026-09-10: every stage-06 training run registered before that pinned the superseded
-# `model_based` artifact, so the whole catalog refitted and both 2026-08-18 generations went
-# stale.
-# Resolved through `candidate_set_supersedes` rather than passed straight to `freeze`, because a
-# reader's clean clone has no generation to supersede and `create` refuses a first version that
-# claims to replace one.
+# 候选集合一经写入就会封存。若运行成员与登记的版本不同，须采用集合全名为键指明被替代的集合，因为拒绝操作时显示的正是全名。2026-09-10 以生产规模重建 04_model_based_features 后，这两个集合都变了。此前登记的每次阶段 06 训练都固定指向已被替代的 `model_based` 产物，因此整个目录重新拟合，2026-08-18 的两个版本均已过期。通过 `candidate_set_supersedes` 解析而非直接将其传给 `freeze`，因为读者全新克隆后没有可替代的版本，而 `create` 会拒绝声称要替换已有版本的首版。
 #
-# The four `fwd_ret_5d` and `fwd_ret_21d` entries were added 2026-09-11, and the comment they
-# replace - "have no recorded generation and need no entry" - was true when it was written and
-# stopped being true when this notebook ran. The 2026-09-10 run created all six sets; the two
-# `fwd_ret_1d` ones already had a generation to supersede and were the only two that needed
-# declaring to get that run published. The other four are now gen 1 and live, so the NEXT run
-# that moves their members is refused at the freeze, which is after the fit. That refusal cost
-# 78 minutes of cold fitting once already.
+# 这四项 `fwd_ret_5d` 和 `fwd_ret_21d` 条目于 2026-09-11 加入。此前的注释说“尚无已登记版本，不需要条目”，写下时正确，但本笔记本运行后就不再成立。2026-09-10 的运行创建了全部六个集合；其中两个 `fwd_ret_1d` 集合已有版本可替代，只有它们需要显式声明才能发布当次运行。其余四个现在也都有了生效的第 1 版，因此下次若变更其成员，会在拟合完成后的冻结阶段被拒绝。此前已有一次因为这种拒绝浪费了 78 分钟从零开始拟合的时间。
 #
-# A literal here names the generation in force, and it is re-typed whenever that generation
-# moves. The two arms of `candidate_set_supersedes` are not two equally good declarations:
-# `create` matches on the member list before it reads the declaration at all, so naming the tip
-# on an unchanged re-run writes nothing, while naming what the tip replaced raises
-# "must explicitly supersedes <tip>" as soon as the members do move - at the freeze, after the
-# fit. The tip is therefore correct on both the re-run and the refit and the predecessor is
-# correct on only one of them, so there is no run on which the predecessor is the better
-# declaration. Reproduced against `CandidateSet.create` and `OfficialPopulation.create` on
-# 2026-09-11; the guard is `same_list` in research/population.py and the `bound is not None`
-# branch in research/comparison.py.
+# 此处的字面值指当前生效版本，只要版本更新就要重填。`candidate_set_supersedes` 的两个分支并非同样合适。`create` 在读取声明前先匹配成员清单，所以未变更的重跑中即使填写当前版本，也不会写入新记录。而若填写当前版本的前一版，一旦成员确有变化，就会在拟合后的冻结阶段报出“must explicitly supersedes <tip>”（必须明确替代当前版本）。因此无论重跑还是重新拟合，填写当前版本都正确；前一版只在其中一种情况下可用，没有任何运行优先需要它。该行为已于 2026-09-11 用 `CandidateSet.create` 与 `OfficialPopulation.create` 复现；相应检查在 research/population.py 的 `same_list` 和 research/comparison.py 的 `bound is not None` 分支中。
 SUPERSEDES_SETS: dict = {
     "us-equities-fwd-ret-1d-linear-v1": "55d64275dfd6",
     "us-equities-fwd-ret-1d-linear-diagnostics-v1": "ed1840bfaeb8",
@@ -153,42 +103,26 @@ SUPERSEDES_SETS: dict = {
 study = open_study("us_equities_panel", execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
 
 # %% [markdown]
-# ## 1. Which labels, and which models
+# <a id="1-which-labels-and-which-models"></a>
 #
-# A label is the thing being predicted. This case study declares three in `config/setup.yaml`:
-# `fwd_ret_1d` is the primary one - the horizon the strategy chapters trade - and `fwd_ret_5d` and
-# `fwd_ret_21d` are the same construction over longer forward windows.
+# ## 1. 哪些标签，哪些模型
 #
-# **`LABELS = []` fits all of them in one run**, which is what the empty list means: not "no
-# labels" but "every label whose training menu declares this family". Each label carries its own
-# menu at `config/training/{label}.yaml`, so the grid is read from the menus rather than from a
-# constant in this notebook that would have to be kept in step with them.
+# 标签指要预测的量。本案例在 `config/setup.yaml` 中声明三个：`fwd_ret_1d` 是策略章节实际交易的主标签，`fwd_ret_5d` 与 `fwd_ret_21d` 采用相同构造，但前瞻窗口更长。
+#
+# **`LABELS = []` 在一次运行中拟合所有相关标签。** 空列表表示“训练菜单中声明该模型族的所有标签”。每个标签在 `config/training/{label}.yaml` 中有自己的菜单，网格直接从菜单读取，因此无须在笔记本中维护另一个必须同步更新的常量。
 
 # %%
 declared_labels(study, "linear")
 
 # %% [markdown]
-# Each name in a menu resolves to a preset in `case_studies/config/{model_type}/`, which holds
-# that configuration's hyperparameters. The frame below is the menu, with each name resolved to
-# the estimator class it names and the arguments that class is constructed with. To change what
-# runs, edit the menu or the presets rather than this notebook.
+# 菜单中的每个名称都对应 `case_studies/config/{model_type}/` 中含配置超参数的预设。下表逐项将菜单名称解析成估计器类及其实例化参数。要改变运行内容，应编辑菜单或预设。
 #
-# The grid covers the two shapes a penalty can take:
+# 网格涵盖惩罚项的两种基本形式：
 #
-# - **Ridge** penalizes the sum of squared coefficients. It shrinks correlated coefficients
-#   towards each other and keeps every feature, at a strength set by `alpha`. The grid steps
-#   `alpha` by powers of ten across ten orders of magnitude, because the useful value depends on
-#   the scale and the collinearity of the design matrix and neither is known in advance.
-# - **Lasso** penalizes the sum of absolute coefficients, which drives some of them exactly to
-#   zero: it selects features rather than shrinking them. **ElasticNet** mixes the two.
+# - **岭回归（Ridge）**惩罚系数平方和。它保留所有特征，使相关特征的系数向彼此靠拢，强度由 `alpha` 控制。网格令 `alpha` 按十倍递增，跨度达十个数量级，因为合适取值取决于设计矩阵的尺度与共线性，而这两者无法预先得知。
+# - **Lasso** 惩罚系数绝对值之和，会把部分系数精确压为零，因而可以选择特征，而不只是缩小系数。**ElasticNet** 将两类惩罚结合起来。
 #
-# Lasso and ElasticNet are declared with a raw `alpha`, two values each an order of magnitude
-# apart, and ElasticNet also carries `l1_ratio` - the share of the penalty that is L1 rather than
-# L2. An L1 penalty behaves differently from Ridge in one way that matters for reading the grid:
-# for any fold there is a threshold penalty $\alpha_{\max}$, the smallest one that zeros every
-# coefficient, and where it falls depends on that fold's own design matrix. So one declared
-# `alpha` is a different fraction of the way to that threshold on every fold, and a configuration
-# can zero out on some folds and not on others. Section 4's coverage column is what shows it.
+# Lasso 和 ElasticNet 均直接声明 `alpha`，各取两个相差一个数量级的值。ElasticNet 还声明 `l1_ratio`，即总惩罚中 L1 相对于 L2 的占比。L1 惩罚与岭回归在一点上不同：每一折都有使全部系数归零的最小惩罚阈值 $\alpha_{\max}$，其位置取决于该折自己的设计矩阵。因此同一个声明值 `alpha` 在不同折中相对阈值的比例并不相同，某配置可能在部分折系数全零，在其他折却不会。第 4 节的覆盖列能够揭示这一点。
 
 # %%
 configs = load_model_configs(
@@ -200,10 +134,7 @@ configs = load_model_configs(
 configs
 
 # %% [markdown]
-# `LABELS` and `CONFIG_NAMES` both narrow what is fitted, and a narrowed run declares a different
-# population from the canonical one. Publishing it under the canonical name would leave that name
-# meaning two different member sets at two different times, so the guard below requires a run that
-# narrows anything to say what to call its population.
+# `LABELS` 与 `CONFIG_NAMES` 都能缩小拟合范围，而缩小范围的运行声明的总体不同于正式总体。若仍以正式名称发布，同一名称会在不同时间代表不同成员。因此下方要求凡是缩小范围的运行，都另行指明自己的总体名称。
 
 # %%
 if narrows_declared_catalog(study, "linear", configs) and not POPULATION_NAME:
@@ -212,9 +143,7 @@ if narrows_declared_catalog(study, "linear", configs) and not POPULATION_NAME:
         "the canonical population; pass POPULATION_NAME to give it its own"
     )
 
-# Only an unnarrowed canonical run publishes the diagnostic set, so only that run has to carry
-# every diagnostic configuration. A narrowed or preview run publishes no name and is free to
-# leave any of them out.
+# 只有未缩小范围的正式运行才发布诊断集合，因此也只有它必须包含所有诊断配置。缩小范围或预览的运行不发布名称，可以省略其中任意配置。
 is_published_population = (
     EXECUTION_TIER == "canonical" and not POPULATION_NAME and not PREVIEW_REDUCTIONS
 )
@@ -229,34 +158,21 @@ if is_published_population:
         )
 
 # %% [markdown]
-# ## 2. Binding the declarations to the data
+# <a id="2-binding-the-declarations-to-the-data"></a>
 #
-# A menu entry says which estimator to fit. It does not say which feature columns exist today,
-# where the walk-forward folds fall, or which symbol-date pairs carry both a feature row and a
-# label. **Planning** works all of that out - every training and prediction identity, derived from
-# the declarations and the fold boundaries in `config/setup.yaml` - without holding the data it was
-# derived from.
+# ## 2. 将声明与数据绑定
 #
-# On this case study that distinction is the difference between a notebook that runs and one that
-# does not. A *resolved* request carries its prepared folds: the standardized design matrix for
-# every training window, for one configuration. Resolving the whole grid before fitting would hold
-# one copy per configuration of a panel with roughly three thousand names and sixteen ten-year
-# training windows. Planning prices the grid from the declarations and keeps nothing but the plan;
-# execution then walks folds on the outside and configurations on the inside, so one prepared fold
-# is live at a time however many configurations were declared.
+# 菜单条目说明拟合哪个估计器，却没有说明当前有哪些特征列、向前滚动验证折边界在哪，或哪些“股票代码—日期”同时具有特征行与标签。**规划**根据声明及 `config/setup.yaml` 中的验证折边界确定所有这些内容，包括全部训练与预测标识，但不保留用于推导标识的数据。
 #
-# The plan is the population, written down before anything is fitted. Three things to check in the
-# table below:
+# 对这个案例而言，这一区别直接决定笔记本能否运行。*已解析*请求会持有一个配置的所有已准备验证折，包括每个训练窗口标准化后的设计矩阵。若先解析整个网格再拟合，就必须为每个配置分别存一份大约三千只股票、十六个十年训练窗口的面板。规划仅依据声明计算网格规模，只保留计划；实际运行时外层遍历折、内层遍历配置，因此不论声明多少配置，内存中同时只保留一个准备好的折。
 #
-# - **`feature_count` and `eligible_rows` agree within a label.** A row that differs is a
-#   configuration measured on a different sample from its neighbours.
-# - **`folds` is the same everywhere**, and equals the number of walk-forward splits declared in
-#   `config/setup.yaml`.
-# - **`validation_start` and `validation_end` bracket the development sample**, with none of the
-#   held-out tail visible.
+# 计划就是在拟合之前写下的总体。下表需检查三件事：
 #
-# `eligible_rows` differs *between* labels and should: a 21-day forward window runs out earlier
-# than a one-day window, so the longer horizon has fewer scorable dates to begin with.
+# - **同一标签内的 `feature_count` 和 `eligible_rows` 应分别一致。** 任一行不同，就说明该配置与相邻配置使用了不同的测量样本。
+# - **`folds` 应在各行相同**，且等于 `config/setup.yaml` 所声明的向前滚动划分次数。
+# - **`validation_start` 与 `validation_end` 框定开发样本**，不能出现末尾留出期的任何数据。
+#
+# `eligible_rows` 在不同标签*之间*理应不同：21 日前瞻窗口比一日窗口更早耗尽，因此较长期限本来就有较少可评分日期。
 
 # %%
 requests = model_requests(
@@ -282,57 +198,30 @@ planned.select(
 )
 
 # %% [markdown]
-# `checkpoints` is 1 on every row, and that is the structural difference between this notebook and
-# [`07_gbm`](07_gbm.ipynb). A linear model has no intermediate states worth scoring: there is one
-# fit per configuration and fold, so one candidate per configuration. A boosted model has a
-# meaningful state at every iteration, which is why the next notebook has to count candidates
-# differently.
+# 每行的 `checkpoints` 都是 1，这是本笔记本与 [`07_gbm`](07_gbm.ipynb) 的结构差别。线性模型没有值得评分的中间状态：每个配置与折只拟合一次，每个配置只有一个候选。提升模型在每次迭代后都有有意义的状态，所以下一本笔记本必须用不同的方法计数候选。
 
 # %% [markdown]
-# ## 3. Fitting the population
+# <a id="3-fitting-the-population"></a>
 #
-# `run_model_population` fits every planned request. For one request it walks the folds, and on
-# each one:
+# ## 3. 拟合总体
 #
-# 1. takes the rows inside that fold's training window,
-# 2. fills missing feature values with the training window's median for that column, then
-#    standardizes each column to zero mean and unit variance - both fitted on training rows only
-#    and then applied to the validation rows, so nothing from the validation window reaches the
-#    fit,
-# 3. fits the estimator with that fold's resolved parameters,
-# 4. predicts the fold's validation rows.
+# `run_model_population` 拟合每个计划请求。对一个请求，它遍历各折，在每折执行以下步骤：
 #
-# The fold predictions are concatenated into one series covering the whole validation period,
-# which is what a walk-forward prediction set is: each date predicted by a model that saw only
-# data before it. The run then writes a `training_runs` row and the fitted coefficients, a
-# `prediction_sets` row and the predictions themselves, and the metrics computed from them. It
-# does this per configuration rather than once at the end, so an interruption costs the
-# configuration in flight and nothing else - which on a panel where a single configuration is a
-# matter of minutes is the difference between losing one and losing a day.
+# 1. 取出该折训练窗口内的记录。
+# 2. 用该列训练窗口的中位数填补缺失特征值，再把每列标准化为均值零、方差一；两个步骤都仅在训练行上拟合，再应用到验证行，所以验证窗口的信息不会进入拟合。
+# 3. 使用为本折解析的参数拟合估计器。
+# 4. 预测该折的验证行。
 #
-# **What the call publishes is a population**: a named, immutable list of the prediction sets it
-# is going to produce. The list is computed before the first fit and written down, and afterwards
-# every member must exist and be complete. That is what makes the downstream comparison well
-# defined - `16_backtest` backtests this population, not whatever predictions happen to be in the
-# registry - and it is why a configuration that raises fails the whole call rather than publishing
-# a population one member short. Everything that finished stays registered, and re-running fits
-# only what is missing.
+# 各折的预测拼接为覆盖整个验证期的一个序列，这就是向前滚动预测集合：每个日期都由只看过此前数据的模型预测。随后写下 `training_runs` 记录与拟合系数、`prediction_sets` 记录与预测本身，以及基于预测计算的指标。每个配置完成即写入，若中断，损失的只有当时正在处理的配置。在单个配置就要跑几分钟的面板上，这可能是损失一次拟合与损失整天工作量的区别。
 #
-# **One population covers all three labels**, because one run fits them all and the population is
-# what that run declares. A population is immutable once written, so a notebook that fitted one
-# label per run under a single name would publish the first label and be refused for the second.
+# **此调用发布一个总体**：它是一份具名、不可变的清单，列出运行将要
+# 生成的全部预测集合。清单在第一次拟合前算出并写下，运行完成后每个成员都须存在且完整。下游比较因此有明确定义：`16_backtest` 回测的是这个总体，而非登记库中碰巧存在的预测。如果某配置抛出异常，整个调用就失败，不会发布少一个成员的总体。此前完成的结果仍已登记，重跑只拟合缺少的部分。
 #
-# `SUPERSEDES_POPULATION` names the population hash this run replaces. A population is a set of
-# prediction identities, so anything that moves a training identity - a changed estimator
-# parameter as much as a changed menu - produces a different population under the same name, and
-# the registry refuses to write it without being told which snapshot it supersedes. That lineage
-# is the only record of which generation is which.
+# **三个标签共用一个总体**，因为一次运行就拟合全部标签，而总体是该运行所声明的内容。总体写入后不可更改。若每次只拟合一个标签却都使用同一个总体名称，笔记本会成功发布第一个标签，却在第二次被拒绝。
 #
-# A declared `SUPERSEDES_POPULATION` hash only means something where a generation of this name
-# already exists. A preview run, a first canonical run against an empty `run_log/`, and a run
-# under a caller-chosen `POPULATION_NAME` are all refused by `OfficialPopulation.create` if one
-# is passed anyway, so `supersedes_for_run` works out which of those cases this run is and
-# resolves the hash accordingly.
+# `SUPERSEDES_POPULATION` 指明本次运行替代的总体哈希。总体是一组预测标识；任何改变训练标识的调整，无论更改估计器参数还是菜单，都会在同一名称下产生不同的总体，登记系统只有得知替代哪个快照才允许写入。这个沿革记录是区分各代结果的唯一依据。
+#
+# 只有该名称下已经存在某一代结果时，声明 `SUPERSEDES_POPULATION` 哈希才有意义。预览、在空 `run_log/` 上首次开展的正式运行、采用调用方自定 `POPULATION_NAME` 的运行，若强行传入哈希，都会被 `OfficialPopulation.create` 拒绝。因此 `supersedes_for_run` 会判断本次属于哪种情形，再据此解析哈希。
 
 # %%
 population_name = POPULATION_NAME or "us-equities-linear-checkpoints-v1"
@@ -351,18 +240,19 @@ execution, population = run_model_population(
 
 fitted = sum(len(item["fitted_folds"]) for item in execution.diagnostics)
 reused = sum(len(item["reused_folds"]) for item in execution.diagnostics)
+# 显示文字：`{len(execution.runs)}` 个配置：新拟合 `{fitted}` 折，复用 `{reused}` 折
 print(f"{len(execution.runs)} configurations: {fitted} folds fitted, {reused} reused")
+# 显示文字：总体 `{population.name}`：`{len(population.members)}` 个预测集合
 print(f"population {population.name}: {len(population.members)} prediction sets")
 
 # %% [markdown]
-# `reused` is not zero on a second run. Every identity is re-derived from the inputs, the registry
-# already holds the matching rows, and the runner returns the stored result rather than fitting
-# again - so re-running this notebook unchanged costs the time it takes to read the data.
+# 第二次运行时，`reused` 不为零。所有标识会从输入重新推导；登记库已有匹配行，运行器会返回存储的结果，免去再次拟合。因此原样重跑这本笔记本的开销主要是读取数据所需的时间。
 #
-# ### Running configurations of your own
+# <a id="running-configurations-of-your-own"></a>
 #
-# The published run log is read-only. To add runs, open the study against a workspace, which holds
-# its own registry and artifacts and reads the same labels and features:
+# ### 运行自己的配置
+#
+# 已发布的运行日志为只读。要添加运行，请指定工作区打开案例。工作区使用自己的登记库与产物目录，并读取相同的标签与特征：
 #
 # ```python
 # study = open_study("us_equities_panel", workspace="~/ml4t-experiments")
@@ -374,36 +264,20 @@ print(f"population {population.name}: {len(population.members)} prediction sets"
 # execution, population = run_model_population(study, plan, population_name="my-linear-v1")
 # ```
 #
-# Narrow to a couple of configurations on one label before running anything wide here: at panel
-# scale a full grid is hours, and the point of a first pass is to find out that the plumbing works.
+# 先在一个标签上选一两个配置，再尝试扩大范围；完整面板上的整个网格需数小时，第一次只要确认流程能够运转。
 #
-# `CONFIG_NAMES` fits a subset of what the menu already declares; a name the menu does not declare
-# raises rather than quietly fitting fewer models than you asked for. To fit something new, add a
-# preset at `case_studies/config/ridge/ridge_a3.0.yaml` and list `ridge_a3.0` under `linear:` in
-# the label's menu. Editing an existing preset changes that configuration's identity, so its
-# result registers as a new row beside the old one instead of replacing it.
-# [`RUN_LOG.md`](../RUN_LOG.md#running-your-own-configurations) covers the rest, including how to
-# rehearse on a reduced universe first.
+# `CONFIG_NAMES` 只拟合菜单已声明的子集；若传入未声明的名称，会明确报错，避免悄悄减少拟合数量。要拟合新模型，可在 `case_studies/config/ridge/ridge_a3.0.yaml` 增加一个预设，并在标签菜单的 `linear:` 下列出 `ridge_a3.0`。编辑已有预设会更改配置标识，结果会作为新行与旧结果并列登记。其他细节见 [`RUN_LOG.md`](../RUN_LOG.md#running-your-own-configurations)，其中包括如何先用缩小的股票池演练。
 
 # %% [markdown]
-# ## 4. What came out
+# <a id="4-what-came-out"></a>
 #
-# One row per configuration and label, read back from the registry. `ic_mean` is the **information
-# coefficient**: on each validation date, rank the names by the model's prediction, rank them by
-# the return they went on to earn, correlate the two rankings, and average that daily correlation
-# over the validation period. It measures whether the model ranks names correctly, on a scale
-# where zero is no relationship.
+# ## 4. 运行结果
 #
-# Coverage is judged against **each label's own** maximum number of scorable validation dates,
-# because a longer forward window runs out earlier and one global maximum would mark a whole label
-# incomplete for a reason unrelated to any model. Within a label, `full_coverage` marks the
-# configurations measured on all of them.
+# 每个配置与标签的组合占一行，结果从登记库读回。`ic_mean` 是**信息系数**：在每个验证日期，按模型预测给股票排序，再按实际后续收益排序，计算两份排名的相关系数，然后在验证期内取日度相关系数的均值。它衡量模型能否排对股票，在这个尺度上零表示无关联。
 #
-# What the count is for: a model whose coefficients collapse to one or two features predicts
-# nearly the same value for every name on some dates, and a constant has no rank correlation with
-# anything, so those dates contribute nothing. Its `ic_mean` is then an average over fewer dates
-# than its neighbours', chosen by where it happened to stay non-degenerate, and comparing it with
-# theirs compares two different samples.
+# 覆盖情况须与**每个标签自身**可评分验证日期数的最大值比较。较长前瞻窗口更早耗尽，如果共用一个全局最大值，会因与模型无关的原因把整个标签标记为不完整。在同一标签内，`full_coverage` 标明哪些配置覆盖了全部这些日期。
+#
+# 之所以计数，是因为当模型大部分系数都压到零、仅剩一两个特征时，它在某些日期会对所有股票预测几乎相同的值。常数与任何量都没有秩相关，因此这些日期不贡献分数。此时 `ic_mean` 的平均值覆盖日期少于其他配置，而且纳入哪些日期是由模型恰好未退化的位置决定的。把它与其他值相比较，相当于比较不同样本。
 
 # %% tags=["results"]
 catalog = (
@@ -438,6 +312,7 @@ present = sorted(set(catalog.get_column("label")))
 panel_labels = [label for label in [primary] if label in present] + [
     label for label in present if label != primary
 ]
+# 显示文字：`{len(panel_labels)}` 个标签，共 `{catalog.height}` 个候选模型
 print(f"{catalog.height} candidate models across {len(panel_labels)} labels")
 catalog.select(
     "label",
@@ -451,29 +326,17 @@ catalog.select(
 )
 
 # %% [markdown]
-# ## Freeze the compatible result sets
+# <a id="freeze-the-compatible-result-sets"></a>
 #
-# The population above is one immutable list covering every label this run fitted.
-# `16_backtest` never opens it: it opens *candidate sets*, named per `(label, family)`, because a
-# comparison is only meaningful within one label's protocol. `15_model_analysis` opens both - the
-# population, to confirm the run filled every member it promised, and the candidate sets, to make
-# the comparison. Freezing is what creates those names.
+# ## 冻结可比的结果集合
 #
-# Without this the two downstream notebooks name six sets that nothing produces, and they fail
-# differently: `15` raises when `CandidateSet.one` cannot find the name, while `16` would simply
-# backtest whatever subset of names does resolve. A missing name is a silently narrower strategy
-# chain, which is the failure the named-set design exists to prevent.
+# 上面的总体是一份涵盖本次拟合所有标签的不可变清单。`16_backtest` 从不打开它，只打开分别按 `(label, family)` 命名的*候选集合*，因为比较只有在同一标签的评估协议内才有意义。`15_model_analysis` 则两种都打开：从总体确认承诺的成员全部齐备，用候选集合进行比较。冻结操作会建立这些名称。
 #
-# The diagnostic subset is bounded hard, and the reason is arithmetic. `15` loads every diagnostic
-# member's raw prediction frame and holds them all while it joins them pairwise; one frame on this
-# panel is over seven million rows and about 225 MB in memory. So the set is one member per label and
-# family: the diagnostic configuration at its last checkpoint. Here that is `ols`, the unpenalized
-# baseline every penalized configuration is a shrinkage of, and a linear model has one fitted
-# state, so its last checkpoint is its only one.
+# 缺了这一步，两个下游笔记本会引用六个无人生成的集合，而且出错方式不同：`CandidateSet.one` 找不到名称时，`15` 会抛出异常；`16` 却可能仅回测碰巧能解析出的名称子集。少一个名称就会让策略流程在没有提示的情况下变窄，具名集合正是为了防止这种失败。
 #
-# Only an unnarrowed canonical run publishes. The guard on `narrows_declared_catalog` above already
-# refuses to publish the canonical *population* from a narrowed run; the same condition governs the
-# canonical set names, for the same reason - a name must not mean two different member sets.
+# 诊断子集有严格的规模上限，原因是内存需求。`15` 会同时持有所有诊断成员的原始预测数据框来做两两连接，而此面板的一张数据框就超过七百万行、内存约 225 MB。因此每个标签和模型族只选一个成员，即诊断配置的最后一个检查点。这里选 `ols`，也就是各惩罚配置通过收缩得到的未加惩罚基准。线性模型只有一个拟合状态，所以最后一个检查点也是唯一的检查点。
+#
+# 只有未缩小范围的正式运行才可发布。上面对 `narrows_declared_catalog` 的检查已经禁止缩小范围的运行发布正式*总体*；同一条件也控制正式集合名称，因为一个名称不能有两套不同的成员。
 
 # %% tags=["results"]
 set_rows = []
@@ -491,8 +354,7 @@ if is_published_population:
         )
         diagnostic_rows = label_rows.filter(
             pl.col("config_name").is_in(DIAGNOSTIC_CONFIG_NAMES)
-            # `.fill_null(True)` covers a family that publishes no checkpoint value at all, where
-            # the comparison is null rather than false and would otherwise empty the frame.
+            # `.fill_null(True)` 处理完全不发布检查点值的模型族，此时比较结果为空值而非假。若不作处理，会把表中全部行都滤掉。
             & (
                 pl.col("checkpoint_value") == pl.col("checkpoint_value").max().over("config_name")
             ).fill_null(True)
@@ -532,18 +394,19 @@ compatible_sets = pl.DataFrame(
 compatible_sets
 
 # %% [markdown]
-# ### How the penalty grid ranks
+# <a id="how-the-penalty-grid-ranks"></a>
 #
-# Only the configurations measured on all of their label's scorable dates are charted. The
-# partial-coverage ones are in the table above with `full_coverage` false, and are left out here
-# because their IC is an average over a different set of dates.
+# ### 惩罚网格中各配置的排名
 #
-# The panels share a vertical scale so the horizons are compared rather than each one rescaled to
-# fill its own panel.
+# 图中只纳入覆盖各自标签所有可评分日期的配置。部分覆盖的配置可在上表找到，其 `full_coverage` 为假。它们的平均 IC 源自不同的日期集合，因此未画入图中。
+#
+# 各面板共用纵向尺度，便于直接比较各期限，避免每个面板各自缩放到填满图框。
 
 
 # %%
 def compact(params: str) -> str:
+    # 中文说明
+    # 为标题格式化声明的参数，例如将 `alpha=1000000.0` 显示为 `alpha=1e+06`。
     """Render declared parameters for a title: `alpha=1000000.0` reads as `alpha=1e+06`."""
     return re.sub(r"\d+\.?\d*(?:[eE][+-]?\d+)?", lambda m: f"{float(m.group()):g}", params)
 
@@ -556,9 +419,7 @@ config_order = (
     .to_list()
 )
 
-# `shared_yaxes` matches axes across columns, so with one column it does nothing and each
-# panel would be rescaled to fill itself. Matching every row to the first is what puts the
-# horizons on one vertical scale, which is what stacking them is for.
+# `shared_yaxes` 在不同列之间匹配坐标轴。只有一列时它不起作用，各面板就会各自缩放到填满画面。必须将每一行与第一行对齐，所有预测期限才会共用同一个纵向尺度，这才是纵向排列面板的目的。
 fig_ic = make_subplots(
     rows=len(panel_labels),
     cols=1,
@@ -594,21 +455,25 @@ for row, label in enumerate(panel_labels, start=1):
     fig_ic.add_hline(
         y=0, line_width=1, line_dash="dash", line_color=COLORS["neutral"], row=row, col=1
     )
+    # 显示文字：平均 IC（验证集）
     fig_ic.update_yaxes(title_text="Mean IC (validation)", row=row, col=1)
     if row > 1:
         fig_ic.update_yaxes(matches="y", row=row, col=1)
+# 显示文字：配置，按在 `{panel_labels[0]}` 上的排名排列
 fig_ic.update_xaxes(
     title_text=f"Configuration, ordered by rank on {panel_labels[0]}",
     tickangle=-45,
     row=len(panel_labels),
     col=1,
 )
+# 显示文字：三个预测期限下各惩罚配置的验证集 IC
 fig_ic.update_layout(
     title="Validation IC across the penalty grid, at three prediction horizons",
     height=300 * len(panel_labels),
     width=1100,
     margin=dict(t=90),
 )
+# 显示文字：柱状图显示每个完整覆盖的线性配置的验证集平均信息系数，每个已声明的标签各占一个面板，共用纵向尺度。各面板用琥珀色标出领先配置，其余为深藏青色。所有面板都按主标签排名排列柱体；若某个面板不呈递减，就表明该期限改变了网格的排序。每个面板都有零值虚线。
 show_plotly_with_alt(
     fig_ic,
     "Bar charts of mean validation information coefficient for every full-coverage linear "
@@ -619,12 +484,11 @@ show_plotly_with_alt(
 )
 
 # %% [markdown]
-# ### What shrinkage does on its own
+# <a id="what-shrinkage-does-on-its-own"></a>
 #
-# The bar chart mixes three estimators. Tracing IC across the Ridge penalty alone isolates the
-# effect of shrinkage, with the estimator, the features and the folds all held fixed and only
-# `alpha` moving. The alpha is read from each configuration's declared parameters rather than
-# parsed out of its name, so the curve plots what was fitted.
+# ### 单独考察收缩的作用
+#
+# 上方柱状图混合了三种估计器。只沿岭回归惩罚绘制 IC，就能单独观察收缩效应：固定估计器、特征和验证折，仅改变 `alpha`。alpha 直接取自各配置声明的参数，不从名称推断，因此曲线准确反映实际拟合的取值。
 
 # %%
 ridge = (
@@ -655,9 +519,7 @@ if ridge.height:
         log_alpha = np.log10(series.get_column("alpha").to_numpy())
         values = series.get_column("ic_mean").to_numpy()
         peak = int(np.argmax(values))
-        # One colour per label, and amber is not among them: the peak marker is amber, so a
-        # line drawn in it would swallow its own ring. Wrapping a short palette would give two
-        # labels the same colour and two identical legend swatches.
+        # 每个标签分配一种颜色，但避开琥珀色，因为琥珀色用于标出峰值，若曲线也取该色，圈出的峰值就不醒目。若把太短的调色板循环使用，还会让两个标签共用同色，在图例中出现两个一模一样的色块。
         color = line_colors[index]
         fig_alpha.add_trace(
             go.Scatter(
@@ -679,6 +541,7 @@ if ridge.height:
             )
         )
     fig_alpha.add_hline(y=0, line_width=1, line_dash="dash", line_color=COLORS["neutral"])
+    # 显示文字：跨十个数量级的岭回归惩罚强度与 IC
     fig_alpha.update_layout(
         title="Ridge IC against penalty strength, over ten orders of magnitude",
         height=520,
@@ -686,8 +549,11 @@ if ridge.height:
         margin=dict(t=70),
         legend=dict(title_text="Label"),
     )
+    # 显示文字：log₁₀(α)（岭回归惩罚强度）
     fig_alpha.update_xaxes(title_text="log₁₀(α)  (Ridge penalty strength)", zeroline=False)
+    # 显示文字：横截面平均 IC（验证集）
     fig_alpha.update_yaxes(title_text="Mean cross-sectional IC (validation)")
+    # 显示文字：折线图横轴是岭回归惩罚强度的常用对数，纵轴是验证集平均信息系数。每个声明的标签各有一条线，横跨十个数量级；各线的最高点用琥珀色标记，零值处有虚线。左侧平坦说明惩罚太弱、尚未起约束作用；曲线开始转为下行的位置，说明收缩不再恢复信号，转而开始削弱它。
     show_plotly_with_alt(
         fig_alpha,
         "Line chart of mean validation information coefficient against the base-ten logarithm of "
@@ -697,48 +563,26 @@ if ridge.height:
         "shrinkage stops recovering signal and starts eroding it.",
     )
 else:
+    # 显示文字：未拟合任何岭回归配置，所以没有可绘制的惩罚扫描曲线。本节可以展示什么估计器，取决于 config/training/ 下的菜单。
     print(
         "No Ridge configurations were fitted, so there is no penalty sweep to trace. Which "
         "estimators this section can show is decided by the menus under config/training/."
     )
 
 # %% [markdown]
-# ## 5. What to notice
+# <a id="5-what-to-notice"></a>
 #
-# **Where the Ridge curve turns tells you how collinear the design matrix is.** It is flat while
-# the penalty is too weak to bind, rises as shrinkage starts collapsing groups of near-duplicate
-# features onto their common direction, and falls once the penalty is strong enough to erode the
-# signal along with the noise. How far it climbs above its own flat left end is how much of the
-# signal collinearity was burying, because the left end is where the penalty is too weak to change
-# what the fit does. On a feature set close to orthogonal the curve would be nearly flat
-# throughout, and that comparison is worth making on your own data before spending a grid on it.
+# ## 5. 解读要点
 #
-# **Whether the three horizons agree is the second thing to read.** They are the same features and
-# the same folds, differing only in how far ahead the label looks. Where the orderings agree, the
-# grid is measuring something about the estimators; where they disagree, it is measuring something
-# about the horizon, and a penalty chosen on one horizon should not be carried to another on the
-# strength of that choice.
+# **岭回归曲线何时转折，有助于判断设计矩阵的共线程度。** 惩罚太弱时曲线平坦。收缩开始把近乎重复的特征组压向其共同方向时，曲线上升；当惩罚强到连信号和噪声一起削弱后，曲线下降。与左侧平坦段相比抬高了多少，可以看出共线性原先掩埋了多少信号，因为左端的惩罚弱到不足以改变拟合。若特征近似正交，整条曲线都会接近平坦。在自己的数据上决定是否投入一次网格扫描前，值得先作这种对照。
 #
-# **Read the ranking with the coverage column or it will mislead you.** The most aggressive L1
-# settings can post a high raw IC while not being comparable to the rest: they zero all but a
-# couple of features on several folds, predict a near-constant value on those dates, and
-# contribute no correlation there. Read without `ic_n_days` such a table says hard feature
-# selection wins; read with it, the same table says those configurations failed on part of the
-# sample. The general lesson is that a metric averaged over a set the model itself selected is not
-# a metric.
+# **第二个关注点是三个期限的排序是否一致。** 三个标签用相同特征和相同验证折，只改变前瞻期限。排序一致的部分体现估计器的性质；不一致的部分反映期限的作用。在某个期限选中的惩罚强度，不能仅靠这次选择就推广到另一个期限。
 #
-# **None of this selects anything.** IC measures whether predictions rank names correctly, not
-# whether a strategy trading them makes money after costs and turnover. Those are different
-# questions and a configuration can win the first while losing the second. Selection is on
-# validation backtest Sharpe over the population this notebook just published, and it happens in
-# [`16_backtest`](16_backtest.ipynb).
+# **阅读排名时一定要同时看覆盖列。** 激进的 L1 配置有时原始 IC 很高，却不能与其他配置直接比较：它们在若干折中只留下少数特征，其余系数全归零，导致部分日期的预测近乎常数，无法贡献相关系数。若忽略 `ic_n_days`，这张表似乎表明严格筛选特征胜出；把覆盖列算进去，同一张表却说明这些配置在部分样本上失效。一般而言，如果一个模型自行筛选了用于平均的样本，这个平均数就不能充当公平的比较指标。
 #
-# **Known limitations.** The IC here is an average of per-date rank correlations with no
-# adjustment for the serial dependence that overlapping forward returns create, so it is a ranking
-# diagnostic rather than a test. The grid is a one-dimensional sweep of penalty strength at fixed
-# features and fixed folds, so it says nothing about interactions between the penalty and either.
-# And every number here is measured on the validation folds, which have been read many times over
-# by the time a case study reaches this notebook.
+# **这里仍未选择任何模型。** IC 衡量能否正确排列个股，而按预测交易的策略在换手并扣除成本后能否赚钱，是另一个问题。某个配置可以赢得前者而输掉后者。筛选依据是本笔记本刚发布的总体上的验证回测夏普比率，具体在 [`16_backtest`](16_backtest.ipynb) 中进行。
 #
-# **Next**: [`07_gbm`](07_gbm.ipynb) asks whether gradient boosting can find interactions in these
-# features that a linear map cannot represent at all.
+# **已知局限。** 此处 IC 是逐日秩相关的平均值，没有校正前瞻收益窗口重叠引起的序列依赖，因此仅是排序诊断，不能当作统计检验。网格在固定特征和固定验证折下对惩罚强度做一维扫描，无法说明惩罚与二者的交互。所有数字也都是在案例推进至此时已被反复查看的验证折上测得。
+#
+# **下一步**：[`07_gbm`](07_gbm.ipynb) 研究梯度提升能否在这些特征中发现
+# 线性映射完全无法表示的交互关系。

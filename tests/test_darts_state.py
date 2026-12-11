@@ -568,6 +568,14 @@ def test_cme_base_target_uses_only_finalized_panel_sessions(monkeypatch) -> None
 
 
 def test_the_reconstruction_scores_a_lagged_label_the_way_its_fit_did() -> None:
+    # 中文说明
+    # 从已拟合模型的检查点重放预测时，必须沿用拟合阶段发布结果时的预测汇总方式。
+    #
+    # `run_darts_cv` 取 `lagged_label` 预测的最后一步作为得分，因为该目标
+    # 已经覆盖整个预测期。此前，从拟合状态重建预测时采用了 `_predict_fold` 的默认行为，
+    # 沿整条预测路径计算复合收益率。因此，复用拟合状态的运行会为每一行重新发布不同的
+    # `y_score`，在同一锁定的留出集上比较这两组结果时，两者不可能一致。
+    # 现在，两条路径都通过同一个函数确定预测汇总方式。
     """Replaying a fitted checkpoint must not change the reduction the fit published under.
 
     `run_darts_cv` scores a `lagged_label` forecast at its terminal step, because that target
@@ -580,8 +588,8 @@ def test_the_reconstruction_scores_a_lagged_label_the_way_its_fit_did() -> None:
     assert darts_forecast_reduction({"darts_target": "one_period_return"}) == "compound_path"
     assert darts_forecast_reduction({}) == "compound_path"
 
-    # `_predict_fold` no longer carries a default, so neither path can reach it without saying
-    # which reduction it means.
+    # `_predict_fold` 不再提供默认值，因此两条路径在调用它时
+    # 都必须明确指定预测汇总方式。
     with pytest.raises(TypeError):
         _predict_fold(object(), [], 0, "timestamp", "symbol", output_chunk_length=2)
 
@@ -589,6 +597,11 @@ def test_the_reconstruction_scores_a_lagged_label_the_way_its_fit_did() -> None:
 def test_the_reconstruction_asks_for_the_terminal_step_on_a_lagged_label(
     tmp_path, monkeypatch
 ) -> None:
+    # 中文说明
+    # 测试既检验确定预测汇总方式的函数，也实际运行重放路径。
+    #
+    # 如果将 `_reconstruct_darts_predictions` 改回硬编码的 `compound_path`，两条路径的结果就会再次出现分歧。
+    # 映射函数自身的测试仍会通过，因为没有其他地方调用它。
     """The replay path itself is driven, not just the function it resolves the reduction with.
 
     Wiring `_reconstruct_darts_predictions` back to a literal `compound_path` would reintroduce
@@ -706,6 +719,13 @@ def _tiny_darts_cv_inputs(n_dates: int = 40, n_symbols: int = 6):
 
 
 def test_darts_runner_does_not_keep_a_checkpoint_it_has_written(tmp_path, monkeypatch) -> None:
+    # 中文说明
+    # 每个检查点的数据框写入后即释放，无需保留到运行结束。
+    #
+    # 此前，每个检查点的数据框一写入磁盘，就会被同时追加到当前配置的列表和本次运行的列表中。
+    # 因此，直到运行结束，内存中都为每种配置的每一折保留着每个检查点的一份副本，
+    # 尽管这些数据早已写入磁盘。按纳斯达克案例的检查点安排，
+    # 每折要保留二十个数据框，每个 172 MB。
     """A checkpoint's frame is written and dropped, not held to the end of the run.
 
     Every checkpoint used to be appended to a per-config list and a per-run list right
@@ -763,6 +783,12 @@ def test_darts_runner_does_not_keep_a_checkpoint_it_has_written(tmp_path, monkey
 
 
 def test_darts_all_predictions_is_its_shards_in_order(tmp_path) -> None:
+    # 中文说明
+    # 组装后的数据框由各分片按写入顺序拼接而成。
+    #
+    # 此前拼接的是内存中的副本，因此保留这些副本看似有必要。
+    # 从磁盘读回分片后，必须得到相同的数据框，数据行及其顺序都必须一致，
+    # 否则已注册的预测集就会发生变化。
     """The assembled frame is the shards concatenated in the order they were written.
 
     It used to be a concatenation of the in-memory copies, which is what made holding them

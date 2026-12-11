@@ -1,3 +1,5 @@
+# 中文说明
+# 使用美国企业特征的真实数据，运行小规模 IPCA 验证。
 """Run the reduced real-data IPCA proof for US firm characteristics."""
 
 from __future__ import annotations

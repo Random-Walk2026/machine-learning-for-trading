@@ -14,38 +14,29 @@
 # ---
 
 # %% [markdown]
-# # S&P 500 Options: PatchTST
+# <a id="sp-500-options-patchtst"></a>
 #
-# This notebook fits the declared PatchTST member of the sequence population snapshotted by
-# `09_deep_learning`. After publishing every PatchTST checkpoint, it verifies that the complete
-# NLinear, LSTM, and PatchTST population is present.
+# # 标普 500 期权：PatchTST
 #
-# Prerequisites: `09_deep_learning` and `09a_lstm`.
+# 本笔记本拟合 `09_deep_learning` 的序列集合快照中预先声明的 PatchTST 成员。发布所有 PatchTST 检查点之后，还会确认 NLinear、LSTM 和 PatchTST 的完整集合都已就绪。
 #
-# **Why the population is declared in one notebook and filled by several.** The set of members is
-# a claim made once, before any of them is fitted, so that no family can be added or dropped after
-# its results are visible. This notebook fits the last declared member and then checks that all
-# three are present, which is the point at which the population becomes readable downstream.
+# 前置笔记本：`09_deep_learning` 和 `09a_lstm`。
 #
-# ## What this model is, and how it differs from the LSTM beside it
+# **为何由一本笔记本声明集合，再由多本逐步填充。** 在任何成员开始拟合前，一次性声明全部成员，防止根据结果增减模型族。这里拟合最后一个既定成员，再检查三个模型族均已存在。只有这时，下游才可以读取整个集合。
 #
-# PatchTST cuts the lookback window into fixed-length patches, embeds each patch as a token, and
-# lets attention weigh every token against every other. Where the LSTM reads the window one
-# session at a time and carries a state forward, this model sees the whole window at once and
-# learns which parts of it to look at.
+# <a id="what-this-model-is-and-how-it-differs-from-the-lstm-beside-it"></a>
 #
-# **What the difference buys.** Recurrence reaches a distant session only by carrying information
-# through every session between; attention reaches it directly, so a pattern that depends on two
-# separated stretches of the window is easier to represent. It also parallelizes across the
-# window, where recurrence is sequential by construction.
+# ## 这个模型是什么，与旁边的 LSTM 有什么区别
 #
-# **What it costs, and why both are run.** Attention has no built-in notion that yesterday is
-# nearer than last month - the ordering has to be learned from position embeddings rather than
-# being structural - and it has more parameters to fit from the same data. Running both against
-# the same population and the same folds is what turns "sequence models on options data" from an
-# assertion into a comparison, and either can lose.
+# PatchTST 将回看窗口切为固定长度的片段，每个片段嵌入为一个 token，再用注意力计算每个 token 与其他各 token 的关系。LSTM 逐日读取窗口、向前传递状态；PatchTST 一次看到整个窗口，自行学习应关注哪些部分。
+#
+# **这种差异有什么好处。** 循环模型要把遥远交易日的信息带到当前，必须依次经过中间的每一天；注意力则可直接访问，因此更容易表达依赖窗口中两段相隔较远时期的模式。窗口各部分的计算还可并行，循环模型的递推在结构上必须有先后顺序。
+#
+# **代价是什么，为何两者都运行。** 注意力本身不知道昨天比上个月更接近今天，顺序须从位置嵌入学习。它还需要用同样多的数据拟合更多参数。让两者使用相同候选范围和验证折，才算真正比较期权数据上的序列模型，任何一方都可能表现较差。
 
 # %%
+# 中文说明
+# 拟合标普 500 期权案例中已声明的 PatchTST 请求。
 """Fit the declared S&P 500 options PatchTST request."""
 
 import polars as pl
@@ -71,15 +62,11 @@ DEVICE: str = ""
 POPULATION_NAME: str = ""
 
 # %% [markdown]
-# ### The device the population was fitted on
+# <a id="the-device-the-population-was-fitted-on"></a>
 #
-# A network trained on a GPU and the same network trained on a CPU accumulate their sums in a
-# different order and reach different weights, so the device is part of what the fitted model is
-# and sits inside the training identity rather than beside it. The device this population was
-# fitted on is declared once, in `modeling.dl.device` in `config/setup.yaml`, and read from there
-# by all four deep-learning notebooks rather than retyped in each. On a machine with no NVIDIA
-# card the run stops here rather than quietly training something else: set `DEVICE="cpu"` and pass
-# a `POPULATION_NAME` to fit the same requests there, under a name of their own.
+# ### 拟合这个集合时采用的设备
+#
+# 同一网络在 GPU 与 CPU 上求和顺序不同，得到的权重也不同，设备因此属于训练标识的一部分。正式集合所用设备只在 `config/setup.yaml` 的 `modeling.dl.device` 中声明一次，四份深度学习笔记本都从那里读取。机器没有 NVIDIA 显卡时会在这里停止，防止悄悄改为拟合另一组模型。若要用 CPU 拟合同样的请求，请设置 `DEVICE="cpu"`，并为新集合指定独立的 `POPULATION_NAME`。
 
 # %%
 CANONICAL_POPULATION_NAME = "sp500-options-sequence-validation-v1"
@@ -93,25 +80,19 @@ if device != published_device and population_name == CANONICAL_POPULATION_NAME:
         f"identities are not the ones {CANONICAL_POPULATION_NAME!r} holds; pass "
         f"POPULATION_NAME to give them a population of their own"
     )
+# 显示文字：训练设备：`{device}`（声明设备：`{published_device}`）
 print(f"training device: {device} (declared: {published_device})")
 
 # %% [markdown]
-# ## Declared request
+# <a id="declared-request"></a>
 #
-# **What the settings decide.** `lookback: 60` and `patch_size: 16` together set the tokens: a
-# sixty-session window becomes a handful of patches rather than sixty steps, which is what makes
-# attention affordable here and also what limits its resolution, since nothing inside a patch is
-# distinguished. `d_model: 64` is the width each patch is embedded into and `n_heads: 4` the
-# number of attention patterns learned in parallel, so the model can attend to several
-# relationships at once instead of averaging them into one. `n_layers: 2` stacks that twice.
-# `dropout: 0.1` is the same regularizer the LSTM uses, and deliberately so: two families whose
-# regularization differs are not being compared on architecture.
+# ## 已声明的请求
 #
-# **The configuration is read from a preset, not written here**, so this architecture cannot
-# quietly differ from the same architecture in another chapter.
+# **这些设置决定什么。** `lookback: 60` 与 `patch_size: 16` 共同决定 token 的构成：六十个交易日的窗口被切成少数片段，而非六十个单独的时间步。这样注意力在此处的计算成本可承受，也限制了时间分辨率，因为注意力不把片段内部各点区分为单独的 token。`d_model: 64` 是每个片段嵌入的宽度，`n_heads: 4` 是并行学习的注意力模式数，使模型可以关注多种关系，而不是把它们平均成一种。`n_layers: 2` 将这一结构堆叠两层。`dropout: 0.1` 与 LSTM 使用相同的正则化强度，这是有意的：若正则化不同，就无法单独比较架构。
 #
-# **Every label is fitted**, because selection downstream ranks across labels as well as across
-# configurations, and a label with no candidates cannot be chosen or ruled out.
+# **配置从预设读取**，避免相同架构在不同章节中悄悄变样。
+#
+# **每个标签都要拟合**，因为下游同时跨标签与配置排名；没有候选的标签既无法被选中，也不能据此被排除。
 
 # %%
 study = open_study(execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
@@ -130,22 +111,15 @@ resolved = resolve_model_requests(
 resolved_model_plan(resolved)
 
 # %% [markdown]
-# ## Execute and validate
+# <a id="execute-and-validate"></a>
 #
-# The shared sequence runner owns gap-safe window construction, fold fitting, fitted-state reload,
-# checkpoint publication, restart, and exact eligible-key validation.
+# ## 执行与核验
 #
-# **A checkpoint is part of a configuration, not a detail of how it was fitted.** Training runs for
-# 100 epochs and publishes every fifth, so this one request becomes twenty scored candidates. A
-# network's validation performance is not monotone in training time, and the epoch at which it
-# peaks is a property of the fit a reader is entitled to see rather than a number chosen after the
-# fact. Picking the best epoch after seeing the results is selection, and selection happens once,
-# downstream, on backtests.
+# 共享序列执行器统一负责构造不跨间隔的窗口、逐折拟合、重载拟合状态、发布检查点、中断恢复及精确核验合格键。
 #
-# **Gap-safe means a window never reaches across a fold boundary.** A sequence handed to the model
-# has to end before the validation window opens, or its state carries information from the period
-# being scored. The runner owns that construction because it is exactly the kind of rule that gets
-# restated slightly differently in each notebook and is impossible to notice when it is.
+# **检查点本身是配置的一部分。** 共训练 100 轮，每五轮发布检查点，因此一个请求会产生二十个评分候选。验证表现不随训练时长单调变化，哪一轮达到峰值是读者有权核查的拟合属性。看完表现才挑最佳轮次属于选择，而选择只在下游基于回测进行一次。
+#
+# **不跨间隔指窗口绝不跨越验证折边界。** 交给模型的序列必须在验证窗口开启前截止，否则模型状态会带入待评分时期的信息。共享执行器统一构造这些窗口，避免各份笔记本在重写同一规则时出现难以察觉的偏差。
 
 # %%
 if EXECUTION_TIER == "canonical":
@@ -178,23 +152,10 @@ if catalog.filter(~pl.col("complete")).height:
 catalog
 
 # %% [markdown]
-# The official sequence population is complete and ready for model analysis and backtesting. This
-# notebook does not compare configurations or choose a checkpoint.
+# 正式序列模型集合已完整，可用于模型分析和回测。这里不比较配置，也不选择检查点。
 #
-# **What completeness means here, and why it is checked rather than assumed.** Every requested
-# checkpoint of all three families produced predictions on exactly the rows its eligibility
-# contract declared, not more and not fewer. A partial checkpoint is refused rather than
-# published: a downstream comparison against a model scored on part of the panel is not a
-# comparison, and by the time anyone reads the result the missing part is invisible.
+# **怎样才叫完整，为何需要核验。** 三个模型族的每个既定检查点，都必须在资格规范声明的所有记录上给出预测，不多也不少。只完成一部分的检查点会被拒绝发布。若拿它与覆盖完整面板的模型比较，得出的差异无法解释；读者查看结果时，也看不见缺失的那部分。
 #
-# **The three families share one eligibility group, and that is what makes them comparable.** All
-# of them need the same sixty-session window before a symbol can be scored, so they are eligible
-# on the same rows and the difference between their numbers is the models. That does not extend to
-# the cross-sectional families, which score a symbol from its first row; `11_model_analysis` groups
-# by eligibility for exactly that reason.
+# **三个模型族属于同一资格组，因此可相互比较。** 它们都需要同样的六十个交易日窗口才能给标的评分，所以符合资格的是同一组记录，数值差异可以归于模型。但这不适用于从标的第一条记录便能评分的截面模型；`11_model_analysis` 正因此按资格分组。
 #
-# **What has and has not been established at this point.** Three architectures have been fitted on
-# identical folds, identical windows and identical labels, and every checkpoint each of them
-# published is registered and complete. Nothing has been ranked. A reader who wants to know which
-# sequence family works better on options data has the material for that question, and the answer
-# comes from backtests rather than from anything on this page.
+# **目前已证实什么。** 三个架构均在相同的折、时间窗口和标签上拟合，每个发布的检查点都已登记且完整。到此没有进行排名。读者已有比较序列模型在期权数据上表现所需的材料；究竟哪个模型族更好，要由回测回答。

@@ -48,12 +48,12 @@
 
 ### 12.4 使用 Optuna 进行进阶超参数调优
 
-把临时试错转为有章法的优化问题。介绍贝叶斯搜索为何特别适合 GBM，Optuna 的 TPE 与剪枝如何减少无效计算，以及多目标、考虑时间结构的调优为何更符合交易实际。模型质量取决于验证设计和算力预算，调参过程中始终还要防范在验证集上过拟合。
+本节将调参从临时试错转化为系统的优化问题，说明贝叶斯搜索为何特别适合 GBM、Optuna 的 TPE 与剪枝机制如何减少无效计算，以及多目标调优和考虑时间序列特性的调优为何更符合交易实际。本节还将模型质量与验证设计、计算预算以及调参时始终存在的验证集过拟合风险联系起来。
 
-- [`04_optuna_tuning`](04_optuna_tuning.ipynb) — 演示用 Optuna 在 ETF 上对 LightGBM 进行完整超参数优化（HPO），对比单折与前向滚动调参，使用剪枝和 fANOVA 重要性分析。_运行约 11 分钟。_
-- [`05_cross_library_hpo`](05_cross_library_hpo.ipynb) — 在 Chen、Pelger 和 Zhu 的公司特征上，为 XGBoost、LightGBM、CatBoost 分配相同搜索预算，比较不同 GBM 软件库的调参结果。_运行约 25 分钟，建议使用 GPU。_
-- [`06_optuna_multi_asset`](06_optuna_multi_asset.ipynb) — 用帕累托前沿衡量 IC 与换手率的多目标权衡，并检验超参数能否在 ETF 和 CME 期货之间迁移。
-- [`07_hpo_comparison`](07_hpo_comparison.ipynb) — 以相同预算比较网格搜索与 Optuna TPE，分别考察离散网格和连续搜索空间。_运行约 15 分钟。_
+- [`04_optuna_tuning`](04_optuna_tuning.ipynb) — 在 ETF 数据上演示使用 Optuna 对 LightGBM 进行超参数优化（HPO）的完整流程，包括单折与前向滚动超参数优化的比较、剪枝和 fANOVA 超参数重要性分析。_运行约 11 分钟。_
+- [`05_cross_library_hpo`](05_cross_library_hpo.ipynb) — 在 Chen、Pelger 和 Zhu 的公司特征数据上，以相同的搜索预算对 XGBoost、LightGBM 和 CatBoost 进行超参数优化。_运行约 25 分钟，建议使用 GPU。_
+- [`06_optuna_multi_asset`](06_optuna_multi_asset.ipynb) — 以 IC 和换手率为两个目标进行超参数优化，用帕累托前沿展示两者的权衡，并考察超参数在 ETF 与 CME 期货之间的跨资产迁移。
+- [`07_hpo_comparison`](07_hpo_comparison.ipynb) — 在离散网格和连续搜索空间中，分别以相同预算比较网格搜索与 Optuna TPE。_运行约 15 分钟。_
 
 <a id="125-model-explainability-with-shap"></a>
 

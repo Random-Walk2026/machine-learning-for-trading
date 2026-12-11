@@ -8,11 +8,11 @@
 
 ## 学习目标
 
-* 解释为什么交易研究受限于实际发生过的价格路径，以及根据结果不断调整搜索方向和反复检验如何抬高表面上的回测业绩。
-* 采用包括自助重采样和随机波动率模型在内的经典模拟方法，作为可解释的合成数据生成基准。
-* 按数据结构与后续用途选择合成方法，包括为金融时间序列和表格数据训练生成器。
-* 从典型统计规律、依赖结构和具体任务等角度诊断生成数据，包括比较“在合成数据上训练、在真实数据上测试”的结果。
-* 评估隐私及不同生成器特有的风险，包括信息泄漏、偏差放大、对生成器过拟合，以及新场景缺乏多样性。
+* 解释交易研究为何受限于已实现的市场路径，以及自适应搜索和多重检验如何抬高表面上的回测业绩。
+* 使用自助法和随机波动率模型等经典模拟方法，为合成数据生成提供可解释的基准。
+* 根据数据结构和下游目标选择合成数据方法，包括适用于金融时间序列和表格数据的学习型生成器。
+* 采用基于典型统计规律、依赖结构和具体任务的评估方法诊断生成数据，包括进行“在合成数据上训练、在真实数据上测试”的对照评估。
+* 评估隐私风险及生成器特有的风险，包括信息泄漏、偏差放大、对生成器过拟合，以及生成场景的新颖性有限。
 
 <a id="sections"></a>
 
@@ -48,12 +48,12 @@
 
 ### 5.5 用于金融时间序列的 GAN
 
-本节从基本的对抗训练机制讲到面向金融任务的 TimeGAN、Tail-GAN、Sig-CWGAN 和 GT-GAN。每种设计都针对普通 GAN 的一类不足，分别涉及时间结构、尾部风险、路径保真度或不规则时间戳。比较模型时，应考察其归纳偏好能否应对具体任务及其可能失败的情形，而不是抽象地寻找最好的 GAN。
+本节是全章对模型差异讨论最细的一节。从基本的对抗训练机制出发，本节介绍 TimeGAN、Tail-GAN、Sig-CWGAN 和 GT-GAN 等面向金融任务的变体，说明每种设计如何应对基础 GAN 在时间结构、尾部风险、路径保真度或不规则时间戳方面的具体不足。读者由此可以根据任务及其可能的失效方式，判断哪种归纳偏好最合适，而不必笼统地追问哪种 GAN 最好。
 
-- [`01_timegan`](01_timegan.ipynb) — 实现 TimeGAN（Yoon、Jarrett 与 van der Schaar，NeurIPS 2019），一种用于生成合成金融时间序列的基础架构。使用 multi_stock_data、state_dict、us_equities 数据。
-- [`02_tailgan_tail_risk`](02_tailgan_tail_risk.ipynb) — 实现 Tail-GAN（Cont、Xu 与 Zhang，2022）。该架构用可微排序，在生成的金融场景中保留在险价值（VaR）和预期损失（ES）等尾部风险特征。使用 etf_returns、etfs、state_dict 数据。
-- [`03_sigcwgan_signatures`](03_sigcwgan_signatures.ipynb) — 构建无条件 Sig-Wasserstein GAN，以期望路径签名之间可解析计算的距离取代训练得到的判别器，并说明带条件的 Sig-CWGAN 如何在此基础上扩展。使用标普 500 指数的对数收益率。需要 `py312` 配置，具体说明见本文件末尾。
-- [`04_gtgan_irregular`](04_gtgan_irregular.ipynb) — 实现一个受 GT-GAN 启发的模型（依据 Jeon 等，NeurIPS 2022），用神经常微分方程处理时间戳天然不等间隔的序列。数据来自第 3 章的 NVDA 成交金额 K 线（对 Databento 数据采样得到）。
+- [`01_timegan`](01_timegan.ipynb) — 本笔记本实现 TimeGAN（Yoon、Jarrett 与 van der Schaar，NeurIPS 2019），这是生成合成金融时间序列的基础架构。使用 multi_stock_data、state_dict、us_equities 数据。
+- [`02_tailgan_tail_risk`](02_tailgan_tail_risk.ipynb) — 本笔记本实现 Tail-GAN（Cont、Xu 与 Zhang，2022）。该 GAN 架构通过可微排序，在合成金融场景中保留在险价值（VaR）和预期短缺（ES）等尾部风险特征。使用 etf_returns、etfs、state_dict 数据。
+- [`03_sigcwgan_signatures`](03_sigcwgan_signatures.ipynb) — 构建无条件 Sig-Wasserstein GAN，以期望路径签名之间的解析距离取代训练得到的判别器，并说明条件模型 Sig-CWGAN 如何在此基础上扩展。使用标普 500 指数的对数收益率。需要 `py312` 配置，见本文件末尾的提示。
+- [`04_gtgan_irregular`](04_gtgan_irregular.ipynb) — 本笔记本实现一个受 GT-GAN 启发的模型（基于 Jeon 等，NeurIPS 2022），用神经常微分方程处理时间戳天然不等间隔的时间序列。使用第 3 章的 NVDA 成交金额 K 线（对 Databento 数据采样得到）。
 
 <a id="56-diffusion-models-for-financial-time-series"></a>
 

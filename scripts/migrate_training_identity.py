@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# 中文说明
+# 在完成不涉及重新计算的训练标识迁移后，复用一次完整的模型运行结果。
 """Reuse a complete model run after a non-computational identity migration."""
 
 from __future__ import annotations

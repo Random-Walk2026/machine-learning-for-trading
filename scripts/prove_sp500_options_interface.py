@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# 中文说明
+# 用真实预测数据的一个子集验证标普 500 期权的类型化接口流程。
 """Prove the typed S&P 500 option path on a reduced real prediction set."""
 
 from __future__ import annotations
@@ -48,6 +50,8 @@ def parse_args() -> argparse.Namespace:
 
 
 def _boundary(moment) -> str:
+    # 中文说明
+    # 无论产物使用哪个时区，都以同一格式表示子集的时间边界。
     """One rendering for a reduction boundary, whatever zone the artifact carries."""
     return str(moment.replace(tzinfo=None) if getattr(moment, "tzinfo", None) else moment)
 
@@ -61,10 +65,10 @@ def _seed_real_preview_prediction(
 ) -> PredictionResult:
     if max_symbols < 2 or max_sessions < 5:
         raise ValueError("the real preview fixture requires at least two symbols and five sessions")
-    # Resolved through the registry, not read off a constructed path. The fixture republishes
-    # this frame as a complete `ret_to_expiry` validation prediction under a new identity, so a
-    # stale parquet, a partial one, or one scored on another label would enter the registry
-    # saying it is something it is not.
+    # 通过注册表查找源预测，不从拼接的路径读取。测试夹具会使用新标识，
+    # 将此数据框重新发布为 `ret_to_expiry` 的完整验证集预测结果。因此，
+    # 如果 Parquet 文件已过时、内容不完整或使用其他标签评分，
+    # 它就会以与实际内容不符的身份进入注册表。
     source_result = Result.open(study, source_prediction_hash)
     if not isinstance(source_result, PredictionResult):
         raise ValueError(f"{source_prediction_hash} is not a prediction result")
@@ -117,11 +121,11 @@ def _seed_real_preview_prediction(
         "folds": [fold],
         "max_symbols": max_symbols,
         "max_sessions": max_sessions,
-        # Rendered without the zone. These boundaries go into `preview_reductions`, which
-        # is part of the spec the identity is computed over, so rendering them off the
-        # artifact's own dtype would give one reduction two identities depending on
-        # whether the prediction it reduces was written before or after decision times
-        # were stored UTC-aware. The instants are the same either way.
+        # 表示时间边界时省略时区。这些边界会写入 `preview_reductions`，
+        # 而它是计算标识所依据的规格的一部分。如果按产物自身的数据类型来表示边界，
+        # 同一次子集选取就会有两个标识，具体取决于源预测是在决策时间
+        # 开始以带 UTC 时区信息的格式存储之前还是之后写入的。
+        # 两种情况下，边界表示的时刻都相同。
         "date_start": _boundary(preview.get_column("timestamp").min()),
         "date_end": _boundary(preview.get_column("timestamp").max()),
     }

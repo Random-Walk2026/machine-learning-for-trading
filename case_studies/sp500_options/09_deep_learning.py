@@ -14,16 +14,17 @@
 # ---
 
 # %% [markdown]
-# # S&P 500 Options: NLinear
+# <a id="sp-500-options-nlinear"></a>
 #
-# This notebook snapshots the complete three-model sequence population before fitting its NLinear
-# member. `09a_lstm` and `09b_patchtst` execute the other declared members against the same
-# immutable population. Every configured checkpoint remains eligible for model analysis and
-# backtesting.
+# # 标普 500 期权：NLinear
 #
-# Prerequisites: `03_financial_features`, `04_model_based_features`, and `05_evaluation`.
+# 本笔记本在拟合 NLinear 成员之前，先为包含三种序列模型的完整集合建立快照。`09a_lstm` 和 `09b_patchtst` 在同一不可变集合上执行其余预先声明的成员。每个配置中的全部检查点均保留模型分析与回测资格。
+#
+# 前置笔记本：`03_financial_features`、`04_model_based_features`、`05_evaluation`。
 
 # %%
+# 中文说明
+# 在已声明的标普 500 期权序列模型集合内拟合 NLinear。
 """Fit NLinear within the declared S&P 500 options sequence population."""
 
 import polars as pl
@@ -53,15 +54,11 @@ POPULATION_NAME: str = ""
 SUPERSEDES_POPULATION: str = "7a9dc8881c9e"
 
 # %% [markdown]
-# ### The device the population was fitted on
+# <a id="the-device-the-population-was-fitted-on"></a>
 #
-# A network trained on a GPU and the same network trained on a CPU accumulate their sums in a
-# different order and reach different weights, so the device is part of what the fitted model is
-# and sits inside the training identity rather than beside it. The device this population was
-# fitted on is declared once, in `modeling.dl.device` in `config/setup.yaml`, and read from there
-# by all four deep-learning notebooks rather than retyped in each. On a machine with no NVIDIA
-# card the run stops here rather than quietly training something else: set `DEVICE="cpu"` and pass
-# a `POPULATION_NAME` to fit the same requests there, under a name of their own.
+# ### 拟合这个集合时采用的设备
+#
+# 同一网络在 GPU 与 CPU 上求和顺序不同，得到的权重也不同，设备因此属于训练标识的一部分。正式集合所用设备只在 `config/setup.yaml` 的 `modeling.dl.device` 中声明一次，四份深度学习笔记本都从那里读取。机器没有 NVIDIA 显卡时会在这里停止，防止悄悄改为拟合另一组模型。若要用 CPU 拟合同样的请求，请设置 `DEVICE="cpu"`，并为新集合指定独立的 `POPULATION_NAME`。
 
 # %%
 CANONICAL_POPULATION_NAME = "sp500-options-sequence-validation-v1"
@@ -75,27 +72,19 @@ if device != published_device and population_name == CANONICAL_POPULATION_NAME:
         f"identities are not the ones {CANONICAL_POPULATION_NAME!r} holds; pass "
         f"POPULATION_NAME to give them a population of their own"
     )
+# 显示文字：训练设备：`{device}`（声明设备：`{published_device}`）
 print(f"training device: {device} (declared: {published_device})")
 
 # %% [markdown]
-# ## Complete sequence request population
+# <a id="complete-sequence-request-population"></a>
 #
-# The case-wide table is resolved before the first member executes. Canonical execution snapshots
-# all configuration-checkpoint identities so a failed member cannot disappear from later analysis.
+# ## 完整的序列请求集合
 #
-# **A name holds one generation at a time**, and this notebook is the only one that writes this
-# population - `09a_lstm` and `09b_patchtst` execute members of a snapshot that already exists.
-# Anything that moves a training identity moves every prediction hash with it, so the members
-# this run computes are no longer the members an earlier snapshot under the same name declared,
-# and those two notebooks then refuse their own work as undeclared. `SUPERSEDES_POPULATION`
-# names the snapshot such a run retires, and the value is part of what the population is hashed
-# over. The value here names the snapshot this run retires; it is empty only for the first
-# snapshot under a name.
+# 在第一个成员开始执行前，先解析整个案例的清单。正式运行会为全部“配置–检查点”标识建立快照，确保即使有成员失败，也不会从后续分析中无声消失。
 #
-# `create` refuses a changed member list under an existing name unless this names the current
-# snapshot, so the parameter is what makes refreshing this population possible at all. Without
-# it the refit stops at the write with the hash it needs, which is the right failure but not
-# one this notebook could act on.
+# **一个名称同一时间只对应一个版本。** 只有本笔记本写入这一集合；`09a_lstm` 和 `09b_patchtst` 执行已有快照的成员。一旦训练标识改变，各预测哈希也会随之改变。本次计算得到的成员便与该名称下旧快照所声明的成员不同，另外两份笔记本就会拒绝自己得到的未声明结果。`SUPERSEDES_POPULATION` 指明本次取代的快照，其值也参与集合哈希计算。本次填入的值就是要退役的快照；仅当该名称下首次建立快照时才留空。
+#
+# 若既有名称下的成员清单改变，而参数未指明当前快照，`create` 就会拒绝写入。依靠该参数，集合才可刷新。过去没有它时，重新拟合会在写入阶段停下并显示所需哈希；拒绝本身是合理的，但笔记本却无从据此办理更新。
 
 # %%
 study = open_study(execution_tier=EXECUTION_TIER, workspace=WORKSPACE or None)
@@ -114,10 +103,11 @@ all_resolved = resolve_model_requests(
 resolved_model_plan(all_resolved)
 
 # %% [markdown]
-# ## Execute NLinear
+# <a id="execute-nlinear"></a>
 #
-# NLinear shares the gap-safe sequence construction, fold boundaries, fitted-state persistence,
-# restart, and exact eligible-key checks used by the other sequence configurations.
+# ## 执行 NLinear
+#
+# NLinear 与其他序列配置共用防止窗口越过验证间隔的构造、折边界、拟合状态持久化、中断恢复及合格键的精确核验。
 
 # %%
 nlinear_resolved = tuple(
@@ -167,5 +157,4 @@ if catalog.filter(~pl.col("complete")).height:
 catalog
 
 # %% [markdown]
-# The NLinear checkpoint artifacts are complete. The official sequence population remains open
-# until `09a_lstm` and `09b_patchtst` publish their declared members.
+# NLinear 的检查点产物已完整。待 `09a_lstm` 和 `09b_patchtst` 发布各自声明的成员后，正式序列集合才算补齐。

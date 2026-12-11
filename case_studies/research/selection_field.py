@@ -1,3 +1,22 @@
+# 中文说明
+# 为留出集遴选候选项的范围，所有读取方都以同一种方式构建它。
+#
+# 一个案例研究中的五个笔记本必须对“这次可以从哪些候选项中选择”给出同一个答案：
+# 一个阶段冻结候选范围，四个下游阶段读取冻结的集合；如果读者使用的是没有
+# ``run_log`` 的干净克隆，就现场重建该集合。此前，每个笔记本
+# 都各自实现了这套构建逻辑，实现在两处存在分歧，改变了
+# 已发表的数值：
+#
+# - **冻结时涵盖所有已声明的标签，回退重建时却只涵盖一个。** 因此，如果某个案例
+#   研究选中了变体标签，从冻结集合得到的就是该标签，回退重建得到的却是主标签。
+#   读者看到哪个标签，取决于其注册库中是否存在
+#   ``candidate_sets``。
+# - **下游使用的是主标签，而非胜出项的标签。** 遴选涵盖所有标签，
+#   随后的窗口加载、调度计划抽稀和分析却都以 ``labels.primary`` 为准。
+#   胜出的可能是 10 天预测或分类任务，却按 5 天回归任务的约定进行评估，
+#   渲染后的笔记本报告的标签与实际选中的标签也不一致。
+#
+# 统一候选范围的构建逻辑，并从选中项读取标签，就解决了这两个问题。
 """The field a holdout selection is made over, built one way for every reader of it.
 
 Five notebooks in a case study need the same answer to "what may this selection choose
@@ -37,19 +56,21 @@ if TYPE_CHECKING:
     from .results import Result
     from .workspace import Study
 
-#: The validation stages that compete for the holdout. A baseline may win outright wherever
-#: neither allocation nor risk earned its complexity, so all three are in the field.
+# : 参与留出集遴选的各个验证阶段。如果配置和风险控制带来的改进都不足以抵偿其复杂性，
+# : 基线本身就可能胜出，因此三个阶段都纳入候选范围。
 FIELD_STAGES: tuple[str, ...] = ("signal", "allocation", "risk_overlay")
 
-#: The one stage every declared label has to reach. The baseline is the equal-weight backtest
-#: every label is measured at, so it is where a label being absent means a run is unfinished.
-#: Reaching it is a floor, not a completion check - what says the baseline sweep finished is
-#: its plan, the same as every stage after it.
+# : 所有已声明的标签都必须到达的阶段。每个标签都要通过等权回测建立基线，
+# : 因此，只要这个阶段缺少某个标签，就说明运行尚未完成。
+# : 到达这一阶段只是最低要求，不能据此判定运行已经完成。与后续各阶段一样，
+# : 是否完成基线扫描要根据其计划判断。
 COVERAGE_STAGE: str = "signal"
 
 
 @dataclass(frozen=True)
 class SelectionField:
+    # 中文说明
+    # 留出集遴选可选的候选项，以及最终选中的结果。
     """What a holdout selection may choose from, and what it chose."""
 
     name: str
@@ -61,11 +82,22 @@ class SelectionField:
 
     @property
     def frozen(self) -> bool:
+        # 中文说明
+        # 结果是否来自已记录的候选集，而非现场排名。
         """Whether this came from a recorded candidate set rather than a live ranking."""
         return self.candidate_set is not None
 
 
 def _recorded_set_count(registry: Any, name: str) -> int:
+    # 中文说明
+    # 此注册库记录了 ``name`` 的多少个代次；没有记录时为 0。
+    #
+    # 直接查询数据库，不根据异常推断。``CandidateSet.one`` 会在两种无关的情况下
+    # 引发 ``ValueError``：该名称无法解析到任何尚未被取代的集合，或能解析到多个
+    # 这样的集合。只有前者表示“此注册库没有冻结的遴选结果”。如果一并捕获这两种异常，
+    # 遇到指向不明确的集合时，程序就会悄然转入现场排名流程。这种歧义源于重新拟合后
+    # 有两代集合同时有效，需要人工判定
+    # 哪一代取代哪一代。
     """How many generations of ``name`` this registry records, 0 where it records none.
 
     Asked of the database rather than inferred from an exception. ``CandidateSet.one``
@@ -77,11 +109,11 @@ def _recorded_set_count(registry: Any, name: str) -> int:
     """
     try:
         with sqlite3.connect(f"file:{registry}?mode=ro", uri=True) as db:
-            # A generation is a name binding, not an identity row: one set carries several
-            # names where a union equals one of its inputs, so counting `candidate_sets` rows
-            # by name answers 0 for a name that is bound and resolves. `binding_table` names
-            # the table this registry keeps its bindings in; only `name` is read from it, so
-            # this still answers for a registry that predates the rest of the columns.
+            # 一个代次对应一次名称绑定，而非一条标识记录：如果并集等于其中一个输入集合，
+            # 同一集合就有多个名称。因此，按名称统计 `candidate_sets` 的行数，
+            # 可能会对已绑定且可解析的名称返回 0。`binding_table` 给出此注册库
+            # 存储绑定关系的表名。查询只读取 `name` 列，因此对于建于其余列引入之前的
+            # 注册库，也能给出结果。
             return int(
                 db.execute(
                     f"SELECT COUNT(*) FROM {binding_table(db)} WHERE name = ?",  # noqa: S608
@@ -89,32 +121,32 @@ def _recorded_set_count(registry: Any, name: str) -> int:
                 ).fetchone()[0]
             )
     except sqlite3.OperationalError as error:
-        # Two conditions mean "this registry records no generations", and they are the only two
-        # this may answer 0 for: there is no `candidate_sets` table, which is a registry
-        # predating them; and there is no file to open, which is a reader's clean clone.
-        # Everything else `sqlite3` reports through the same exception type is transient and
-        # says nothing about the contents - a lock held by a concurrent writer above all, which
-        # a reader hits precisely while a notebook is freezing a set. Answering 0 there sends
-        # the reader down live reconstruction and lets it rank a field the frozen set excludes,
-        # with nothing in the output saying a selection was skipped. Raise instead: a caller can
-        # retry a lock and cannot recover from a silently wrong field.
+        # 只有两种情况表示“此注册库没有记录任何代次”，也只有这两种情况可以返回 0：
+        # 一是没有 `candidate_sets` 表，说明注册库早于这类集合；
+        # 二是没有可打开的文件，说明读者使用的是干净克隆。
+        # `sqlite3` 通过同一异常类型报告的其他情况都是暂时的，无法据此判断库中有什么。
+        # 最典型的是并发写入进程持有锁，读者恰好在笔记本冻结集合时就会遇到这种情况。
+        # 此时返回 0 会使读取方转而现场重建，进而对冻结集合排除在外的候选范围进行排名，
+        # 输出却丝毫没有表明跳过了一次遴选。这里应当抛出异常：
+        # 调用方遇到锁可以重试，
+        # 却无法从一个悄然出错的候选范围中恢复。
         message = str(error)
         if "no such table" in message or "unable to open database file" in message:
             return 0
         raise
 
 
-#: The population a sweep publishes its planned backtests under, per stage.
+# : 各阶段的扫描分别将计划执行的回测发布到哪个集合中。
 #:
-#: The baseline is here too. It was left out on the reading that coverage - one rankable row
-#: per declared label - is enough to say it finished, and that is wrong twice. The baseline is
-#: a grid, predictions by entry scheme, so an interruption leaves the same shape every other
-#: interrupted sweep leaves: the stage present, each surviving prediction fully represented,
-#: and nothing to compare the count against. And a grid that has since changed - an entry
-#: scheme withdrawn, the prediction population refitted - leaves rows that are still rankable,
-#: so they stay eligible and can win a selection no current plan contains. One rankable row is
-#: evidence the sweep started, and coverage is still asked for exactly that; it is not evidence
-#: the sweep finished, and only the plan answers that.
+# : 这里也包括基线。此前省略基线，是因为认为只要满足覆盖要求，即每个已声明的标签都有一条
+# : 可排名的记录，就足以判定扫描已完成。这种判断有两处错误。首先，基线网格由预测与入场方案
+# : 交叉组成，所以与其他扫描一样，中断后留下的记录看起来仍然完整：
+# : 阶段存在，每个留下的预测都有全套记录，
+# : 却没有参照值可供核对总数。其次，如果网格后来发生变化，例如撤掉一种入场方案，
+# : 或重新拟合预测集合，旧网格仍会留下可排名的记录。
+# : 这些记录因而仍有资格入选，甚至可能胜出，尽管当前没有任何计划包含它们。一条可排名的记录
+# : 能证明扫描已经开始，覆盖检查至今也正是为此而设。它不能证明扫描已经完成，
+# : 只有计划能回答这个问题。
 PLAN_STAGE_KEYS: Mapping[str, str] = {
     "signal": "baseline",
     "allocation": "allocation",
@@ -123,6 +155,24 @@ PLAN_STAGE_KEYS: Mapping[str, str] = {
 
 
 def predictions_identity(prediction_hashes: Collection[str] | None) -> str:
+    # 中文说明
+    # 标识当前所有有效预测集的简短、稳定的名称。
+    #
+    # 下文的计划名称包含这个标识，用来记录扫描是针对哪一代预测池制定计划的。
+    # 它过去也用作查找键，因为当时认为判断相等比推断更可靠：将计划成员与当前预测比较，
+    # 能发现重新拟合时移除的预测，却发现不了新增的预测，
+    # 因为扫描运行前，依赖新预测的回测尚不存在。
+    # 就这个比较方向而言，确实如此。反过来，哪些有效预测没有对应的计划回测，
+    # 从同样两个集合就能直接得出，
+    # 而这才是需要回答的问题。因此，查找时不再要求标识相等，
+    # 改由 :func:`_plan_in_force` 检查覆盖情况。
+    #
+    # 无论增加还是移除预测，整个集合的摘要都会变化；两者都没发生时，摘要也可能变化。
+    # 摘要根据 ``prediction_members_in_force`` 的输出计算，其筛选逻辑在代码库中实现，
+    # 因此即使预测、回测和网格全都未变，修正筛选代码也会改变摘要。
+    #
+    # ``None`` 表示案例研究没有声明预测集合，因此计划无从落后于某一代预测池，
+    # 对该名称下的每个计划只需检查完整性。
     """A short, stable name for the set of prediction sets in force.
 
     The plan names below carry it as a record of which generation of the pool a sweep planned
@@ -147,11 +197,35 @@ def predictions_identity(prediction_hashes: Collection[str] | None) -> str:
 
 
 def members_digest(hashes: Collection[str]) -> str:
+    # 中文说明
+    # 一组已注册标识的简短、稳定的名称，与标识顺序无关。
     """A short, stable name for a set of registered identities, order-independent."""
     return hashlib.sha256("\n".join(sorted(hashes)).encode()).hexdigest()[:12]
 
 
 def sweep_plan_name(case_study: str, label: str, stage: str, predictions: str) -> str:
+    # 中文说明
+    # 扫描用来发布计划回测的正式集合。
+    #
+    # 名称在此统一构建，无需在各个调用点分别拼装。冻结候选范围的笔记本与现场重建
+    # 候选范围的四个笔记本必须使用相同的集合名称；如果在五处分别实现命名约定，
+    # 其中一处就可能与其余各处不一致。
+    #
+    # ``predictions`` 是对扫描制定计划时所依据的集合调用 :func:`predictions_identity` 得到的值，
+    # 因此名称记录了制定该计划时所针对的预测池代次。
+    # 它只用于记录，**不是查找键**：:func:`_plan_in_force` 根据
+    # ``(case_study, stage, label)`` 找到某阶段的计划，再检查它是否覆盖当前有效的预测。
+    #
+    # 这个值过去是查找键，正因如此，即使数据丝毫未动，一次改动也会使计划失效。
+    # 有效集合由代码库中的 ``prediction_members_in_force`` 计算，其横截面筛选逻辑会读取
+    # 产物和特征面板，因此修正这段代码会使所有案例研究的所有计划同时更换查找键。
+    # 2026-09-14 的提交 ``dd44ff59`` 缩小了持久面板模型计算分母时的取值范围，
+    # 使 ``sp500_equity_option_analytics`` 此前一直排除的三个
+    # ``latent_factors/pca`` 成员得以纳入。这三个预测集
+    # 于 2026-09-06 注册，此后从未改变；扫描、扫描记录和网格也都没有变化。
+    # 但该案例研究的十五个计划在同一天全部无法查到，``15_portfolio_management`` 在开始任何拟合之前
+    # 就拒绝继续。这是六天内第二次出现这种情况，距离上一次通过重新运行扫描“修复”问题
+    # 仅过去三天。
     """The official population a sweep publishes its planned backtests under.
 
     Owned here rather than built at each call site. The freeze and the four notebooks that
@@ -178,6 +252,13 @@ def sweep_plan_name(case_study: str, label: str, stage: str, predictions: str) -
 
 
 def _is_plan_name(name: str, prefix: str) -> bool:
+    # 中文说明
+    # 判断 ``name`` 是否为以 ``prefix`` 为前缀发布的计划，而非该计划的一条记录。
+    #
+    # 计划名称为 ``{prefix}{predictions}``，后面不再含有 ``-``；引用它的执行尝试和
+    # 完成凭证分别在名称后追加 ``-g<generation>-attempt-N`` 和
+    # ``-g<generation>-swept-N``。案例研究的标识和标签使用下划线，因此该分隔符
+    # 没有歧义。
     """Whether ``name`` is a plan published under ``prefix``, rather than one of its records.
 
     A plan is ``{prefix}{predictions}`` and carries no further ``-``; the attempts and
@@ -189,6 +270,22 @@ def _is_plan_name(name: str, prefix: str) -> bool:
 
 
 def _plan_names_in_force(study: Study, case_study: str, label: str, stage: str) -> list[str]:
+    # 中文说明
+    # 该标签在此阶段记录的所有计划，按发布时间从新到旧排列。
+    #
+    # 查找时不匹配名称中的预测部分。计划是针对哪一代预测池制定的，要看计划内容，
+    # 由 :func:`_plan_in_force` 对照当前有效的预测池来判断。
+    # 此前将这个标识纳入查找条件，导致预测池无论出于什么原因发生变化，
+    # 计划都会立即变得无法查找。
+    #
+    # **返回所有计划，而非仅返回最新计划。** 看似应在多个计划中按新旧取舍，实际并非如此，
+    # 因为 ``create`` 对相同的成员集合是幂等的：预测池从 A 变为 B 再回到 A 时，
+    # 返回的是 A *已有的*集合，保留其原始
+    # ``created_at``。此时最新的名称属于 B，但 B 的网格没有回测当前预测池。
+    # 结果，真正覆盖当前预测池的扫描反而被判为缺少预测。重新运行也无济于事，
+    # 因为再运行一次仍会复用 A 的快照及其时间戳。
+    # 因此调用方逐一检查，取第一个满足条件的计划；只有所有计划都不满足条件时，
+    # 才按新旧顺序决定报告哪一次失败。
     """Every plan recorded for this stage of this label, most recently published first.
 
     The predictions component of the name is not matched on. Which generation of the
@@ -223,6 +320,20 @@ def _plan_names_in_force(study: Study, case_study: str, label: str, stage: str) 
 
 
 def _in_force_for_label(study: Study, in_force: Collection[str], label: str) -> set[str]:
+    # 中文说明
+    # 针对 ``label`` 的计划原本可以回测的有效预测集。
+    #
+    # 笔记本向下游传递的预测池涵盖所有已声明的标签。``prediction_members_in_force``
+    # 向注册库查询已发布的内容，再加以筛选；这两个步骤都不知道即将运行的扫描针对
+    # 哪个标签。计划按 (stage, label) 单独制定，如果要求某个计划覆盖整个预测池，
+    # 就等于要求它负责四个从未要求它扫描的标签。例如，在
+    # ``sp500_equity_option_analytics`` 中，``fwd_ret_5d`` 基线计划的 684 个回测覆盖了
+    # 807 个有效成员中的 228 个，其余 579 个属于另外四个标签。
+    #
+    # 如果注册库无法将某个成员归入任何标签，该成员仍然保留，不会在缩小范围时
+    # 被排除。它没有 ``prediction_sets`` 记录，因此既未被扫描过，也无法被扫描。
+    # 在这里丢弃它，就会掩盖最需要报告的情况。这也符合
+    # ``coverage.py`` 自身的规则：无法评估就记为覆盖不足，不能算作通过。
     """The prediction sets in force that a plan for ``label`` could have priced.
 
     The pool a notebook hands down spans every declared label - ``prediction_members_in_force``
@@ -263,6 +374,13 @@ def _in_force_for_label(study: Study, in_force: Collection[str], label: str) -> 
 
 
 def _plan_predictions(study: Study, members: Collection[str]) -> set[str]:
+    # 中文说明
+    # 从注册库读取计划中的回测所依赖的预测集。
+    #
+    # 不在计划中另存这份清单，这样它就不会与成员记录不一致：查询前已要求计划完整，
+    # 因此每个成员都有一条 ``backtest_runs`` 记录，连接操作可以匹配所有成员。
+    # 另存一份清单就等于把同一事实声明两遍，
+    # 此前固定层级与标签限制正是这样在一个又一个维度上逐渐偏离的。
     """The prediction sets a plan's backtests ride, read from the registry.
 
     Not stored on the plan, because it cannot then disagree with the members: a plan is
@@ -287,12 +405,12 @@ def _plan_predictions(study: Study, members: Collection[str]) -> set[str]:
         }
 
 
-#: Which stages a stage's grid is derived from, upstream first.
+# : 各阶段的网格由哪些阶段推导而来，按上游在前的顺序排列。
 #:
-#: The allocation grid is the baseline sweep's leading configurations by allocator and
-#: concentration; the risk grid is one carrier chosen out of the baseline and allocation rows.
-#: So a change to an upstream grid is a change to what the downstream grid should have been,
-#: and the identity below carries it.
+# : 配置网格由基线扫描中排名靠前的配置与各配置器、集中度交叉组成；
+# : 风险网格则从基线和配置阶段的记录中选出一个配置，用于施加风险控制。
+# : 因此，上游网格一旦改变，下游本应生成的网格也随之改变，
+# : 下文的标识包含这一信息。
 UPSTREAM_STAGES: Mapping[str, tuple[str, ...]] = {
     "signal": (),
     "allocation": ("signal",),
@@ -301,6 +419,29 @@ UPSTREAM_STAGES: Mapping[str, tuple[str, ...]] = {
 
 
 def sweep_generation(plan_hash: str, upstream: Sequence[str] = ()) -> str:
+    # 中文说明
+    # 已记录的执行尝试针对哪个网格，以及该网格由哪些上游网格推导而来。
+    #
+    # 计划名称标明制定计划时所依据的预测，却不标明网格：当扫描声明的配置改变时，
+    # 例如增加配置器或撤销调度计划，新计划会沿用原名称并取代旧计划。
+    # 如果只按计划名称给尝试编号，两个网格的尝试就会共用一套编号，
+    # 旧网格上成功的那次尝试就会成为尚未运行的新网格名下
+    # 最近的一次尝试记录。按代次给尝试命名，每一代就会从头编号，
+    # 尚未执行的新网格也就没有尝试记录，不会继承旧记录。
+    #
+    # **使用计划自身的标识，而非其成员的摘要。** 网格由 A 变为 B 再变回 A 时，
+    # 会发布第三个集合。由于参与哈希计算的快照包含 ``supersedes``，
+    # 它的哈希值与第一个 A 不同，因此重新出现的网格会从头编号，
+    # 不会继承原来 A 留下的尝试记录。成员摘要无法区分这两代 A，
+    # 如果在发布计划与开启执行尝试之间发生中断，
+    # 原来 A 的完成凭证就会被当成新一代的凭证。
+    #
+    # **``upstream`` 包含推导出此网格的各个计划的标识。** 下游计划的完整性和完成凭证，
+    # 都是相对于运行时的上游网格而言的；上游网格一旦被取代，两者就都不能说明现状。
+    # 例如，配置计划以晋级的十个配置为基础，即使基线扫描重跑后选出另一组十个配置，
+    # 原配置计划仍会显示完整。将上游标识纳入计算，就能把下游完成凭证绑定到特定的上游
+    # 代次。一旦上游计划被取代，依赖它的网格就没有有效的完成凭证，
+    # 直到该网格自身的扫描重新运行。
     """Which grid, derived from which upstream grids, a recorded attempt was an attempt at.
 
     The plan name carries the predictions it was planned against, and not the grid: a sweep
@@ -329,11 +470,32 @@ def sweep_generation(plan_hash: str, upstream: Sequence[str] = ()) -> str:
 
 
 def sweep_attempt_name(plan_name: str, generation: str, attempt: int) -> str:
+    # 中文说明
+    # 扫描开始执行计划时发布的集合，每次执行尝试发布一次。
     """The population a sweep publishes when it starts executing its plan, once per attempt."""
     return f"{plan_name}-g{generation}-attempt-{attempt}"
 
 
 def sweep_attestation_name(plan_name: str, generation: str, attempt: int) -> str:
+    # 中文说明
+    # 一次执行尝试顺利完成、没有任何失败时，扫描所发布的集合。
+    #
+    # 单凭计划无法判定这一点。计划在扫描运行*之前*发布，因此即使运行中断，
+    # 也会留下一个可明确看出尚有缺项的计划，而不会让上一代计划继续生效。
+    # 随后再检查计划成员是否完整。但即使某个成员执行失败，计划仍可能完整：
+    # 如果失败是因为已注册的产物与当前有效的预测窗口不一致，对应的记录仍是一项
+    # 已注册且内部完整的回测，而 ``require_complete`` 检查的是成员是否完整，
+    # 并不检查这次运行是否成功。扫描遇到这种失败时会抛出异常，但这只会终止
+    # *当次*进程，后续读取方并不会得知失败。冻结步骤恰好就是后续读取方，
+    # 位于另一个笔记本中，而且通常运行在另一个进程里。
+    #
+    # **每次尝试都有各自的完成凭证，读取方要求最近一次尝试必须有
+    # 凭证。** 如果每个计划只有一份凭证，一经写入就无法失效：扫描曾成功一次，
+    # 后来重跑完全相同的网格时失败了，过期产物引发的正是这种情况，
+    # 但首次运行的凭证仍然有效，冻结步骤就会凭它接受失败的尝试。
+    # 为尝试编号，就能回答“这项扫描最近一次运行是否完成”，
+    # 这才是真正需要回答的问题。每个名称都只使用一次，因此任何尝试或
+    # 完成凭证都无需声明它取代了哪条记录。
     """The population a sweep publishes when that attempt finished with no failure.
 
     The plan alone cannot say this. It is published *before* the sweep runs, so that an
@@ -358,6 +520,8 @@ def sweep_attestation_name(plan_name: str, generation: str, attempt: int) -> str
 
 
 def _attempts(names: Collection[str], plan_name: str, generation: str) -> list[int]:
+    # 中文说明
+    # 此注册库为 ``plan_name`` 的这一代记录的执行尝试编号。
     """The attempt numbers this registry records for this generation of ``plan_name``."""
     prefix = f"{plan_name}-g{generation}-attempt-"
     found = []
@@ -370,6 +534,15 @@ def _attempts(names: Collection[str], plan_name: str, generation: str) -> list[i
 
 
 def open_sweep_attempt(study: Study, plan: OfficialPopulation, upstream: Sequence[str] = ()) -> int:
+    # 中文说明
+    # 记录本次运行即将执行 ``plan``，并返回此次尝试的编号。
+    #
+    # 在计划发布后立即调用，且早于任何成员的执行。这样，即使运行中途终止，
+    # 也会留下一条没有完成凭证的尝试记录。记录包含计划自身的成员，并按顺序排列，
+    # 因此既可按标识查找，也能说明这次尝试执行了哪些成员。
+    #
+    # ``upstream`` 是 :func:`upstream_plan_hashes` 为本次扫描返回的值。调用方已持有该值，
+    # 因为在进行任何排名之前，它就必须先确认这些上游计划满足要求。
     """Record that this run is about to execute ``plan``, and return the attempt number.
 
     Called immediately after the plan is published and before any member executes, so that a
@@ -394,6 +567,13 @@ def open_sweep_attempt(study: Study, plan: OfficialPopulation, upstream: Sequenc
 def attest_sweep(
     study: Study, plan: OfficialPopulation, attempt: int, upstream: Sequence[str] = ()
 ) -> OfficialPopulation:
+    # 中文说明
+    # 记录 ``plan`` 的第 ``attempt`` 次尝试已完整执行，没有任何失败。
+    #
+    # 扫描笔记本遇到任何失败都会抛出异常，只有通过这一步才会调用此函数，
+    # 所以能执行到这里本身就说明了要记录的事实。各处统一调用此函数，无需分别拼装名称，
+    # 原因与在这里统一定义 :func:`sweep_plan_name` 相同：三个笔记本各自发布计划，冻结步骤读取
+    # 这三个计划；在四处分别实现同一命名约定，其中一处就可能有所不同。
     """Record that attempt ``attempt`` of ``plan`` executed in full, with no failure.
 
     Called by a sweep notebook after it has raised on any failure, so reaching it is the
@@ -410,6 +590,13 @@ def attest_sweep(
 
 
 def _attested(names: set[str] | None, plan: OfficialPopulation, upstream: Sequence[str]) -> bool:
+    # 中文说明
+    # 针对该计划网格的最近一次已记录尝试是否顺利完成，且没有任何失败。
+    #
+    # 没有尝试记录不能算作成功。引入尝试记录之前就已登记的计划都没有这类记录，
+    # 而这些计划的扫描恰恰从未记录过运行结果。检查针对的是某一代网格，
+    # 它从特定代次的上游网格推导而来，
+    # 见 :func:`sweep_generation`。
     """Whether the latest recorded attempt at this plan's grid finished without a failure.
 
     An absent attempt is not a success. Plans recorded before attempts existed have none, and
@@ -427,18 +614,24 @@ def _attested(names: set[str] | None, plan: OfficialPopulation, upstream: Sequen
 
 
 def _population_names(study: Study) -> set[str] | None:
+    # 中文说明
+    # 此注册库记录的所有正式集合的名称；没有对应表时返回 ``None``。
+    #
+    # ``None`` 表示注册库早于正式集合机制。只有在这种情况下，计划缺失才不能
+    # 说明任何问题。读取时发生的其他错误都会向上传播：
+    # 等待锁超时不能说明该案例研究没有发布计划。
     """Every official population name this registry records, or ``None`` where it has no table.
 
     ``None`` is the registry that predates official populations, which is the one state in
     which an absent plan is not evidence of anything. Any other failure to read propagates:
     a lock timeout is not a case study that publishes no plans.
     """
-    # The same timeouts every other reader of this registry uses. The field construction now
-    # makes this read once per (label, stage) rather than once per label, so a sweep writing in
-    # another process is that much more likely to be holding the lock when it happens, and
-    # SQLite's five-second default would surface as a reconstruction that aborts rather than
-    # waits. A timeout that does expire still propagates: a locked registry is not a case study
-    # that publishes no plans.
+    # 采用与此注册库其他所有读取方相同的超时设置。现在构建候选范围时，
+    # 每个 (label, stage) 组合都要读取一次，以前则是每个标签读取一次，因此读取时
+    # 更有可能遇到另一个进程中的扫描正在写入并持有锁。
+    # 如果使用 SQLite 默认的五秒超时，重建就会中止，而无法继续等待。
+    # 如果等待确实超时，异常仍会向上传播：注册库被锁定，不能说明该案例研究
+    # 没有发布计划。
     try:
         with sqlite3.connect(
             f"file:{study.root / 'run_log' / 'registry.db'}?mode=ro", uri=True, timeout=120.0
@@ -452,6 +645,17 @@ def _population_names(study: Study) -> set[str] | None:
 
 
 def publishes_sweep_plans(study: Study, case_study: str) -> bool:
+    # 中文说明
+    # 此注册库是否记录过该案例研究在任一代次的扫描计划。
+    #
+    # 这可以区分两类案例研究：一类的扫描会发布计划，另一类的扫描早于计划机制。
+    # 对于前者，如果按当前预测所对应的名称找不到计划，就表示扫描还没有针对这些预测
+    # 运行，因而无法构建候选范围。对于后者，本就没有计划可查，因此各阶段整体纳入，
+    # 从而保留这些案例研究发表时的
+    # 候选范围。
+    #
+    # 这里查询整个命名空间，无需另行声明，因为案例研究一旦发布过计划就无法撤回这一事实：
+    # 旧代次始终可以按名称读取。
     """Whether this registry records any sweep plan for this case study, under any generation.
 
     What separates a case study whose sweeps publish plans from one whose sweeps predate them.
@@ -473,6 +677,23 @@ def publishes_sweep_plans(study: Study, case_study: str) -> bool:
 def _upstream_hashes(
     study: Study, case_study: str, label: str, stage: str, in_force: frozenset[str] | None
 ) -> tuple[str, ...]:
+    # 中文说明
+    # 推导出本阶段网格的各个计划的标识，按上游在前的顺序排列。
+    #
+    # 要求先核验这些计划，可以防止下游扫描对尚未完成的上游扫描结果进行排名。
+    # 这种情况确实发生过：该案例研究曾在基线扫描仍在运行时就发布了配置计划和风险计划，
+    # 两者选出的十个晋级配置中，有三个并不在基线扫描完成后选出的
+    # 十个配置之列。
+    #
+    # 通过 :func:`_plan_in_force` 读取计划，因此每个上游计划也必须完整，
+    # 并具有与其自身上游相符的完成凭证。递归一直持续到基线，
+    # 因为基线没有上游。
+    #
+    # 如果某个上游计划缺失，这里只是不加入相应的标识，不会抛出异常。案例研究是否
+    # 允许缺少上游计划，要根据候选范围判断。:func:`planned_backtests` 已在构成候选范围的
+    # 每个阶段做出判断，也会检查扫描笔记本在排名前必须核验的两个阶段。
+    # 如果这里也抛出异常，就无法单独查询某一阶段，
+    # 而 ``unfinished_sweep_plans`` 正是通过单独查询来逐阶段报告结果的。
     """The identities of the plans this stage's grid was derived from, upstream first.
 
     Requiring them is what makes a downstream sweep unable to rank an upstream sweep that has
@@ -502,6 +723,53 @@ def _upstream_hashes(
 def _plan_in_force(
     study: Study, case_study: str, label: str, stage: str, in_force: frozenset[str] | None
 ) -> OfficialPopulation | None:
+    # 中文说明
+    # 本阶段当前有效的计划，要求计划完整、具有完成凭证，并覆盖当前预测池。
+    #
+    # 如果该标签在此阶段从未记录过计划，则返回 ``None``。计划缺失与计划为空有别：
+    # ``create`` 会拒绝空成员列表，因此已记录的计划总会纳入一些成员。
+    # 缺失也有别于无法读取或指向不明确。如果一个名称解析到两个当前有效的标识，
+    # 说明版本沿革已出现分叉，需要人工处理。无论把读取失败还是歧义误判为缺失，
+    # 都会导致成员筛选失效，把历史记录也纳入候选范围。
+    #
+    # 返回已记录计划的成员之前，必须先确认计划完整。计划在扫描执行*之前*发布，
+    # 因此扫描中断后留下的恰好是当前有效但不完整的计划；如果按它筛选，
+    # 就只会对网格中已经完成的部分进行排名。冻结步骤通过 :func:`unfinished_sweep_plans`
+    # 做同样的检查，并在这种情况下拒绝冻结。现场重建也必须得出相同结论，否则，
+    # 读者在扫描中途重建候选范围时，就会得到冻结步骤原本会拒绝给出的
+    # 遴选结果。
+    #
+    # 完整性是必要条件，但并不充分，因此还需要完成凭证。见
+    # :func:`sweep_attestation_name`：如果某个成员因为已注册的产物来自不同的预测窗口而执行失败，
+    # 计划仍然完整，而且只有当次运行知道发生了失败。
+    #
+    # **计划还必须描述当前有效的预测池，这一点要根据计划内容判断，
+    # 不能只看名称。** 此前名称包含 :func:`predictions_identity`，查找时要求该值完全相等。
+    # 之所以如此，是因为曾尝试从成员一侧推断，即检查每个计划成员是否仍依赖有效的预测；
+    # 这能发现预测池中已移除的预测，却看不到新增的预测，
+    # “因为依赖新预测的回测在扫描运行之前并不存在”。
+    # 就这个比较方向而言，确实如此；但同样两个集合也可以反向比较。
+    # 这里两个方向都检查，
+    # 并分别列出各自发现的预测：
+    #
+    # * ``in_force - planned`` 找出**没有**计划回测的预测。还没有任何回测
+    #   评估过它们，因此网格确实有缺项。只对基线做这项检查：只有这个阶段的网格
+    #   直接取自预测池，配置和风险阶段则只回测各自上游选出的配置。
+    #   例如，在 ``sp500_equity_option_analytics`` 的方向标签上，六十个配置只有十个晋级。
+    #   如果要求这些阶段覆盖整个预测池，即使整个流程完全按声明执行，
+    #   也会报出五十个未覆盖项。
+    # * ``planned - in_force`` 找出此网格回测过、但预测池后来已移除的预测。
+    #   每个阶段都要检查这一项，因为移除预测会改变下一阶段选取晋级配置所依据的排名：
+    #   如果十个晋级配置中去掉一个，原先排在第十一的配置现在就应晋级。
+    #   然而，配置计划仍然完整，仍有对应于未变的基线计划哈希值的完成凭证，却只回测了剩下的九个。
+    #   如果缩小成员范围，只对这九个配置进行排名，发布的网格就不再符合规则。
+    #
+    # 因此，核验计划时依据的是规则本身，即计划回测的预测是否恰好是该标签的预测池今天允许纳入的预测，
+    # 而非要求摘要与同一规则在过去某天生成的摘要相等。两者有实质区别：
+    # 摘要根据 ``prediction_members_in_force`` 计算，其筛选逻辑在代码库中实现，
+    # 因此只要修正这段代码，即使其他一切都没有改变，摘要也会变化。
+    # 一个案例研究的十五个计划曾因此在一个下午全部失效，见 :func:`sweep_plan_name`。
+    # 这也是分别报告两类检查结果的原因：一种需要运行扫描，另一种需要重新推导该阶段的网格。
     """The plan in force for this stage, complete, attested and covering the current pool.
 
     ``None`` where no plan is recorded for this stage of this label at all. Absent is distinct
@@ -558,13 +826,13 @@ def _plan_in_force(
         try:
             return _plan_under_name(study, name, case_study, label, stage, in_force)
         except _PlanDoesNotCover as exc:
-            # Only this one. An incomplete or unattested plan is not a plan for a different
-            # pool, it is a sweep that has to be reported, and falling past it would let an
-            # older plan answer for it. That is reachable rather than theoretical: a plan name
-            # hashes the whole pool while coverage is checked per label, so changing one
-            # label's predictions mints a new plan name for every *other* label whose
-            # predictions did not move. If one of those new sweeps is interrupted, its
-            # predecessor covers the same predictions exactly - and would be accepted.
+            # 只捕获这一种异常。计划不完整或缺少完成证明，并不表示它针对另一个预测池，
+            # 而是表示有一次扫描必须报告。跳过它就会让旧计划代它通过检查。
+            # 这种情况确实可能发生：计划名称取决于整个预测池的哈希值，覆盖情况却按标签检查，
+            # 因此，只要一个标签的预测发生变化，预测未变的每个*其他*标签
+            # 也都会得到新的计划名称。如果这些新扫描中有一次中断，
+            # 它的前一个计划恰好覆盖完全相同的预测，
+            # 因而会通过检查。
             if first_failure is None:
                 first_failure = exc
     assert first_failure is not None
@@ -579,6 +847,8 @@ def _plan_under_name(
     stage: str,
     in_force: frozenset[str] | None,
 ) -> OfficialPopulation | None:
+    # 中文说明
+    # 检查一个已记录的计划是否满足 :func:`_plan_in_force` 列出的全部条件。
     """One recorded plan, held to every condition :func:`_plan_in_force` documents."""
     names = _population_names(study)
     if names is None:
@@ -595,8 +865,8 @@ def _plan_under_name(
     if in_force is not None:
         wanted = _in_force_for_label(study, in_force, label)
         planned = _plan_predictions(study, plan.members)
-        # A stage whose grid is drawn from the pool has to price all of it. The baseline is the
-        # only such stage; the two after it price what their upstream advanced.
+        # 如果某个阶段的网格取自预测池，就必须对池中的所有预测进行回测。只有基线阶段如此，
+        # 后续两个阶段只回测各自上游选出的配置。
         if not UPSTREAM_STAGES.get(stage, ()):
             _refuse(
                 sorted(wanted - planned),
@@ -607,10 +877,10 @@ def _plan_under_name(
                 f"priced them is a separate question - what is missing is a {stage!r} plan "
                 f"covering the pool in force. Run the {stage!r} sweep for {label}.",
             )
-        # Every stage, including the ones above it in the chain. A prediction leaving the pool
-        # moves the ranking the next stage advances from - drop one of ten advancing
-        # configurations and the eleventh should now advance - while the downstream plan stays
-        # complete and stays attested, because the upstream plan's identity did not change.
+        # 这项检查适用于每个阶段，包括链中更上层的阶段。一个预测退出预测池，
+        # 就会改变下一阶段据以筛选配置的排名：如果十个入选配置中有一个被移除，
+        # 原先排第十一的配置现在就应入选。但由于上游计划的标识没有变化，
+        # 下游计划仍然完整，其完成证明也仍然有效。
         _refuse(
             sorted(planned - wanted),
             f"sweep plan {name} prices {{count}} {label} prediction sets the pool no longer "
@@ -623,6 +893,15 @@ def _plan_under_name(
 
 
 class _PlanDoesNotCover(RuntimeError):
+    # 中文说明
+    # 此计划的网格与当前生效的预测池所包含的预测不同。
+    #
+    # 为这种失败单设异常类型，因为只有它反映的是查了*哪个*计划，
+    # 而非该计划对应的扫描出了什么问题。另一个已记录的计划可能覆盖预测池，
+    # 因此 :func:`_plan_in_force` 会继续查找。完整性和完成证明则不同：
+    # 只要有一项未通过，就需要重新运行扫描，必须报告，不能跳过。
+    # 该异常继承 ``RuntimeError``，这样，捕获此类异常的 :func:`unfinished_sweep_plans`
+    # 就能继续原样报告它。
     """This plan's grid and the pool in force do not describe the same predictions.
 
     Its own type, because it is the one failure that says something about *which* plan was
@@ -635,6 +914,8 @@ class _PlanDoesNotCover(RuntimeError):
 
 
 def _refuse(missing: Sequence[str], template: str) -> None:
+    # 中文说明
+    # 按 ``template`` 抛出异常，最多列出 ``missing`` 中的五项；若没有缺失项，则直接返回。
     """Raise ``template`` naming up to five of ``missing``, or return where there are none."""
     if not missing:
         return
@@ -647,6 +928,14 @@ def _refuse(missing: Sequence[str], template: str) -> None:
 def _plan_members(
     study: Study, case_study: str, label: str, stage: str, in_force: frozenset[str] | None
 ) -> set[str] | None:
+    # 中文说明
+    # 返回当前生效计划纳入的回测；若没有计划记录，则返回 ``None``。
+    #
+    # 返回全部成员。:func:`_plan_in_force` 已经检查过，计划回测的每个预测
+    # 都必须仍在池中，因此无需缩小范围。如果计划包含预测池已经移除的成员，
+    # 检查时就会抛出异常，不会在这里悄悄将其剔除。
+    # 最初的做法就是剔除这些成员，但这样做是错的：调用方拿到的网格
+    # 已不符合规则，却收不到任何提示。
     """The backtests the plan in force admits, or ``None`` where no plan is recorded.
 
     The members are handed back whole. :func:`_plan_in_force` has already required that every
@@ -667,6 +956,13 @@ def upstream_plan_hashes(
     stage: str,
     prediction_hashes: Collection[str] | None,
 ) -> tuple[str, ...]:
+    # 中文说明
+    # 返回扫描笔记本传给 :func:`open_sweep_attempt` 和 :func:`attest_sweep` 的上游计划哈希值。
+    #
+    # 调用此函数也就执行了前置检查：本阶段网格所依赖的每次上游扫描都必须
+    # 针对当前生效的预测集发布计划、完成计划中的全部回测，并记录完成证明，
+    # 否则就会抛出异常。如果扫描在调用此函数之前就开始排名，参与排名的记录
+    # 可能不属于任何当前生效的上游计划。
     """What a sweep notebook passes to :func:`open_sweep_attempt` and :func:`attest_sweep`.
 
     Calling it is also the requirement: it raises unless every upstream sweep this grid is
@@ -678,6 +974,8 @@ def upstream_plan_hashes(
 
 
 def _in_force(prediction_hashes: Collection[str] | None) -> frozenset[str] | None:
+    # 中文说明
+    # 返回计划必须覆盖的预测池；若案例研究未声明预测池，则返回 ``None``。
     """The prediction pool a plan has to cover, or ``None`` where the case study declares none."""
     return None if prediction_hashes is None else frozenset(prediction_hashes)
 
@@ -690,6 +988,14 @@ def planned_backtests(
     stage: str,
     prediction_hashes: Collection[str] | None,
 ) -> set[str] | None:
+    # 中文说明
+    # 返回某阶段计划纳入的回测，供调用方对该阶段的记录排名。
+    #
+    # 如果案例研究的所有阶段都没有计划记录，则返回 ``None``。这样，引入计划之前的
+    # 案例研究就能保留发布时的候选范围。如果案例研究已有计划记录，却缺少当前计划，
+    # 就表示从未针对这个标签和阶段运行过扫描。对其历史记录排名，等于对一个从未声明过的
+    # 网格排名，因此会抛出异常。如果计划存在，却未覆盖当前生效的预测池，
+    # :func:`_plan_in_force` 会抛出异常，列出未覆盖的成员。
     """The backtests a stage's plan admits, for a caller that ranks that stage's rows.
 
     ``None`` where this case study records no plan for any stage, which is how the case studies
@@ -718,6 +1024,44 @@ def unfinished_sweep_plans(
     prediction_hashes: Collection[str] | None = None,
     stages: Sequence[str] = tuple(PLAN_STAGE_KEYS),
 ) -> list[str]:
+    # 中文说明
+    # 列出已声明标签中缺失或未执行完毕的扫描计划，每个计划一行。
+    #
+    # 扫描笔记本在注册任何回测之前，先计算所有拟注册回测的标识，
+    # 再将这份清单发布为正式集合。这里逐一检查每个计划，确认其成员
+    # 是否全部存在且完整。关于扫描是否完成，这是注册库唯一能切实回答的问题。
+    #
+    # 之所以这样检查，是因为其他办法都行不通。扫描中断后留下的记录，
+    # 看起来与规模较小但已完成的扫描完全一样：该阶段有记录，留下的每种模型
+    # 配置都有完整记录，只是总行数较少，却没有参照值可供比较。
+    # 是否有该阶段的记录、行数和配置数，这些判据都试过，每一种都会把中断的
+    # 扫描当作已完成。计划提供的正是这些判据缺少的参照。
+    #
+    # **检查每个已声明的标签，而非根据现有记录推断出的标签子集。** 早期版本
+    # 只等待那些在基线之后的阶段已有记录的标签，因此无论哪个标签先运行，
+    # 都可能在其余标签尚未启动时就封存候选范围。仅凭注册库无法区分这两种状态，
+    # 而一旦根据先运行的标签冻结集合，其余标签就会被永久排除。
+    # 这里没有哪个标签原本就不打算继续扫描：如果入选配置少于声明的数量，
+    # 配置分配笔记本就会抛出异常，因此没有让某个标签止步于基线阶段的执行路径。
+    # 如果将来增加这样的路径，就必须公布这项决定，
+    # 因为仅凭现有记录无法将它与尚未启动的运行区分开来。
+    #
+    # **计划实际使用了哪些预测，要从计划成员中读取，而非通过匹配计划名称来判断。**
+    # 名称包含 :func:`predictions_identity`，过去查找计划时也会匹配这一部分。
+    # 因此，如果扫描未针对当前生效的预测池运行，就无法按所查名称找到计划，
+    # 而计划缺失已有相应的处理逻辑。这回答了原来的问题，却也对另一种情况
+    # 给出了同样的答案：只要预测池因任何原因发生变化，哪怕只是修正了计算
+    # 预测池的筛选逻辑，即使扫描、记录和网格都没有变化，所有计划也都会显示为缺失。
+    # 现在 :func:`_plan_in_force` 根据计划内容检查覆盖情况，
+    # 报告具体遗漏的成员，而不再报告整个计划缺失。
+    #
+    # 计划缺失和计划不完整有意采用相同的报告方式。从未写入计划，说明扫描
+    # 要么尚未运行，要么运行于开始记录计划之前。两种情况下，
+    # 扫描结果都不能封存到不可变集合中。
+    #
+    # 这里还会捕获 ``OperationalError``，因为早于正式集合机制的注册库没有相应的表可查，
+    # 这种情况表示计划缺失，并非计划损坏。
+    # 捕获 ``RuntimeError`` 则是因为预测池未被覆盖时会抛出这种异常。
     """Which of the declared labels' sweep plans are absent or not fully executed, one line each.
 
     A sweep notebook computes every backtest identity it intends to register before it
@@ -762,8 +1106,8 @@ def unfinished_sweep_plans(
     unfinished: list[str] = []
     for label in labels:
         for stage in stages:
-            # The name a sweep run now would publish under, so an absent plan is still reported
-            # against something addressable rather than against `None`.
+            # 如果现在运行扫描，就会用这个名称发布计划。因此，即使计划缺失，报告中也有
+            # 可供查找的具体名称，而不是 `None`。
             recorded = _plan_names_in_force(study, case_study, label, stage)
             name = (
                 recorded[0] if recorded else sweep_plan_name(case_study, label, stage, predictions)
@@ -785,6 +1129,22 @@ def unfinished_sweep_plans(
 
 
 def _complete_only(study: Study, rows: pl.DataFrame, *, planned: bool) -> pl.DataFrame:
+    # 中文说明
+    # 返回回测已完整注册的记录；对于不完整的回测，按规则拒绝处理，避免绕过它们直接排名。
+    #
+    # 过去只有实时排名才检查完整性，而且是在候选范围构建之后。检查时，覆盖统计
+    # 已经结束，冻结流程也已将该记录纳入候选。因此，如果某个标签唯一的基线记录
+    # 只写了一半，它仍会计入覆盖统计，随后却从排名中消失。读者在全新克隆的副本中
+    # 走实时排名流程，就可能选出冻结流程拒绝的配置。
+    # ``CandidateSet.create`` 会拒绝不完整的成员，因此冻结流程得出的判断相同；
+    # 现在两条流程也在同一步作出这一判断。
+    #
+    # 如果成员由计划确定，只要有成员不完整，就必须停止。计划在扫描运行前就已发布，
+    # 而且在采用计划时已经要求它完整。因此，如果某个成员现在不完整，就表示注册库
+    # 已不再包含计划所列的全部内容。对其余成员排名，就会发布一个扫描从未完成的网格。
+    # 如果成员并非由计划确定，也就是案例研究早于计划机制，则剔除不完整的成员。
+    # 实时排名一直如此处理；现在的变化是将剔除操作移到覆盖统计之前，
+    # 而不再等到统计之后。
     """The rows whose backtest is registered whole, refusing rather than ranking around the rest.
 
     Completeness used to be applied after the field was built, by the live ranking alone. That
@@ -829,6 +1189,54 @@ def resolve_field_members(
     stages: tuple[str, ...] = FIELD_STAGES,
     coverage_stage: str = COVERAGE_STAGE,
 ) -> pl.DataFrame:
+    # 中文说明
+    # 返回所有已声明标签在候选范围所涵盖阶段中的全部合格验证回测。
+    #
+    # **每个已声明的标签都采用等权重回测**，因此各标签之间可以比较。
+    # 如果某个已声明的标签没有基线记录，就表示运行尚未完成。该名称对应的集合
+    # 不可更改，因此此时冻结，就会发布一个再也无法添加成员的候选范围。
+    #
+    # **仅凭某阶段的记录无法判断它是否完成，基线阶段也不例外。** 每次扫描都会
+    # 规划一个网格：预测与入场方案的组合、配置与 top-k 取值及分配器的组合，或一个
+    # 入选配置与各项风险控制措施的组合。运行中断后留下的记录，无论怎么看都像一个
+    # 规模较小但已完成的网格：该阶段有记录，留下的每种配置也都有完整记录。
+    # 是否有该阶段的记录、行数和配置数，这些判据都试过，每一种都会把中断当作完成。
+    # 覆盖检查能发现完全没有基线记录的标签，
+    # 却无法判断基线扫描是否中途停止。
+    #
+    # 能回答这个问题的是计划本身。扫描笔记本在执行前算出每个预期回测的标识，
+    # 并将清单发布为正式集合。因此，判断是否完成，是对已记录的计划调用
+    # ``require_complete``，而非根据注册库中碰巧存在的记录推断。
+    # 这项检查应在冻结候选范围时执行，因为冻结不可逆。
+    # 本函数负责构建候选范围，由调用方决定能否将其封存。
+    #
+    # **只要有计划记录，成员资格就由计划决定，而且计划必须完整。**
+    # 如果只检查计划是否完整，计划就成了摆设：即使网格已被取代，例如撤销了某个
+    # 入场方案、撤销了某个分配器或删除了某个 top-k 取值，旧网格留下的记录所用的
+    # 预测仍可能有效。这些记录因而仍有资格入选，甚至可能胜出，尽管没有任何现行计划
+    # 包含它们。将每个阶段限定为其计划中的成员，发布的候选范围才是扫描实际声明的网格。
+    # 要求计划完整，也能防止在扫描途中重建候选范围时只对已完成的那部分网格排名。
+    # 对于没有计划记录的阶段，可以整阶段纳入，这使早于计划机制的案例研究能够保留
+    # 发布时的候选范围。是否这样处理，取决于注册库是否曾为该案例研究记录过计划，
+    # 而非眼前这个计划是否恰好缺失。如果曾记录过计划，缺少当前计划就表示对应的扫描
+    # 尚未针对当前生效的预测运行。如果仍然构建候选范围，每位实时重建它的读者
+    # 都会得到与冻结集合不同的成员。因此，
+    # 函数会抛出异常。
+    #
+    # **检查计划时，以它现在描述的网格为准，而非它运行时描述的网格。**
+    # 完成证明按代次命名，而代次包含各上游计划的标识。因此，如果基线扫描重新运行，
+    # 选出了不同的十个配置，那么基于原先十个配置构建的分配计划与风险计划就失去了
+    # 适用的完成证明，直到各自的扫描重新运行。否则，它们会一直被视为完整且已有证明。
+    # 本案例研究就曾处于这种状态：分配计划与风险计划发布时，
+    # 为它们提供配置的基线扫描还要一个小时才结束。
+    #
+    # 在上述处理之前，先剔除没有夏普比率的记录。筛选按验证回测的夏普比率排名，
+    # 所以这些记录按规则就没有资格入选。如果保留，它们会先计入覆盖统计，随后
+    # ``best_validation_sharpe`` 会因为集合中存在无法排名的成员而拒绝整个冻结集合。
+    # 对于已注册但不完整的成员，:func:`_complete_only`
+    # 也在同一步处理，原因相同：过去这两类记录都是在覆盖统计之后才处理，
+    # 所以即使某个标签唯一的基线记录无法排名或只写了一半，它也能通过覆盖检查，
+    # 随后却从候选范围中消失。
     """Every eligible validation backtest across the declared labels and the field's stages.
 
     **Every declared label is backtested equal-weight**, and that is what makes the labels
@@ -930,6 +1338,19 @@ def resolve_field_members(
 
 
 def label_of(study: Study, result: Result) -> str:
+    # 中文说明
+    # 从回测对应的训练运行中读取拟合时使用的标签。
+    #
+    # 筛选涵盖所有已声明的标签，因此后续阶段必须使用胜出配置的标签。
+    # 绝不能直接取 ``labels.primary``；它只有在碰巧与胜出配置的标签相同
+    # 时才是正确的。
+    #
+    # 读取的是 ``result.root`` 下的注册库，而非 ``study.root`` 下的注册库：结果保存了
+    # 实际解析该结果时使用的根目录。对于预览研究，它是 ``.preview/<case>``；对于
+    # 已发布的基线，它是发布版本的根目录。读取 ``study.root`` 会在主注册库中查找一个
+    # 只存在于预览注册库的哈希值，结果对上一行刚刚排过名的回测抛出“此注册库中没有标签”
+    # 的错误。对于主工作区中的结果，
+    # 两者是同一路径。
     """The label a backtest was fitted against, read from its training run.
 
     The selection ranges over every declared label, so the label the stages after it must
@@ -972,6 +1393,13 @@ def open_selection_field(
     resolve_best_backtest_runs: Any,
     stages: tuple[str, ...] = FIELD_STAGES,
 ) -> SelectionField:
+    # 中文说明
+    # 如果有冻结记录，就返回冻结的候选范围；否则，按同一规则实时重建候选范围。
+    #
+    # 读取已记录的集合更可靠：集合不可更改，因此不会随上游变化。重建则是实时
+    # 应用同一规则，无法察觉数据是否已发生变化。返回的对象会标明实际采用的方式。
+    # 现在，两种方式都涵盖所有已声明的标签。过去只有冻结流程如此，
+    # 因此读者在全新克隆的副本中可能选出与已发布结果不同的配置。
     """The frozen field where one is recorded, the same field rebuilt live where none is.
 
     Reading the recorded set is the stronger path: it is immutable, so it cannot follow an
@@ -1005,13 +1433,13 @@ def open_selection_field(
         resolve_best_backtest_runs=resolve_best_backtest_runs,
         stages=stages,
     )
-    # A candidate with no registered Sharpe cannot be ranked, so it is not eligible - and
-    # `completeness()` does not catch it, because a backtest is complete once a metrics ROW
-    # exists whether or not that row carries a Sharpe. Polars sorts nulls first on a descending
-    # sort, so without this a null-Sharpe row would sort above every real one and be selected.
-    # Completeness itself is `resolve_field_members`' job now, ahead of the coverage check, so
-    # that the live field and the frozen one are the same set rather than the same set minus
-    # whatever the live path quietly dropped.
+    # 候选项如果没有已注册的夏普比率，就无法排名，因而没有资格入选。
+    # `completeness()` 检测不到这一点，因为只要指标记录存在，回测就算完整，
+    # 无论该记录是否包含夏普比率。Polars 降序排序时将空值排在最前，因此如果不做这项筛选，
+    # 夏普比率为空的记录就会排在所有具有实际数值的记录之前并被选中。
+    # 现在由 `resolve_field_members` 在覆盖检查前检查完整性，
+    # 这样，实时构建与冻结得到的候选集合就完全相同，
+    # 不会因为实时流程悄悄剔除成员而出现差异。
     rankable = live.filter(pl.col("sharpe").is_not_null())
     complete: list[Result] = [
         study.results.open(row["backtest_hash"])

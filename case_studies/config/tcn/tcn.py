@@ -1,3 +1,8 @@
+# 中文说明
+# 用于时间序列回归的时序卷积网络。
+#
+# 采用膨胀因果卷积，感受野呈指数增长。
+# 输入：(batch, seq_len, n_features) -> 标量输出。
 """Temporal Convolutional Network for time series regression.
 
 Dilated causal convolutions with exponentially growing receptive field.
@@ -11,6 +16,8 @@ import torch.nn as nn
 
 
 class _CausalConv1d(nn.Module):
+    # 中文说明
+    # 采用因果填充（左侧填充）的 1 维卷积。
     """1D convolution with causal (left) padding."""
 
     def __init__(self, in_channels: int, out_channels: int, kernel_size: int, dilation: int):
@@ -32,6 +39,8 @@ class _CausalConv1d(nn.Module):
 
 
 class _TCNBlock(nn.Module):
+    # 中文说明
+    # 包含两个膨胀因果卷积层的残差块。
     """Residual block with two dilated causal convolutions."""
 
     def __init__(self, in_ch: int, out_ch: int, kernel_size: int, dilation: int, dropout: float):
@@ -52,6 +61,11 @@ class _TCNBlock(nn.Module):
 
 
 class TCNRegressor(nn.Module):
+    # 中文说明
+    # 用于回归的时序卷积网络。
+    #
+    # 采用膨胀因果卷积，感受野呈指数增长。
+    # 输入：(batch, seq_len, n_features) -> 标量输出。
     """Temporal Convolutional Network for regression.
 
     Dilated causal convolutions with exponentially growing receptive field.

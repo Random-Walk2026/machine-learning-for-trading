@@ -1,3 +1,7 @@
+# 中文说明
+# 无论在预热期审计中还是在覆盖率图中，NaN 都不能算作有效值。
+#
+# 对于 NaN，Polars 的 ``is_not_null()`` 返回 True，而不同的特征库函数对序列开头预热段的表示并不一致：Polars 自带的 ``rolling_mean`` 输出 null，``ml4t.engineer.features.momentum.rsi`` 则输出 NaN。第 03 阶段的两个辅助函数都要判断是否有值，因此，面对数据中使用 NaN 的那一半，两者都曾给出错误结果：一个误报异常，另一个则悄无声息地报错了覆盖率。
 """A NaN is not a value, in the warm-up audit or in the coverage figure.
 
 Polars evaluates ``is_not_null()`` as True for NaN, and the library feature calls
@@ -29,6 +33,8 @@ def _panel(values: list[float | None], symbol: str = "AAA") -> pl.DataFrame:
 
 
 def test_the_library_still_writes_a_nan_warm_up_head() -> None:
+    # 中文说明
+    # 这是测试的前提。如果这一项失败，下面针对两个辅助函数的检查就失去了要防范的问题。
     """The premise. If this fails, the two helpers below are guarding nothing."""
     from ml4t.engineer.features.momentum import rsi
 
@@ -38,6 +44,10 @@ def test_the_library_still_writes_a_nan_warm_up_head() -> None:
 
 
 def test_a_nan_warm_up_does_not_fail_a_correctly_warmed_column() -> None:
+    # 中文说明
+    # 在 fx_pairs 的 rsi_14d 上实际观察到了会触发误报的情形。
+    #
+    # 前十四根 K 线的值都是 NaN，到第 15 根才出现有效值，与声明的 14 根 K 线预热期相符。如果误判为第 1 根 K 线就已有值，就会触发前视偏差断言。这样一来，明明没有信息泄漏的列，看报告却完全像是发生了泄漏。
     """The loud direction, measured on fx_pairs' rsi_14d.
 
     Fourteen NaN bars then a value at bar 15, against a declared warmup of 14.
@@ -53,18 +63,24 @@ def test_a_nan_warm_up_does_not_fail_a_correctly_warmed_column() -> None:
 
 
 def test_a_column_populated_before_its_window_allows_still_raises() -> None:
+    # 中文说明
+    # 这项检查仍须有效：窗口尚未积累足够的 K 线就出现有效值，正是它要捕捉的问题。
     """The check keeps its teeth: this is what it exists to catch."""
     with pytest.raises(AssertionError, match="fewer bars than their window spans"):
         warmup_audit(_panel([50.0] * 17), {"rsi_14d": 14}, entity="symbol")
 
 
 def test_an_all_nan_column_is_reported_as_null_everywhere() -> None:
+    # 中文说明
+    # 过去，一列即使没有任何有效值，也会因为被判为有数据覆盖而通过审计。
     """Read as covered, a column holding nothing passed the audit."""
     with pytest.raises(AssertionError, match="null everywhere"):
         warmup_audit(_panel([float("nan")] * 17), {"rsi_14d": 14}, entity="symbol")
 
 
 def test_a_null_warm_up_behaves_the_same_as_a_nan_one() -> None:
+    # 中文说明
+    # 无论库输出的是 null 还是 NaN，结果都应相同。
     """Which one the library emitted must not change the answer."""
     nan_head = warmup_audit(
         _panel([float("nan")] * 14 + [55.0, 56.0, 57.0]), {"rsi_14d": 14}, entity="symbol"
@@ -76,6 +92,8 @@ def test_a_null_warm_up_behaves_the_same_as_a_nan_one() -> None:
 
 
 def test_coverage_draws_a_nan_stretch_as_empty_not_as_dense() -> None:
+    # 中文说明
+    # 另一种错误不会触发告警：F1 曾把一段没有任何有效值的区间画成完全覆盖。
     """The silent direction: F1 drew a stretch holding no values as fully covered."""
     frame = _panel([float("nan")] * 3 + [55.0, 56.0, 57.0])
     coverage = family_coverage(frame, {"rsi_14d": "momentum"})
@@ -83,6 +101,8 @@ def test_coverage_draws_a_nan_stretch_as_empty_not_as_dense() -> None:
 
 
 def test_coverage_leaves_an_integer_column_alone() -> None:
+    # 中文说明
+    # is_not_nan 对整数序列没有定义，因此是否使用它取决于数据类型。
     """is_not_nan is undefined on an integer series, so the dtype decides."""
     frame = pl.DataFrame(
         {
